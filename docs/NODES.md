@@ -1,14 +1,15 @@
 # Glaze node reference
 
-Generated from the `glaze-core` node registry for Glaze v0.2.0. Do not edit by hand; run `scripts/gen-nodes-doc.sh`.
+Generated from the `glaze-core` node registry for Glaze v0.3.0. Do not edit by hand; run `scripts/gen-nodes-doc.sh`.
 
-The library has **47 node types** in six categories. Port types are `gray` (single channel linear data) and `color` (RGB). A `gray` output can connect to a `color` input (it is promoted by replication); a `color` output cannot connect to a `gray` input.
+The library has **66 node types** in seven categories. Port types are `gray` (single channel linear data) and `color` (RGB). A `gray` output can connect to a `color` input (it is promoted by replication); a `color` output cannot connect to a `gray` input.
 
 All generators tile on the unit square. Pixel-sized parameters (blur radii, AO radius) are specified at 512 px and scaled to the render resolution.
 
 ## Contents
 
 - [Generators](#generators)
+- [Masks](#masks)
 - [Filters](#filters)
 - [Adjustments](#adjustments)
 - [Operations](#operations)
@@ -350,6 +351,488 @@ Seamless directional wave with optional periodic Perlin distortion. The directio
 | `warp` | float | 0 | 0..=1 | Distortion amount from periodic Perlin noise. |
 | `warp_scale` | int | 4 | 1..=32 | Period of the distortion noise. |
 | `seed` | int | 1 | 0..=1000000 | Seed for distortion noise. |
+
+### `tile_generator`
+
+Tile generator: a seamless grid of tiles where every tile gets its own colour between two colours, its own random rotation and its own random scale, with optional gaps and rounded corners. Outputs both the coloured tile surface and the tile mask.
+
+**Inputs:** none
+
+**Outputs:**
+
+- `color` (`color`) - Coloured tiles over a dark mortar background.
+- `mask` (`gray`) - Tile mask, 1 on a tile and 0 in the gap.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `rows` | int | 6 | 1..=32 | Tile rows. |
+| `cols` | int | 6 | 1..=32 | Tile columns. |
+| `gap` | float | 0.08 | 0..=0.5 | Mortar gap as a fraction of the tile cell. |
+| `roundness` | float | 0.12 | 0..=0.5 | Corner radius as a fraction of the tile cell. |
+| `rotation` | float | 25 | 0..=180 | Maximum random rotation per tile in degrees. |
+| `scale_variation` | float | 0.2 | 0..=0.8 | Random size reduction per tile. |
+| `color_a` | color | #d8c6a4 | #rrggbb | First tile colour. |
+| `color_b` | color | #5f7f86 | #rrggbb | Second tile colour. |
+| `variation` | float | 0.35 | 0..=1 | Per-tile brightness and hue variation. |
+| `seed` | int | 1 | 0..=1000000 | Seed for per-tile randomness. |
+
+**Example:** `{"id":"tiles","type":"tile_generator","params":{"rows":6,"cols":6,"rotation":25,"color_a":"#d8c6a4","color_b":"#5f7f86"}}`
+
+### `scatter_points`
+
+Scatters coloured dots, squares, diamonds or stars on a periodic jittered grid of points. Each point gets its own colour, size and shape orientation. Outputs colour and a gray point mask.
+
+**Inputs:** none
+
+**Outputs:**
+
+- `color` (`color`) - Scattered points on a dark background.
+- `mask` (`gray`) - Point mask, 1 inside a point.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `scale` | int | 8 | 1..=64 | Grid cells per tile. |
+| `jitter` | float | 0.9 | 0..=1 | Point jitter inside each cell. |
+| `radius` | float | 0.12 | 0.01..=0.5 | Point radius in cell units. |
+| `radius_variation` | float | 0.5 | 0..=1 | Random radius variation per point. |
+| `softness` | float | 0.08 | 0..=0.5 | Edge softness as a fraction of the point radius. |
+| `shape` | enum | circle | circle, square, diamond, star | Point shape. |
+| `color_a` | color | #f0e2c0 | #rrggbb | First point colour. |
+| `color_b` | color | #8a6a44 | #rrggbb | Second point colour. |
+| `variation` | float | 0.4 | 0..=1 | Per-point colour and brightness variation. |
+| `seed` | int | 1 | 0..=1000000 | Seed for point placement and colour. |
+
+**Example:** `{"id":"dots","type":"scatter_points","params":{"scale":8,"radius":0.12,"shape":"circle","seed":3}}`
+
+### `scatter_splines`
+
+Scatters coloured dots along a family of wrapped wavy splines. Each spline is a periodic sine curve; dots are placed at jittered spacing along it and kept or dropped by density. Outputs colour and a gray dot mask.
+
+**Inputs:** none
+
+**Outputs:**
+
+- `color` (`color`) - Dots scattered along the splines.
+- `mask` (`gray`) - Dot mask, 1 inside a dot.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `lines` | int | 3 | 1..=16 | Number of horizontal wavy splines. |
+| `amplitude` | float | 0.14 | 0..=0.45 | Wave amplitude of each spline in tile units. |
+| `frequency` | int | 1 | 1..=8 | Wave cycles across the tile. |
+| `spacing` | float | 0.14 | 0.02..=0.5 | Dot spacing along the spline in tile units. |
+| `width` | float | 0.018 | 0.002..=0.1 | Dot radius in tile units. |
+| `jitter` | float | 0.5 | 0..=1 | Random jitter of dot position and size. |
+| `density` | float | 0.75 | 0..=1 | Fraction of spacing slots that keep a dot. |
+| `color_a` | color | #e6d8b8 | #rrggbb | First dot colour. |
+| `color_b` | color | #7a8e6a | #rrggbb | Second dot colour. |
+| `variation` | float | 0.4 | 0..=1 | Per-dot colour and brightness variation. |
+| `seed` | int | 1 | 0..=1000000 | Seed for spline phase and dots. |
+
+**Example:** `{"id":"drops","type":"scatter_splines","params":{"lines":3,"amplitude":0.14,"spacing":0.14,"density":0.75}}`
+
+### `splatter`
+
+Organic paint or mud splatter: every periodic cell holds one stretched main blob and two small satellite drops that merge smoothly. Outputs colour and a gray splatter mask.
+
+**Inputs:** none
+
+**Outputs:**
+
+- `color` (`color`) - Splatter blobs on a dark background.
+- `mask` (`gray`) - Splatter mask, 1 inside a blob.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `scale` | int | 5 | 1..=32 | Cells per tile. |
+| `jitter` | float | 0.8 | 0..=1 | Blob centre jitter inside each cell. |
+| `radius` | float | 0.28 | 0.05..=0.6 | Main blob radius in cell units. |
+| `softness` | float | 0.12 | 0..=0.5 | Edge softness. |
+| `stretch` | float | 0.3 | 0..=0.8 | Random elongation of blobs. |
+| `color_a` | color | #d8c8a8 | #rrggbb | First splatter colour. |
+| `color_b` | color | #6e5a40 | #rrggbb | Second splatter colour. |
+| `variation` | float | 0.5 | 0..=1 | Per-blob colour and brightness variation. |
+| `seed` | int | 1 | 0..=1000000 | Seed for blob placement. |
+
+**Example:** `{"id":"mud","type":"splatter","params":{"scale":5,"radius":0.28,"stretch":0.3,"seed":7}}`
+
+### `starburst`
+
+Seamless grid of pointed starbursts. Each cell gets a random rotation and colour; the star radius follows a cosine lobe pattern with a configurable inner radius and point count. Outputs colour and a gray star mask.
+
+**Inputs:** none
+
+**Outputs:**
+
+- `color` (`color`) - Starbursts on a dark background.
+- `mask` (`gray`) - Star mask, 1 inside a star.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `repeat_x` | int | 4 | 1..=12 | Stars per row. |
+| `repeat_y` | int | 4 | 1..=12 | Stars per column. |
+| `points` | int | 8 | 3..=16 | Number of star points. |
+| `size` | float | 0.8 | 0.1..=1 | Star radius as a fraction of the cell. |
+| `inner` | float | 0.35 | 0..=0.9 | Inner radius ratio between the points. |
+| `rotation` | float | 0 | 0..=180 | Maximum random rotation per star in degrees. |
+| `softness` | float | 0.05 | 0..=0.5 | Edge softness as a fraction of the star radius. |
+| `color_a` | color | #f4e2a8 | #rrggbb | First star colour. |
+| `color_b` | color | #c8903c | #rrggbb | Second star colour. |
+| `variation` | float | 0.4 | 0..=1 | Per-star colour and brightness variation. |
+| `seed` | int | 1 | 0..=1000000 | Seed for star rotation and colour. |
+
+**Example:** `{"id":"stars","type":"starburst","params":{"repeat_x":4,"repeat_y":4,"points":8,"size":0.8}}`
+
+### `pavement`
+
+Irregular flagstone pavement from jittered periodic cells. Squareness blends round Voronoi cobbles with boxy flagstones; joints sit at height 0 with a soft bevel and per-stone height and colour variation. Outputs height, colour and stone mask.
+
+**Inputs:** none
+
+**Outputs:**
+
+- `out` (`gray`) - Stone height mask with joints at 0.
+- `color` (`color`) - Per-stone colour with dark joints.
+- `mask` (`gray`) - Stone mask, 1 on a stone.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `scale` | int | 6 | 1..=32 | Stone cells per tile. |
+| `jitter` | float | 0.65 | 0..=1 | Feature point jitter inside each cell. |
+| `squareness` | float | 0.6 | 0..=1 | Blend between round (0) and boxy (1) stones. |
+| `gap` | float | 0.05 | 0..=0.5 | Joint half-width. |
+| `bevel` | float | 0.08 | 0.001..=0.5 | Bevel width from joint to stone top. |
+| `variation` | float | 0.3 | 0..=1 | Per-stone height variation. |
+| `color_a` | color | #9a9284 | #rrggbb | First stone colour. |
+| `color_b` | color | #6a6258 | #rrggbb | Second stone colour. |
+| `color_variation` | float | 0.4 | 0..=1 | Per-stone colour variation. |
+| `seed` | int | 1 | 0..=1000000 | Seed for stone layout. |
+
+**Example:** `{"id":"slabs","type":"pavement","params":{"scale":6,"squareness":0.6,"gap":0.05,"seed":2}}`
+
+### `brick_variants`
+
+Brick bond with irregular row heights and brick widths: every row gets a random height and every brick a random width, with per-brick colour and height variation. Offsets odd rows for a running bond. Outputs height and colour.
+
+**Inputs:** none
+
+**Outputs:**
+
+- `out` (`gray`) - Brick height mask with mortar at 0.
+- `color` (`color`) - Per-brick colour with dark mortar.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `rows` | int | 8 | 1..=32 | Brick rows. |
+| `cols` | int | 4 | 1..=32 | Average bricks per row. |
+| `offset` | float | 0.5 | 0..=1 | Horizontal shift of odd rows as a fraction of the tile. |
+| `row_variation` | float | 0.25 | 0..=0.5 | Random row height variation. |
+| `col_variation` | float | 0.35 | 0..=0.5 | Random brick width variation. |
+| `gap` | float | 0.07 | 0..=0.5 | Mortar half-gap. |
+| `bevel` | float | 0.08 | 0.001..=0.5 | Bevel width from mortar to brick top. |
+| `variation` | float | 0.25 | 0..=1 | Per-brick height variation. |
+| `color_a` | color | #b5674a | #rrggbb | First brick colour. |
+| `color_b` | color | #7a4a3e | #rrggbb | Second brick colour. |
+| `color_variation` | float | 0.5 | 0..=1 | Per-brick colour variation. |
+| `seed` | int | 1 | 0..=1000000 | Seed for brick layout and colour. |
+
+**Example:** `{"id":"bricks_irregular","type":"brick_variants","params":{"rows":8,"cols":4,"row_variation":0.25,"col_variation":0.35}}`
+
+### `rounded_polygon`
+
+Repeating grid of regular rounded polygons with a configurable side count. Outputs the filled shape mask and an outline band channel for borders and inlays.
+
+**Inputs:** none
+
+**Outputs:**
+
+- `out` (`gray`) - Filled polygon mask, 1 inside.
+- `edge` (`gray`) - Outline band inside the polygon edge.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `sides` | int | 6 | 3..=12 | Number of polygon sides. |
+| `repeat_x` | int | 3 | 1..=16 | Polygons per row. |
+| `repeat_y` | int | 3 | 1..=16 | Polygons per column. |
+| `size` | float | 0.85 | 0.05..=1 | Polygon radius as a fraction of the cell. |
+| `roundness` | float | 0.2 | 0..=0.45 | Corner rounding as a fraction of the cell. |
+| `edge_width` | float | 0.12 | 0..=0.5 | Outline band width as a fraction of the polygon radius. |
+| `softness` | float | 0.04 | 0..=0.5 | Edge softness as a fraction of the cell. |
+| `rotation` | float | 0 | 0..=360 | Rotation in degrees inside each cell. |
+
+**Example:** `{"id":"hexes","type":"rounded_polygon","params":{"sides":6,"repeat_x":3,"repeat_y":3,"roundness":0.2}}`
+
+### `arcs`
+
+Repeating grid of circular arcs with a start angle and sweep, thickness and soft ends. Outputs the arc fill mask and an outline band channel.
+
+**Inputs:** none
+
+**Outputs:**
+
+- `out` (`gray`) - Arc fill mask, 1 inside the arc.
+- `edge` (`gray`) - Outline band inside the arc edge.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `repeat_x` | int | 4 | 1..=16 | Arcs per row. |
+| `repeat_y` | int | 4 | 1..=16 | Arcs per column. |
+| `size` | float | 0.85 | 0.05..=1 | Arc radius as a fraction of the cell. |
+| `thickness` | float | 0.22 | 0.02..=0.9 | Arc thickness as a fraction of the arc radius. |
+| `start_angle` | float | 0 | 0..=360 | Start angle in degrees. |
+| `sweep` | float | 240 | 1..=360 | Sweep angle in degrees. |
+| `edge_width` | float | 0.2 | 0..=0.5 | Outline band width as a fraction of the arc thickness. |
+| `softness` | float | 0.04 | 0..=0.5 | Edge softness as a fraction of the cell. |
+| `rotation` | float | 0 | 0..=360 | Rotation in degrees inside each cell. |
+
+**Example:** `{"id":"arcs","type":"arcs","params":{"repeat_x":4,"repeat_y":4,"sweep":240,"thickness":0.22}}`
+
+### `rings`
+
+Repeating grid of concentric rings. Outputs all rings, and splits them into even and odd ring channels so each set can feed a different colour, height or mask.
+
+**Inputs:** none
+
+**Outputs:**
+
+- `out` (`gray`) - All rings mask.
+- `even` (`gray`) - Even ring index channel.
+- `odd` (`gray`) - Odd ring index channel.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `repeat_x` | int | 3 | 1..=16 | Ring groups per row. |
+| `repeat_y` | int | 3 | 1..=16 | Ring groups per column. |
+| `rings` | int | 3 | 1..=8 | Number of concentric rings. |
+| `size` | float | 0.9 | 0.05..=1 | Outer radius as a fraction of the cell. |
+| `thickness` | float | 0.42 | 0.02..=0.95 | Ring thickness as a fraction of the ring spacing. |
+| `softness` | float | 0.04 | 0..=0.5 | Edge softness as a fraction of the cell. |
+| `rotation` | float | 0 | 0..=360 | Rotation in degrees inside each cell. |
+
+**Example:** `{"id":"rings","type":"rings","params":{"repeat_x":3,"repeat_y":3,"rings":3,"thickness":0.42}}`
+
+## Masks
+
+### `curve_remap`
+
+Curve remap mask: remaps an input value through a smooth multi-point curve and optional output range. Use it to shape any gray value into a blend weight or a height input for a normal map.
+
+**Inputs:**
+
+- `in` (`gray`) - Input value to remap.
+
+**Outputs:**
+
+- `out` (`gray`) - Remapped gray mask.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `points` | text | `0,0;0.3,0.12;0.7,0.88;1,1` | text | Control points as x,y pairs in 0..1 separated by semicolons. |
+| `out_low` | float | 0 | 0..=1 | Output value for curve y = 0. |
+| `out_high` | float | 1 | 0..=1 | Output value for curve y = 1. |
+| `invert` | bool | false | true or false | Invert the result. |
+
+**Example:** `{"id":"wear_mask","type":"curve_remap","params":{"in":"...","points":"0,0;0.3,0.12;0.7,0.88;1,1"}}`
+
+### `histogram_scan`
+
+Histogram scan mask: ranks every pixel against the input histogram (the cumulative distribution) and thresholds around a scan position with a contrast window. Makes evenly distributed masks from uneven noise; deterministic and resolution independent.
+
+**Inputs:**
+
+- `in` (`gray`) - Input value.
+
+**Outputs:**
+
+- `out` (`gray`) - Scanned gray mask.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `position` | float | 0.5 | 0..=1 | Scan position in the input histogram (0 dark, 1 bright). |
+| `contrast` | float | 0.3 | 0..=1 | Width of the smooth transition window. |
+| `invert` | bool | false | true or false | Invert the result. |
+
+**Example:** `{"id":"even_mask","type":"histogram_scan","params":{"position":0.5,"contrast":0.3}}`
+
+### `distance`
+
+Distance mask: measures the wrapped distance from every pixel to the nearest threshold boundary and fades from 1 at the boundary to 0 at the chosen radius. Uses a periodic jump-flooding distance transform so it tiles exactly. Works as a blend weight or a height input for rounded bevel normals.
+
+**Inputs:**
+
+- `in` (`gray`) - Input mask or value.
+
+**Outputs:**
+
+- `out` (`gray`) - Distance falloff mask.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `threshold` | float | 0.5 | 0..=1 | Threshold that splits the input into inside and outside. |
+| `radius` | float | 0.1 | 0.01..=0.5 | Falloff distance in tile units. |
+| `mode` | enum | inside | inside, outside, both | Which side of the boundary to fade. |
+
+**Example:** `{"id":"edge_fade","type":"distance","params":{"threshold":0.5,"radius":0.1,"mode":"inside"}}`
+
+### `slope`
+
+Slope mask: derives a gray mask from the height gradient magnitude using wrapped Sobel slopes measured at the 512 px reference resolution. Bright where the height changes quickly; suitable as a blend weight or normal input.
+
+**Inputs:**
+
+- `in` (`gray`) - Height field.
+
+**Outputs:**
+
+- `out` (`gray`) - Slope mask, 0 flat, 1 steep.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `low` | float | 0.03 | 0..=1 | Slope value where the mask starts to rise. |
+| `high` | float | 0.25 | 0..=1 | Slope value where the mask reaches 1. |
+| `invert` | bool | false | true or false | Invert the result. |
+
+**Example:** `{"id":"steep","type":"slope","params":{"low":0.03,"high":0.25}}`
+
+### `cavity`
+
+Cavity mask: compares the height with a wrapped Gaussian blur and returns a mask that is bright in pits and creases and dark on flats and peaks. Good for dirt masks, roughness changes and height inputs for normals.
+
+**Inputs:**
+
+- `in` (`gray`) - Height field.
+
+**Outputs:**
+
+- `out` (`gray`) - Cavity mask, bright in concave areas.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `radius` | float | 6 | 0.5..=64 | Blur radius in pixels at 512 px. |
+| `intensity` | float | 3 | 0.1..=16 | Mask gain for height differences. |
+| `invert` | bool | false | true or false | Invert the result. |
+
+**Example:** `{"id":"dirt_mask","type":"cavity","params":{"radius":6,"intensity":3.0}}`
+
+### `curvature`
+
+Curvature mask: computes the wrapped Laplacian of a blurred height field. Modes pick convex edges and peaks, concave valleys or a signed view centred at 0.5. Output is a gray mask usable as a blend weight or normal input.
+
+**Inputs:**
+
+- `in` (`gray`) - Height field.
+
+**Outputs:**
+
+- `out` (`gray`) - Curvature mask.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `radius` | float | 4 | 1..=64 | Smoothing blur radius in pixels at 512 px. |
+| `intensity` | float | 3 | 0.1..=16 | Curvature gain. |
+| `mode` | enum | both | convex, concave, both | Which curvature sign to output. |
+
+**Example:** `{"id":"peaks","type":"curvature","params":{"radius":4,"intensity":3.0,"mode":"convex"}}`
+
+### `edge_wear`
+
+Edge wear mask: detects convex edges of a height field with a wrapped Laplacian and wears them down, optionally broken up by a noise input. Outputs a gray wear mask for blending worn colour, roughness or height onto exposed edges.
+
+**Inputs:**
+
+- `in` (`gray`) - Height field.
+- `noise` (`gray`, optional) - Optional noise that breaks up the wear; unconnected uses mid-grey.
+
+**Outputs:**
+
+- `out` (`gray`) - Wear mask, bright on worn convex edges.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `radius` | float | 5 | 1..=64 | Radius in pixels at 512 px. |
+| `wear` | float | 0.5 | 0..=1 | Wear strength. |
+| `noise_amount` | float | 0.35 | 0..=1 | How much the noise input removes wear. |
+
+**Example:** `{"id":"worn_edges","type":"edge_wear","params":{"radius":5,"wear":0.5,"noise_amount":0.35}}`
+
+### `position_mask`
+
+Position mask: builds a seamless gray mask from the tile coordinates. Axes: x and y (smooth cosine ramp along the axis), radial (wrapped distance from a centre), angle (smooth cosine of the polar angle around the centre, evaluated on a periodic vector field), mirror_x and mirror_y (triangle waves). Always tiles.
+
+**Inputs:** none
+
+**Outputs:**
+
+- `out` (`gray`) - Position mask.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `axis` | enum | x | x, y, radial, angle, mirror_x, mirror_y | Coordinate axis or pattern. |
+| `center_x` | float | 0.5 | 0..=1 | Centre U coordinate for radial and angle masks. |
+| `center_y` | float | 0.5 | 0..=1 | Centre V coordinate for radial and angle masks. |
+| `scale` | float | 1 | 0.25..=8 | Repeat scale. |
+| `offset` | float | 0 | 0..=1 | Phase offset in cycles. |
+| `invert` | bool | false | true or false | Invert the result. |
+
+**Example:** `{"id":"centre_fade","type":"position_mask","params":{"axis":"radial","scale":1,"invert":false}}`
+
+### `gradient_mask`
+
+Gradient mask: a seamless mask along an integer lattice direction. Profiles are periodic: linear (triangle), sine and smooth (smoothed triangle). The direction is quantised to the tile lattice so the mask wraps exactly.
+
+**Inputs:** none
+
+**Outputs:**
+
+- `out` (`gray`) - Gradient mask.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `angle` | float | 0 | 0..=360 | Direction in degrees. |
+| `repeat` | int | 1 | 1..=16 | Gradient cycles across the tile. |
+| `offset` | float | 0 | 0..=1 | Phase offset in cycles. |
+| `profile` | enum | smooth | linear, sine, smooth | Gradient profile: triangle, sine or smoothed triangle. |
+| `invert` | bool | false | true or false | Invert the result. |
+
+**Example:** `{"id":"left_to_right","type":"gradient_mask","params":{"angle":0,"repeat":1,"profile":"smooth"}}`
 
 ## Filters
 

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Rebuild every showcase asset in examples/renders/ from the six built-in presets.
+# Rebuild every showcase asset in examples/renders/ from the nine built-in presets,
+# the new-node demo projects in examples/nodes/ and the native editor.
 #
 # Outputs per preset (under examples/renders/):
 #   <preset>_lit.png     lit PBR preview (wgpu shader over the 2x2 tiled maps)
@@ -7,11 +8,16 @@
 #   <preset>_graph.png   node graph illustration
 #   <preset>/            full map set (7 PNG maps, previews and manifest.json)
 #
+# Node demo renders (one .glaze per new v0.3.0 node under examples/nodes/):
+#   node_<id>.png         2x2 tiled preview of that node's demo project
+#
 # Editor screenshots (real frames captured by the native glaze-app window):
 #   editor-open.png       brick_wall loaded in the editor
 #   editor-node-edit.png  a node added, connected and its parameter edited
 #   editor-export.png     the export dialog over the graph
 #   editor-errors.png     error list linked to material.roughness
+#   editor-masks.png      worn_pavement open, with the mask nodes visible
+#   editor-scatter.png    terrazzo_tiles open, with tile/scatter nodes visible
 #
 # Environment:
 #   MAP_SIZE=512      map resolution
@@ -35,7 +41,7 @@ fi
 
 mkdir -p examples/renders
 count=0
-for id in brick_wall wood_planks rusted_metal concrete fabric_weave cobblestone; do
+for id in brick_wall wood_planks rusted_metal concrete fabric_weave cobblestone worn_pavement terrazzo_tiles deco_starburst; do
   project="examples/materials/${id}.glaze"
   out="examples/renders/${id}"
   echo "== ${id} (maps ${MAP_SIZE}px, lit preview ${PREVIEW_SIZE}px)"
@@ -52,7 +58,19 @@ for id in brick_wall wood_planks rusted_metal concrete fabric_weave cobblestone;
   count=$((count + 3))
 done
 
-echo "Showcase built: ${count} top-level PNG renders plus 6 map sets in examples/renders/."
+# Renders for every new v0.3.0 mask, generator and shape node.
+for project in examples/nodes/*.glaze; do
+  id="$(basename "$project" .glaze)"
+  echo "== node ${id}"
+  "$BIN" preview "$project" \
+    --out "examples/renders/node_${id}.png" \
+    --mode tiled \
+    --map basecolor \
+    --size 512
+  count=$((count + 1))
+done
+
+echo "Showcase built: ${count} top-level PNG renders plus 9 map sets in examples/renders/."
 
 # Editor screenshots from the native glaze-app window (wgpu + egui). On headless
 # Linux these run under Xvfb with the Mesa llvmpipe software Vulkan adapter.
@@ -73,11 +91,13 @@ for spec in \
   "editor-open:brick_wall:open" \
   "editor-node-edit:brick_wall:edit" \
   "editor-export:brick_wall:export" \
-  "editor-errors:starter:errors"; do
+  "editor-errors:starter:errors" \
+  "editor-masks:worn_pavement:open" \
+  "editor-scatter:terrazzo_tiles:open"; do
   IFS=: read -r name preset view <<< "$spec"
   echo "-- ${name}.png (preset ${preset}, view ${view})"
   "${EDITOR_RUN[@]}" --preset "$preset" --view "$view" \
     --size 1280x800 --screenshot "examples/renders/${name}.png"
   test -s "examples/renders/${name}.png"
 done
-echo "Editor screenshots built: editor-open.png, editor-node-edit.png, editor-export.png, editor-errors.png"
+echo "Editor screenshots built: editor-open.png, editor-node-edit.png, editor-export.png, editor-errors.png, editor-masks.png, editor-scatter.png"

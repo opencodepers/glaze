@@ -34,7 +34,7 @@ fn png_header(bytes: &[u8]) -> (u8, u8) {
 fn version_and_help_cover_the_cli() {
     let (ok, out, _) = run(&["--version"]);
     assert!(ok);
-    assert!(out.contains("glaze 0.2.0"), "version output: {out}");
+    assert!(out.contains("glaze 0.3.0"), "version output: {out}");
     let (ok, out, _) = run(&["--help"]);
     assert!(ok);
     for cmd in ["new", "info", "validate", "graph", "nodes", "render", "preview", "tile-check", "batch", "mcp", "mcp-docs", "presets", "bench"] {
@@ -47,9 +47,9 @@ fn node_library_is_complete_and_documented() {
     let (ok, out, _) = run(&["nodes", "--json"]);
     assert!(ok, "nodes --json failed");
     let doc: Value = serde_json::from_str(&out).expect("valid node JSON");
-    assert_eq!(doc["count"], 47, "node type count");
+    assert_eq!(doc["count"], 66, "node type count");
     let nodes = doc["nodes"].as_array().expect("nodes array");
-    assert_eq!(nodes.len(), 47);
+    assert_eq!(nodes.len(), 66);
     for n in nodes {
         assert!(!n["id"].as_str().unwrap_or("").is_empty());
         assert!(!n["doc"].as_str().unwrap_or("").is_empty(), "node {} needs a doc string", n["id"]);
@@ -61,6 +61,21 @@ fn node_library_is_complete_and_documented() {
     let (ok, out, _) = run(&["nodes", "--category", "pbr"]);
     assert!(ok);
     assert!(out.contains("material"));
+    let (ok, out, _) = run(&["nodes", "--category", "mask", "--json"]);
+    assert!(ok, "mask category list failed");
+    let masks: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(masks["count"], 9, "nine mask nodes");
+    for id in ["curve_remap", "histogram_scan", "distance", "slope", "cavity", "curvature", "edge_wear", "position_mask", "gradient_mask"] {
+        assert!(out.contains(id), "mask node {id} missing from CLI listing");
+    }
+    let (ok, out, _) = run(&["nodes", "tile_generator", "--full"]);
+    assert!(ok);
+    assert!(out.contains("example:"), "node detail should show the example: {out}");
+    for id in ["tile_generator", "scatter_points", "scatter_splines", "splatter", "starburst", "pavement", "brick_variants", "rounded_polygon", "arcs", "rings"] {
+        let (ok, out, _) = run(&["nodes", id, "--full"]);
+        assert!(ok, "nodes {id} failed");
+        assert!(out.contains(id), "node detail for {id}: {out}");
+    }
     let (ok, out, _) = run(&["nodes", "--markdown"]);
     assert!(ok);
     assert!(out.contains("| `bricks`") || out.contains("### `bricks`") || out.contains("## "));
@@ -120,15 +135,15 @@ fn project_lifecycle_and_validation_errors() {
 }
 
 #[test]
-fn presets_list_and_write_all_six() {
+fn presets_list_and_write_all_nine() {
     let (ok, out, _) = run(&["presets", "--json"]);
     assert!(ok);
     let list: Value = serde_json::from_str(&out).unwrap();
-    assert_eq!(list["count"], 6);
+    assert_eq!(list["count"], 9);
     let arr = list["presets"].as_array().expect("preset array");
-    assert_eq!(arr.len(), 6);
+    assert_eq!(arr.len(), 9);
     let ids: Vec<&str> = arr.iter().filter_map(|p| p["id"].as_str()).collect();
-    for id in ["brick_wall", "wood_planks", "rusted_metal", "concrete", "fabric_weave", "cobblestone"] {
+    for id in ["brick_wall", "wood_planks", "rusted_metal", "concrete", "fabric_weave", "cobblestone", "worn_pavement", "terrazzo_tiles", "deco_starburst"] {
         assert!(ids.contains(&id), "missing preset {id}");
     }
     let dir = temp_dir("presets");
@@ -136,6 +151,13 @@ fn presets_list_and_write_all_six() {
     assert!(ok);
     for id in ids {
         assert!(dir.join(format!("{id}.glaze")).exists(), "written preset {id}");
+    }
+    // New v0.3.0 presets render from the CLI without previews.
+    for id in ["worn_pavement", "terrazzo_tiles", "deco_starburst"] {
+        let out_dir = dir.join(format!("maps_{id}"));
+        let (ok, out, err) = run(&["render", dir.join(format!("{id}.glaze")).to_str().unwrap(), "--out", out_dir.to_str().unwrap(), "--size", "64", "--no-previews"]);
+        assert!(ok, "render preset {id} failed: {out}{err}");
+        assert!(out_dir.join("manifest.json").exists());
     }
     let _ = std::fs::remove_dir_all(&dir);
 }

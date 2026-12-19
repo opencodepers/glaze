@@ -30,6 +30,7 @@ impl DataType {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NodeCategory {
     Generator,
+    Mask,
     Filter,
     Adjustment,
     Operation,
@@ -41,6 +42,7 @@ impl NodeCategory {
     pub fn as_str(self) -> &'static str {
         match self {
             NodeCategory::Generator => "generator",
+            NodeCategory::Mask => "mask",
             NodeCategory::Filter => "filter",
             NodeCategory::Adjustment => "adjustment",
             NodeCategory::Operation => "operation",
@@ -390,6 +392,347 @@ const GENERATORS: &[NodeSpec] = &[
             pf("warp", 0.0, 1.0, 0.0, "Distortion amount from periodic Perlin noise."),
             pi("warp_scale", 1, 32, 4, "Period of the distortion noise."),
             pi("seed", 0, 1_000_000, 1, "Seed for distortion noise."),
+        ],
+    },
+
+    NodeSpec {
+        id: "tile_generator",
+        category: NodeCategory::Generator,
+        doc: "Tile generator: a seamless grid of tiles where every tile gets its own colour between two colours, its own random rotation and its own random scale, with optional gaps and rounded corners. Outputs both the coloured tile surface and the tile mask.",
+        inputs: &[],
+        outputs: &[
+            output("color", DataType::Color, "Coloured tiles over a dark mortar background."),
+            output("mask", DataType::Gray, "Tile mask, 1 on a tile and 0 in the gap."),
+        ],
+        params: &[
+            pi("rows", 1, 32, 6, "Tile rows."),
+            pi("cols", 1, 32, 6, "Tile columns."),
+            pf("gap", 0.0, 0.5, 0.08, "Mortar gap as a fraction of the tile cell."),
+            pf("roundness", 0.0, 0.5, 0.12, "Corner radius as a fraction of the tile cell."),
+            pf("rotation", 0.0, 180.0, 25.0, "Maximum random rotation per tile in degrees."),
+            pf("scale_variation", 0.0, 0.8, 0.2, "Random size reduction per tile."),
+            ParamSpec { name: "color_a", kind: ParamKind::Color { default: "#d8c6a4" }, doc: "First tile colour." },
+            ParamSpec { name: "color_b", kind: ParamKind::Color { default: "#5f7f86" }, doc: "Second tile colour." },
+            pf("variation", 0.0, 1.0, 0.35, "Per-tile brightness and hue variation."),
+            pi("seed", 0, 1_000_000, 1, "Seed for per-tile randomness."),
+        ],
+    },
+    NodeSpec {
+        id: "scatter_points",
+        category: NodeCategory::Generator,
+        doc: "Scatters coloured dots, squares, diamonds or stars on a periodic jittered grid of points. Each point gets its own colour, size and shape orientation. Outputs colour and a gray point mask.",
+        inputs: &[],
+        outputs: &[
+            output("color", DataType::Color, "Scattered points on a dark background."),
+            output("mask", DataType::Gray, "Point mask, 1 inside a point."),
+        ],
+        params: &[
+            pi("scale", 1, 64, 8, "Grid cells per tile."),
+            pf("jitter", 0.0, 1.0, 0.9, "Point jitter inside each cell."),
+            pf("radius", 0.01, 0.5, 0.12, "Point radius in cell units."),
+            pf("radius_variation", 0.0, 1.0, 0.5, "Random radius variation per point."),
+            pf("softness", 0.0, 0.5, 0.08, "Edge softness as a fraction of the point radius."),
+            pe("shape", &["circle", "square", "diamond", "star"], "circle", "Point shape."),
+            ParamSpec { name: "color_a", kind: ParamKind::Color { default: "#f0e2c0" }, doc: "First point colour." },
+            ParamSpec { name: "color_b", kind: ParamKind::Color { default: "#8a6a44" }, doc: "Second point colour." },
+            pf("variation", 0.0, 1.0, 0.4, "Per-point colour and brightness variation."),
+            pi("seed", 0, 1_000_000, 1, "Seed for point placement and colour."),
+        ],
+    },
+    NodeSpec {
+        id: "scatter_splines",
+        category: NodeCategory::Generator,
+        doc: "Scatters coloured dots along a family of wrapped wavy splines. Each spline is a periodic sine curve; dots are placed at jittered spacing along it and kept or dropped by density. Outputs colour and a gray dot mask.",
+        inputs: &[],
+        outputs: &[
+            output("color", DataType::Color, "Dots scattered along the splines."),
+            output("mask", DataType::Gray, "Dot mask, 1 inside a dot."),
+        ],
+        params: &[
+            pi("lines", 1, 16, 3, "Number of horizontal wavy splines."),
+            pf("amplitude", 0.0, 0.45, 0.14, "Wave amplitude of each spline in tile units."),
+            pi("frequency", 1, 8, 1, "Wave cycles across the tile."),
+            pf("spacing", 0.02, 0.5, 0.14, "Dot spacing along the spline in tile units."),
+            pf("width", 0.002, 0.1, 0.018, "Dot radius in tile units."),
+            pf("jitter", 0.0, 1.0, 0.5, "Random jitter of dot position and size."),
+            pf("density", 0.0, 1.0, 0.75, "Fraction of spacing slots that keep a dot."),
+            ParamSpec { name: "color_a", kind: ParamKind::Color { default: "#e6d8b8" }, doc: "First dot colour." },
+            ParamSpec { name: "color_b", kind: ParamKind::Color { default: "#7a8e6a" }, doc: "Second dot colour." },
+            pf("variation", 0.0, 1.0, 0.4, "Per-dot colour and brightness variation."),
+            pi("seed", 0, 1_000_000, 1, "Seed for spline phase and dots."),
+        ],
+    },
+    NodeSpec {
+        id: "splatter",
+        category: NodeCategory::Generator,
+        doc: "Organic paint or mud splatter: every periodic cell holds one stretched main blob and two small satellite drops that merge smoothly. Outputs colour and a gray splatter mask.",
+        inputs: &[],
+        outputs: &[
+            output("color", DataType::Color, "Splatter blobs on a dark background."),
+            output("mask", DataType::Gray, "Splatter mask, 1 inside a blob."),
+        ],
+        params: &[
+            pi("scale", 1, 32, 5, "Cells per tile."),
+            pf("jitter", 0.0, 1.0, 0.8, "Blob centre jitter inside each cell."),
+            pf("radius", 0.05, 0.6, 0.28, "Main blob radius in cell units."),
+            pf("softness", 0.0, 0.5, 0.12, "Edge softness."),
+            pf("stretch", 0.0, 0.8, 0.3, "Random elongation of blobs."),
+            ParamSpec { name: "color_a", kind: ParamKind::Color { default: "#d8c8a8" }, doc: "First splatter colour." },
+            ParamSpec { name: "color_b", kind: ParamKind::Color { default: "#6e5a40" }, doc: "Second splatter colour." },
+            pf("variation", 0.0, 1.0, 0.5, "Per-blob colour and brightness variation."),
+            pi("seed", 0, 1_000_000, 1, "Seed for blob placement."),
+        ],
+    },
+    NodeSpec {
+        id: "starburst",
+        category: NodeCategory::Generator,
+        doc: "Seamless grid of pointed starbursts. Each cell gets a random rotation and colour; the star radius follows a cosine lobe pattern with a configurable inner radius and point count. Outputs colour and a gray star mask.",
+        inputs: &[],
+        outputs: &[
+            output("color", DataType::Color, "Starbursts on a dark background."),
+            output("mask", DataType::Gray, "Star mask, 1 inside a star."),
+        ],
+        params: &[
+            pi("repeat_x", 1, 12, 4, "Stars per row."),
+            pi("repeat_y", 1, 12, 4, "Stars per column."),
+            pi("points", 3, 16, 8, "Number of star points."),
+            pf("size", 0.1, 1.0, 0.8, "Star radius as a fraction of the cell."),
+            pf("inner", 0.0, 0.9, 0.35, "Inner radius ratio between the points."),
+            pf("rotation", 0.0, 180.0, 0.0, "Maximum random rotation per star in degrees."),
+            pf("softness", 0.0, 0.5, 0.05, "Edge softness as a fraction of the star radius."),
+            ParamSpec { name: "color_a", kind: ParamKind::Color { default: "#f4e2a8" }, doc: "First star colour." },
+            ParamSpec { name: "color_b", kind: ParamKind::Color { default: "#c8903c" }, doc: "Second star colour." },
+            pf("variation", 0.0, 1.0, 0.4, "Per-star colour and brightness variation."),
+            pi("seed", 0, 1_000_000, 1, "Seed for star rotation and colour."),
+        ],
+    },
+    NodeSpec {
+        id: "pavement",
+        category: NodeCategory::Generator,
+        doc: "Irregular flagstone pavement from jittered periodic cells. Squareness blends round Voronoi cobbles with boxy flagstones; joints sit at height 0 with a soft bevel and per-stone height and colour variation. Outputs height, colour and stone mask.",
+        inputs: &[],
+        outputs: &[
+            output("out", DataType::Gray, "Stone height mask with joints at 0."),
+            output("color", DataType::Color, "Per-stone colour with dark joints."),
+            output("mask", DataType::Gray, "Stone mask, 1 on a stone."),
+        ],
+        params: &[
+            pi("scale", 1, 32, 6, "Stone cells per tile."),
+            pf("jitter", 0.0, 1.0, 0.65, "Feature point jitter inside each cell."),
+            pf("squareness", 0.0, 1.0, 0.6, "Blend between round (0) and boxy (1) stones."),
+            pf("gap", 0.0, 0.5, 0.05, "Joint half-width."),
+            pf("bevel", 0.001, 0.5, 0.08, "Bevel width from joint to stone top."),
+            pf("variation", 0.0, 1.0, 0.3, "Per-stone height variation."),
+            ParamSpec { name: "color_a", kind: ParamKind::Color { default: "#9a9284" }, doc: "First stone colour." },
+            ParamSpec { name: "color_b", kind: ParamKind::Color { default: "#6a6258" }, doc: "Second stone colour." },
+            pf("color_variation", 0.0, 1.0, 0.4, "Per-stone colour variation."),
+            pi("seed", 0, 1_000_000, 1, "Seed for stone layout."),
+        ],
+    },
+    NodeSpec {
+        id: "brick_variants",
+        category: NodeCategory::Generator,
+        doc: "Brick bond with irregular row heights and brick widths: every row gets a random height and every brick a random width, with per-brick colour and height variation. Offsets odd rows for a running bond. Outputs height and colour.",
+        inputs: &[],
+        outputs: &[
+            output("out", DataType::Gray, "Brick height mask with mortar at 0."),
+            output("color", DataType::Color, "Per-brick colour with dark mortar."),
+        ],
+        params: &[
+            pi("rows", 1, 32, 8, "Brick rows."),
+            pi("cols", 1, 32, 4, "Average bricks per row."),
+            pf("offset", 0.0, 1.0, 0.5, "Horizontal shift of odd rows as a fraction of the tile."),
+            pf("row_variation", 0.0, 0.5, 0.25, "Random row height variation."),
+            pf("col_variation", 0.0, 0.5, 0.35, "Random brick width variation."),
+            pf("gap", 0.0, 0.5, 0.07, "Mortar half-gap."),
+            pf("bevel", 0.001, 0.5, 0.08, "Bevel width from mortar to brick top."),
+            pf("variation", 0.0, 1.0, 0.25, "Per-brick height variation."),
+            ParamSpec { name: "color_a", kind: ParamKind::Color { default: "#b5674a" }, doc: "First brick colour." },
+            ParamSpec { name: "color_b", kind: ParamKind::Color { default: "#7a4a3e" }, doc: "Second brick colour." },
+            pf("color_variation", 0.0, 1.0, 0.5, "Per-brick colour variation."),
+            pi("seed", 0, 1_000_000, 1, "Seed for brick layout and colour."),
+        ],
+    },
+    NodeSpec {
+        id: "rounded_polygon",
+        category: NodeCategory::Generator,
+        doc: "Repeating grid of regular rounded polygons with a configurable side count. Outputs the filled shape mask and an outline band channel for borders and inlays.",
+        inputs: &[],
+        outputs: &[
+            output("out", DataType::Gray, "Filled polygon mask, 1 inside."),
+            output("edge", DataType::Gray, "Outline band inside the polygon edge."),
+        ],
+        params: &[
+            pi("sides", 3, 12, 6, "Number of polygon sides."),
+            pi("repeat_x", 1, 16, 3, "Polygons per row."),
+            pi("repeat_y", 1, 16, 3, "Polygons per column."),
+            pf("size", 0.05, 1.0, 0.85, "Polygon radius as a fraction of the cell."),
+            pf("roundness", 0.0, 0.45, 0.2, "Corner rounding as a fraction of the cell."),
+            pf("edge_width", 0.0, 0.5, 0.12, "Outline band width as a fraction of the polygon radius."),
+            pf("softness", 0.0, 0.5, 0.04, "Edge softness as a fraction of the cell."),
+            pf("rotation", 0.0, 360.0, 0.0, "Rotation in degrees inside each cell."),
+        ],
+    },
+    NodeSpec {
+        id: "arcs",
+        category: NodeCategory::Generator,
+        doc: "Repeating grid of circular arcs with a start angle and sweep, thickness and soft ends. Outputs the arc fill mask and an outline band channel.",
+        inputs: &[],
+        outputs: &[
+            output("out", DataType::Gray, "Arc fill mask, 1 inside the arc."),
+            output("edge", DataType::Gray, "Outline band inside the arc edge."),
+        ],
+        params: &[
+            pi("repeat_x", 1, 16, 4, "Arcs per row."),
+            pi("repeat_y", 1, 16, 4, "Arcs per column."),
+            pf("size", 0.05, 1.0, 0.85, "Arc radius as a fraction of the cell."),
+            pf("thickness", 0.02, 0.9, 0.22, "Arc thickness as a fraction of the arc radius."),
+            pf("start_angle", 0.0, 360.0, 0.0, "Start angle in degrees."),
+            pf("sweep", 1.0, 360.0, 240.0, "Sweep angle in degrees."),
+            pf("edge_width", 0.0, 0.5, 0.2, "Outline band width as a fraction of the arc thickness."),
+            pf("softness", 0.0, 0.5, 0.04, "Edge softness as a fraction of the cell."),
+            pf("rotation", 0.0, 360.0, 0.0, "Rotation in degrees inside each cell."),
+        ],
+    },
+    NodeSpec {
+        id: "rings",
+        category: NodeCategory::Generator,
+        doc: "Repeating grid of concentric rings. Outputs all rings, and splits them into even and odd ring channels so each set can feed a different colour, height or mask.",
+        inputs: &[],
+        outputs: &[
+            output("out", DataType::Gray, "All rings mask."),
+            output("even", DataType::Gray, "Even ring index channel."),
+            output("odd", DataType::Gray, "Odd ring index channel."),
+        ],
+        params: &[
+            pi("repeat_x", 1, 16, 3, "Ring groups per row."),
+            pi("repeat_y", 1, 16, 3, "Ring groups per column."),
+            pi("rings", 1, 8, 3, "Number of concentric rings."),
+            pf("size", 0.05, 1.0, 0.9, "Outer radius as a fraction of the cell."),
+            pf("thickness", 0.02, 0.95, 0.42, "Ring thickness as a fraction of the ring spacing."),
+            pf("softness", 0.0, 0.5, 0.04, "Edge softness as a fraction of the cell."),
+            pf("rotation", 0.0, 360.0, 0.0, "Rotation in degrees inside each cell."),
+        ],
+    },
+];
+
+
+const MASKS: &[NodeSpec] = &[
+    NodeSpec {
+        id: "curve_remap",
+        category: NodeCategory::Mask,
+        doc: "Curve remap mask: remaps an input value through a smooth multi-point curve and optional output range. Use it to shape any gray value into a blend weight or a height input for a normal map.",
+        inputs: &[input("in", DataType::Gray, false, "Input value to remap.")],
+        outputs: &[output("out", DataType::Gray, "Remapped gray mask.")],
+        params: &[
+            pt("points", "0,0;0.3,0.12;0.7,0.88;1,1", "Control points as x,y pairs in 0..1 separated by semicolons."),
+            pf("out_low", 0.0, 1.0, 0.0, "Output value for curve y = 0."),
+            pf("out_high", 0.0, 1.0, 1.0, "Output value for curve y = 1."),
+            pb("invert", false, "Invert the result."),
+        ],
+    },
+    NodeSpec {
+        id: "histogram_scan",
+        category: NodeCategory::Mask,
+        doc: "Histogram scan mask: ranks every pixel against the input histogram (the cumulative distribution) and thresholds around a scan position with a contrast window. Makes evenly distributed masks from uneven noise; deterministic and resolution independent.",
+        inputs: &[input("in", DataType::Gray, false, "Input value.")],
+        outputs: &[output("out", DataType::Gray, "Scanned gray mask.")],
+        params: &[
+            pf("position", 0.0, 1.0, 0.5, "Scan position in the input histogram (0 dark, 1 bright)."),
+            pf("contrast", 0.0, 1.0, 0.3, "Width of the smooth transition window."),
+            pb("invert", false, "Invert the result."),
+        ],
+    },
+    NodeSpec {
+        id: "distance",
+        category: NodeCategory::Mask,
+        doc: "Distance mask: measures the wrapped distance from every pixel to the nearest threshold boundary and fades from 1 at the boundary to 0 at the chosen radius. Uses a periodic jump-flooding distance transform so it tiles exactly. Works as a blend weight or a height input for rounded bevel normals.",
+        inputs: &[input("in", DataType::Gray, false, "Input mask or value.")],
+        outputs: &[output("out", DataType::Gray, "Distance falloff mask.")],
+        params: &[
+            pf("threshold", 0.0, 1.0, 0.5, "Threshold that splits the input into inside and outside."),
+            pf("radius", 0.01, 0.5, 0.1, "Falloff distance in tile units."),
+            pe("mode", &["inside", "outside", "both"], "inside", "Which side of the boundary to fade."),
+        ],
+    },
+    NodeSpec {
+        id: "slope",
+        category: NodeCategory::Mask,
+        doc: "Slope mask: derives a gray mask from the height gradient magnitude using wrapped Sobel slopes measured at the 512 px reference resolution. Bright where the height changes quickly; suitable as a blend weight or normal input.",
+        inputs: &[input("in", DataType::Gray, false, "Height field.")],
+        outputs: &[output("out", DataType::Gray, "Slope mask, 0 flat, 1 steep.")],
+        params: &[
+            pf("low", 0.0, 1.0, 0.03, "Slope value where the mask starts to rise."),
+            pf("high", 0.0, 1.0, 0.25, "Slope value where the mask reaches 1."),
+            pb("invert", false, "Invert the result."),
+        ],
+    },
+    NodeSpec {
+        id: "cavity",
+        category: NodeCategory::Mask,
+        doc: "Cavity mask: compares the height with a wrapped Gaussian blur and returns a mask that is bright in pits and creases and dark on flats and peaks. Good for dirt masks, roughness changes and height inputs for normals.",
+        inputs: &[input("in", DataType::Gray, false, "Height field.")],
+        outputs: &[output("out", DataType::Gray, "Cavity mask, bright in concave areas.")],
+        params: &[
+            pf("radius", 0.5, 64.0, 6.0, "Blur radius in pixels at 512 px."),
+            pf("intensity", 0.1, 16.0, 3.0, "Mask gain for height differences."),
+            pb("invert", false, "Invert the result."),
+        ],
+    },
+    NodeSpec {
+        id: "curvature",
+        category: NodeCategory::Mask,
+        doc: "Curvature mask: computes the wrapped Laplacian of a blurred height field. Modes pick convex edges and peaks, concave valleys or a signed view centred at 0.5. Output is a gray mask usable as a blend weight or normal input.",
+        inputs: &[input("in", DataType::Gray, false, "Height field.")],
+        outputs: &[output("out", DataType::Gray, "Curvature mask.")],
+        params: &[
+            pf("radius", 1.0, 64.0, 4.0, "Smoothing blur radius in pixels at 512 px."),
+            pf("intensity", 0.1, 16.0, 3.0, "Curvature gain."),
+            pe("mode", &["convex", "concave", "both"], "both", "Which curvature sign to output."),
+        ],
+    },
+    NodeSpec {
+        id: "edge_wear",
+        category: NodeCategory::Mask,
+        doc: "Edge wear mask: detects convex edges of a height field with a wrapped Laplacian and wears them down, optionally broken up by a noise input. Outputs a gray wear mask for blending worn colour, roughness or height onto exposed edges.",
+        inputs: &[
+            input("in", DataType::Gray, false, "Height field."),
+            input("noise", DataType::Gray, true, "Optional noise that breaks up the wear; unconnected uses mid-grey."),
+        ],
+        outputs: &[output("out", DataType::Gray, "Wear mask, bright on worn convex edges.")],
+        params: &[
+            pf("radius", 1.0, 64.0, 5.0, "Radius in pixels at 512 px."),
+            pf("wear", 0.0, 1.0, 0.5, "Wear strength."),
+            pf("noise_amount", 0.0, 1.0, 0.35, "How much the noise input removes wear."),
+        ],
+    },
+    NodeSpec {
+        id: "position_mask",
+        category: NodeCategory::Mask,
+        doc: "Position mask: builds a seamless gray mask from the tile coordinates. Axes: x and y (smooth cosine ramp along the axis), radial (wrapped distance from a centre), angle (smooth cosine of the polar angle around the centre, evaluated on a periodic vector field), mirror_x and mirror_y (triangle waves). Always tiles.",
+        inputs: &[],
+        outputs: &[output("out", DataType::Gray, "Position mask.")],
+        params: &[
+            pe("axis", &["x", "y", "radial", "angle", "mirror_x", "mirror_y"], "x", "Coordinate axis or pattern."),
+            pf("center_x", 0.0, 1.0, 0.5, "Centre U coordinate for radial and angle masks."),
+            pf("center_y", 0.0, 1.0, 0.5, "Centre V coordinate for radial and angle masks."),
+            pf("scale", 0.25, 8.0, 1.0, "Repeat scale."),
+            pf("offset", 0.0, 1.0, 0.0, "Phase offset in cycles."),
+            pb("invert", false, "Invert the result."),
+        ],
+    },
+    NodeSpec {
+        id: "gradient_mask",
+        category: NodeCategory::Mask,
+        doc: "Gradient mask: a seamless mask along an integer lattice direction. Profiles are periodic: linear (triangle), sine and smooth (smoothed triangle). The direction is quantised to the tile lattice so the mask wraps exactly.",
+        inputs: &[],
+        outputs: &[output("out", DataType::Gray, "Gradient mask.")],
+        params: &[
+            pf("angle", 0.0, 360.0, 0.0, "Direction in degrees."),
+            pi("repeat", 1, 16, 1, "Gradient cycles across the tile."),
+            pf("offset", 0.0, 1.0, 0.0, "Phase offset in cycles."),
+            pe("profile", &["linear", "sine", "smooth"], "smooth", "Gradient profile: triangle, sine or smoothed triangle."),
+            pb("invert", false, "Invert the result."),
         ],
     },
 ];
@@ -749,8 +1092,8 @@ const PBR: &[NodeSpec] = &[
 ];
 
 /// All node families in documentation order.
-pub fn node_groups() -> [&'static [NodeSpec]; 6] {
-    [GENERATORS, FILTERS, ADJUSTMENTS, OPERATIONS, COLOR_NODES, PBR]
+pub fn node_groups() -> [&'static [NodeSpec]; 7] {
+    [GENERATORS, MASKS, FILTERS, ADJUSTMENTS, OPERATIONS, COLOR_NODES, PBR]
 }
 
 /// All node specs in documentation order.
@@ -1035,7 +1378,37 @@ pub fn node_to_json(spec: &NodeSpec) -> Json {
     out.insert("inputs".into(), Json::Array(spec.inputs.iter().map(port).collect()));
     out.insert("outputs".into(), Json::Array(spec.outputs.iter().map(port).collect()));
     out.insert("params".into(), Json::Array(params));
+    if let Some(example) = node_example(spec.id) {
+        out.insert("example".into(), Json::from(example));
+    }
     Json::Object(out)
+}
+
+
+/// A short `.glaze` node snippet for the nodes added in v0.3.0 (masks, generators and shapes).
+pub fn node_example(id: &str) -> Option<&'static str> {
+    Some(match id {
+        "tile_generator" => r##"{"id":"tiles","type":"tile_generator","params":{"rows":6,"cols":6,"rotation":25,"color_a":"#d8c6a4","color_b":"#5f7f86"}}"##,
+        "scatter_points" => r##"{"id":"dots","type":"scatter_points","params":{"scale":8,"radius":0.12,"shape":"circle","seed":3}}"##,
+        "scatter_splines" => r##"{"id":"drops","type":"scatter_splines","params":{"lines":3,"amplitude":0.14,"spacing":0.14,"density":0.75}}"##,
+        "splatter" => r##"{"id":"mud","type":"splatter","params":{"scale":5,"radius":0.28,"stretch":0.3,"seed":7}}"##,
+        "starburst" => r##"{"id":"stars","type":"starburst","params":{"repeat_x":4,"repeat_y":4,"points":8,"size":0.8}}"##,
+        "pavement" => r##"{"id":"slabs","type":"pavement","params":{"scale":6,"squareness":0.6,"gap":0.05,"seed":2}}"##,
+        "brick_variants" => r##"{"id":"bricks_irregular","type":"brick_variants","params":{"rows":8,"cols":4,"row_variation":0.25,"col_variation":0.35}}"##,
+        "rounded_polygon" => r##"{"id":"hexes","type":"rounded_polygon","params":{"sides":6,"repeat_x":3,"repeat_y":3,"roundness":0.2}}"##,
+        "arcs" => r##"{"id":"arcs","type":"arcs","params":{"repeat_x":4,"repeat_y":4,"sweep":240,"thickness":0.22}}"##,
+        "rings" => r##"{"id":"rings","type":"rings","params":{"repeat_x":3,"repeat_y":3,"rings":3,"thickness":0.42}}"##,
+        "curve_remap" => r##"{"id":"wear_mask","type":"curve_remap","params":{"in":"...","points":"0,0;0.3,0.12;0.7,0.88;1,1"}}"##,
+        "histogram_scan" => r##"{"id":"even_mask","type":"histogram_scan","params":{"position":0.5,"contrast":0.3}}"##,
+        "distance" => r##"{"id":"edge_fade","type":"distance","params":{"threshold":0.5,"radius":0.1,"mode":"inside"}}"##,
+        "slope" => r##"{"id":"steep","type":"slope","params":{"low":0.03,"high":0.25}}"##,
+        "cavity" => r##"{"id":"dirt_mask","type":"cavity","params":{"radius":6,"intensity":3.0}}"##,
+        "curvature" => r##"{"id":"peaks","type":"curvature","params":{"radius":4,"intensity":3.0,"mode":"convex"}}"##,
+        "edge_wear" => r##"{"id":"worn_edges","type":"edge_wear","params":{"radius":5,"wear":0.5,"noise_amount":0.35}}"##,
+        "position_mask" => r##"{"id":"centre_fade","type":"position_mask","params":{"axis":"radial","scale":1,"invert":false}}"##,
+        "gradient_mask" => r##"{"id":"left_to_right","type":"gradient_mask","params":{"angle":0,"repeat":1,"profile":"smooth"}}"##,
+        _ => return None,
+    })
 }
 
 /// Markdown node reference, used to generate `docs/NODES.md`.
@@ -1046,13 +1419,14 @@ pub fn node_reference_markdown(version: &str) -> String {
         "Generated from the `glaze-core` node registry for Glaze v{version}. Do not edit by hand; run `scripts/gen-nodes-doc.sh`.\n\n"
     ));
     out.push_str(&format!(
-        "The library has **{} node types** in six categories. Port types are `gray` (single channel linear data) and `color` (RGB). A `gray` output can connect to a `color` input (it is promoted by replication); a `color` output cannot connect to a `gray` input.\n\n",
+        "The library has **{} node types** in seven categories. Port types are `gray` (single channel linear data) and `color` (RGB). A `gray` output can connect to a `color` input (it is promoted by replication); a `color` output cannot connect to a `gray` input.\n\n",
         node_count()
     ));
     out.push_str("All generators tile on the unit square. Pixel-sized parameters (blur radii, AO radius) are specified at 512 px and scaled to the render resolution.\n\n");
     out.push_str("## Contents\n\n");
     for (title, _group) in [
         ("Generators", GENERATORS),
+        ("Masks", MASKS),
         ("Filters", FILTERS),
         ("Adjustments", ADJUSTMENTS),
         ("Operations", OPERATIONS),
@@ -1063,6 +1437,7 @@ pub fn node_reference_markdown(version: &str) -> String {
     }
     for (title, group) in [
         ("Generators", GENERATORS),
+        ("Masks", MASKS),
         ("Filters", FILTERS),
         ("Adjustments", ADJUSTMENTS),
         ("Operations", OPERATIONS),
@@ -1119,6 +1494,9 @@ pub fn node_reference_markdown(version: &str) -> String {
                     ));
                 }
             }
+            if let Some(example) = node_example(spec.id) {
+                out.push_str(&format!("\n**Example:** `{example}`\n"));
+            }
         }
     }
     out
@@ -1142,7 +1520,11 @@ mod tests {
             for port in s.inputs.iter().chain(s.outputs.iter()) {
                 assert!(port.doc.len() > 5, "port {} of {} needs a doc", port.name, s.id);
             }
+            if ["tile_generator", "scatter_points", "scatter_splines", "splatter", "starburst", "pavement", "brick_variants", "rounded_polygon", "arcs", "rings", "curve_remap", "histogram_scan", "distance", "slope", "cavity", "curvature", "edge_wear", "position_mask", "gradient_mask"].contains(&s.id) {
+                assert!(node_example(s.id).is_some(), "node {} needs an example", s.id);
+            }
         }
+        assert_eq!(specs.len(), 66, "node count");
     }
 
     #[test]
@@ -1155,6 +1537,10 @@ mod tests {
             "blend", "blend_gray", "warp", "directional_warp", "tile_sampler", "transform", "hsv",
             "color_ramp", "pbr_base_color", "pbr_height", "pbr_normal", "pbr_roughness",
             "pbr_metallic", "pbr_ao", "material",
+            "tile_generator", "scatter_points", "scatter_splines", "splatter", "starburst",
+            "pavement", "brick_variants", "rounded_polygon", "arcs", "rings",
+            "curve_remap", "histogram_scan", "distance", "slope", "cavity", "curvature",
+            "edge_wear", "position_mask", "gradient_mask",
         ] {
             assert!(node_spec(id).is_some(), "missing node type {id}");
         }

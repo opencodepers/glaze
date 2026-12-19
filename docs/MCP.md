@@ -43,7 +43,7 @@ List or search the node library. Returns id, category, doc and parameters for ea
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
-| `category` | string | no |  Values: generator, filter, adjustment, operation, color, pbr. |
+| `category` | string | no |  Values: generator, mask, filter, adjustment, operation, color, pbr. |
 | `full` | boolean | no | Include ports and parameter metadata. Default true. |
 | `search` | string | no | Case-insensitive text matched against id, doc and params. |
 
@@ -70,7 +70,7 @@ Create a new .glaze project. Uses the starter graph or a built-in preset. Fails 
 | `name` | string | no |  |
 | `overwrite` | boolean | no |  Default: false. |
 | `path` | string (.glaze) | yes | Path to a .glaze project file. |
-| `preset` | string | no |  Values: brick_wall, wood_planks, rusted_metal, concrete, fabric_weave, cobblestone. |
+| `preset` | string | no |  Values: brick_wall, wood_planks, rusted_metal, concrete, fabric_weave, cobblestone, worn_pavement, terrazzo_tiles, deco_starburst. |
 | `resolution` | integer | no |  Default: 512. |
 | `seed` | integer | no |  |
 
@@ -228,4 +228,4 @@ Export the full PBR map set (basecolor, height, normal, roughness, metallic, ao,
 - A single server process handles one request at a time in arrival order.
 - Node reference for tool responses: see `docs/NODES.md` (generated from the same registry).
 
-<!-- Generated with `glaze mcp-docs` (47 node types, 17 tools). -->
+<!-- Generated with `glaze mcp-docs` (66 node types, 17 tools). -->

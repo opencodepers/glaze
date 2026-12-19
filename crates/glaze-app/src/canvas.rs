@@ -140,6 +140,7 @@ pub fn node_position(project: &Project, id: &str) -> Option<[f32; 2]> {
 pub fn category_color(cat: NodeCategory) -> Color32 {
     match cat {
         NodeCategory::Generator => Color32::from_rgb(58, 128, 132),
+        NodeCategory::Mask => Color32::from_rgb(150, 100, 56),
         NodeCategory::Filter => Color32::from_rgb(62, 96, 158),
         NodeCategory::Adjustment => Color32::from_rgb(150, 112, 52),
         NodeCategory::Operation => Color32::from_rgb(112, 82, 150),

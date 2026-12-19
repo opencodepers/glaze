@@ -111,7 +111,7 @@ fn version_flag_needs_no_window() {
     let output = Command::new(app_bin()).arg("--version").output().expect("run glaze-app --version");
     assert!(output.status.success());
     let text = String::from_utf8_lossy(&output.stdout);
-    assert!(text.starts_with("glaze-app 0.2.0"), "unexpected version line: {text}");
+    assert!(text.starts_with("glaze-app 0.3.0"), "unexpected version line: {text}");
 }
 
 #[test]

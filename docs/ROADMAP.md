@@ -26,6 +26,8 @@ Shipped. This release.
 
 ## v0.3.0 - Masks, generators and scattering
 
+Shipped. This release.
+
 - Dedicated mask nodes: curve remap, histogram scan, distance, slope, cavity, curvature, edge wear, position/gradient masks.
 - More pattern generators: tile generator with per-tile colour/rotation/scale, scatter on points and along splines, splatter, starburst, pavement and brick variations.
 - Improved shape nodes (rounded polygons, arcs, rings) and multi-channel shape outputs.

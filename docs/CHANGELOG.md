@@ -2,6 +2,42 @@
 
 All notable changes to Glaze are documented here. The format follows Keep a Changelog and the project uses semantic versioning. The release workflow publishes the section for the tagged version as the GitHub release body.
 
+## [0.3.0] - 2026-12-19
+
+Masks, generators and scattering.
+
+### Added
+
+- Nine dedicated mask nodes in a new `mask` category (`NodeCategory::Mask`): `curve_remap`, `histogram_scan`, `distance` (periodic jump-flooding distance to a threshold boundary), `slope`, `cavity`, `curvature`, `edge_wear`, `position_mask` and `gradient_mask`. Each outputs a seamless gray mask for blend weights and normal-map height inputs.
+- Ten new pattern and shape nodes: `tile_generator` (per-tile colour, rotation and scale), `scatter_points`, `scatter_splines`, `splatter`, `starburst`, `pavement`, `brick_variants`, plus multi-channel shape nodes `rounded_polygon` (fill and edge), `arcs` (fill and edge) and `rings` (all, even and odd rings). Node count is now 66 in seven categories.
+- Three new presets built with the new nodes: `worn_pavement` (pavement, edge wear, cavity, curve remap, gradient mask), `terrazzo_tiles` (tile generator, scatter points, fBm speckle) and `deco_starburst` (starburst, gradient mask). Nine presets in total.
+- Example snippets for every new node: shown in `docs/NODES.md`, returned as `example` in `glaze nodes --json` / MCP `glaze_get_node`, and printed by `glaze nodes <id> --full`.
+- Demo projects for all 19 new nodes in `examples/nodes/`; the showcase script renders each to `examples/renders/node_<id>.png`.
+- Showcase renders for the three new presets and two new editor screenshots showing masks (`editor-masks.png`, `editor-scatter.png`), rebuilt by `scripts/build-showcase.sh` and the showcase workflow.
+- Tests for the new nodes (focused behaviour, channels, determinism across every node output, tiling of every output), CLI coverage of the `mask` category and new presets, and an MCP stdio test that adds, connects, tile-checks and exports a project with new mask and scatter nodes. Workspace test count is now 78.
+- Documentation: `docs/NODES.md` regenerated with every new node, ports, parameters and examples; `docs/CLI.md`, `docs/DECISIONS.md` (D17–D20), `docs/PERFORMANCE.md` (v0.3.0 software Vulkan/CPU timings) and `README.md` updated.
+
+### Changed
+
+- Workspace version bumped to 0.3.0. The `.glaze` format stays version 1; no format change.
+- CLI and MCP category filters accept `mask`; graph illustrations and the editor palette colour the new category.
+- Showcase workflow inventory checks nine presets, 19 node demo renders and six editor screenshots, commits under "Build showcase renders for v0.3.0" and uploads `glaze-showcase-v0.3.0`.
+- CI docs checks expect the v0.3.0 roadmap heading and changelog section; the editor smoke job also captures the mask and scatter screenshots.
+
+### Fixed
+
+- `docs/ROADMAP.md` keeps the v0.2.0 heading as a single line `## v0.2.0 - Interactive editor` so `release.yml` reads it correctly.
+
+### Known limits
+
+- The editor was verified only under Xvfb on Linux with Mesa llvmpipe (software Vulkan, CPU). No hardware GPU was available, and there was no real macOS or Windows run; those binaries are built by the release workflow but were not launched on real macOS or Windows machines.
+- Release binaries are unsigned (no code signing or notarisation).
+- Linux glibc: in the published v0.3.0 Linux archive, `glaze` and `glaze-mcp` need glibc 2.35 or newer, while `glaze-app` links glibc symbols up to `GLIBC_2.39` and needs glibc 2.39 as published (for example Ubuntu 24.04).
+- Evaluation is single-threaded. The new mask nodes (`distance` jump flooding, `histogram_scan`, and the per-pixel scatter/pavement/brick loops) are CPU work; see `docs/PERFORMANCE.md` for measured software Vulkan/CPU timings.
+- New preset renders and node demo renders are showcase output, not golden fixtures; lit previews on llvmpipe may differ in the last bit between runs.
+- No hardware GPU frame time, no macOS or Windows timing and no 4096 px benchmark were measured; no benchmark is claimed beyond the recorded single runs on the software Vulkan VM.
+- Other v0.2.0 limits still apply: editor previews at up to 256 px (lit 320 px), synchronous UI-thread preview refresh, no blend layers or post-processing stack, no EXR/GLB export, sequential batch mode.
+
 ## [0.2.0] - 2026-12-19
 
 ### Added

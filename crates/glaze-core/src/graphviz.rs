@@ -25,6 +25,7 @@ const FOOTER_H: i32 = 46;
 fn category_color(cat: NodeCategory) -> [u8; 3] {
     match cat {
         NodeCategory::Generator => [63, 193, 165],
+        NodeCategory::Mask => [214, 132, 72],
         NodeCategory::Filter => [91, 141, 239],
         NodeCategory::Adjustment => [232, 176, 74],
         NodeCategory::Operation => [166, 120, 232],
@@ -195,6 +196,7 @@ pub fn graph_png_bytes(project: &Project) -> Result<(Vec<u8>, u32, u32)> {
     let mut lx = MARGIN * ss;
     for (cat, label) in [
         (NodeCategory::Generator, "generator"),
+        (NodeCategory::Mask, "mask"),
         (NodeCategory::Filter, "filter"),
         (NodeCategory::Adjustment, "adjustment"),
         (NodeCategory::Operation, "operation"),

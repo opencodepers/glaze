@@ -1,6 +1,6 @@
 //! Built-in example materials and the starter graph.
 //!
-//! The six presets are complete `.glaze` projects shipped in `examples/materials/`.
+//! The nine presets are complete `.glaze` projects shipped in `examples/materials/`.
 //! They are embedded at compile time so installed binaries can list and write them
 //! without needing the source tree.
 
@@ -66,6 +66,27 @@ pub const PRESETS: &[Preset] = &[
         summary: "Worn round cobbles from jittered Voronoi cells with mossy joints and deep AO.",
         file: "cobblestone.glaze",
         source: include_str!("../../../examples/materials/cobblestone.glaze"),
+    },
+    Preset {
+        id: "worn_pavement",
+        name: "Worn Pavement",
+        summary: "Flagstone pavement with edge wear, cavity dirt and gradient-driven scuffs from mask nodes.",
+        file: "worn_pavement.glaze",
+        source: include_str!("../../../examples/materials/worn_pavement.glaze"),
+    },
+    Preset {
+        id: "terrazzo_tiles",
+        name: "Terrazzo Tiles",
+        summary: "Per-tile varied terrazzo tiles with scattered diamond chips and fBm speckle.",
+        file: "terrazzo_tiles.glaze",
+        source: include_str!("../../../examples/materials/terrazzo_tiles.glaze"),
+    },
+    Preset {
+        id: "deco_starburst",
+        name: "Deco Starburst",
+        summary: "Gold starbursts on a teal field, with gradient masks steering metal, roughness and height.",
+        file: "deco_starburst.glaze",
+        source: include_str!("../../../examples/materials/deco_starburst.glaze"),
     },
 ];
 

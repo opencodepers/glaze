@@ -68,7 +68,7 @@ fn stdio_server_speaks_jsonrpc_and_runs_tools() {
     }
 
     let nodes = tool_result_text(by_id(3));
-    assert_eq!(nodes["nodes"].as_array().unwrap().len(), 47);
+    assert_eq!(nodes["nodes"].as_array().unwrap().len(), 66);
 
     assert_ne!(by_id(4)["result"]["isError"], true);
     let validation = tool_result_text(by_id(5));
@@ -90,11 +90,68 @@ fn stdio_server_speaks_jsonrpc_and_runs_tools() {
     let info = tool_result_text(by_id(13));
     assert_eq!(info["node_count"], project_nodes(&project));
     let presets = tool_result_text(by_id(14));
-    assert_eq!(presets["presets"].as_array().unwrap().len(), 6);
+    assert_eq!(presets["presets"].as_array().unwrap().len(), 9);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 fn project_nodes(path: &std::path::Path) -> u64 {
     let doc: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     doc["nodes"].as_array().unwrap().len() as u64
+}
+
+#[test]
+fn mcp_drives_new_mask_and_scatter_nodes() {
+    let dir: PathBuf = std::env::temp_dir().join(format!("glaze-mcp-v030-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let project = dir.join("new.glaze");
+    let out_dir = dir.join("maps");
+    let project_s = project.to_str().unwrap();
+    let out_s = out_dir.to_str().unwrap();
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_glaze-mcp"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn glaze-mcp");
+    {
+        let stdin = child.stdin.as_mut().unwrap();
+        send(stdin, &json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}));
+        send(stdin, &json!({"jsonrpc":"2.0","method":"notifications/initialized"}));
+        send(stdin, &json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"glaze_list_nodes","arguments":{"category":"mask"}}}));
+        send(stdin, &json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"glaze_get_node","arguments":{"id":"tile_generator"}}}));
+        send(stdin, &json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"glaze_create_project","arguments":{"path":project_s,"preset":"terrazzo_tiles","resolution":96}}}));
+        send(stdin, &json!({"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"glaze_add_node","arguments":{"path":project_s,"id":"scatter2","type":"scatter_points","params":{"scale":9,"radius":0.14,"shape":"star","seed":5}}}}));
+        send(stdin, &json!({"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"glaze_add_node","arguments":{"path":project_s,"id":"scan","type":"histogram_scan","params":{"position":0.4,"contrast":0.3}}}}));
+        send(stdin, &json!({"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"glaze_connect","arguments":{"path":project_s,"from_node":"chips","from_port":"mask","to_node":"scan","to_port":"in"}}}));
+        send(stdin, &json!({"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"glaze_add_node","arguments":{"path":project_s,"id":"wear","type":"edge_wear","params":{"radius":5,"wear":0.6}}}}));
+        send(stdin, &json!({"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"glaze_connect","arguments":{"path":project_s,"from_node":"chips","from_port":"mask","to_node":"wear","to_port":"in"}}}));
+        send(stdin, &json!({"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"glaze_connect","arguments":{"path":project_s,"from_node":"wear","from_port":"out","to_node":"scan","to_port":"in"}}}));
+        send(stdin, &json!({"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"glaze_tile_check","arguments":{"path":project_s,"size":96}}}));
+        send(stdin, &json!({"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"glaze_export","arguments":{"path":project_s,"out_dir":out_s,"size":64,"previews":false}}}));
+        send(stdin, &json!({"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"glaze_project_info","arguments":{"path":project_s}}}));
+    }
+    let output = child.wait_with_output().expect("wait for server");
+    assert!(output.status.success(), "server exited non-zero: {}", String::from_utf8_lossy(&output.stderr));
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let responses: Vec<Value> = stdout.lines().map(|l| serde_json::from_str(l).expect("json line")).collect();
+    let by_id = |id: u64| responses.iter().find(|r| r["id"] == id).unwrap_or_else(|| panic!("no response id {id}"));
+
+    let masks = tool_result_text(by_id(2));
+    assert_eq!(masks["nodes"].as_array().unwrap().len(), 9, "MCP mask category listing");
+    let tile = tool_result_text(by_id(3));
+    assert_eq!(tile["id"], "tile_generator");
+    assert_eq!(tile["example"].is_string(), true, "new nodes expose an example through MCP");
+    for id in 4..=10u64 {
+        assert_ne!(by_id(id)["result"]["isError"], true, "request {id} failed: {}", by_id(id));
+    }
+    let tiled = tool_result_text(by_id(11));
+    assert_eq!(tiled["seamless"], true, "project with new nodes tiles: {tiled}");
+    let exported = tool_result_text(by_id(12));
+    assert_eq!(exported["manifest"]["files"].as_array().unwrap().len(), 7);
+    assert!(out_dir.join("height.png").exists());
+    let info = tool_result_text(by_id(13));
+    assert_eq!(info["node_count"], project_nodes(&project));
+    let _ = std::fs::remove_dir_all(&dir);
 }

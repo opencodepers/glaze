@@ -443,7 +443,7 @@ fn cmd_nodes(args: NodesArgs) -> Result<i32> {
     }
     let all = node_specs();
     if let Some(c) = &args.category {
-        if !["generator", "filter", "adjustment", "operation", "color", "pbr"].contains(&c.as_str()) {
+        if !["generator", "mask", "filter", "adjustment", "operation", "color", "pbr"].contains(&c.as_str()) {
             return Err(GlazeError::usage(format!("unknown category '{c}'; use generator, filter, adjustment, operation, color or pbr")));
         }
     }
@@ -499,6 +499,9 @@ fn cmd_nodes(args: NodesArgs) -> Result<i32> {
                     };
                     println!("    {:<14} {:<48} {}", p.name, range, p.doc);
                 }
+            }
+            if let Some(example) = glaze_core::nodes::node_example(spec.id) {
+                println!("  example: {example}");
             }
         }
         if matched.len() > 1 {

@@ -74,7 +74,7 @@ fn evaluation_does_not_depend_on_node_insertion_order() {
 #[test]
 fn every_node_type_evaluates_and_tiles() {
     let specs = node_specs();
-    assert_eq!(specs.len(), 47, "documented node count");
+    assert_eq!(specs.len(), 66, "documented node count");
     let mut project = Project::empty("all-nodes");
     project.resolution = 128;
     project.add_node(Node::new("src_gray", "wave"));
@@ -137,7 +137,7 @@ fn every_node_type_evaluates_and_tiles() {
 
 #[test]
 fn presets_all_validate_evaluate_and_tile() {
-    assert!(PRESETS.len() >= 6, "at least six presets");
+    assert!(PRESETS.len() >= 9, "at least nine presets");
     let mut fingerprints = std::collections::BTreeSet::new();
     for p in PRESETS {
         let project = load_preset(p.id).expect("preset loads");

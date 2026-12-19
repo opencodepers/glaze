@@ -1,0 +1,86 @@
+{
+  "format": "glaze",
+  "version": 1,
+  "name": "Node demo: pavement",
+  "description": "Showcase project for the pavement node.",
+  "resolution": 512,
+  "seed": 11,
+  "nodes": [
+    {
+      "id": "node",
+      "type": "pavement",
+      "params": {
+        "scale": 6,
+        "jitter": 0.65,
+        "squareness": 0.6,
+        "gap": 0.05,
+        "bevel": 0.08,
+        "variation": 0.3,
+        "color_a": "#9a9284",
+        "color_b": "#6a6258",
+        "color_variation": 0.4,
+        "seed": 1
+      }
+    },
+    {
+      "id": "rough",
+      "type": "uniform",
+      "params": {
+        "value": 0.55
+      }
+    },
+    {
+      "id": "metal",
+      "type": "uniform",
+      "params": {
+        "value": 0.0
+      }
+    },
+    {
+      "id": "ao_flat",
+      "type": "uniform",
+      "params": {
+        "value": 1.0
+      }
+    },
+    {
+      "id": "material",
+      "type": "material",
+      "params": {
+        "normal_strength": 5.0
+      }
+    }
+  ],
+  "connections": [
+    {
+      "from_node": "node",
+      "from_port": "color",
+      "to_node": "material",
+      "to_port": "base_color"
+    },
+    {
+      "from_node": "node",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "height"
+    },
+    {
+      "from_node": "rough",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "roughness"
+    },
+    {
+      "from_node": "metal",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "metallic"
+    },
+    {
+      "from_node": "ao_flat",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "ao"
+    }
+  ]
+}

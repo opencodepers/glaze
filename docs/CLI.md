@@ -1,6 +1,6 @@
 # Glaze CLI reference
 
-Binary: `glaze` (crate `glaze-cli`). Run `glaze --help` or `glaze <command> --help` for the built-in help. `glaze --version` prints `glaze 0.2.0`.
+Binary: `glaze` (crate `glaze-cli`). Run `glaze --help` or `glaze <command> --help` for the built-in help. `glaze --version` prints `glaze 0.3.0`.
 
 The native editor binary `glaze-app` is documented in the [glaze-app section](#glaze-app-editor-binary) at the end of this file.
 
@@ -19,7 +19,7 @@ glaze new [OPTIONS] <PATH>
   --force             Overwrite an existing file
 ```
 
-Creates a validated `.glaze` project. Preset ids: `brick_wall`, `wood_planks`, `rusted_metal`, `concrete`, `fabric_weave`, `cobblestone`.
+Creates a validated `.glaze` project. Preset ids: `brick_wall`, `wood_planks`, `rusted_metal`, `concrete`, `fabric_weave`, `cobblestone`, `worn_pavement`, `terrazzo_tiles`, `deco_starburst`.
 
 ```bash
 glaze new wall.glaze --preset brick_wall --resolution 1024
@@ -46,7 +46,7 @@ Validates strictly: JSON shape, format name, format version, node ids and types,
 
 ```
 glaze nodes [QUERY] [OPTIONS]
-  --category <CAT>   generator | filter | adjustment | operation | color | pbr
+  --category <CAT>   generator | mask | filter | adjustment | operation | color | pbr
   --full             Print full port and parameter details
   --json             Machine-readable JSON ({"count", "nodes": [...]})
   --markdown         Print the full node reference (this is docs/NODES.md)
@@ -168,7 +168,7 @@ All jobs run even if one fails. The summary prints `[ok]`/`[fail]` per job and `
 glaze presets [--write <DIR>] [--json]
 ```
 
-Lists the six built-in materials. `--write DIR` writes every preset `.glaze` file into `DIR`. `--json` prints `{"count": 6, "presets": [...]}` with node and connection counts.
+Lists the nine built-in materials. `--write DIR` writes every preset `.glaze` file into `DIR`. `--json` prints `{"count": 9, "presets": [...]}` with node and connection counts.
 
 ## `glaze mcp`
 
@@ -191,7 +191,7 @@ Prints the generated MCP reference (the content of `docs/MCP.md`).
 ```
 glaze bench [OPTIONS]
   --size <LIST>          Comma separated map sizes [default: 512,1024]
-  --presets <LIST>       Comma separated preset ids [default: all six]
+  --presets <LIST>       Comma separated preset ids [default: all nine]
   --preview-size <N>     Lit preview size [default: 768]
   --json                 Machine-readable output
 ```

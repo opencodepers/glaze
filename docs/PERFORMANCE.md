@@ -1,6 +1,6 @@
 # Performance on the benchmark VM
 
-All numbers in this file were measured on the Freebuff cloud VM that built Glaze v0.1.0 and v0.2.0. **The VM has no hardware GPU.** wgpu ran on Mesa llvmpipe, a software rasteriser on the CPU. None of these numbers are hardware GPU numbers, and they must not be quoted as such.
+All numbers in this file were measured on the Freebuff cloud VM that built Glaze v0.1.0, v0.2.0 and v0.3.0. **The VM has no hardware GPU.** wgpu ran on Mesa llvmpipe, a software rasteriser on the CPU. None of these numbers are hardware GPU numbers, and they must not be quoted as such.
 
 The numbers below are from a 2 vCPU VM with 3.8 GiB RAM and no root (the Xvfb and Mesa libraries were unpacked into a local prefix). The editor was run under Xvfb (`1280x800x24`) with llvmpipe on the same machine.
 
@@ -27,6 +27,58 @@ source /path/to/vkenv.sh   # sets VK_ICD_FILENAMES / VK_DRIVER_FILES for lavapip
 ./scripts/bench.sh         # target/release/glaze bench --size 512,1024 --preview-size 768
 ./scripts/bench.sh --json  # same measurement, JSON output
 ```
+
+## v0.3.0: masks, generators and scattering (software Vulkan)
+
+Measured on the same VM on 2026-12-19 with the release profile (`cargo build --release --locked`) and the Mesa llvmpipe adapter `llvmpipe (LLVM 17.0.6, 256 bits)` (Vulkan, Cpu). All timings here are **software Vulkan (CPU)**; there is no hardware GPU in this VM. The editor was verified only under Xvfb on Linux.
+
+### New presets: evaluation and lit preview (`glaze bench`)
+
+`glaze bench --presets worn_pavement,terrazzo_tiles,deco_starburst --size 256,512,1024 --preview-size 320 --json` (single warmed-up run per cell):
+
+| Preset | Nodes / connections | Map size | Eval (ms) | Lit preview 320² on llvmpipe (ms) |
+|---|---:|---:|---:|---:|
+| worn_pavement | 17 / 28 | 256 | 46 | 32 |
+| worn_pavement | 17 / 28 | 512 | 194 | 45 |
+| worn_pavement | 17 / 28 | 1024 | 945 | 105 |
+| terrazzo_tiles | 12 / 20 | 256 | 34 | 24 |
+| terrazzo_tiles | 12 / 20 | 512 | 130 | 34 |
+| terrazzo_tiles | 12 / 20 | 1024 | 572 | 84 |
+| deco_starburst | 13 / 20 | 256 | 13 | 26 |
+| deco_starburst | 13 / 20 | 512 | 61 | 37 |
+| deco_starburst | 13 / 20 | 1024 | 319 | 82 |
+
+The mask-heavy `worn_pavement` preset is the most expensive of the three at every size: its `edge_wear` and `cavity` nodes use wrapped Gaussian blurs and the pavement generator is a per-pixel Voronoi search. `terrazzo_tiles` includes the tile generator and scatter points; `deco_starburst` is the cheapest because its masks are closed-form. All evaluation is single-threaded.
+
+### Export wall time (`glaze render`, v0.3.0 presets)
+
+Wall-clock time of the whole process including startup, evaluation, PNG encoding and disk writes (Python `time.perf_counter` around the release binary), map size 512:
+
+| Preset | Command | Maps | Previews | Wall time (ms) |
+|---|---|---|---:|---:|
+| worn_pavement | `glaze render --size 512 --no-previews` | 7 PNG + tiled preview + manifest | no lit | 251 |
+| worn_pavement | `glaze render --size 512` | 7 PNG + tiled preview + manifest | lit 768² | 342 |
+| terrazzo_tiles | `glaze render --size 512 --no-previews` | 7 PNG + tiled preview + manifest | no lit | 193 |
+| terrazzo_tiles | `glaze render --size 512` | 7 PNG + tiled preview + manifest | lit 768² | 278 |
+| deco_starburst | `glaze render --size 512 --no-previews` | 7 PNG + tiled preview + manifest | no lit | 122 |
+| deco_starburst | `glaze render --size 512` | 7 PNG + tiled preview + manifest | lit 768² | 209 |
+
+### Editor frame time under Xvfb (1280x800 window, llvmpipe)
+
+Measured with the release `glaze-app` binary, automated run (`--size 1280x800 --frames 10`, no screenshot), reading `avg_update_ms` from the smoke line. The value is the average `update()` time over the rendered frames, including the first-frame 256 px preview evaluation and 320² llvmpipe lit preview, on the software Vulkan adapter:
+
+| Run | Frames | Average update (ms) |
+|---|---:|---:|
+| `--preset worn_pavement --view open` | 10 | 8.77 |
+| `--preset terrazzo_tiles --view open` | 10 | 8.15 |
+| `--preset deco_starburst --view open` | 10 | 5.80 |
+
+### What is not measured for v0.3.0
+
+- No hardware GPU, no macOS or Windows timing and no 4096 px run were measured. The editor was run only under Xvfb on Linux with llvmpipe.
+- Only the three new presets were benchmarked for v0.3.0. The six older presets are unchanged; their v0.2.0 numbers lower in this file were not re-run on the v0.3.0 binary.
+- Individual node-level timings (for example `distance` at 1024 px or `scatter_splines` at high line counts) were not tabulated separately; the preset totals above include them.
+- Each cell is a single warmed-up run, not a statistical distribution.
 
 ## v0.2.0: editor, graph evaluation and export (software Vulkan)
 

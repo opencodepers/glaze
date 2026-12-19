@@ -1,0 +1,332 @@
+{
+  "format": "glaze",
+  "version": 1,
+  "name": "Worn Pavement",
+  "description": "Flagstone pavement from jittered periodic stones with weathered pores. Edge wear, cavity and curve remap masks drive the scuffed colour, roughness and height; a gradient mask breaks up the wear.",
+  "resolution": 1024,
+  "seed": 202,
+  "nodes": [
+    {
+      "id": "pavement",
+      "type": "pavement",
+      "params": {
+        "scale": 6,
+        "jitter": 0.65,
+        "squareness": 0.55,
+        "gap": 0.05,
+        "bevel": 0.07,
+        "variation": 0.35,
+        "color_a": "#8f8676",
+        "color_b": "#6e6658",
+        "color_variation": 0.5,
+        "seed": 2
+      }
+    },
+    {
+      "id": "grit",
+      "type": "fbm",
+      "params": {
+        "scale": 26,
+        "octaves": 5,
+        "gain": 0.55,
+        "contrast": 1.4,
+        "seed": 5
+      }
+    },
+    {
+      "id": "wear",
+      "type": "edge_wear",
+      "params": {
+        "radius": 5,
+        "wear": 0.65,
+        "noise_amount": 0.5
+      }
+    },
+    {
+      "id": "dirt",
+      "type": "cavity",
+      "params": {
+        "radius": 9,
+        "intensity": 2.6
+      }
+    },
+    {
+      "id": "wear_tone",
+      "type": "curve_remap",
+      "params": {
+        "points": "0,0;0.25,0.08;0.6,0.45;1,1",
+        "out_low": 0.0,
+        "out_high": 1.0
+      }
+    },
+    {
+      "id": "wear_color",
+      "type": "color_ramp",
+      "params": {
+        "mode": "linear",
+        "stops": "0:#6b6358;0.5:#a89c88;1:#ded3bd"
+      }
+    },
+    {
+      "id": "basecolor_wear",
+      "type": "blend",
+      "params": {
+        "mode": "mix",
+        "opacity": 0.65
+      }
+    },
+    {
+      "id": "dirt_color",
+      "type": "color_ramp",
+      "params": {
+        "mode": "linear",
+        "stops": "0:#3b352c;1:#c9bca6"
+      }
+    },
+    {
+      "id": "basecolor",
+      "type": "blend",
+      "params": {
+        "mode": "multiply",
+        "opacity": 0.55
+      }
+    },
+    {
+      "id": "height_base",
+      "type": "blend_gray",
+      "params": {
+        "mode": "add",
+        "opacity": 0.06
+      }
+    },
+    {
+      "id": "height",
+      "type": "blend_gray",
+      "params": {
+        "mode": "add",
+        "opacity": 0.1
+      }
+    },
+    {
+      "id": "rough_base",
+      "type": "levels",
+      "params": {
+        "in_low": 0.0,
+        "in_high": 1.0,
+        "out_low": 0.62,
+        "out_high": 0.95,
+        "gamma": 0.9
+      }
+    },
+    {
+      "id": "roughness",
+      "type": "blend_gray",
+      "params": {
+        "mode": "add",
+        "opacity": 0.18
+      }
+    },
+    {
+      "id": "metallic",
+      "type": "uniform",
+      "params": {
+        "value": 0.0
+      }
+    },
+    {
+      "id": "ao",
+      "type": "ambient_occlusion",
+      "params": {
+        "radius": 8,
+        "intensity": 2.6
+      }
+    },
+    {
+      "id": "light_map",
+      "type": "gradient_mask",
+      "params": {
+        "angle": 35,
+        "repeat": 1,
+        "offset": 0.1,
+        "profile": "smooth"
+      }
+    },
+    {
+      "id": "material",
+      "type": "material",
+      "params": {
+        "normal_strength": 6.5
+      }
+    }
+  ],
+  "connections": [
+    {
+      "from_node": "pavement",
+      "from_port": "out",
+      "to_node": "wear",
+      "to_port": "in"
+    },
+    {
+      "from_node": "grit",
+      "from_port": "out",
+      "to_node": "wear",
+      "to_port": "noise"
+    },
+    {
+      "from_node": "pavement",
+      "from_port": "out",
+      "to_node": "dirt",
+      "to_port": "in"
+    },
+    {
+      "from_node": "wear",
+      "from_port": "out",
+      "to_node": "wear_tone",
+      "to_port": "in"
+    },
+    {
+      "from_node": "wear_tone",
+      "from_port": "out",
+      "to_node": "wear_color",
+      "to_port": "in"
+    },
+    {
+      "from_node": "pavement",
+      "from_port": "color",
+      "to_node": "basecolor_wear",
+      "to_port": "a"
+    },
+    {
+      "from_node": "wear_color",
+      "from_port": "out",
+      "to_node": "basecolor_wear",
+      "to_port": "b"
+    },
+    {
+      "from_node": "wear",
+      "from_port": "out",
+      "to_node": "basecolor_wear",
+      "to_port": "mask"
+    },
+    {
+      "from_node": "dirt",
+      "from_port": "out",
+      "to_node": "dirt_color",
+      "to_port": "in"
+    },
+    {
+      "from_node": "basecolor_wear",
+      "from_port": "out",
+      "to_node": "basecolor",
+      "to_port": "a"
+    },
+    {
+      "from_node": "dirt_color",
+      "from_port": "out",
+      "to_node": "basecolor",
+      "to_port": "b"
+    },
+    {
+      "from_node": "dirt",
+      "from_port": "out",
+      "to_node": "basecolor",
+      "to_port": "mask"
+    },
+    {
+      "from_node": "pavement",
+      "from_port": "out",
+      "to_node": "height_base",
+      "to_port": "a"
+    },
+    {
+      "from_node": "grit",
+      "from_port": "out",
+      "to_node": "height_base",
+      "to_port": "b"
+    },
+    {
+      "from_node": "pavement",
+      "from_port": "mask",
+      "to_node": "height_base",
+      "to_port": "mask"
+    },
+    {
+      "from_node": "height_base",
+      "from_port": "out",
+      "to_node": "height",
+      "to_port": "a"
+    },
+    {
+      "from_node": "wear",
+      "from_port": "out",
+      "to_node": "height",
+      "to_port": "b"
+    },
+    {
+      "from_node": "light_map",
+      "from_port": "out",
+      "to_node": "height",
+      "to_port": "mask"
+    },
+    {
+      "from_node": "pavement",
+      "from_port": "out",
+      "to_node": "rough_base",
+      "to_port": "in"
+    },
+    {
+      "from_node": "rough_base",
+      "from_port": "out",
+      "to_node": "roughness",
+      "to_port": "a"
+    },
+    {
+      "from_node": "grit",
+      "from_port": "out",
+      "to_node": "roughness",
+      "to_port": "b"
+    },
+    {
+      "from_node": "dirt",
+      "from_port": "out",
+      "to_node": "roughness",
+      "to_port": "mask"
+    },
+    {
+      "from_node": "height",
+      "from_port": "out",
+      "to_node": "ao",
+      "to_port": "height"
+    },
+    {
+      "from_node": "basecolor",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "base_color"
+    },
+    {
+      "from_node": "height",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "height"
+    },
+    {
+      "from_node": "roughness",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "roughness"
+    },
+    {
+      "from_node": "metallic",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "metallic"
+    },
+    {
+      "from_node": "ao",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "ao"
+    }
+  ]
+}

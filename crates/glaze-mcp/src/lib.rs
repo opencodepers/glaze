@@ -147,7 +147,7 @@ pub fn tool_definitions() -> Vec<Json> {
         "glaze_list_nodes",
         "List or search the node library. Returns id, category, doc and parameters for each matching node type.",
         schema(json!({
-            "category": {"type": "string", "enum": ["generator", "filter", "adjustment", "operation", "color", "pbr"]},
+            "category": {"type": "string", "enum": ["generator", "mask", "filter", "adjustment", "operation", "color", "pbr"]},
             "search": {"type": "string", "description": "Case-insensitive text matched against id, doc and params."},
             "full": {"type": "boolean", "description": "Include ports and parameter metadata. Default true."}
         }), &[]),
@@ -405,7 +405,7 @@ pub fn call_tool(name: &str, args: &Json) -> Result<Json> {
         "glaze_list_nodes" => {
             let cat = opt_str(args, "category");
             if let Some(c) = cat {
-                if !["generator", "filter", "adjustment", "operation", "color", "pbr"].contains(&c) {
+                if !["generator", "mask", "filter", "adjustment", "operation", "color", "pbr"].contains(&c) {
                     return Err(GlazeError::usage(format!("unknown category '{c}'")));
                 }
             }

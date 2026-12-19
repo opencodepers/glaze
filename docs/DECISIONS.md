@@ -1,6 +1,6 @@
 # Design decisions
 
-Short records of the choices behind Glaze v0.1.0 and v0.2.0 and their trade-offs. Dates are December 2026.
+Short records of the choices behind Glaze v0.1.0, v0.2.0 and v0.3.0 and their trade-offs. Dates are December 2026.
 
 ## D1. Rust workspace with five focused crates
 
@@ -129,3 +129,35 @@ Short records of the choices behind Glaze v0.1.0 and v0.2.0 and their trade-offs
 **Why.** Shipping a GUI claim without a real window run would be unverifiable. Xvfb with software Vulkan exercises the real window, egui, wgpu surface and screenshot path on CI hardware without claiming a GPU run. Correcting the glibc note keeps the install instructions honest; Debian 12 (glibc 2.36) ran the v0.1.0 `glaze` binary. The v0.2.0 `glaze` and `glaze-mcp` binaries keep the 2.35 floor, while `glaze-app` needs 2.39 as published; building it on an older glibc base (or in a manylinux-style container) is left for a later release.
 
 **Trade-off.** No hardware GPU and no real macOS or Windows editor run are verified in this release; those binaries are compiled and archive-smoke-tested in CI but not launched. Binaries are unsigned.
+
+## D17. A seventh node category for masks
+
+**Decision.** v0.3.0 adds `NodeCategory::Mask` (`"mask"` in the CLI, MCP and graph drawings) for the nine dedicated mask nodes: curve remap, histogram scan, distance, slope, cavity, curvature, edge wear, position and gradient. Mask nodes output gray so they plug into every gray input, including blend masks, height inputs and therefore normal maps. The CLI category filter, the MCP category whitelist, the graph illustration legend and the editor node accent colours all know the new category. The category order in the docs is generators, masks, filters, adjustments, operations, colour, PBR.
+
+**Why.** Masks are a distinct authoring stage, not filters: they derive blend weights and heights from other maps. A separate category makes them easy to find in the palette and the node reference. They stay ordinary gray nodes, so no new port type, format change or evaluator special case was needed.
+
+**Trade-off.** The node count grows from 47 to 66 and the fixed category list grows to seven; clients that filter by category must accept `"mask"`. The MCP tool count stays at 17 because the existing node, render and export tools already cover the new nodes.
+
+## D18. Seamless-by-construction masks and periodic distance
+
+**Decision.** Every new node is periodic on the unit tile without boundary hacks. Position masks use cosine ramps for the x and y axes, a periodic vector field for the angle mask (so it stays continuous across the wrap) and wrapped torus distance for the radial mask. Gradient mask profiles are periodic (triangle, sine, smoothed triangle) so there is no sawtooth cut at the tile edge. The distance node uses a periodic jump-flooding transform on the threshold boundary, so it measures wrapped distance and tiles exactly. Cavity, curvature and edge wear use the existing wrapped Gaussian blur and wrapped Laplacian stencils.
+
+**Why.** The roadmap asks for tiling tests with no visible seams on every new node, and the all-node test checks every output of every node with the same seam metric as the presets. A linear ramp or polar-angle triangle wave has a real discontinuity; making the profiles periodic was better than documenting an exception.
+
+**Trade-off.** "linear" gradient mask is a periodic triangle rather than an unbounded ramp, and the angle position mask is a smooth cosine of the polar angle rather than a linear sawtooth. The docs and examples describe this.
+
+## D19. New presets and deterministic showcase renders
+
+**Decision.** Three new presets join the six existing ones: `worn_pavement` (pavement height plus edge wear, cavity, curve remap and a gradient mask), `terrazzo_tiles` (tile generator plus scattered diamond chips and fBm speckle) and `deco_starburst` (starbursts with gradient-mask-driven colour, height, roughness and metal). `scripts/build-showcase.sh` also renders one demo project per new node from `examples/nodes/` to `examples/renders/node_<id>.png`, and captures two editor screenshots for the new presets (`editor-masks.png`, `editor-scatter.png`). The showcase workflow checks the full inventory and commits renders back to main.
+
+**Why.** The release must show the new features, not only test them. The existing presets and the golden fingerprint are unchanged so their renders and regression value stay stable.
+
+**Trade-off.** Showcase builds take longer than v0.2.0 (nine presets plus nineteen node demos and six editor screenshots). Lit previews on llvmpipe can differ in the last bit between runs, so a showcase rerun may commit a fresh render set; those renders are demonstration output, not golden test fixtures.
+
+## D20. v0.3.0 limits stay explicit
+
+**Decision.** v0.3.0 keeps the v0.2.0 honesty rules: no hardware GPU was available (wgpu ran on Mesa llvmpipe, software Vulkan on CPU), no real macOS or Windows run happened, release binaries are unsigned and evaluation remains single-threaded. The new node timings in `docs/PERFORMANCE.md` are labelled software Vulkan (CPU) and are single warmed-up runs. The Linux glibc note is re-checked against the published v0.3.0 binaries.
+
+**Why.** A benchmark or platform claim that was not measured is a defect. This release adds CPU-heavy nodes (JFA distance, histogram scan, pavement and splat loops), so measured timings matter for users deciding between 512, 1024 and 2048 px maps.
+
+**Trade-off.** No speed-up is claimed on real GPU or Apple/Windows hardware, and multi-threaded evaluation remains a v1.0.0 roadmap item.
