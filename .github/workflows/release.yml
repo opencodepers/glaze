@@ -60,7 +60,7 @@ jobs:
         with:
           name: release-body
           path: release_body.md
-          if-no-files-found: errorc
+          if-no-files-found: error
 
   build:
     name: Build ${{ matrix.target }}
@@ -176,7 +176,7 @@ jobs:
           cd assets
           for a in "glaze-v${V}-linux-x86_64.tar.gz" "glaze-v${V}-macos-arm64.tar.gz" "glaze-v${V}-windows-x86_64.zip" "glaze-v${V}-source.tar.gz"; do
             test -s "$a" || { echo "missing asset $a"; exit 1; }
-            sha256sum "$a" > "$t{a}.sha256"
+            sha256sum "$a" > "${a}.sha256"
           done
           sha256sum "glaze-v${V}-linux-x86_64.tar.gz" "glaze-v${V}-macos-arm64.tar.gz" "glaze-v${V}-windows-x86_64.zip" "glaze-v${V}-source.tar.gz" > SHA256SUMS.txt
           cat SHA256SUMS.txt
@@ -209,7 +209,7 @@ jobs:
           "../smoke/glaze-v${V}-linux-x86_64/glaze-app" --version
           "../smoke/glaze-v${V}-linux-x86_64/glaze" tile-check "../smoke/glaze-v${V}-source/examples/materials/brick_wall.glaze" --size 96 --json > /dev/null
           printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"smoke","version":"1"}}}' | ../smoke/glaze-v${V}-linux-x86_64/glaze-mcp > ../mcp_smoke.json
-          grep -q '"serverInfo'
+          grep -q '"serverInfo"' ../mcp_smoke.json
           echo "Smoke test passed: all archives extracted, all checksums verified."
       - name: Publish GitHub release
         shell: bash
