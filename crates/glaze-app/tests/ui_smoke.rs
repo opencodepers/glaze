@@ -98,11 +98,45 @@ fn run_automated(args: &[&str]) -> String {
 }
 
 fn smoke_fields(line: &str) -> std::collections::BTreeMap<String, String> {
+    let rest = line.trim_start_matches("glaze-app smoke:").trim_start();
+    let bytes = rest.as_bytes();
     let mut out = std::collections::BTreeMap::new();
-    for part in line.split_whitespace().skip(1) {
-        if let Some((k, v)) = part.split_once('=') {
-            out.insert(k.to_string(), v.to_string());
+    let mut i = 0;
+    while i < bytes.len() {
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
         }
+        let key_start = i;
+        while i < bytes.len() && bytes[i] != b'=' && !bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() || bytes[i] != b'=' {
+            while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            continue;
+        }
+        let key = &rest[key_start..i];
+        i += 1;
+        let value = if i < bytes.len() && bytes[i] == b'"' {
+            i += 1;
+            let value_start = i;
+            while i < bytes.len() && bytes[i] != b'"' {
+                i += 1;
+            }
+            let value = &rest[value_start..i];
+            if i < bytes.len() {
+                i += 1;
+            }
+            value
+        } else {
+            let value_start = i;
+            while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            &rest[value_start..i]
+        };
+        out.insert(key.to_string(), value.to_string());
     }
     out
 }
