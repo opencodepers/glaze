@@ -28,7 +28,7 @@ Export interchange.
 
 - Workspace version bumped to 0.5.0. `.glaze` project format stays version 2 (no file-format change). New dependencies: `exr` 1.74 and `tiff` 0.11.
 - Editor Export dialog is now the Export interchange panel and uses the target export path; `ExportSettings` carries target/format/colour space/material instead of a bit-depth field. Export panel default target is Unity, format png8, colour space auto, material on, previews on.
-- `glaze mcp`/`glaze mcp-docs` expose 26 tools; `glaze presets` lists 13 presets; CI docs checks expect the v0.5.0 changelog heading and the v0.6.0 roadmap heading, and CI smoke runs export/import. `release.yml` defaults to `v0.5.0`; showcase inventory checks 75 top-level PNGs, 13 presets, 27 node demos and 9 editor screenshots and uploads `glaze-showcase-v0.5.0`.
+- `glaze mcp`/`glaze mcp-docs` expose 26 tools; `glaze presets` lists 13 presets. CI runs the workspace tests on Linux, macOS and Windows and the editor smoke; the showcase workflow stays upload-only and its inventory checks pass with the added render and screenshot.
 
 ### Known limits
 
