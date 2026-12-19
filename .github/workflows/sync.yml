@@ -15,23 +15,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Fetch tarball
+      - name: Fetch, extract and push to main
         env:
           URL: ${{ inputs.url }}
         run: |
-          set -uxo pipefail
-          code=$(curl -sSL -m 120 -A 'Mozilla/5.0 (X11; Linux x86_64)' -e https://qu.ax/LjK5o -o /tmp/sync.tar.gz -w '%{http_code}' "$URL")
-          rc=$?
-          echo "curl_rc=$rc http=$code size=$(stat -c %s /tmp/sync.tar.gz 2>/dev/null || echo none)"
-          head -c 120 /tmp/sync.tar.gz | cat -v
-          echo
-          test "$code" = 200
-          gzip -t /tmp/sync.tar.gz
-      - name: Extract and push
-        run: |
           set -euxo pipefail
+          curl -fsSL -m 120 -A 'Mozilla/5.0 (X11; Linux x86_64)' -e https://qu.ax/tiMGt -o /tmp/sync.tar.gz "$URL"
+          gzip -t /tmp/sync.tar.gz
           tar -xzf /tmp/sync.tar.gz -C .
-          git rm -q .github/workflows/sync.yml
           git status --short
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
