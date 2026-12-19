@@ -41,10 +41,20 @@ fn hash_file(path: &Path) -> String {
 
 fn find_project_id(index: &glaze_core::library::LibraryIndex, file: &Path) -> String {
     let file_s = file.display().to_string();
+    let target = fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
     index
         .entries
         .iter()
-        .find(|e| e.kind == LibraryKind::Project && e.file.as_deref() == Some(file_s.as_str()))
+        .find(|e| {
+            e.kind == LibraryKind::Project
+                && e.file
+                    .as_deref()
+                    .map(|f| {
+                        let p = Path::new(f);
+                        fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf()) == target
+                    })
+                    .unwrap_or(false)
+        })
         .unwrap_or_else(|| panic!("no project entry for {file_s}"))
         .id
         .clone()
