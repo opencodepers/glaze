@@ -252,12 +252,15 @@ impl GlazeApp {
                 self.canvas.request_fit();
             }
             AppView::Export => {
-                if self.options.open.is_none() && self.editor.project().node("material").is_none() {
+                if self.options.open.is_none()
+                    && self.options.preset.is_none()
+                    && self.editor.project().node("material").is_none()
+                {
                     self.new_from_preset("brick_wall");
                 }
                 self.export_dialog.open_for(self.editor.project());
                 self.show_export = true;
-                self.status = "Export dialog open: choose size, maps, bit depth, normal convention and previews".to_string();
+                self.status = "Export panel open: choose target, format, colour space, maps, destination and previews".to_string();
             }
             AppView::Errors => {
                 if self.options.open.is_none() {
@@ -1930,7 +1933,10 @@ mod tests {
         let project = starter_project("Demo", 128);
         let s = ExportSettings::for_project(&project);
         assert_eq!(s.size, 128);
-        assert_eq!(s.bit_depth, 8);
+        assert_eq!(s.target, glaze_core::interchange::ExportTarget::Unity);
+        assert_eq!(s.format, glaze_core::interchange::ImageFormat::Png8);
+        assert_eq!(s.color_space, glaze_core::interchange::ColorSpaceMode::Auto);
+        assert!(s.material);
         assert_eq!(s.convention, NormalConvention::OpenGl);
         assert!(s.previews);
         assert_eq!(s.preview_size, 768);

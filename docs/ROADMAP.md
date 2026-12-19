@@ -44,15 +44,21 @@ Shipped. This release.
 - CLI `glaze layer list|add|remove|reorder|set` and five MCP layer tools (22 tools total); layer evaluation, blend mode, migration, determinism and tiling tests.
 - Not shipped from the original v0.4 sketch and moved forward: graph groups, comments, frames and reusable subgraphs; preview environment presets; thumbnail sprite export.
 
-## v0.5.0 - Export interchange (USD, glTF, Unreal, Unity, EXR)
+## v0.5.0 - Export interchange
 
-Next.
+Shipped. This release.
 
-- Export presets for Unreal Engine, Unity, glTF 2.0, USD Preview Surface and generic ORM/DirectX pipelines (packing, naming, colour-space metadata).
-- EXR output for 16-bit float and 32-bit float data maps; OpenEXR-compatible writer or crate.
-- Optional GLB material preview with embedded textures and a mesh (sphere, plane, cube).
-- Channel packing editor for custom packed maps.
-- Round-trip tests that read exported files with independent libraries where feasible.
+- `glaze export --target generic|unity|unreal|gltf|usd --format png8|png16|exr-half|exr-float|tiff8|tiff16 --color-space auto|linear|srgb --size N --maps ... --material --json`.
+- 16-bit PNG, OpenEXR half/float (`exr` crate) and TIFF 8/16 (`tiff` crate) for every map; legacy 8-bit PNG path byte-identical to v0.4.0.
+- Per-map colour-space conversion (basecolor and AO sRGB by default, height/normal/roughness/metallic/ORM linear; explicit linear/sRGB overrides).
+- Unity URP/HDRP naming plus packed HDRP-style mask map (R=metallic, G=AO, B=detail mask 0, A=smoothness) and separate height; Unreal `_BC`/`_N` (DirectX)/`_ORM`/`_H`; glTF 2.0 textures plus `.gltf` material description; USD ASCII `UsdPreviewSurface` `.usda`; generic canonical layout. All written with documented assumptions.
+- Portable material descriptions read back by `glaze import` into a valid starter project (name, texture references and factors recorded; no texture-driven graph yet because Glaze has no image node).
+- Editor Export interchange panel (target, format, colour space, maps, destination, material, previews, file-name preview) with real screenshots.
+- Four new MCP tools (`glaze_list_export_targets`, `glaze_export_interchange`, `glaze_read_material`, `glaze_import_material`; 26 total), regenerated docs, MCP/browser tests.
+- Layered export preset `engine_trim` (thirteen presets), exported and checked in every target.
+- Tests: material round trip, EXR read-back of every map with channel count/type for half and float, colour-space values, Unity/Unreal packing, glTF and USD parsing, deterministic image bytes, planned file names matching exports, unchanged v0.4.0 8-bit PNG hashes for two presets.
+- Docs: `docs/EXPORT.md` and updates to README, CLI, MCP (generated), FORMAT, PERFORMANCE (measured export timings on the same VM), DECISIONS, CHANGELOG, ROADMAP; showcase keeps the existing renders and adds the export panel screenshot.
+- Not shipped from the original v0.5 sketch and moved forward: optional GLB material preview with embedded textures and a mesh, channel packing editor for custom packed maps. Verification inside real Unity, Unreal Engine or USD tools was not possible in this environment and is not claimed.
 
 ## v0.6.0 - Extensible nodes and plugins
 

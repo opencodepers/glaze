@@ -1,6 +1,6 @@
 # Glaze node reference
 
-Generated from the `glaze-core` node registry for Glaze v0.4.0. Do not edit by hand; run `scripts/gen-nodes-doc.sh`.
+Generated from the `glaze-core` node registry for Glaze v0.5.0. Do not edit by hand; run `scripts/gen-nodes-doc.sh`.
 
 The library has **74 node types** in eight categories. Port types are `gray` (single channel linear data) and `color` (RGB). A `gray` output can connect to a `color` input (it is promoted by replication); a `color` output cannot connect to a `gray` input.
 

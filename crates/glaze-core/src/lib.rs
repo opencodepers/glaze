@@ -56,5 +56,12 @@ pub use graph::{
     PortRef, Project,
 };
 pub use image::Image;
+pub mod interchange;
+pub use interchange::{
+    default_encoding, encode_raster, export_target, image_to_raster, import_material,
+    linear_to_srgb, pack_raster, planned_file_names, raster_for_map, read_material_description,
+    resolve_encoding, srgb_to_linear, ColorSpaceMode, ExportReport, ExportRequest, ExportTarget,
+    ExportedFile, ImageFormat, MapEncoding, MaterialDescription, Raster,
+};
 pub use layers::LAYER_BLEND_MODES;
 pub use nodes::{node_count, node_spec, node_specs, NodeSpec};

@@ -1,6 +1,6 @@
 # Glaze MCP server
 
-The `glaze-mcp` binary (also available as `glaze mcp`) is a Model Context Protocol server over stdio. It implements protocol revision `2024-11-05` and exposes **22 tools**.
+The `glaze-mcp` binary (also available as `glaze mcp`) is a Model Context Protocol server over stdio. It implements protocol revision `2024-11-05` and exposes **26 tools**.
 
 ## Transport and startup
 
@@ -70,7 +70,7 @@ Create a new .glaze project. Uses the starter graph or a built-in preset. Fails 
 | `name` | string | no |  |
 | `overwrite` | boolean | no |  Default: false. |
 | `path` | string (.glaze) | yes | Path to a .glaze project file. |
-| `preset` | string | no |  Values: brick_wall, wood_planks, rusted_metal, concrete, fabric_weave, cobblestone, worn_pavement, terrazzo_tiles, deco_starburst, painted_metal, layered_stone_wall, laminated_floor. |
+| `preset` | string | no |  Values: brick_wall, wood_planks, rusted_metal, concrete, fabric_weave, cobblestone, worn_pavement, terrazzo_tiles, deco_starburst, painted_metal, engine_trim, layered_stone_wall, laminated_floor. |
 | `resolution` | integer | no |  Default: 512. |
 | `seed` | integer | no |  |
 
@@ -269,6 +269,46 @@ Export the full PBR map set (basecolor, height, normal, roughness, metallic, ao,
 | `previews` | boolean | no |  Default: true. |
 | `size` | integer | no |  |
 
+### `glaze_list_export_targets`
+
+List export targets (generic, unity, unreal, gltf, usd) with their normal convention, naming and channel-packing notes.
+
+Arguments: none.
+
+### `glaze_export_interchange`
+
+Export engine-ready PBR maps for a target (generic, unity, unreal, gltf, usd) as png8, png16, exr-half, exr-float, tiff8 or tiff16 with per-map colour-space conversion (auto, linear, srgb), optional map selection and optional portable material description (glTF .gltf or USD .usda), plus manifest.json.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `color_space` | string | no |  Values: auto, linear, srgb. |
+| `format` | string | no |  Values: png8, png16, exr-half, exr-float, tiff8, tiff16. |
+| `maps` | array | no | Subset of basecolor, height, normal, roughness, metallic, ao, orm (default all). |
+| `material` | boolean | no |  Default: false. |
+| `normal_convention` | string | no |  Values: opengl, directx. |
+| `out_dir` | string | yes |  |
+| `path` | string (.glaze) | yes | Path to a .glaze project file. |
+| `size` | integer | no |  |
+| `target` | string | no |  Values: generic, unity, unreal, gltf, usd. |
+
+### `glaze_read_material`
+
+Read a portable Glaze material description (.gltf JSON or .usda ASCII) and return name, texture references and factors.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string (.glaze) | yes | Path to a Glaze .gltf or .usda material description. |
+
+### `glaze_import_material`
+
+Read a Glaze glTF or USD material description back as a valid starter .glaze project (starting point with the imported name and texture references recorded; the graph is the neutral starter graph).
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | no | Optional material name override. |
+| `out` | string | yes | Output .glaze project path. |
+| `path` | string (.glaze) | yes |  |
+
 ## Graph editing behaviour
 
 - `glaze_add_node`, `glaze_connect` and `glaze_remove_node` save the project and return `{valid, errors}`. Adds and connects that would make the graph structurally invalid (unknown node type, duplicate id, missing port, type mismatch, cycle, missing required input) are rejected with `isError: true` and the file is not changed.
@@ -285,4 +325,4 @@ Export the full PBR map set (basecolor, height, normal, roughness, metallic, ao,
 - A single server process handles one request at a time in arrival order.
 - Node reference for tool responses: see `docs/NODES.md` (generated from the same registry).
 
-<!-- Generated with `glaze mcp-docs` (74 node types, 22 tools). -->
+<!-- Generated with `glaze mcp-docs` (74 node types, 26 tools). -->

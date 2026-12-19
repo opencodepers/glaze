@@ -2,6 +2,45 @@
 
 All notable changes to Glaze are documented here. The format follows Keep a Changelog and the project uses semantic versioning. The release workflow publishes the section for the tagged version as the GitHub release body.
 
+## [0.5.0] - 2026-12-19
+
+Export interchange.
+
+### Added
+
+- Interchange image export in `glaze-core::interchange`: PNG 8-bit and 16-bit, OpenEXR half (`float16`) and float (`float32`) via the `exr` crate, and uncompressed TIFF 8/16-bit via the `tiff` crate, for every map. EXR data maps are single-channel `Y`; colour maps are `R,G,B`; the Unity mask map is `RGBA`. Pixel bytes are deterministic for equal inputs (pinned by tests for every format).
+- Per-map colour-space conversion on export: `--color-space auto` (default) writes base colour and AO as sRGB and height/normal/roughness/metallic/ORM linear; `--color-space linear` and `srgb` force the encoding. Conversion uses the standard piecewise sRGB curve and is covered by value and round-trip tests. The legacy `glaze render` path is unchanged and its 8-bit PNG output is pinned byte-identical to v0.4.0 for `brick_wall` and `painted_metal`.
+- `glaze export --target generic|unity|unreal|gltf|usd --format png8|png16|exr-half|exr-float|tiff8|tiff16 --color-space auto|linear|srgb --size N --maps ... --material --normal opengl|directx --json` and `glaze import` (material description to a valid starter `.glaze` project). Targets write `manifest.json` (`format: "glaze-export"`, version 1) with files, channels, bit depths, colour spaces, normal convention, fingerprints and documented assumptions.
+  - **Unity:** `T_<Name>_BaseColor`, `_Normal` (OpenGL), `_Height`, `_ORM`, packed RGBA `_MaskMap` (HDRP layout R=metallic, G=AO, B=detail mask 0, A=smoothness = 1−roughness), optional individual `_Roughness`/`_Metallic`/`_AO`. Height is separate because Unity mask maps have no height channel.
+  - **Unreal:** `T_<Name>_BC`, `_N` (DirectX green-down), `_ORM` (R=AO, G=roughness, B=metallic), `_H`, optional individual maps. No `.uasset` or material instance.
+  - **glTF:** `<name>_baseColor`, `_normal` (OpenGL), `_orm` (R=occlusion, G=roughness, B=metallic), `_height`, optional individual maps, and with `--material` a glTF 2.0 JSON material description (`<name>.gltf`) with textures/images/samplers, one material, an empty node and `extras.glaze` notes; no mesh.
+  - **USD:** `<name>.usda` ASCII `UsdPreviewSurface` material referencing the exported textures relative to the folder (base colour sRGB; normal/ORM raw; ORM channels feed occlusion/roughness/metallic; height texture unconnected because UsdPreviewSurface has no height input); no geometry.
+  - **Generic:** canonical map names in the chosen format with `--normal`.
+- Material interchange: `read_material_description` parses Glaze-generated glTF JSON and USDA; `glaze import` creates a starter project (neutral starter graph, format v2) preserving the imported name, texture references and factors in its description. Round trips of the material document are tested for glTF and USD; Glaze has no image-texture node, so imported textures are not wired into the graph.
+- Editor Export interchange panel: destination, target, format, colour space, map size, normal convention, material checkbox, map checkboxes, previews and a live **Files to write** list computed from the same naming rules as the CLI (tests compare planned names with written files for every target). Real screenshots `editor-export.png` (Brick Wall) and `editor-export-panel.png` (Engine Trim).
+- Four new MCP tools in the `glaze_` style: `glaze_list_export_targets`, `glaze_export_interchange`, `glaze_read_material`, `glaze_import_material` (26 tools total), with regenerated `docs/MCP.md`, stdio/lib tests and CLI/MCP docs.
+- New export-oriented preset `engine_trim`: a layered stack (brushed alloy base with map splitter, chipped burnt-orange paint layer masked by edge wear, multiply cavity grime) and post chain; validates, tiles seamlessly and is exported and checked against all five targets. Thirteen presets in total.
+- Tests (102 passed on the benchmark VM, all without a GPU): colour-space conversion values; EXR read-back of every map with correct channel count and sample type for half and float; Unity mask packing and Unreal ORM/normal-green packing and names; glTF material JSON parsing, USD parsing and material import round trips; deterministic exported bytes for every format; planned file names matching written files for every target; unchanged v0.4.0 8-bit PNG hashes for two presets; CLI export/import and MCP interchange tests. Existing UI smoke tests updated for v0.5.0.
+- Docs: new [docs/EXPORT.md](docs/EXPORT.md); README, CLI, generated MCP and NODES, FORMAT, PERFORMANCE (measured v0.5.0 export timings on the same VM, Mesa llvmpipe software Vulkan/CPU, `engine_trim` 512 px), DECISIONS (D28–D32), ROADMAP and CHANGELOG updated.
+- Showcase: `engine_trim` preset renders and map set plus `editor-export-panel.png`: 39 preset renders, 27 node renders, 9 editor screenshots, 13 map sets (75 top-level PNGs). The existing 71 renders and 12 map sets remain; the showcase workflow stays upload-only.
+
+### Changed
+
+- Workspace version bumped to 0.5.0. `.glaze` project format stays version 2 (no file-format change). New dependencies: `exr` 1.74 and `tiff` 0.11.
+- Editor Export dialog is now the Export interchange panel and uses the target export path; `ExportSettings` carries target/format/colour space/material instead of a bit-depth field. Export panel default target is Unity, format png8, colour space auto, material on, previews on.
+- `glaze mcp`/`glaze mcp-docs` expose 26 tools; `glaze presets` lists 13 presets; CI docs checks expect the v0.5.0 changelog heading and the v0.6.0 roadmap heading, and CI smoke runs export/import. `release.yml` defaults to `v0.5.0`; showcase inventory checks 75 top-level PNGs, 13 presets, 27 node demos and 9 editor screenshots and uploads `glaze-showcase-v0.5.0`.
+
+### Known limits
+
+- **Not verified in real Unity, Unreal Engine or USD tools.** The target files are written by Glaze with documented assumptions and checked with independent image/JSON readers and Glaze's own material parser; no Unity, Unreal or USD application was available in this environment, so engine import and visual compatibility are not claimed. Set import settings (sRGB/linear, normal convention, roles) by hand.
+- Not shipped from the original v0.5.0 roadmap sketch: optional GLB material preview with embedded textures and a mesh, and a channel packing editor for custom packed maps. Both move forward.
+- No decals, baked lighting, shader graph generation, Unreal material instance/`.uasset`, FBX/OBJ, mesh/GLB, texture import automation, general third-party glTF/GLB/USD import, or texture decoding on import. `glaze import` creates a starter graph with metadata, not a texture-driven graph. No ICC profiles are embedded in PNG/TIFF/EXR.
+- Colour-space default difference: legacy `glaze render` still writes linear AO (`ao.png`), while interchange `auto` encodes standalone AO as sRGB and keeps AO linear inside ORM and the Unity mask map. Use `glaze export` for engine-bound maps.
+- The editor was verified only under Xvfb on Linux with Mesa llvmpipe (software Vulkan, CPU); no hardware GPU was available and there was no real macOS or Windows run. Release binaries are unsigned; `glaze`/`glaze-mcp` need glibc 2.35+, `glaze-app` needs glibc 2.39 as published (for example Ubuntu 24.04).
+- Evaluation and export remain single-threaded. Export timings were measured only for `engine_trim` at 512 px in single warmed-up runs on the same 2 vCPU software-Vulkan VM; no hardware GPU or engine-import timings are claimed. No 1024/2048/4096 px interchange export benchmark was run.
+- New preset and showcase renders are demonstration output, not golden fixtures; llvmpipe lit previews may differ in the last bit between runs. The showcase workflow does not commit renders back to main.
+- Other v0.4.0 limits still apply: layer stacks blend at render time with no flatten/merge-down, editor previews at up to 256 px (lit 320 px), synchronous UI preview refresh, sequential batch mode (and no batch op for the new interchange targets), node count unchanged at 74.
+
 ## [0.4.0] - 2026-12-19
 
 Post-processing and material layers.
@@ -146,6 +185,7 @@ Masks, generators and scattering.
 - Evaluation and batch jobs are single-threaded and sequential; 2048 px maps are slow.
 - Node library is 47 nodes; masks/scatter, material layers, post-processing, interchange formats (USD/glTF/EXR), plugins and a library/farm are later milestones.
 
+[0.5.0]: https://github.com/opencodepers/glaze/releases/tag/v0.5.0
 [0.4.0]: https://github.com/opencodepers/glaze/releases/tag/v0.4.0
 [0.3.0]: https://github.com/opencodepers/glaze/releases/tag/v0.3.0
 [0.2.0]: https://github.com/opencodepers/glaze/releases/tag/v0.2.0

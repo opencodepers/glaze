@@ -12,4 +12,6 @@ description = "Graph, node library, deterministic evaluation, image buffers and 
 serde.workspace = true
 serde_json.workspace = true
 png.workspace = true
+exr.workspace = true
+tiff.workspace = true
 font8x8.workspace = true

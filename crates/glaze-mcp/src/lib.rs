@@ -2,9 +2,9 @@
 //! # glaze-mcp
 //!
 //! Model Context Protocol (MCP) server for Glaze. It speaks newline-delimited JSON-RPC
-//! 2.0 on stdin/stdout and exposes 22 tools for browsing the node library, creating and
+//! 2.0 on stdin/stdout and exposes 26 tools for browsing the node library, creating and
 //! editing projects and layer stacks, validating graphs, rendering maps and previews,
-//! checking tiling, listing presets and exporting map sets.
+//! checking tiling, listing presets, exporting map sets and engine interchange materials.
 //!
 //! Stdout carries protocol messages only. Diagnostics go to stderr. The server is
 //! stateless: every tool reads and writes `.glaze` files by path, so it is safe to call
@@ -14,6 +14,7 @@ use glaze_core::error::{GlazeError, Result};
 use glaze_core::eval::{evaluate, MaterialMaps};
 use glaze_core::export::{self, NormalConvention};
 use glaze_core::graph::{load_project, load_validated, save_project, Node, Project};
+use glaze_core::interchange::{self, ColorSpaceMode, ExportRequest, ExportTarget, ImageFormat};
 use glaze_core::layers::{self, LayerPatch};
 use glaze_core::nodes::{node_reference_markdown, node_spec, node_specs, node_to_json};
 use glaze_core::presets::{load_preset, starter_project, PRESETS};
@@ -27,7 +28,7 @@ pub const PROTOCOL_VERSION: &str = "2024-11-05";
 /// Server name reported in `initialize`.
 pub const SERVER_NAME: &str = "glaze";
 /// Number of tools exposed through `tools/list`.
-pub const TOOL_COUNT: usize = 22;
+pub const TOOL_COUNT: usize = 26;
 
 /// Run the stdio JSON-RPC loop until stdin closes.
 pub fn serve_stdio() -> std::io::Result<()> {
@@ -100,7 +101,7 @@ pub fn handle_request(msg: &Json) -> Json {
                 "protocolVersion": PROTOCOL_VERSION,
                 "capabilities": {"tools": {"listChanged": false}},
                 "serverInfo": {"name": SERVER_NAME, "version": env!("CARGO_PKG_VERSION")},
-                "instructions": "Glaze is a procedural PBR material studio. Use glaze_list_nodes and glaze_list_presets to explore, glaze_create_project to start, glaze_add_node / glaze_set_param / glaze_connect to edit, glaze_validate_project to check, glaze_tile_check to verify seamless tiling, glaze_preview for a lit wgpu render and glaze_export for the full map set."
+                "instructions": "Glaze is a procedural PBR material studio. Use glaze_list_nodes and glaze_list_presets to explore, glaze_create_project to start, glaze_add_node / glaze_set_param / glaze_connect to edit, glaze_validate_project to check, glaze_tile_check to verify seamless tiling, glaze_preview for a lit wgpu render glaze_export for the v0.4 map set, or glaze_export_interchange for engine-ready targets (Unity, Unreal, glTF, USD, generic), glaze_read_material and glaze_import_material for portable material round trips."
             });
             ok_response(id, result)
         }
@@ -382,6 +383,40 @@ pub fn tool_definitions() -> Vec<Json> {
             "previews": {"type": "boolean", "default": true},
             "preview_size": {"type": "integer", "minimum": 64, "maximum": 2048, "default": 768}
         }), &["path", "out_dir"]),
+    );
+    add(
+        "glaze_list_export_targets",
+        "List export targets (generic, unity, unreal, gltf, usd) with their normal convention, naming and channel-packing notes.",
+        schema(json!({}), &[]),
+    );
+    add(
+        "glaze_export_interchange",
+        "Export engine-ready PBR maps for a target (generic, unity, unreal, gltf, usd) as png8, png16, exr-half, exr-float, tiff8 or tiff16 with per-map colour-space conversion (auto, linear, srgb), optional map selection and optional portable material description (glTF .gltf or USD .usda), plus manifest.json.",
+        schema(json!({
+            "path": path,
+            "out_dir": {"type": "string"},
+            "target": {"type": "string", "enum": ["generic", "unity", "unreal", "gltf", "usd"], "default": "generic"},
+            "format": {"type": "string", "enum": ["png8", "png16", "exr-half", "exr-float", "tiff8", "tiff16"], "default": "png8"},
+            "color_space": {"type": "string", "enum": ["auto", "linear", "srgb"], "default": "auto"},
+            "maps": {"type": "array", "items": {"type": "string"}, "description": "Subset of basecolor, height, normal, roughness, metallic, ao, orm (default all)."},
+            "size": {"type": "integer", "minimum": 64, "maximum": 4096},
+            "material": {"type": "boolean", "default": false},
+            "normal_convention": {"type": "string", "enum": ["opengl", "directx"], "default": "opengl"}
+        }), &["path", "out_dir"]),
+    );
+    add(
+        "glaze_read_material",
+        "Read a portable Glaze material description (.gltf JSON or .usda ASCII) and return name, texture references and factors.",
+        schema(json!({"path": {"type": "string", "description": "Path to a Glaze .gltf or .usda material description."}}), &["path"]),
+    );
+    add(
+        "glaze_import_material",
+        "Read a Glaze glTF or USD material description back as a valid starter .glaze project (starting point with the imported name and texture references recorded; the graph is the neutral starter graph).",
+        schema(json!({
+            "path": {"type": "string"},
+            "out": {"type": "string", "description": "Output .glaze project path."},
+            "name": {"type": "string", "description": "Optional material name override."}
+        }), &["path", "out"]),
     );
     out
 }
@@ -1052,6 +1087,90 @@ pub fn call_tool(name: &str, args: &Json) -> Result<Json> {
                 "map_resolution": res
             }))
         }
+        "glaze_list_export_targets" => Ok(json!({
+            "targets": [
+                {"id": "generic", "normal_convention": "opengl|directx (argument)", "outputs": "canonical map names", "notes": "basecolor and ao default sRGB, data maps linear; ORM R=AO G=roughness B=metallic"},
+                {"id": "unity", "normal_convention": "opengl", "outputs": "T_<Name>_BaseColor, T_<Name>_Normal, T_<Name>_MaskMap (R=metallic G=AO B=detail(0) A=smoothness), T_<Name>_Height, T_<Name>_ORM, separate maps if selected", "notes": "URP/HDRP naming assumption; HDRP mask layout, height separate"},
+                {"id": "unreal", "normal_convention": "directx", "outputs": "T_<Name>_BC, T_<Name>_N, T_<Name>_ORM (R=AO G=roughness B=metallic), T_<Name>_H, separate maps if selected", "notes": "no .uasset or material instance"},
+                {"id": "gltf", "normal_convention": "opengl", "outputs": "<name>_baseColor, <name>_normal, <name>_orm, <name>_height, optional <name>.gltf", "notes": "glTF 2.0 material JSON with --material"},
+                {"id": "usd", "normal_convention": "opengl", "outputs": "textures plus <name>.usda UsdPreviewSurface", "notes": "USDA ASCII referencing maps in the same folder"}
+            ]
+        })),
+        "glaze_export_interchange" => {
+            let path = PathBuf::from(arg_str(args, "path")?);
+            let out_dir = PathBuf::from(arg_str(args, "out_dir")?);
+            let target = ExportTarget::parse(opt_str(args, "target").unwrap_or("generic"))?;
+            let format = ImageFormat::parse(opt_str(args, "format").unwrap_or("png8"))?;
+            let color_space =
+                ColorSpaceMode::parse(opt_str(args, "color_space").unwrap_or("auto"))?;
+            let material = opt_bool(args, "material", false)?;
+            let conv = convention(args)?;
+            let maps: Vec<String> = match args.get("maps") {
+                None | Some(Json::Null) => {
+                    glaze_core::MAP_KEYS.iter().map(|k| k.to_string()).collect()
+                }
+                Some(Json::Array(a)) => a
+                    .iter()
+                    .map(|v| {
+                        v.as_str()
+                            .map(|s| s.to_ascii_lowercase())
+                            .ok_or_else(|| GlazeError::usage("maps must be an array of strings"))
+                    })
+                    .collect::<Result<Vec<_>>>()?,
+                Some(Json::String(list)) => list
+                    .split(',')
+                    .map(|m| m.trim().to_ascii_lowercase())
+                    .filter(|m| !m.is_empty())
+                    .collect(),
+                _ => {
+                    return Err(GlazeError::usage(
+                        "maps must be an array of strings or a comma separated string",
+                    ))
+                }
+            };
+            let refs: Vec<&str> = maps.iter().map(|s| s.as_str()).collect();
+            let (project, maps_eval, res) = evaluate_at(&path, opt_size(args, "size")?)?;
+            let req = ExportRequest {
+                target,
+                format,
+                color_space,
+                normal_convention: conv,
+                selected: &refs,
+                material,
+            };
+            let report = interchange::export_target(
+                &maps_eval,
+                &project.name,
+                project.seed,
+                &out_dir,
+                &req,
+            )?;
+            Ok(json!({
+                "path": path.display().to_string(),
+                "out_dir": out_dir.display().to_string(),
+                "map_resolution": res,
+                "report": report
+            }))
+        }
+        "glaze_read_material" => {
+            let path = PathBuf::from(arg_str(args, "path")?);
+            let desc = interchange::read_material_description(&path)?;
+            Ok(json!({"path": path.display().to_string(), "material": desc}))
+        }
+        "glaze_import_material" => {
+            let path = PathBuf::from(arg_str(args, "path")?);
+            let out = PathBuf::from(arg_str(args, "out")?);
+            let desc = interchange::read_material_description(&path)?;
+            let project = interchange::import_material(&path, &out, opt_str(args, "name"))?;
+            Ok(json!({
+                "path": path.display().to_string(),
+                "out": out.display().to_string(),
+                "name": project.name,
+                "nodes": project.nodes.len(),
+                "layers": project.layers.len(),
+                "material": desc
+            }))
+        }
         other => Err(GlazeError::usage(format!("unknown tool '{other}'"))),
     }
 }
@@ -1182,6 +1301,10 @@ mod tests {
             "glaze_tile_check",
             "glaze_list_presets",
             "glaze_export",
+            "glaze_list_export_targets",
+            "glaze_export_interchange",
+            "glaze_read_material",
+            "glaze_import_material",
         ] {
             assert!(names.contains(&required), "missing tool {required}");
         }
@@ -1303,5 +1426,80 @@ mod tests {
         assert!(call_tool("glaze_get_node", &json!({"id": "nope"})).is_err());
         let presets = call_tool("glaze_list_presets", &json!({})).unwrap();
         assert!(presets["count"].as_u64().unwrap() >= 6);
+    }
+
+    #[test]
+    fn interchange_tools_round_trip_material() {
+        let dir =
+            std::env::temp_dir().join(format!("glaze-mcp-interchange-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let project = dir.join("mat.glaze");
+        let project_s = project.to_str().unwrap();
+        call_tool(
+            "glaze_create_project",
+            &json!({"path": project_s, "preset": "engine_trim", "resolution": 64}),
+        )
+        .unwrap();
+        let targets = call_tool("glaze_list_export_targets", &json!({})).unwrap();
+        let ids: Vec<&str> = targets["targets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["id"].as_str().unwrap())
+            .collect();
+        for id in ["generic", "unity", "unreal", "gltf", "usd"] {
+            assert!(ids.contains(&id), "missing target {id}");
+        }
+        let out = dir.join("gltf");
+        let exported = call_tool(
+            "glaze_export_interchange",
+            &json!({
+                "path": project_s,
+                "out_dir": out.to_str().unwrap(),
+                "target": "gltf",
+                "format": "png16",
+                "color_space": "auto",
+                "maps": ["basecolor", "height", "normal", "roughness", "metallic", "ao", "orm"],
+                "size": 64,
+                "material": true
+            }),
+        )
+        .unwrap();
+        assert_eq!(exported["report"]["target"], "gltf");
+        assert_eq!(exported["report"]["material_file"], "Engine_Trim.gltf");
+        let gltf = out.join("Engine_Trim.gltf");
+        let read = call_tool(
+            "glaze_read_material",
+            &json!({"path": gltf.to_str().unwrap()}),
+        )
+        .unwrap();
+        assert_eq!(read["material"]["name"], "Engine Trim");
+        assert_eq!(read["material"]["base_color"], "Engine_Trim_baseColor.png");
+        let starter = dir.join("imported.glaze");
+        let imported = call_tool(
+            "glaze_import_material",
+            &json!({"path": gltf.to_str().unwrap(), "out": starter.to_str().unwrap(), "name": "MCP Import"}),
+        )
+        .unwrap();
+        assert_eq!(imported["name"], "MCP Import");
+        let validated = call_tool(
+            "glaze_validate_project",
+            &json!({"path": starter.to_str().unwrap()}),
+        )
+        .unwrap();
+        assert_eq!(validated["valid"], true);
+        // Error paths: unknown target and unknown map are reported.
+        let bad = call_tool(
+            "glaze_export_interchange",
+            &json!({"path": project_s, "out_dir": dir.join("bad").to_str().unwrap(), "target": "maya"}),
+        );
+        assert!(bad.is_err());
+        let bad_map = call_tool(
+            "glaze_export_interchange",
+            &json!({"path": project_s, "out_dir": dir.join("bad2").to_str().unwrap(), "maps": ["nope"]}),
+        );
+        assert!(bad_map.is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

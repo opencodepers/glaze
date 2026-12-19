@@ -123,7 +123,7 @@ fn stdio_server_speaks_jsonrpc_and_runs_tools() {
     assert!(init["result"]["capabilities"]["tools"].is_object());
 
     let tools = by_id(2)["result"]["tools"].as_array().unwrap().clone();
-    assert_eq!(tools.len(), 22, "MCP tool count");
+    assert_eq!(tools.len(), 26, "MCP tool count");
     let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
     for required in [
         "glaze_list_nodes",
@@ -148,6 +148,10 @@ fn stdio_server_speaks_jsonrpc_and_runs_tools() {
         "glaze_preview",
         "glaze_tile_check",
         "glaze_export",
+        "glaze_list_export_targets",
+        "glaze_export_interchange",
+        "glaze_read_material",
+        "glaze_import_material",
     ] {
         assert!(names.contains(&required), "missing tool {required}");
     }
@@ -186,7 +190,7 @@ fn stdio_server_speaks_jsonrpc_and_runs_tools() {
     let info = tool_result_text(by_id(13));
     assert_eq!(info["node_count"], project_nodes(&project));
     let presets = tool_result_text(by_id(14));
-    assert_eq!(presets["presets"].as_array().unwrap().len(), 12);
+    assert_eq!(presets["presets"].as_array().unwrap().len(), 13);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

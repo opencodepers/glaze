@@ -124,7 +124,7 @@ fn version_flag_needs_no_window() {
     assert!(output.status.success());
     let text = String::from_utf8_lossy(&output.stdout);
     assert!(
-        text.starts_with("glaze-app 0.4.0"),
+        text.starts_with("glaze-app 0.5.0"),
         "unexpected version line: {text}"
     );
 }
@@ -221,6 +221,28 @@ fn window_shows_export_dialog_and_error_list() {
     assert_eq!(fields.get("preview").map(String::as_str), Some("lit+tiled"));
     assert_real_ui_screenshot(&export_shot, 1280, 800);
     let _ = std::fs::remove_file(&export_shot);
+
+    // The export view must keep an explicitly chosen preset (engine_trim) instead of
+    // falling back to brick_wall.
+    let panel_shot = temp_out("editor-export-panel");
+    let stdout = run_automated(&[
+        "--preset",
+        "engine_trim",
+        "--view",
+        "export",
+        "--size",
+        "1280x800",
+        "--screenshot",
+        panel_shot.to_str().unwrap(),
+    ]);
+    let fields = smoke_line(&stdout);
+    assert_eq!(fields.get("view").map(String::as_str), Some("export"));
+    assert_eq!(
+        fields.get("project").map(String::as_str),
+        Some("Engine Trim")
+    );
+    assert_real_ui_screenshot(&panel_shot, 1280, 800);
+    let _ = std::fs::remove_file(&panel_shot);
 
     let errors_shot = temp_out("editor-errors");
     let stdout = run_automated(&[

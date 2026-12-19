@@ -514,8 +514,13 @@ fn every_post_node_output_tiles_and_is_deterministic() {
 
 #[test]
 fn new_presets_use_layers_post_nodes_validate_and_tile() {
-    assert_eq!(PRESETS.len(), 12);
-    for id in ["painted_metal", "layered_stone_wall", "laminated_floor"] {
+    assert_eq!(PRESETS.len(), 13);
+    for id in [
+        "painted_metal",
+        "layered_stone_wall",
+        "laminated_floor",
+        "engine_trim",
+    ] {
         let project = load_preset(id).unwrap_or_else(|| panic!("preset {id} missing"));
         assert!(!project.layers.is_empty(), "preset {id} must use layers");
         assert_eq!(project.version, 2, "preset {id} uses format v2");

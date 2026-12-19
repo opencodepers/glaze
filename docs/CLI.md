@@ -1,6 +1,6 @@
 # Glaze CLI reference
 
-Binary: `glaze` (crate `glaze-cli`). Run `glaze --help` or `glaze <command> --help` for the built-in help. `glaze --version` prints `glaze 0.4.0`.
+Binary: `glaze` (crate `glaze-cli`). Run `glaze --help` or `glaze <command> --help` for the built-in help. `glaze --version` prints `glaze 0.5.0`.
 
 The native editor binary `glaze-app` is documented in the [glaze-app section](#glaze-app-editor-binary) at the end of this file.
 
@@ -19,7 +19,7 @@ glaze new [OPTIONS] <PATH>
   --force             Overwrite an existing file
 ```
 
-Creates a validated `.glaze` project (format version 2). Preset ids: `brick_wall`, `wood_planks`, `rusted_metal`, `concrete`, `fabric_weave`, `cobblestone`, `worn_pavement`, `terrazzo_tiles`, `deco_starburst`, `painted_metal`, `layered_stone_wall`, `laminated_floor`.
+Creates a validated `.glaze` project (format version 2). Preset ids: `brick_wall`, `wood_planks`, `rusted_metal`, `concrete`, `fabric_weave`, `cobblestone`, `worn_pavement`, `terrazzo_tiles`, `deco_starburst`, `painted_metal`, `engine_trim`, `layered_stone_wall`, `laminated_floor`.
 
 ```bash
 glaze new wall.glaze --preset brick_wall --resolution 1024
@@ -138,6 +138,49 @@ Exports:
 
 `preview_lit.png` always lights with the OpenGL convention: when `--normal directx` is given, the shader flips green back internally, so the lit preview matches the exported DirectX normal map.
 
+`glaze render` is the legacy v0.4.0 path and stays byte-identical for 8-bit PNG output; use `glaze export` for new interchange formats and targets.
+
+## `glaze export`
+
+```
+glaze export [OPTIONS] --out <OUT> <FILE>
+  --out <DIR>                    Output folder for exported maps and manifest.json
+  --target <TARGET>              generic | unity | unreal | gltf | usd [default: generic]
+  --format <FORMAT>              png8 | png16 | exr-half | exr-float | tiff8 | tiff16 [default: png8]
+  --color-space <MODE>           auto | linear | srgb [default: auto]
+  --size <N>                     Square map size in pixels, 64..=4096 (default: project resolution)
+  --maps <LIST>                  Comma separated subset of basecolor,height,normal,roughness,metallic,ao,orm [default: all]
+  --material                     Write the portable material description (glTF .gltf JSON; USD always writes .usda)
+  --normal <opengl|directx>      Normal convention for the generic target [default: opengl]
+  --json                         Print the export report (eval/export timings and manifest) as JSON
+```
+
+Writes the target's maps and `manifest.json` (`format: "glaze-export"`) without previews and without a GPU. `--format exr` means `exr-half`, `tiff` means `tiff8`. `--color-space auto` encodes `basecolor` and `ao` as sRGB and keeps `height`, `normal`, `roughness`, `metallic` and `orm` linear; `linear` and `srgb` force the encoding for every selected map. Target naming, channel packing, colour space, assumptions and the material descriptions are documented in [EXPORT.md](EXPORT.md).
+
+```bash
+glaze export examples/materials/engine_trim.glaze --out out/unity --target unity --format png8
+glaze export examples/materials/engine_trim.glaze --out out/unreal --target unreal --format png16
+glaze export examples/materials/engine_trim.glaze --out out/gltf --target gltf --format png16 --material
+glaze export examples/materials/engine_trim.glaze --out out/usd --target usd --format png8 --material --size 512
+glaze export examples/materials/engine_trim.glaze --out out/exr --format exr-float --color-space linear --maps height,normal,roughness
+```
+
+## `glaze import`
+
+```
+glaze import [OPTIONS] <FILE>
+  --out <PROJECT>      Output .glaze starter project (required)
+  --name <NAME>        Override the imported material name
+  --json               Print the parsed material description as JSON
+```
+
+Reads a Glaze-written glTF (`.gltf`) or USD (`.usda`) material description back, prints/keeps its name, texture references and factors, and writes a valid `.glaze` starter project (neutral starter graph at 512 px, format v2) whose description records the imported material. Glaze has no image-texture node yet, so imported textures are not connected into the graph. The reader covers Glaze-generated material files; it is not a general glTF/USD importer. See [EXPORT.md](EXPORT.md).
+
+```bash
+glaze import out/gltf/Engine_Trim.gltf --out out/engine_starter.glaze
+glaze import out/usd/Engine_Trim.usda --out out/engine_usd_starter.glaze --name "USD Starter" --json
+```
+
 ## `glaze preview`
 
 ```
@@ -200,7 +243,7 @@ All jobs run even if one fails. The summary prints `[ok]`/`[fail]` per job and `
 glaze presets [--write <DIR>] [--json]
 ```
 
-Lists the twelve built-in materials. `--write DIR` writes every preset `.glaze` file into `DIR`. `--json` prints `{"count": 12, "presets": [...]}` with node, connection and layer counts. The v0.4.0 layered presets are `painted_metal` (2 layers), `layered_stone_wall` (1 lapped layer in `height` mode) and `laminated_floor` (2 layers).
+Lists the thirteen built-in materials. `--write DIR` writes every preset `.glaze` file into `DIR`. `--json` prints `{"count": 13, "presets": [...]}` with node, connection and layer counts. The export-oriented v0.5.0 preset is `engine_trim` (2 layers plus post chain, checked in every export target); the v0.4.0 layered presets are `painted_metal` (2 layers), `layered_stone_wall` (1 lapped layer in `height` mode) and `laminated_floor` (2 layers).
 
 ## `glaze mcp`
 
@@ -223,7 +266,7 @@ Prints the generated MCP reference (the content of `docs/MCP.md`).
 ```
 glaze bench [OPTIONS]
   --size <LIST>          Comma separated map sizes [default: 512,1024]
-  --presets <LIST>       Comma separated preset ids [default: all twelve]
+  --presets <LIST>       Comma separated preset ids [default: all thirteen]
   --preview-size <N>     Lit preview size [default: 768]
   --json                 Machine-readable output
 ```
@@ -252,7 +295,7 @@ Inside the window:
 - **Inspector (right):** parameters for the selected node, label, reset buttons, input connections, delete node, plus project name, resolution and seed when nothing is selected.
 - **Previews (right):** live wgpu lit preview and 2x2 tiled preview (map and OpenGL/DirectX normal choice). Both refresh when the graph or a parameter changes. The editor evaluates previews at up to 256 px and shows the wgpu adapter; a software rasteriser is labelled.
 - **Toolbar and shortcuts:** New, From preset, Open (Ctrl+O), Save (Ctrl+S), Save As, Undo (Ctrl+Z), Redo (Ctrl+Shift+Z or Ctrl+Y), Export (Ctrl+E), Fit view, Delete node (Delete).
-- **Export dialog:** output folder, map size 64-4096, map selection, 8/16-bit data maps, OpenGL/DirectX normals, tiled and lit previews with preview size; same options as `glaze render`.
+- **Export interchange panel:** destination, target (Unity, Unreal, glTF, USD, generic), format (PNG 8/16, EXR half/float, TIFF 8/16), colour space (auto, linear, sRGB), map size 64-4096, map selection, normal convention, material checkbox, tiled and lit previews with preview size, plus a live **Files to write** list computed from the same naming rules as `glaze export`.
 - **Error list:** validation and evaluation errors with a Locate button that selects the node, centres the canvas and highlights the port in red.
 
 Example automated runs (used by CI and the showcase):
@@ -263,10 +306,13 @@ xvfb-run -a -s "-screen 0 1280x800x24" \
   ./target/release/glaze-app --preset brick_wall --view edit \
   --size 1280x800 --screenshot editor-node-edit.png
 
-# Open the export dialog over the graph
+# Open the export interchange panel over the graph
 xvfb-run -a -s "-screen 0 1280x800x24" \
   ./target/release/glaze-app --preset brick_wall --view export \
   --size 1280x800 --screenshot editor-export.png
+xvfb-run -a -s "-screen 0 1280x800x24" \
+  ./target/release/glaze-app --preset engine_trim --view export \
+  --size 1280x800 --screenshot editor-export-panel.png
 
 # Open the layers panel (Painted Metal, last layer selected) and a post node
 xvfb-run -a -s "-screen 0 1280x800x24" \
@@ -279,7 +325,7 @@ xvfb-run -a -s "-screen 0 1280x800x24" \
 
 ## Environment and headless notes
 
-- `glaze render --no-previews`, `glaze preview --mode tiled`, `glaze tile-check`, `glaze graph`, `glaze batch` jobs with `"previews": false`: no GPU or display needed.
+- `glaze render --no-previews`, `glaze export`, `glaze import`, `glaze preview --mode tiled`, `glaze tile-check`, `glaze graph`, `glaze batch` jobs with `"previews": false`: no GPU or display needed.
 - On a headless Linux box with Mesa llvmpipe, point Vulkan at the lavapipe ICD (`VK_ICD_FILENAMES` / `VK_DRIVER_FILES`) as described in [PERFORMANCE.md](PERFORMANCE.md). Glaze does not create a window; offscreen wgpu rendering works under llvmpipe without X11 or Wayland.
 - No command modifies a file unless you point it at an output path; `new` refuses to overwrite unless `--force` is given.
 - `glaze-app` needs an X display (or Wayland) and a wgpu adapter. On Linux CI install `xvfb`, `x11-xkb-utils` (xkbcomp is required by Xvfb), `xkb-data`, Mesa (`mesa-vulkan-drivers`, `libvulkan1`) and the usual X11 client libraries, then run it through `xvfb-run -a -s "-screen 0 1280x800x24"`. `glaze-app --screenshot` captures the real window frame through eframe/egui.

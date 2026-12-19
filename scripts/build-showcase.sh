@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Rebuild every showcase asset in examples/renders/ from the nine built-in presets,
+# Rebuild every showcase asset in examples/renders/ from the thirteen built-in presets,
 # the new-node demo projects in examples/nodes/ and the native editor.
 #
 # Outputs per preset (under examples/renders/):
@@ -14,7 +14,8 @@
 # Editor screenshots (real frames captured by the native glaze-app window):
 #   editor-open.png       brick_wall loaded in the editor
 #   editor-node-edit.png  a node added, connected and its parameter edited
-#   editor-export.png     the export dialog over the graph
+#   editor-export.png     the export interchange panel over the graph (Brick Wall)
+#   editor-export-panel.png  the export interchange panel on Engine Trim
 #   editor-errors.png     error list linked to material.roughness
 #   editor-masks.png      worn_pavement open, with the mask nodes visible
 #   editor-scatter.png    terrazzo_tiles open, with tile/scatter nodes visible
@@ -41,7 +42,7 @@ fi
 
 mkdir -p examples/renders
 count=0
-for id in brick_wall wood_planks rusted_metal concrete fabric_weave cobblestone worn_pavement terrazzo_tiles deco_starburst painted_metal layered_stone_wall laminated_floor; do
+for id in brick_wall wood_planks rusted_metal concrete fabric_weave cobblestone worn_pavement terrazzo_tiles deco_starburst painted_metal engine_trim layered_stone_wall laminated_floor; do
   project="examples/materials/${id}.glaze"
   out="examples/renders/${id}"
   echo "== ${id} (maps ${MAP_SIZE}px, lit preview ${PREVIEW_SIZE}px)"
@@ -70,7 +71,7 @@ for project in examples/nodes/*.glaze; do
   count=$((count + 1))
 done
 
-echo "Showcase built: ${count} top-level PNG renders plus 12 map sets in examples/renders/."
+echo "Showcase built: ${count} preset/node top-level PNG renders plus 13 map sets in examples/renders/ (9 editor screenshots follow)."
 
 # Editor screenshots from the native glaze-app window (wgpu + egui). On headless
 # Linux these run under Xvfb with the Mesa llvmpipe software Vulkan adapter.
@@ -91,6 +92,7 @@ for spec in \
   "editor-open:brick_wall:open" \
   "editor-node-edit:brick_wall:edit" \
   "editor-export:brick_wall:export" \
+  "editor-export-panel:engine_trim:export" \
   "editor-errors:starter:errors" \
   "editor-masks:worn_pavement:open" \
   "editor-scatter:terrazzo_tiles:open" \
@@ -102,4 +104,4 @@ for spec in \
     --size 1280x800 --screenshot "examples/renders/${name}.png"
   test -s "examples/renders/${name}.png"
 done
-echo "Editor screenshots built: editor-open.png, editor-node-edit.png, editor-export.png, editor-errors.png, editor-masks.png, editor-scatter.png, editor-layers.png, editor-post.png"
+echo "Editor screenshots built: editor-open.png, editor-node-edit.png, editor-export.png, editor-export-panel.png, editor-errors.png, editor-masks.png, editor-scatter.png, editor-layers.png, editor-post.png"

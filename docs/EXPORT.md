@@ -1,0 +1,283 @@
+# Export interchange
+
+Glaze v0.5.0 adds an interchange export path beside the original v0.4.0 PNG map-set
+export. The original path (`glaze render`, MCP `glaze_export`, and the CLI `batch`/editor
+preview helper) is unchanged so old 8-bit PNG renders stay byte-identical.
+
+What this document covers:
+
+- image formats: PNG 8/16, EXR half/float, TIFF 8/16 (`glaze export --format`)
+- colour-space conversion applied on the way out per map (`--color-space`)
+- target layouts, file naming, channel packing and normals for `generic`, `unity`,
+  `unreal`, `gltf` and `usd` (`glaze export --target`)
+- the glTF JSON and USD USDA material descriptions and `glaze import`
+- the export manifest
+- an honest list of what is not covered
+
+## Honesty and verification
+
+Glaze writes files in these layouts and its own tests read the image bytes and parse the
+material files back with independent libraries (`exr`, `png`, `tiff`, `serde_json`) and
+with Glaze's own reader. **Glaze was not opened in real Unity, Unreal Engine or a USD
+hosting tool in this environment.** Those applications were not available on the Linux
+cloud VM, so compatibility inside those engines is not verified. The layouts and channel
+packing below are documented assumptions based on common conventions; check them in your
+engine and set the texture import settings (sRGB/linear, normal convention, channel
+roles) by hand.
+
+## `glaze export`
+
+```text
+glaze export [OPTIONS] --out <OUT> <FILE>
+  --out <DIR>                    Output folder for exported maps and manifest.json
+  --target <TARGET>              generic | unity | unreal | gltf | usd [default: generic]
+  --format <FORMAT>              png8 | png16 | exr-half | exr-float | tiff8 | tiff16 [default: png8]
+  --color-space <MODE>           auto | linear | srgb [default: auto]
+  --size <N>                     Square map size in pixels, 64..=4096 (default: project resolution)
+  --maps <LIST>                  Comma separated subset of basecolor,height,normal,roughness,metallic,ao,orm [default: all]
+  --material                     Write the portable material description (glTF .gltf JSON; USD always writes .usda)
+  --normal <opengl|directx>      Normal convention for the generic target [default: opengl]
+  --json                         Print the export report (eval/export timings and manifest) as JSON
+```
+
+Format aliases: `exr` is `exr-half`, `tiff`/`tif` is `tiff8`, `png` is `png8`.
+
+`glaze export` evaluates the project once at `--size`, writes the target files and
+`manifest.json`, and does **not** write `preview_tiled.png` or `preview_lit.png` and does
+not need a GPU. The editor Export panel writes the same target files and manifest, and
+can additionally write the tiled and lit previews.
+
+Examples:
+
+```bash
+glaze export examples/materials/engine_trim.glaze --out out/engine_unity --target unity --format png8
+glaze export examples/materials/engine_trim.glaze --out out/engine_ue --target unreal --format png16
+glaze export examples/materials/engine_trim.glaze --out out/engine_gltf --target gltf --format png16 --material
+glaze export examples/materials/engine_trim.glaze --out out/engine_usd --target usd --format png8 --material
+glaze export examples/materials/engine_trim.glaze --out out/engine_exr --format exr-float --color-space linear --maps height,normal,roughness
+glaze import out/engine_gltf/Engine_Trim.gltf --out out/engine_starter.glaze
+```
+
+## Image formats
+
+| Format id | Container | Bit depth / sample type | Channels |
+|---|---|---|---|
+| `png8` | PNG | 8-bit unsigned | gray (1), RGB (3), RGBA (4 only for the Unity mask map) |
+| `png16` | PNG | 16-bit unsigned big-endian | gray (1), RGB (3), RGBA (4 only for the Unity mask map) |
+| `exr-half` (`exr`) | OpenEXR | IEEE half (`float16`) | `Y` (1), `R,G,B` (3), `R,G,B,A` (4 for mask map) |
+| `exr-float` | OpenEXR | IEEE float (`float32`) | `Y` (1), `R,G,B` (3), `R,G,B,A` (4 for mask map) |
+| `tiff8` (`tiff`) | TIFF, uncompressed little-endian | 8-bit unsigned | gray, RGB, RGBA for mask map |
+| `tiff16` | TIFF, uncompressed little-endian | 16-bit unsigned | gray, RGB, RGBA for mask map |
+
+All maps are written at the same chosen format and bit depth: `png16` writes base colour
+as 16-bit RGB too (the old `render` path still writes base colour as 8-bit RGB).
+EXR grayscale maps use one channel named `Y`; colour maps use `R`,`G`,`B`; the Unity mask
+map uses `R`,`G`,`B`,`A`. EXR files are written with the `exr` crate (1.74). TIFF files
+are plain uncompressed strips written with the `tiff` crate (0.11). Encoded bytes are
+deterministic for equal inputs (asserted in the tests for every format).
+
+## Colour space
+
+Glaze stores authored base colour already sRGB-encoded; all data maps (height, normal,
+roughness, metallic, AO, ORM) are stored linear in memory. The export step converts per
+map:
+
+- `--color-space auto` (default, what engines expect):
+  - **basecolor** → sRGB (no numeric change: Glaze base colour is already sRGB-encoded)
+  - **ao** → sRGB (encoded from linear with the IEC 61966-2-1 curve)
+  - **height, normal, roughness, metallic, orm** → linear (no numeric change)
+- `--color-space linear`: every selected map is exported linear. Base colour is decoded
+  sRGB → linear; data maps are unchanged.
+- `--color-space srgb`: every selected map is exported sRGB-encoded. Linear data maps are
+  encoded linear → sRGB; base colour is unchanged.
+
+The sRGB transfer functions used are the standard piecewise sRGB curve
+(`linear_to_srgb` / `srgb_to_linear` in `glaze-core::interchange`); tests pin known values
+(0.5 linear → 0.7353569 sRGB; 0.5 sRGB → 0.21404114 linear) and round-trip tolerance.
+
+The legacy `glaze render` path is **not** changed by this: it still writes `ao.png` as
+linear 8/16-bit gray and keeps its manifest and 8-bit PNG bytes byte-identical to v0.4.0
+(two presets are pinned by FNV-1a hash in `crates/glaze-core/tests/v050_export.rs`).
+`ao.png` from `glaze render` therefore differs in encoding from AO written by the new
+interchange path; use `glaze export` for engine-bound maps.
+
+The PNG, TIFF and EXR files have no embedded ICC/colour-space profile. The colour-space
+choice is recorded per file in `manifest.json` and in the material descriptions; set the
+corresponding import colour space in your engine.
+
+## Targets: naming and channel packing
+
+`<Name>` is the material name reduced to ASCII letters, digits and underscores with
+spaces/punctuation collapsed to `_` and existing case preserved (for example
+`Engine Trim` → `Engine_Trim`). `<name>` in the glTF/USD rows is the same slug. File
+extensions follow `--format`.
+
+Selected maps are respected as follows: a target writes its core file only when at least
+one of the source maps it needs is selected. Individual `roughness`, `metallic` and `ao`
+files are also written when those keys are explicitly selected.
+
+### `generic`
+
+Canonical names, one file per selected map:
+
+| Map key | File | Channels | Normal convention | Default colour space |
+|---|---|---|---|---|
+| basecolor | `basecolor.<ext>` | RGB | — | sRGB |
+| height | `height.<ext>` | gray | — | linear |
+| normal | `normal.<ext>` | RGB | `--normal` (OpenGL default) | linear |
+| roughness | `roughness.<ext>` | gray | — | linear |
+| metallic | `metallic.<ext>` | gray | — | linear |
+| ao | `ao.<ext>` | gray | — | sRGB (auto) |
+| orm | `orm.<ext>` | RGB: R=AO, G=roughness, B=metallic | — | linear |
+
+### `unity`
+
+Assumption: Unity URP/HDRP naming (`T_<Name>_<Role>`) with an HDRP-style packed mask
+map. Unity has no single mask layout that includes height, so height is written as a
+separate texture. Set texture roles and import flags by hand.
+
+| Role | File | Written when | Channels / packing | Colour space | Normal |
+|---|---|---|---|---|---|
+| basecolor | `T_<Name>_BaseColor.<ext>` | basecolor selected | RGB | sRGB | — |
+| normal | `T_<Name>_Normal.<ext>` | normal selected | RGB | linear | OpenGL (green up) |
+| height | `T_<Name>_Height.<ext>` | height selected | gray | linear | — |
+| orm | `T_<Name>_ORM.<ext>` | orm selected | RGB: R=AO, G=roughness, B=metallic | linear | — |
+| mask | `T_<Name>_MaskMap.<ext>` | roughness, metallic or ao selected | **RGBA: R=metallic, G=AO, B=detail mask (0), A=smoothness (1 − roughness)** | linear | — |
+| individual | `T_<Name>_Roughness`, `_Metallic`, `_AO`.<ext> | each map explicitly selected | gray | AO sRGB (auto), others linear | — |
+
+The packed `MaskMap` is the HDRP layout (R metallic, G ambient occlusion, B detail mask,
+A smoothness). URP's mask map uses the same channel roles for metallic/occlusion/detail/
+smoothness; height is not part of it and is written separately as `_Height`. The mask is
+packed from the linear map values, so it stays linear even though standalone `_AO` uses
+the default sRGB encoding.
+
+### `unreal`
+
+Assumption: Unreal's common `_BC` / `_N` / `_ORM` texture naming, with a DirectX
+(green-down) normal map and linear ORM. No `.uasset` or material instance is generated.
+
+| Role | File | Written when | Channels / packing | Colour space | Normal |
+|---|---|---|---|---|---|
+| basecolor | `T_<Name>_BC.<ext>` | basecolor selected | RGB | sRGB | — |
+| normal | `T_<Name>_N.<ext>` | normal selected | RGB, green flipped vs OpenGL | linear | DirectX (green down) |
+| height | `T_<Name>_H.<ext>` | height selected | gray | linear | — |
+| orm | `T_<Name>_ORM.<ext>` | roughness, metallic, ao or orm selected | RGB: R=AO, G=roughness, B=metallic | linear | — |
+| individual | `T_<Name>_Roughness`, `_Metallic`, `_AO`.<ext> | each map explicitly selected | gray | AO sRGB (auto), others linear | — |
+
+### `gltf`
+
+Assumption: glTF 2.0 metallic-roughness texture set. OpenGL normals (green up) as glTF
+expects. The ORM file matches the glTF occlusion (R) plus metallic-roughness (G roughness,
+B metallic) packing, so one texture serves both.
+
+| Role | File | Written when | Channels / packing | Colour space | Normal |
+|---|---|---|---|---|---|
+| basecolor | `<name>_baseColor.<ext>` | basecolor selected | RGB | sRGB | — |
+| normal | `<name>_normal.<ext>` | normal selected | RGB | linear | OpenGL |
+| height | `<name>_height.<ext>` | height selected | gray | linear | — |
+| orm | `<name>_orm.<ext>` | roughness, metallic, ao or orm selected | RGB: R=occlusion, G=roughness, B=metallic | linear | — |
+| individual | `<name>_roughness`, `_metallic`, `_ao`.<ext> | each explicitly selected | gray | AO sRGB (auto), others linear | — |
+| material | `<name>.gltf` | `--material` | glTF 2.0 JSON description | — | — |
+
+With `--material`, `<name>.gltf` contains `asset` (`version: "2.0"`, generator),
+`scene`/`scenes`/`nodes` (one empty node named after the material), `materials` (one
+material with name, `pbrMetallicRoughness` factors 1.0 and `baseColorTexture` /
+`metallicRoughnessTexture`, `normalTexture`, `occlusionTexture`), `textures`, `images`
+(relative `uri` values matching the exported files), `samplers`, and an `extras.glaze`
+block documenting the normal convention, ORM packing and colour spaces. It contains **no
+mesh geometry** and no cameras/lights.
+
+### `usd`
+
+`--target usd` always writes an ASCII `<name>.usda` material description (with or
+without `--material`) plus the selected textures. It is a `UsdPreviewSurface` material
+that references the textures by relative path in the same folder:
+
+- `def Material "<Name>"` with `def Shader "PreviewSurface"` (`info:id = "UsdPreviewSurface"`)
+- a `UsdPrimvarReader_float2` (`uvReader`, `inputs:varname = "st"`)
+- `UsdUVTexture` shaders: `baseColorTexture` (`sourceColorSpace = "sRGB"`,
+  `inputs:diffuseColor.connect`), `normalTexture` (`raw`), `ormTexture` (`raw`, outputs
+  `r`/`g`/`b` connected to `occlusion`/`roughness`/`metallic`), `heightTexture` (`raw`,
+  written when height is selected and not connected to UsdPreviewSurface, which has no
+  height input), and `roughTexture`/`metalTexture`/`aoTexture` when those individual maps
+  are selected.
+- default scalar inputs: `diffuseColor = (1, 1, 1)`, `roughness = 1`, `metallic = 0`,
+  `occlusion = 1`, `useSpecularWorkflow = 0`.
+
+Texture files use `<name>_baseColor`, `_normal`, `_height`, `_orm`, `_roughness`,
+`_metallic`, `_ao` with the same channel content and colour spaces as the glTF target.
+The USDA has no geometry stage and was parsed by Glaze's reader and checked as text; it
+was not opened in a USD tool.
+
+## Material description and `glaze import`
+
+`glaze import <FILE> --out <PROJECT> [--name <NAME>] [--json]` reads a Glaze-written
+`.gltf` (JSON) or `.usda` (ASCII) material description back and creates a valid `.glaze`
+starter project (the neutral starter graph at 512 px, format v2) with:
+
+- the imported material name (or `--name`),
+- a project description that records the source format, material name, texture URIs for
+  base colour, normal, ORM and height, and the factors (base colour, metallic, roughness,
+  normal scale, occlusion strength),
+- the starter graph nodes/connections, which you can edit; Glaze has no image-texture
+  node yet, so the imported texture files are **not** wired into the graph.
+
+`--json` prints the parsed `MaterialDescription` (`name`, `source_format`, texture
+fields, factors, notes). The reader supports the Glaze-generated glTF/USD fields above;
+it is not a general glTF or USD importer for arbitrary third-party files (no binary
+`.glb`, no USD crate, no texture decoding).
+
+Round trip coverage: `crates/glaze-core/tests/v050_export.rs` exports glTF with
+`--material` and USD, parses both back, compares name and texture references, creates
+starter projects and validates them; `crates/glaze-cli/tests/cli_integration.rs` and the
+MCP tool test do the same through the real CLI and MCP tools. The two formats can parse
+each other's material name/texture roles, not convert one file into the other.
+
+## Export manifest
+
+Every target export writes `manifest.json` with `format: "glaze-export"`, `version: 1`,
+`generator`, `target`, `material`, `material_file`, `resolution`, `seed`,
+`normal_convention`, `color_space`, `image_format`, `sample_type`, `files` (each with
+`role`, `file`, `channels`, `bit_depth`, `color_space`, `width`, `height`, `fnv1a64` of
+the bytes) and `assumptions` (the target assumptions listed above). Selectable map names
+are `basecolor`, `height`, `normal`, `roughness`, `metallic`, `ao`, `orm` (the same seven
+canonical keys as the legacy path).
+
+## Editor Export panel
+
+`glaze-app`'s **Export interchange** panel has destination, target, format, colour space,
+map size, normal convention, material checkbox, map checkboxes and previews, plus a live
+**Files to write** list computed from the same naming rules as the CLI (tested against
+real exports). `--view export` opens it; `editor-export.png` (brick_wall) and
+`editor-export-panel.png` (engine_trim) are captured by the showcase script and CI under
+Xvfb with Mesa llvmpipe.
+
+## The `engine_trim` preset
+
+`examples/materials/engine_trim.glaze` is the v0.5.0 export-oriented preset: a layered
+stack (brushed alloy base with map splitter, burnt-orange chipped paint layer masked by
+edge wear, multiply cavity grime layer) and a post chain (post levels, sharpen, AO,
+colour grade, tonemap, map splitter). It validates, tiles seamlessly and is exported and
+checked against every target (`generic`, `unity`, `unreal`, `gltf`, `usd`) in the core
+tests and showcase.
+
+## Not covered
+
+- No decals, no baked lighting, no lightmaps, no AO baking beyond Glaze's procedural
+  `ao_from_height`/`ambient_occlusion` nodes.
+- No shader graph generation, no Unity Shader Graph, no Unreal Material Graph or material
+  instance/`.uasset`, no USD shading variants beyond a simple `UsdPreviewSurface`.
+- No FBX, OBJ, GLB, mesh, rig, camera, animation or scene geometry export. The glTF file
+  has an empty node and no mesh; the USD file has no geometry.
+- No channel-packing editor for arbitrary custom packed maps and no GLB material preview
+  (both were in the original v0.5.0 sketch and were not shipped; see CHANGELOG).
+- No texture import-setting automation (mipmaps, compression, sRGB flags, wrapping) in
+  Unity, Unreal or USD hosts; set them manually.
+- No embedded colour profiles in PNG/TIFF/EXR and no separate occlusion-only glTF chunk:
+  occlusion shares the ORM texture's R channel.
+- No verification in real Unity, Unreal Engine or USD tools; no claim of drop-in
+  compatibility beyond the documented layouts and the files Glaze itself reads back.
+- No general third-party `.gltf`/`.glb`/`.usda` import, no texture image decoding on
+  import, and no node graph reconstruction from imported textures.
+- No multi-material, UDIM, texture arrays, virtual textures, KTX2/Basis or DDS output.
+- `glaze export` does not render lit or tiled previews and needs no GPU.

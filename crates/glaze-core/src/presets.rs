@@ -1,6 +1,6 @@
 //! Built-in example materials and the starter graph.
 //!
-//! The twelve presets are complete `.glaze` projects shipped in `examples/materials/`.
+//! The thirteen presets are complete `.glaze` projects shipped in `examples/materials/`.
 //! They are embedded at compile time so installed binaries can list and write them
 //! without needing the source tree.
 
@@ -94,6 +94,13 @@ pub const PRESETS: &[Preset] = &[
         summary: "Layered painted steel: brushed steel base, a chipped teal paint coat masked by edge wear, and cavity grime multiplied on top, finished with post nodes and a map splitter.",
         file: "painted_metal.glaze",
         source: include_str!("../../../examples/materials/painted_metal.glaze"),
+    },
+    Preset {
+        id: "engine_trim",
+        name: "Engine Trim",
+        summary: "Game-engine trim: layered alloy base, burnt-orange chipped paint, cavity grime and post grade, built to exercise every export target.",
+        file: "engine_trim.glaze",
+        source: include_str!("../../../examples/materials/engine_trim.glaze"),
     },
     Preset {
         id: "layered_stone_wall",

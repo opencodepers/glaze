@@ -1,6 +1,6 @@
 # Performance on the benchmark VM
 
-All numbers in this file were measured on the Freebuff cloud VM that built Glaze v0.1.0, v0.2.0, v0.3.0 and v0.4.0. **The VM has no hardware GPU.** wgpu ran on Mesa llvmpipe, a software rasteriser on the CPU. None of these numbers are hardware GPU numbers, and they must not be quoted as such.
+All numbers in this file were measured on the Freebuff cloud VM that built Glaze v0.1.0, v0.2.0, v0.3.0, v0.4.0 and v0.5.0. **The VM has no hardware GPU.** wgpu ran on Mesa llvmpipe, a software rasteriser on the CPU. None of these numbers are hardware GPU numbers, and they must not be quoted as such.
 
 The numbers below are from a 2 vCPU VM with 3.8 GiB RAM and no root (the Xvfb and Mesa libraries were unpacked into a local prefix). The editor was run under Xvfb (`1280x800x24`) with llvmpipe on the same machine.
 
@@ -27,6 +27,36 @@ source /path/to/vkenv.sh   # sets VK_ICD_FILENAMES / VK_DRIVER_FILES for lavapip
 ./scripts/bench.sh         # target/release/glaze bench --size 512,1024 --preview-size 768
 ./scripts/bench.sh --json  # same measurement, JSON output
 ```
+
+## v0.5.0: export interchange (CPU; same VM)
+
+Measured on the same Freebuff cloud VM on 2026-12-19 with the release profile (`cargo build --release --locked`) and the same Mesa llvmpipe software Vulkan adapter `llvmpipe (LLVM 17.0.6, 256 bits)`, backend Vulkan, device type Cpu (named exactly as in the older tables; **no hardware GPU**). `glaze export` itself is CPU only and does not touch wgpu; the adapter name is recorded for continuity with the editor and lit preview numbers.
+
+### Interchange export wall time (`glaze export`, `engine_trim`, 512 px)
+
+Single warmed-up runs of the whole release process, measured with Python `time.perf_counter` around `./target/release/glaze export examples/materials/engine_trim.glaze --size 512 --out <dir> --json <target/format options>`. `eval` and `export` are the process's own reported seconds; the wall time includes startup and argument parsing. Output size is the total bytes of all files in the output folder including `manifest.json` (one material file when applicable).
+
+| Target / format / options | Eval (ms) | Export encode + write (ms) | Wall time (ms) | Files | Output (KiB) |
+|---|---:|---:|---:|---:|---:|
+| unity / png8 | 458 | 30 | 497 | 8 | 1779 |
+| unity / png16 | 462 | 41 | 513 | 8 | 5770 |
+| unreal / png8 | 455 | 22 | 485 | 7 | 1414 |
+| gltf / png16 / `--material` | 455 | 29 | 493 | 7 | 4623 |
+| usd / png8 / `--material` | 456 | 21 | 486 | 7 | 1417 |
+| generic / png16 | 458 | 29 | 496 | 7 | 4621 |
+| generic / exr-half | 456 | 24 | 490 | 7 | 3916 |
+| generic / exr-float | 459 | 38 | 507 | 7 | 12438 |
+| generic / tiff8 | 466 | 20 | 496 | 7 | 3332 |
+| generic / tiff16 | 461 | 23 | 493 | 7 | 6660 |
+
+All rows evaluate the same 41-node `engine_trim` layered material, so evaluation (about 455–466 ms, single-threaded) dominates; target-specific packing, colour-space conversion, EXR/TIFF/PNG encoding and writes take about 20–41 ms at 512 px on this VM. `unity / png8` writes 8 files because the selected `roughness`, `metallic` and `ao` maps also produce individual textures beside the packed mask; `unreal` and the glTF/USD/generic rows write 7 texture files, and the USD row's material file is included in the count (files column excludes `manifest.json`). EXR float output is the largest at about 12.1 MiB because it stores 32-bit float samples for all seven maps.
+
+### What is not measured for v0.5.0
+
+- No timing inside Unity, Unreal Engine or a USD host: those applications were not available on this VM, so import time and visual results there are not measured or claimed.
+- Only the `engine_trim` preset at 512 px was timed for interchange export; other presets, 1024/2048/4096 px, `--maps` subsets, the editor Export panel and `glaze import` were not benchmarked. The legacy `glaze render` timings below were not re-run on the v0.5.0 binary.
+- Each row is one warmed-up run on a shared 2 vCPU VM, not a distribution.
+- No new editor frame timing was measured for the Export interchange panel; the v0.4.0 editor numbers below remain the latest editor measurements.
 
 ## v0.4.0: post-processing and material layers (software Vulkan)
 

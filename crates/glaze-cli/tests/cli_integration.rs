@@ -43,7 +43,7 @@ fn png_header(bytes: &[u8]) -> (u8, u8) {
 fn version_and_help_cover_the_cli() {
     let (ok, out, _) = run(&["--version"]);
     assert!(ok);
-    assert!(out.contains("glaze 0.4.0"), "version output: {out}");
+    assert!(out.contains("glaze 0.5.0"), "version output: {out}");
     let (ok, out, _) = run(&["--help"]);
     assert!(ok);
     for cmd in [
@@ -54,6 +54,8 @@ fn version_and_help_cover_the_cli() {
         "nodes",
         "layer",
         "render",
+        "export",
+        "import",
         "preview",
         "tile-check",
         "batch",
@@ -155,8 +157,8 @@ fn node_library_is_complete_and_documented() {
     assert!(ok);
     assert_eq!(
         out.matches("### `glaze_").count(),
-        22,
-        "22 documented MCP tools"
+        26,
+        "26 documented MCP tools"
     );
 }
 
@@ -224,13 +226,13 @@ fn project_lifecycle_and_validation_errors() {
 }
 
 #[test]
-fn presets_list_and_write_all_twelve() {
+fn presets_list_and_write_all_thirteen() {
     let (ok, out, _) = run(&["presets", "--json"]);
     assert!(ok);
     let list: Value = serde_json::from_str(&out).unwrap();
-    assert_eq!(list["count"], 12);
+    assert_eq!(list["count"], 13);
     let arr = list["presets"].as_array().expect("preset array");
-    assert_eq!(arr.len(), 12);
+    assert_eq!(arr.len(), 13);
     let ids: Vec<&str> = arr.iter().filter_map(|p| p["id"].as_str()).collect();
     for id in [
         "brick_wall",
@@ -243,6 +245,7 @@ fn presets_list_and_write_all_twelve() {
         "terrazzo_tiles",
         "deco_starburst",
         "painted_metal",
+        "engine_trim",
         "layered_stone_wall",
         "laminated_floor",
     ] {
@@ -499,5 +502,123 @@ fn batch_runs_jobs_and_reports_failures() {
     let (ok, out, err) = run(&["batch", bad.to_str().unwrap()]);
     assert!(!ok);
     assert!(format!("{out}{err}").contains("0 ok, 1 failed"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn export_interchange_and_import_material_round_trip() {
+    let dir = temp_dir("interchange");
+    let out = dir.join("gltf");
+    let (ok, stdout, stderr) = run(&[
+        "export",
+        preset("engine_trim").to_str().unwrap(),
+        "--out",
+        out.to_str().unwrap(),
+        "--target",
+        "gltf",
+        "--format",
+        "png16",
+        "--size",
+        "64",
+        "--maps",
+        "basecolor,height,normal,roughness,metallic,ao,orm",
+        "--material",
+        "--json",
+    ]);
+    assert!(ok, "export failed: {stdout}\n{stderr}");
+    let json: Value = serde_json::from_str(&stdout).unwrap();
+    let report = &json["report"];
+    assert_eq!(report["target"], "gltf");
+    assert_eq!(report["image_format"], "png16");
+    assert_eq!(report["material_file"], "Engine_Trim.gltf");
+    let gltf = out.join("Engine_Trim.gltf");
+    assert!(gltf.is_file());
+    for name in [
+        "Engine_Trim_baseColor.png",
+        "Engine_Trim_normal.png",
+        "Engine_Trim_orm.png",
+        "Engine_Trim_height.png",
+    ] {
+        let bytes = std::fs::read(out.join(name)).unwrap();
+        assert_eq!(
+            png_header(&bytes),
+            (16, if name.contains("height") { 0 } else { 2 }),
+            "{name}"
+        );
+    }
+    let doc: Value = serde_json::from_str(&std::fs::read_to_string(&gltf).unwrap()).unwrap();
+    assert_eq!(doc["materials"][0]["name"], "Engine Trim");
+    let starter = dir.join("imported.glaze");
+    let (ok, stdout, stderr) = run(&[
+        "import",
+        gltf.to_str().unwrap(),
+        "--out",
+        starter.to_str().unwrap(),
+        "--json",
+    ]);
+    assert!(ok, "import failed: {stdout}\n{stderr}");
+    let desc: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(desc["name"], "Engine Trim");
+    assert_eq!(desc["base_color"], "Engine_Trim_baseColor.png");
+    let (ok, _, _) = run(&["validate", starter.to_str().unwrap()]);
+    assert!(ok, "imported starter project must validate");
+
+    // USD target writes a UsdPreviewSurface USDA that imports back too.
+    let usd_out = dir.join("usd");
+    let (ok, stdout, stderr) = run(&[
+        "export",
+        preset("engine_trim").to_str().unwrap(),
+        "--out",
+        usd_out.to_str().unwrap(),
+        "--target",
+        "usd",
+        "--format",
+        "png8",
+        "--size",
+        "64",
+        "--material",
+    ]);
+    assert!(ok, "usd export failed: {stdout}\n{stderr}");
+    let usda = usd_out.join("Engine_Trim.usda");
+    assert!(usda.is_file());
+    assert!(std::fs::read_to_string(&usda)
+        .unwrap()
+        .contains("UsdPreviewSurface"));
+    let starter_usd = dir.join("imported_usd.glaze");
+    let (ok, _, stderr) = run(&[
+        "import",
+        usda.to_str().unwrap(),
+        "--out",
+        starter_usd.to_str().unwrap(),
+        "--name",
+        "USD Starter",
+    ]);
+    assert!(ok, "usd import failed: {stderr}");
+    let (ok, out, _) = run(&["info", starter_usd.to_str().unwrap(), "--json"]);
+    assert!(ok);
+    let info: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(info["name"], "USD Starter");
+
+    // EXR alias and colour-space option parse and write an EXR map.
+    let exr_out = dir.join("exr");
+    let (ok, _, stderr) = run(&[
+        "export",
+        preset("engine_trim").to_str().unwrap(),
+        "--out",
+        exr_out.to_str().unwrap(),
+        "--target",
+        "generic",
+        "--format",
+        "exr",
+        "--color-space",
+        "linear",
+        "--maps",
+        "height",
+        "--size",
+        "64",
+    ]);
+    assert!(ok, "exr export failed: {stderr}");
+    let bytes = std::fs::read(exr_out.join("height.exr")).unwrap();
+    assert_eq!(&bytes[..4], &[0x76, 0x2f, 0x31, 0x01]);
     let _ = std::fs::remove_dir_all(&dir);
 }

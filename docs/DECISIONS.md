@@ -1,6 +1,6 @@
 # Design decisions
 
-Short records of the choices behind Glaze v0.1.0, v0.2.0, v0.3.0 and v0.4.0 and their trade-offs. Dates are December 2026.
+Short records of the choices behind Glaze v0.1.0, v0.2.0, v0.3.0, v0.4.0 and v0.5.0 and their trade-offs. Dates are December 2026.
 
 ## D1. Rust workspace with five focused crates
 
@@ -217,3 +217,43 @@ Short records of the choices behind Glaze v0.1.0, v0.2.0, v0.3.0 and v0.4.0 and 
 **Why.** A benchmark, glibc or platform claim that was not measured is a defect. Allowing a small set of legacy lints keeps the v0.4.0 clippy gate strict for new code without a risky broad refactor of old modules. The release workflow already builds and smoke-tests all archives; no workflow was added.
 
 **Trade-off.** Rustfmt touched files unrelated to v0.4.0, making the v0.4.0 diff larger than the feature diff. The glibc note is verified on the published v0.4.0 Linux archive after release. No speed-up is claimed; layer masking and the new post nodes add CPU work and the measured numbers show that.
+
+## D28. A separate interchange export path; legacy PNG export untouched
+
+**Decision.** v0.5.0 adds `glaze-core::interchange` with `ImageFormat` (png8, png16, exr-half, exr-float, tiff8, tiff16), `ColorSpaceMode`, `ExportTarget`, `export_target`, `planned_file_names`, `read_material_description` and `import_material`. The v0.4.0 `export_map_set`/`export_map_set_selected` functions, their `manifest.json` (`format: "glaze-maps"`) and `glaze render` are not modified. New exports use the `exr` 1.74 and `tiff` 0.11 crates as pure library dependencies; no external binaries are called. Target exports write a new `manifest.json` (`format: "glaze-export"`, version 1) with per-file colour space, channels, bit depth, dimensions, FNV-1a and assumptions. Tests pin the 8-bit PNG output of `brick_wall` and `painted_metal` at 64 px to FNV-1a hashes recorded from the v0.4.0 code path.
+
+**Why.** Old renders must remain reproducible byte-for-byte, while new formats need 16-bit base colour, RGBA mask maps, EXR/TIFF containers and target-specific naming. Keeping two paths is safer than bending the old one. The `exr` and `tiff` crates are pure Rust and work headless without a GPU.
+
+**Trade-off.** Two export paths and two manifest formats exist (`glaze-maps` for render/batch/MCP `glaze_export`; `glaze-export` for `glaze export` and the editor Export panel). Docs explain the difference. `glaze export` writes no previews; the editor panel can add tiled/lit previews on top.
+
+## D29. Colour space applied per map on export, with legacy render left alone
+
+**Decision.** Glaze stores base colour already sRGB-encoded and data maps linear. `--color-space auto` writes base colour unchanged as sRGB, encodes AO linear→sRGB, and leaves height/normal/roughness/metallic/ORM unchanged as linear. `--color-space linear` decodes base colour sRGB→linear; `--color-space srgb` encodes linear data maps. Conversion uses the standard piecewise sRGB curve. The conversion is applied to the f32 raster before quantising to 8/16-bit or writing float EXR. No ICC profile is embedded; the manifest and material descriptions record the per-file colour space.
+
+**Why.** The requirement is that engines get base colour and AO as sRGB and data maps linear by default, with an explicit override; the internal base colour is already sRGB, so the default base-colour bytes stay identical. Applying conversion before quantisation avoids banding and gives exact deterministic values for the conversion tests. Leaving the legacy `glaze render` AO linear keeps v0.4.0 byte-identical, so the docs call out the difference explicitly.
+
+**Trade-off.** `ao.png` from `glaze render` and standalone AO from `glaze export --color-space auto` use different encodings; the packed Unity mask and ORM keep linear AO deliberately because those containers are sampled as linear data. PNG/TIFF/EXR have no embedded profile, so import settings must match the manifest.
+
+## D30. Target naming and packing assumptions, stated instead of guessed
+
+**Decision.** Targets: `generic` canonical names with `--normal`; `unity` uses `T_<Name>_BaseColor`, `_Normal` (OpenGL), `_Height`, `_ORM` and a packed RGBA `_MaskMap` in HDRP layout (R=metallic, G=AO, B=detail mask 0, A=smoothness=1−roughness), plus standalone `_Roughness`/`_Metallic`/`_AO` when selected; `unreal` uses `T_<Name>_BC`, `_N` with DirectX green flip, `_ORM` (R=AO, G=roughness, B=metallic), `_H` and optional individual maps; `gltf` uses `<name>_baseColor`, `_normal` (OpenGL), `_orm` (R=occlusion, G=roughness, B=metallic), `_height`, optional `<name>.gltf`; `usd` writes `<name>.usda` ASCII `UsdPreviewSurface` always (and honors `--material`) referencing the exported textures by relative path. Unity has no standard mask-map height channel, so height is separate and this assumption is documented. Every report/manifest lists the assumptions.
+
+**Why.** Engines disagree on normal convention and channel packing; choosing common conventions and writing them down is more honest than claiming universal compatibility. Using one ORM texture for glTF occlusion and metallic-roughness is the glTF 2.0 convention. Separating height keeps Unity's mask map compatible with HDRP's mask layout.
+
+**Trade-off.** Unity URP users must set the mask texture role and import flags by hand; Unreal gets no `.uasset`/material instance; no FBX/OBJ/mesh is written. The files were not opened in real Unity, Unreal or USD tools in this environment, so compatibility is limited to the documented layout and Glaze's own tests.
+
+## D31. Portable material descriptions and a starter-project `glaze import`
+
+**Decision.** With `--material`, the glTF target writes a glTF 2.0 JSON (`asset.version "2.0"`, one material with pbr factors 1.0 and texture references, textures/images/samplers, an empty node and `extras.glaze` notes). The USD target writes an ASCII `UsdPreviewSurface` `.usda` with `UsdUVTexture` shaders and relative `@file@` references. `read_material_description` parses these Glaze-generated files (glTF via `serde_json`, USDA via a small line-based reader); `glaze import` creates a valid format-v2 `.glaze` project using the starter graph at 512 px, with the imported material name and a description recording source format, texture names and factors. It does not decode textures or build a node graph from them. Tests round-trip glTF and USD through the reader and `glaze import`, plus CLI and MCP paths.
+
+**Why.** The round trip is tested for Glaze's own material documents rather than merely claimed, without adding a texture-loading node in a milestone that is about export rather than new nodes. Using `serde_json` avoids a new JSON dependency and keeps glTF output deterministic. A full USDA parser or `usd` crate would be heavy for a small material description and would still not be a USD host.
+
+**Trade-off.** The reader is not a general glTF/GLB/USD importer, and the imported starter project keeps texture references in metadata rather than wired into the graph. A future image-texture node can complete the import path.
+
+## D32. v0.5.0 scope, verification limits and tooling
+
+**Decision.** v0.5.0 adds four MCP tools (`glaze_list_export_targets`, `glaze_export_interchange`, `glaze_read_material`, `glaze_import_material`; 26 total), `glaze export`/`glaze import`, the editor Export interchange panel, and the layered export preset `engine_trim` (thirteen presets). The showcase script adds the `engine_trim` preset renders and `editor-export-panel.png` (39 preset renders, 27 node renders, 9 editor screenshots, 13 map sets, 75 top-level PNGs); the showcase workflow stays upload-only with `permissions: contents: read`. The GLB material preview with mesh and the channel packing editor from the original v0.5 sketch are not shipped and are listed in the CHANGELOG known limits and roadmap. Tests run without a GPU (102 tests on the benchmark VM) and include EXR read-back, colour-space values, packing, material parsing/round trip, byte determinism and unchanged v0.4.0 PNG hashes. Export timings and the editor remain measured only on the same software-Vulkan VM.
+
+**Why.** The release must be honest about what was verified. Export files are checked with independent crates and Glaze's reader, but no Unity, Unreal or USD application was available on the VM, so engine compatibility is not claimed. Keeping the showcase upload-only avoids the v0.3 commit churn from llvmpipe differences.
+
+**Trade-off.** No real engine import verification, no hardware GPU timing, no macOS/Windows run on real machines, unsigned binaries; `glaze export` has no batch op (use shell scripts or existing render batch for legacy sets). The new format crates increase the binary size; release workflow and archive smoke tests cover them.

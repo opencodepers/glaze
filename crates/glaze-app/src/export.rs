@@ -1,8 +1,9 @@
-//! Export dialog for the editor. It mirrors the CLI export options (size, bit depth,
-//! OpenGL/DirectX normals, previews) and adds per-map selection.
+//! Export panel for the editor. It mirrors the CLI interchange export options (target,
+//! format, colour space, size, maps, material description, previews) and previews the
+//! file names that will be written.
 //!
 //! [`run_export`] is pure filesystem work over a [`Project`] and is unit tested
-//! headless; the dialog in [`ExportDialog::ui`] only edits [`ExportSettings`].
+//! headless; the panel in [`ExportDialog::ui`] only edits [`ExportSettings`].
 
 use eframe::egui;
 use egui::{Color32, RichText};
@@ -10,17 +11,24 @@ use glaze_core::error::{GlazeError, Result};
 use glaze_core::eval::evaluate;
 use glaze_core::export::{self, NormalConvention};
 use glaze_core::graph::Project;
+use glaze_core::interchange::{self, ColorSpaceMode, ExportRequest, ExportTarget, ImageFormat};
 use glaze_core::MAP_KEYS;
 use std::path::PathBuf;
 
-/// Editor export options. Defaults match the CLI defaults.
+/// Editor export options. Defaults follow the interchange export defaults for engine use.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ExportSettings {
     pub out_dir: PathBuf,
     /// Square map size in pixels (64..=4096).
     pub size: u32,
-    /// Bit depth for linear data maps: 8 or 16. Base colour is always 8-bit sRGB.
-    pub bit_depth: u8,
+    /// Target layout: generic, unity, unreal, gltf or usd.
+    pub target: ExportTarget,
+    /// Output image format (PNG 8/16, EXR half/float, TIFF 8/16).
+    pub format: ImageFormat,
+    /// Colour-space choice: auto (per-map defaults), linear or srgb.
+    pub color_space: ColorSpaceMode,
+    /// Write the portable material description (glTF JSON; USD always writes usda).
+    pub material: bool,
     pub convention: NormalConvention,
     /// Selected maps, in any order (written in canonical order).
     pub maps: Vec<String>,
@@ -31,12 +39,16 @@ pub struct ExportSettings {
 }
 
 impl ExportSettings {
-    /// Defaults for a project: its resolution, all maps, 8-bit, OpenGL, previews on.
+    /// Defaults for a project: its resolution, Unity target, PNG 8, auto colour space,
+    /// material description on, all maps selected, OpenGL, previews on.
     pub fn for_project(project: &Project) -> Self {
         Self {
             out_dir: PathBuf::from(format!("export/{}", slug(&project.name))),
             size: project.resolution.clamp(64, 4096),
-            bit_depth: 8,
+            target: ExportTarget::Unity,
+            format: ImageFormat::Png8,
+            color_space: ColorSpaceMode::Auto,
+            material: true,
             convention: NormalConvention::OpenGl,
             maps: MAP_KEYS.iter().map(|s| s.to_string()).collect(),
             previews: true,
@@ -52,23 +64,50 @@ impl ExportSettings {
             .filter(|k| self.maps.iter().any(|m| m == k))
             .collect()
     }
+
+    fn request<'a>(&'a self, maps: &'a [&'a str]) -> ExportRequest<'a> {
+        ExportRequest {
+            target: self.target,
+            format: self.format,
+            color_space: self.color_space,
+            normal_convention: self.convention,
+            selected: maps,
+            material: self.material,
+        }
+    }
 }
 
 fn slug(name: &str) -> String {
     let mut out = String::new();
     for c in name.chars() {
         if c.is_ascii_alphanumeric() {
-            out.push(c.to_ascii_lowercase());
+            out.push(c);
         } else if !out.ends_with('_') && !out.is_empty() {
             out.push('_');
         }
     }
     let out = out.trim_matches('_').to_string();
     if out.is_empty() {
-        "material".to_string()
+        "Material".to_string()
     } else {
         out
     }
+}
+
+/// File names the Export panel will write, for the live preview list.
+pub fn planned_files(project: &Project, settings: &ExportSettings) -> Vec<String> {
+    let maps = settings.selected_maps();
+    let req = settings.request(&maps);
+    let mut files = match interchange::planned_file_names(&project.name, &req) {
+        Ok(f) => f,
+        Err(_) => return Vec::new(),
+    };
+    if settings.previews {
+        files.push("preview_tiled.png".to_string());
+        files.push("preview_lit.png".to_string());
+    }
+    files.push("manifest.json".to_string());
+    files
 }
 
 /// One entry of the exported files list.
@@ -98,8 +137,8 @@ impl ExportSummary {
     }
 }
 
-/// Run an export: validate, evaluate at the chosen size, write the selected maps and
-/// manifest, and render previews when requested.
+/// Run an export: validate, evaluate at the chosen size, write the target maps and
+/// material description, manifest, and previews when requested.
 pub fn run_export(project: &Project, settings: &ExportSettings) -> Result<ExportSummary> {
     if settings.size < glaze_core::graph::MIN_RESOLUTION
         || settings.size > glaze_core::graph::MAX_RESOLUTION
@@ -109,12 +148,6 @@ pub fn run_export(project: &Project, settings: &ExportSettings) -> Result<Export
             settings.size,
             glaze_core::graph::MIN_RESOLUTION,
             glaze_core::graph::MAX_RESOLUTION
-        )));
-    }
-    if settings.bit_depth != 8 && settings.bit_depth != 16 {
-        return Err(GlazeError::usage(format!(
-            "bit depth must be 8 or 16, got {}",
-            settings.bit_depth
         )));
     }
     if settings.out_dir.as_os_str().is_empty() {
@@ -134,21 +167,25 @@ pub fn run_export(project: &Project, settings: &ExportSettings) -> Result<Export
     project.validate_strict()?;
     let started = std::time::Instant::now();
     let ev = evaluate(project, Some(settings.size as usize))?;
-    let manifest = export::export_map_set_selected(
+    let req = settings.request(&maps);
+    let report = interchange::export_target(
         &ev.material,
         &project.name,
         project.seed,
         &settings.out_dir,
-        settings.bit_depth,
-        settings.convention,
-        &maps,
-        settings.previews,
+        &req,
     )?;
-    let mut files: Vec<String> = manifest.files.iter().map(|f| f.file.clone()).collect();
+    let mut files: Vec<String> = report.files.iter().map(|f| f.file.clone()).collect();
+    if !report.material_file.is_empty() {
+        files.push(report.material_file.clone());
+    }
     let mut lit_preview = None;
     let mut adapter = None;
     let mut software = false;
     if settings.previews {
+        let tiled = ev.material.base_color.tiled(2);
+        let bytes = export::encode_png(&tiled, 8, true)?;
+        export::write_bytes(&settings.out_dir.join("preview_tiled.png"), &bytes)?;
         files.push("preview_tiled.png".to_string());
         let preview_size = settings.preview_size.clamp(64, 2048);
         let preview = glaze_render::write_preview_png(
@@ -175,7 +212,7 @@ pub fn run_export(project: &Project, settings: &ExportSettings) -> Result<Export
     })
 }
 
-/// State of the export dialog window.
+/// State of the export panel window.
 #[derive(Debug, Clone)]
 pub struct ExportDialog {
     pub show: bool,
@@ -215,26 +252,26 @@ impl ExportDialog {
         self.show = true;
     }
 
-    /// Draw the export dialog. Returns true when the project was exported.
+    /// Draw the export panel. Returns true when the project was exported.
     pub fn ui(&mut self, ctx: &egui::Context, project: &Project) -> bool {
         let mut exported = false;
         if !self.show {
             return false;
         }
         let mut open = self.show;
-        egui::Window::new("Export map set")
+        egui::Window::new("Export interchange")
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
-            .default_width(430.0)
+            .default_width(500.0)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
                 ui.label(RichText::new(format!("Project: {}", project.name)).strong());
                 ui.add_space(4.0);
                 egui::Grid::new("export-grid").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
-                    ui.label("Output folder");
+                    ui.label("Destination");
                     ui.horizontal(|ui| {
-                        if ui.add(egui::TextEdit::singleline(&mut self.out_dir_text).desired_width(245.0)).changed() {
+                        if ui.add(egui::TextEdit::singleline(&mut self.out_dir_text).desired_width(290.0)).changed() {
                             let trimmed = self.out_dir_text.trim();
                             if !trimmed.is_empty() {
                                 self.settings.out_dir = PathBuf::from(trimmed);
@@ -249,6 +286,36 @@ impl ExportDialog {
                     });
                     ui.end_row();
 
+                    ui.label("Target");
+                    egui::ComboBox::from_id_salt("export-target")
+                        .selected_text(self.settings.target.as_str())
+                        .show_ui(ui, |ui| {
+                            for t in [ExportTarget::Unity, ExportTarget::Unreal, ExportTarget::Gltf, ExportTarget::Usd, ExportTarget::Generic] {
+                                ui.selectable_value(&mut self.settings.target, t, t.as_str());
+                            }
+                        });
+                    ui.end_row();
+
+                    ui.label("Format");
+                    egui::ComboBox::from_id_salt("export-format")
+                        .selected_text(self.settings.format.as_str())
+                        .show_ui(ui, |ui| {
+                            for f in [ImageFormat::Png8, ImageFormat::Png16, ImageFormat::ExrHalf, ImageFormat::ExrFloat, ImageFormat::Tiff8, ImageFormat::Tiff16] {
+                                ui.selectable_value(&mut self.settings.format, f, f.as_str());
+                            }
+                        });
+                    ui.end_row();
+
+                    ui.label("Colour space");
+                    egui::ComboBox::from_id_salt("export-color-space")
+                        .selected_text(self.settings.color_space.as_str())
+                        .show_ui(ui, |ui| {
+                            for c in [ColorSpaceMode::Auto, ColorSpaceMode::Linear, ColorSpaceMode::Srgb] {
+                                ui.selectable_value(&mut self.settings.color_space, c, c.as_str());
+                            }
+                        });
+                    ui.end_row();
+
                     ui.label("Map size");
                     ui.horizontal(|ui| {
                         ui.add(egui::DragValue::new(&mut self.settings.size).range(64..=4096).speed(8));
@@ -256,19 +323,16 @@ impl ExportDialog {
                     });
                     ui.end_row();
 
-                    ui.label("Data bit depth");
-                    ui.horizontal(|ui| {
-                        ui.radio_value(&mut self.settings.bit_depth, 8, "8-bit");
-                        ui.radio_value(&mut self.settings.bit_depth, 16, "16-bit");
-                        ui.label("base colour is always 8-bit");
-                    });
-                    ui.end_row();
-
                     ui.label("Normal map");
                     ui.horizontal(|ui| {
                         ui.radio_value(&mut self.settings.convention, NormalConvention::OpenGl, "OpenGL");
                         ui.radio_value(&mut self.settings.convention, NormalConvention::DirectX, "DirectX");
+                        ui.label("(engine targets set their convention)");
                     });
+                    ui.end_row();
+
+                    ui.label("Material");
+                    ui.checkbox(&mut self.settings.material, "Write portable material (glTF .gltf / USD .usda)");
                     ui.end_row();
 
                     ui.label("Previews");
@@ -304,6 +368,19 @@ impl ExportDialog {
                         }
                     }
                 });
+
+                ui.add_space(6.0);
+                ui.label(RichText::new("Files to write").strong());
+                let planned = planned_files(project, &self.settings);
+                if planned.is_empty() {
+                    ui.label(RichText::new("Select at least one map.").color(Color32::from_rgb(220, 190, 120)));
+                } else {
+                    egui::ScrollArea::vertical().max_height(128.0).show(ui, |ui| {
+                        for f in &planned {
+                            ui.monospace(format!("  {f}"));
+                        }
+                    });
+                }
 
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
@@ -357,48 +434,52 @@ mod tests {
     }
 
     #[test]
-    fn export_runner_matches_cli_options_and_map_selection() {
+    fn export_runner_uses_target_options_and_previews_planned_files() {
         let project = starter_project("App Export", 64);
         let dir = temp_dir("export");
         let settings = ExportSettings {
             out_dir: dir.clone(),
             size: 64,
-            bit_depth: 16,
-            convention: NormalConvention::DirectX,
+            target: ExportTarget::Unreal,
+            format: ImageFormat::Png16,
+            color_space: ColorSpaceMode::Auto,
+            material: false,
+            convention: NormalConvention::OpenGl,
             maps: vec!["height".into(), "normal".into(), "basecolor".into()],
             previews: false,
             preview_size: 128,
         };
+        let planned = planned_files(&project, &settings);
         let summary = run_export(&project, &settings).expect("export succeeds");
         assert!(summary.lit_preview.is_none());
-        for name in ["basecolor.png", "height.png", "normal.png", "manifest.json"] {
+        for name in [
+            "T_App_Export_BC.png",
+            "T_App_Export_N.png",
+            "T_App_Export_H.png",
+            "manifest.json",
+        ] {
             assert!(dir.join(name).is_file(), "missing {name}");
         }
         for name in [
-            "roughness.png",
-            "metallic.png",
-            "ao.png",
-            "orm.png",
+            "T_App_Export_ORM.png",
             "preview_tiled.png",
             "preview_lit.png",
         ] {
             assert!(!dir.join(name).exists(), "{name} should not be written");
         }
-        let manifest: export::ExportManifest =
+        assert_eq!(planned, summary.files);
+        let report: interchange::ExportReport =
             serde_json::from_str(&std::fs::read_to_string(dir.join("manifest.json")).unwrap())
                 .unwrap();
-        assert_eq!(manifest.normal_convention, NormalConvention::DirectX);
-        assert_eq!(manifest.data_bit_depth, 16);
-        assert_eq!(manifest.files.len(), 3);
-        assert_eq!(manifest.resolution, 64);
-        let normal = manifest.files.iter().find(|f| f.name == "normal").unwrap();
+        assert_eq!(report.target, "unreal");
+        assert_eq!(report.image_format, "png16");
+        assert_eq!(report.normal_convention, "directx");
+        assert_eq!(report.files.len(), 3);
+        assert_eq!(report.resolution, 64);
+        let normal = report.files.iter().find(|f| f.role == "normal").unwrap();
+        assert_eq!(normal.file, "T_App_Export_N.png");
         assert_eq!(normal.bit_depth, 16);
-        let base = manifest
-            .files
-            .iter()
-            .find(|f| f.name == "basecolor")
-            .unwrap();
-        assert_eq!(base.bit_depth, 8);
+        assert_eq!(normal.color_space, "linear");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -425,12 +506,6 @@ mod tests {
             .message
             .contains("outside"));
         settings.size = 64;
-        settings.bit_depth = 12;
-        assert!(run_export(&project, &settings)
-            .unwrap_err()
-            .message
-            .contains("bit depth"));
-        settings.bit_depth = 8;
         let mut invalid = project.clone();
         invalid
             .connections
@@ -446,9 +521,12 @@ mod tests {
         let project = starter_project("My Material!", 256);
         let s = ExportSettings::for_project(&project);
         assert_eq!(s.size, 256);
-        assert_eq!(s.bit_depth, 8);
+        assert_eq!(s.target, ExportTarget::Unity);
+        assert_eq!(s.format, ImageFormat::Png8);
+        assert_eq!(s.color_space, ColorSpaceMode::Auto);
+        assert!(s.material);
         assert_eq!(s.convention, NormalConvention::OpenGl);
         assert_eq!(s.selected_maps(), MAP_KEYS.to_vec());
-        assert_eq!(slug("My Material!"), "my_material");
+        assert_eq!(slug("My Material!"), "My_Material");
     }
 }

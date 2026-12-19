@@ -2,7 +2,7 @@
 
 ## Project file
 
-A `.glaze` file is UTF-8 JSON. Glaze v0.4.0 reads format versions 1 and 2 and writes version 2. Unknown top-level or node fields are rejected on load (`E_FORMAT` / `E_PARSE`), while missing optional fields take their defaults. A file whose `version` is newer than the running build returns `E_VERSION` telling you to upgrade Glaze, even if the rest of the document would not parse as v2.
+A `.glaze` file is UTF-8 JSON. Glaze v0.5.0 reads format versions 1 and 2 and writes version 2 (the v0.5.0 export interchange work does not change the `.glaze` file format). Unknown top-level or node fields are rejected on load (`E_FORMAT` / `E_PARSE`), while missing optional fields take their defaults. A file whose `version` is newer than the running build returns `E_VERSION` telling you to upgrade Glaze, even if the rest of the document would not parse as v2.
 
 ```json
 {
@@ -47,7 +47,7 @@ A `.glaze` file is UTF-8 JSON. Glaze v0.4.0 reads format versions 1 and 2 and wr
 | Field | Type | Required | Notes |
 |---|---|---|---|
 | `format` | string | yes | Must be exactly `"glaze"`. |
-| `version` | integer | yes | Format version. v0.4.0 supports `1..=2`; files are saved as `2`. |
+| `version` | integer | yes | Format version. v0.5.0 supports `1..=2`; files are saved as `2`. |
 | `name` | string | yes | Display name; also used in manifest and graph drawings. |
 | `description` | string | no | Notes; omitted when empty. |
 | `resolution` | integer | yes | Preferred square map size, 64..=4096. Used when `render`/`preview` have no `--size`. |
@@ -144,16 +144,20 @@ Evaluation visits nodes in deterministic topological order (ready nodes are pick
 | `orm.png` | RGB: R = AO, G = roughness, B = metallic | linear | 8 or 16 |
 | `preview_tiled.png` | RGB, 2×2 tiled base colour (side = 2 × resolution) | sRGB | 8 |
 | `preview_lit.png` | RGB, offscreen wgpu lit preview | sRGB | 8 |
-| `manifest.json` | description of the export | JSON | — |
+| `manifest.json` | description of the legacy export (`format: "glaze-maps"`) | JSON | — |
 
 Normal convention: Glaze generates tangent-space normals from the height field with +X right, +Y up (OpenGL). `--normal directx` flips the green channel (Y) for engines that expect +Y down. The ORM file always packs R=AO, G=roughness, B=metallic.
 
 `manifest.json` has `format: "glaze-maps"`, `version: 1`, `generator`, `material`, `resolution`, `seed`, `normal_convention`, `data_bit_depth`, `files` (name, file, channels, bit_depth, color_space, width, height, `fnv1a64` of the PNG bytes), `preview_tiled` and `notes`. `preview_lit.png` is noted in `notes` and is written alongside the manifest when previews are enabled (the manifest field list covers the seven map files plus the tiled preview reference; lit preview presence is reported by the CLI/MCP result, not as a manifest file entry).
 
+### Interchange export manifest (`glaze export`)
+
+The legacy `glaze render` / `glaze_export` layout above is unchanged in v0.5.0. The new `glaze export --target ...` command writes its own `manifest.json` with `format: "glaze-export"`, `version: 1`, `generator`, `target`, `material`, `material_file`, `resolution`, `seed`, `normal_convention`, `color_space`, `image_format`, `sample_type`, `files` (`role`, `file`, `channels`, `bit_depth`, `color_space`, `width`, `height`, `fnv1a64`) and `assumptions`. Target layouts, channel packing, colour-space rules and the glTF/USD material descriptions are specified in [EXPORT.md](EXPORT.md).
+
 ## Versioning policy
 
 - `format` stays `"glaze"`. `version` increments only for breaking file changes: renamed or removed fields, changed parameter encodings, new schema that older readers cannot safely ignore, or changed node math that alters golden outputs.
-- Version 2 was introduced in v0.4.0 for the `layers` array. Version 1 files remain readable with an empty layer stack and upgrade on save as described above.
+- Version 2 was introduced in v0.4.0 for the `layers` array. Version 1 files remain readable with an empty layer stack and upgrade on save as described above. v0.5.0 adds no `.glaze` fields and keeps format version 2.
 - Additive changes (new node types, new optional parameters or fields with defaults) keep the version and are listed in [CHANGELOG.md](CHANGELOG.md).
 - A newer file on an older binary must fail with `E_VERSION` and an upgrade message. This is tested.
 - Format v2 is the planned stable format for the v1.0.0 milestone (see [ROADMAP.md](ROADMAP.md)) with a compatibility guarantee.

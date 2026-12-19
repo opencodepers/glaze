@@ -12,6 +12,7 @@ use glaze_core::eval::evaluate;
 use glaze_core::export::{self, NormalConvention};
 use glaze_core::graph::{load_project, load_validated, save_project, Layer, Project};
 use glaze_core::graphviz::{graph_svg, write_graph_png};
+use glaze_core::interchange::{self, ColorSpaceMode, ExportRequest, ExportTarget, ImageFormat};
 use glaze_core::layers::{self, LayerPatch};
 use glaze_core::nodes::{node_reference_markdown, node_specs, node_to_json, ParamKind};
 use glaze_core::presets::{load_preset, starter_project, PRESETS};
@@ -59,6 +60,10 @@ enum Command {
     Layer(LayerArgs),
     /// Render a full PBR map set (PNG + manifest + previews)
     Render(RenderArgs),
+    /// Export engine-ready maps and an optional portable material (Unity, Unreal, glTF, USD, generic)
+    Export(ExportArgs),
+    /// Read a Glaze glTF or USD material description back into a starter .glaze project
+    Import(ImportArgs),
     /// Render a preview PNG: lit PBR preview (wgpu) or 2x2 tiled map
     Preview(PreviewArgs),
     /// Check that all PBR maps tile seamlessly across their edges
@@ -333,6 +338,8 @@ fn run(command: Command) -> Result<i32> {
         Command::Nodes(args) => cmd_nodes(args),
         Command::Layer(args) => cmd_layer(args),
         Command::Render(args) => cmd_render(args),
+        Command::Export(args) => cmd_export(args),
+        Command::Import(args) => cmd_import(args),
         Command::Preview(args) => cmd_preview(args),
         Command::TileCheck(args) => cmd_tile_check(args),
         Command::Batch { jobs } => cmd_batch(&jobs),
@@ -904,6 +911,141 @@ fn cmd_layer(args: LayerArgs) -> Result<i32> {
             Ok(0)
         }
     }
+}
+
+#[derive(Args)]
+struct ExportArgs {
+    /// Project file (.glaze)
+    file: PathBuf,
+    /// Output folder for exported maps and manifest.json
+    #[arg(long)]
+    out: PathBuf,
+    /// Target layout: generic, unity, unreal, gltf or usd
+    #[arg(long, default_value = "generic")]
+    target: String,
+    /// Image format: png8, png16, exr-half, exr-float, tiff8 or tiff16 (exr = exr-half, tiff = tiff8)
+    #[arg(long, default_value = "png8")]
+    format: String,
+    /// Colour space: auto (basecolor and ao sRGB, data linear), linear or srgb
+    #[arg(long, default_value = "auto")]
+    color_space: String,
+    /// Square map size in pixels (default: project resolution)
+    #[arg(long)]
+    size: Option<usize>,
+    /// Comma separated maps: basecolor,height,normal,roughness,metallic,ao,orm (default: all)
+    #[arg(long)]
+    maps: Option<String>,
+    /// Write a portable material description (glTF .gltf JSON or USD .usda); USD always writes .usda
+    #[arg(long)]
+    material: bool,
+    /// Normal convention for the generic target: opengl or directx (engine targets override this)
+    #[arg(long, default_value = "opengl")]
+    normal: String,
+    /// Print the export manifest as JSON
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Args)]
+struct ImportArgs {
+    /// Material description written by Glaze (.gltf or .usda)
+    file: PathBuf,
+    /// Output .glaze starter project
+    #[arg(long)]
+    out: PathBuf,
+    /// Override the imported material name
+    #[arg(long)]
+    name: Option<String>,
+    /// Print the parsed material description as JSON
+    #[arg(long)]
+    json: bool,
+}
+
+fn cmd_export(args: ExportArgs) -> Result<i32> {
+    let target = ExportTarget::parse(&args.target)?;
+    let format = ImageFormat::parse(&args.format)?;
+    let color_space = ColorSpaceMode::parse(&args.color_space)?;
+    let normal = NormalConvention::parse(&args.normal)?;
+    let selected: Vec<String> = match &args.maps {
+        Some(list) => list
+            .split(',')
+            .map(|m| m.trim().to_ascii_lowercase())
+            .filter(|m| !m.is_empty())
+            .collect(),
+        None => glaze_core::MAP_KEYS.iter().map(|k| k.to_string()).collect(),
+    };
+    if selected.is_empty() {
+        return Err(GlazeError::usage("select at least one map with --maps"));
+    }
+    let selected_refs: Vec<&str> = selected.iter().map(|s| s.as_str()).collect();
+    let project = load_validated(&args.file)?;
+    let t0 = Instant::now();
+    let ev = evaluate(&project, args.size)?;
+    let t_eval = t0.elapsed();
+    let req = ExportRequest {
+        target,
+        format,
+        color_space,
+        normal_convention: normal,
+        selected: &selected_refs,
+        material: args.material,
+    };
+    let t1 = Instant::now();
+    let report =
+        interchange::export_target(&ev.material, &project.name, project.seed, &args.out, &req)?;
+    let t_export = t1.elapsed();
+    if args.json {
+        let out = serde_json::json!({
+            "out_dir": args.out.display().to_string(),
+            "eval_seconds": t_eval.as_secs_f64(),
+            "export_seconds": t_export.as_secs_f64(),
+            "report": report,
+        });
+        println!("{}", serde_json::to_string_pretty(&out).unwrap());
+        return Ok(0);
+    }
+    println!(
+        "Exported \"{}\" at {}x{} to {} in {:.2}s (eval) + {:.2}s (export).",
+        project.name,
+        ev.resolution,
+        ev.resolution,
+        args.out.display(),
+        t_eval.as_secs_f32(),
+        t_export.as_secs_f32()
+    );
+    println!(
+        "Target: {}   format: {}   colour space: {}   normal: {}",
+        report.target, report.image_format, report.color_space, report.normal_convention
+    );
+    for f in &report.files {
+        println!(
+            "  {:<34} {:<6} {}-bit {:<7} {}x{}",
+            f.file, f.channels, f.bit_depth, f.color_space, f.width, f.height
+        );
+    }
+    if !report.material_file.is_empty() {
+        println!("  {}", report.material_file);
+    }
+    println!("  manifest.json");
+    Ok(0)
+}
+
+fn cmd_import(args: ImportArgs) -> Result<i32> {
+    let project = interchange::import_material(&args.file, &args.out, args.name.as_deref())?;
+    if args.json {
+        let desc = interchange::read_material_description(&args.file)?;
+        println!("{}", serde_json::to_string_pretty(&desc).unwrap());
+    } else {
+        println!(
+            "Imported material \"{}\" from {} as starter project {} ({} nodes, {} layers).",
+            project.name,
+            args.file.display(),
+            args.out.display(),
+            project.nodes.len(),
+            project.layers.len()
+        );
+    }
+    Ok(0)
 }
 
 fn cmd_render(args: RenderArgs) -> Result<i32> {
