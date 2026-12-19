@@ -1,0 +1,31 @@
+name: Sync v0.5.0
+
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: Payload URL
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Fetch payload and commit
+        env:
+          URL: ${{ inputs.url }}
+        run: |
+          set -euo pipefail
+          curl -fL -H "Referer: https://qu.ax/heNhT" "$URL" -o /tmp/payload.tar.gz
+          tar -xzf /tmp/payload.tar.gz -C .
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Glaze v0.5.0: export interchange" -m "Adds engine-ready export targets, PNG16/EXR/TIFF output, colour-space conversion, glTF/USD material round trips, editor Export panel, MCP tools, tests and docs."
+          git push origin HEAD:main
