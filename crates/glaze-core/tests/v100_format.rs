@@ -106,7 +106,8 @@ fn v3_fixture_is_already_stable_and_newer_versions_are_rejected() {
     assert_eq!(from, 3);
     assert_eq!(project.version, 3);
     let canonical = project_to_json(&project).unwrap();
-    assert_eq!(canonical, v3, "v3 canonical form is stable");
+    let expected = v3.replace("\r\n", "\n");
+    assert_eq!(canonical, expected, "v3 canonical form is stable");
     let future = v3.replace("\"version\": 3", "\"version\": 4");
     let err = parse_project_str(&future).unwrap_err();
     assert!(err.message.contains("upgrade Glaze"), "{}", err.message);

@@ -129,23 +129,8 @@ jobs:
               mkdir -p "$DEB/DEBIAN" "$DEB/usr/bin" "$DEB/usr/share/applications" "$DEB/usr/share/doc/glaze"
               cp target/release/glaze target/release/glaze-mcp target/release/glaze-app "$DEB/usr/bin/"
               cp README.md LICENSE "$DEB/usr/share/doc/glaze/"
-              cat > "$DEB/DEBIAN/control" <<EOF
-Package: glaze
-Version: ${V}
-Section: graphics
-Priority: optional
-Architecture: amd64
-Maintainer: Cudic
-Description: Procedural PBR material authoring studio (CLI, MCP server and editor).
-EOF
-              cat > "$DEB/usr/share/applications/glaze.desktop" <<EOF
-[Desktop Entry]
-Type=Application
-Name=Glaze
-Exec=glaze-app %F
-Terminal=false
-Categories=Graphics;3DGraphics;
-EOF
+              printf 'Package: glaze\nVersion: %s\nSection: graphics\nPriority: optional\nArchitecture: amd64\nMaintainer: Cudic\nDescription: Procedural PBR material authoring studio (CLI, MCP server and editor).\n' "$V" > "$DEB/DEBIAN/control"
+              printf '[Desktop Entry]\nType=Application\nName=Glaze\nExec=glaze-app %%F\nTerminal=false\nCategories=Graphics;3DGraphics;\n' > "$DEB/usr/share/applications/glaze.desktop"
               dpkg-deb --build --root-owner-group "$DEB" "dist/glaze_${V}_amd64.deb" > /dev/null
               cp "dist/glaze_${V}_amd64.deb" "$STAGE/"
             fi
