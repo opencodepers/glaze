@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing tag to release (must point at a commit on main), for example v0.7.0"
+        description: "Existing tag to release (must point at a commit on main), for example v1.0.0"
         required: true
-        default: "v0.7.0"
+        default: "v1.0.0"
 
 permissions:
   contents: write
@@ -72,13 +72,18 @@ jobs:
           - os: ubuntu-24.04
             target: linux-x86_64
             archive: tar.gz
+            rustflags: ""
           - os: macos-latest
             target: macos-arm64
             archive: tar.gz
+            rustflags: ""
           - os: windows-latest
             target: windows-x86_64
             archive: zip
+            rustflags: "-C target-feature=+crt-static"
     runs-on: ${{ matrix.os }}
+    env:
+      RUSTFLAGS: ${{ matrix.rustflags || '' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -95,7 +100,7 @@ jobs:
           V="${{ needs.meta.outputs.version }}"
           NAME="glaze-v${V}-${{ matrix.target }}"
           STAGE="dist/${NAME}"
-          mkdir -p "$STAGE/docs" "$STAGE/examples/materials" "$STAGE/examples/library" "$STAGE/examples/batch" "$STAGE/plugins"
+          mkdir -p "$STAGE/docs" "$STAGE/examples/materials" "$STAGE/examples/library" "$STAGE/examples/batch" "$STAGE/examples/migrations" "$STAGE/plugins"
           if [ "${{ runner.os }}" = "Windows" ]; then
             cp target/release/glaze.exe "$STAGE/"
             cp target/release/glaze-mcp.exe "$STAGE/"
@@ -105,6 +110,7 @@ jobs:
             cp examples/materials/*.glaze "$STAGE/examples/materials/"
             cp examples/library/*.glaze examples/library/README.md "$STAGE/examples/library/"
             cp examples/batch/jobs.json "$STAGE/examples/batch/"
+            cp examples/migrations/*.glaze "$STAGE/examples/migrations/"
             cp plugins/*.json "$STAGE/plugins/"
             7z a -tzip "dist/${NAME}.zip" "./${STAGE}" > /dev/null
           else
@@ -116,7 +122,33 @@ jobs:
             cp examples/materials/*.glaze "$STAGE/examples/materials/"
             cp examples/library/*.glaze examples/library/README.md "$STAGE/examples/library/"
             cp examples/batch/jobs.json "$STAGE/examples/batch/"
+            cp examples/migrations/*.glaze "$STAGE/examples/migrations/"
             cp plugins/*.json "$STAGE/plugins/"
+            if [ "${{ runner.os }}" = "Linux" ]; then
+              DEB="dist/deb/glaze_${V}_amd64"
+              mkdir -p "$DEB/DEBIAN" "$DEB/usr/bin" "$DEB/usr/share/applications" "$DEB/usr/share/doc/glaze"
+              cp target/release/glaze target/release/glaze-mcp target/release/glaze-app "$DEB/usr/bin/"
+              cp README.md LICENSE "$DEB/usr/share/doc/glaze/"
+              cat > "$DEB/DEBIAN/control" <<EOF
+Package: glaze
+Version: ${V}
+Section: graphics
+Priority: optional
+Architecture: amd64
+Maintainer: Cudic
+Description: Procedural PBR material authoring studio (CLI, MCP server and editor).
+EOF
+              cat > "$DEB/usr/share/applications/glaze.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Glaze
+Exec=glaze-app %F
+Terminal=false
+Categories=Graphics;3DGraphics;
+EOF
+              dpkg-deb --build --root-owner-group "$DEB" "dist/glaze_${V}_amd64.deb" > /dev/null
+              cp "dist/glaze_${V}_amd64.deb" "$STAGE/"
+            fi
             tar -C dist -czf "dist/${NAME}.tar.gz" "$NAME"
           fi
           ls -lh dist/
@@ -124,6 +156,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          V="${{ needs.meta.outputs.version }}"
+          NAME="glaze-v${V}-${{ matrix.target }}"
           LIST=$(mktemp)
           if [ "${{ runner.os }}" = "Windows" ]; then
             7z l dist/*.zip > "$LIST"
@@ -137,6 +171,10 @@ jobs:
             grep -q "/glaze$" "$LIST"
             grep -q "/glaze-mcp$" "$LIST"
             grep -q "/glaze-app$" "$LIST"
+            if [ "${{ runner.os }}" = "Linux" ]; then
+              grep -q "glaze_${V}_amd64.deb$" "$LIST"
+              dpkg-deb --info "dist/${NAME}/glaze_${V}_amd64.deb" > /dev/null
+            fi
           fi
       - name: Upload archive
         uses: actions/upload-artifact@v4
@@ -205,6 +243,8 @@ jobs:
           test -f "../smoke/glaze-v${V}-source/Cargo.toml"
           test -f "../smoke/glaze-v${V}-linux-x86_64/examples/library/brick_sample.glaze"
           test -f "../smoke/glaze-v${V}-linux-x86_64/examples/batch/jobs.json"
+          test -f "../smoke/glaze-v${V}-linux-x86_64/examples/migrations/brick_wall_v1.glaze"
+          test -f "../smoke/glaze-v${V}-linux-x86_64/glaze_${V}_amd64.deb"
           "../smoke/glaze-v${V}-linux-x86_64/glaze" --version
           "../smoke/glaze-v${V}-linux-x86_64/glaze-app" --version
           "../smoke/glaze-v${V}-linux-x86_64/glaze" tile-check "../smoke/glaze-v${V}-source/examples/materials/brick_wall.glaze" --size 96 --json > /dev/null

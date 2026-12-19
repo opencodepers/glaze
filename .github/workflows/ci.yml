@@ -47,6 +47,14 @@ jobs:
           test -f ci-out/engine/manifest.json
           "$BIN" import ci-out/engine/Engine_Trim.gltf --out ci-out/imported.glaze > /dev/null
           "$BIN" validate ci-out/imported.glaze > /dev/null
+          "$BIN" migrate examples/migrations/brick_wall_v1.glaze --out ci-out/migrated.glaze --json > /dev/null
+          "$BIN" validate ci-out/migrated.glaze > /dev/null
+          "$BIN" migrate examples/migrations/painted_metal_v2.glaze --out ci-out/migrated_v2.glaze > /dev/null
+          "$BIN" validate ci-out/migrated_v2.glaze > /dev/null
+          "$BIN" library scan examples/library --library ci-out/library --json > /dev/null
+          "$BIN" library rate preset:marble --stars 5 --favourite --library ci-out/library > /dev/null
+          "$BIN" library list --favourite --library ci-out/library --json | grep -q 'preset:marble'
+          "$BIN" plugins validate plugins/plugin_checker_tile.json > /dev/null
 
   docs:
     name: Docs are current
@@ -63,6 +71,8 @@ jobs:
           diff -u docs/NODES.md /tmp/NODES.md
           ./target/release/glaze mcp-docs --output /tmp/MCP.md
           diff -u docs/MCP.md /tmp/MCP.md
+      - name: Check docs set, links, tutorials and API coverage
+        run: bash scripts/check-docs.sh
       - name: Check roadmap, changelog and workflow set
         run: |
           set -euo pipefail
@@ -81,6 +91,8 @@ jobs:
           grep -Eq '^## \[0\.5\.0\] - ' docs/CHANGELOG.md
           grep -Eq '^## \[0\.6\.0\] - ' docs/CHANGELOG.md
           grep -Eq '^## \[0\.7\.0\] - ' docs/CHANGELOG.md
+          grep -Eq '^## \[1\.0\.0\] - 2026-12-19$' docs/CHANGELOG.md
+          ! grep -Eq '^## \[' <(sed -n '/^## \[1\.0\.0\]/,/^## \[0\.7\.0\]/p' docs/CHANGELOG.md | sed '1d;$d')
           node -e '
             const fs = require("fs");
             const files = fs.readdirSync(".github/workflows").sort();
@@ -117,6 +129,22 @@ jobs:
           name: ci-headless-previews
           path: ci-out/*.png
           if-no-files-found: error
+
+  benchmark:
+    name: Benchmark check against committed baseline (Linux, llvmpipe)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install software Vulkan (lavapipe)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1
+      - name: Build release CLI
+        run: cargo build --release -p glaze-cli --locked
+      - name: Run public benchmark and regression gate
+        run: bash scripts/benchmark.sh --check
 
   editor-ui-smoke:
     name: Editor window smoke under Xvfb (Linux, llvmpipe)
@@ -189,6 +217,8 @@ jobs:
           export GLAZE_LIBRARY_SOURCE="$PWD/examples/library"
           export GLAZE_LIBRARY_DIR="$PWD/target/editor-library-cache"
           export GLAZE_BATCH_FILE="$PWD/examples/batch/jobs.json"
+          ./target/debug/glaze library scan examples/library --library "$GLAZE_LIBRARY_DIR" > /dev/null
+          ./target/debug/glaze library thumbnails --library "$GLAZE_LIBRARY_DIR" --size 128 > /dev/null
           xvfb-run -a -s "-screen 0 1280x800x24" \
             ./target/debug/glaze-app --preset brick_wall --view library \
             --size 1280x800 --screenshot ci-out/editor/editor-library.png
