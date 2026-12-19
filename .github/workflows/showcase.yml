@@ -12,11 +12,11 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   showcase:
-    name: Build showcase renders (llvmpipe) and commit them
+    name: Build showcase renders (llvmpipe) and check inventory
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -57,20 +57,6 @@ jobs:
           for name in editor-open editor-node-edit editor-export editor-errors editor-masks editor-scatter editor-layers editor-post; do
             test -s "examples/renders/${name}.png"
           done
-      - name: Commit showcase renders to main
-        run: |
-          set -euo pipefail
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add examples/renders
-          if git diff --cached --quiet; then
-            echo "Showcase already up to date."
-          else
-            git commit -m "Build showcase renders for v0.4.0"
-            git pull --rebase origin main
-            git push origin HEAD:main
-          fi
-          git log --oneline -3
       - name: Upload showcase artifact
         uses: actions/upload-artifact@v4
         with:
