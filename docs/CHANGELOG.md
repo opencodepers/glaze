@@ -23,7 +23,7 @@ Post-processing and material layers.
 
 - Workspace version bumped to 0.4.0. `.glaze` files are written as format version 2; v1 files remain readable.
 - `glaze nodes`, MCP tool schemas and the graph legend know the `post` category; `glaze presets`, docs and tests reflect twelve presets and 74 nodes.
-- Showcase workflow inventory checks 71 top-level PNGs, 12 presets, 27 node demos and 8 editor screenshots, commits under "Build showcase renders for v0.4.0" and uploads `glaze-showcase-v0.4.0`.
+- Showcase workflow inventory checks 71 top-level PNGs, 12 presets, 27 node demos and 8 editor screenshots and uploads `glaze-showcase-v0.4.0`. The workflow no longer commits renders back to main: llvmpipe lit previews and editor screenshots can differ between CI runs, which caused repeated churn; renders are committed from a local or CI build.
 - CI docs checks expect the v0.4.0 roadmap heading and changelog section (and the v0.5.0 Export interchange heading); the editor smoke job also captures the layers and post screenshots. `release.yml` defaults to `v0.4.0`.
 - `cargo fmt --all` was applied workspace-wide and clippy passes with `-D warnings`; a few legacy lints are allowed at crate/test scope. This reformatted several pre-existing files.
 
