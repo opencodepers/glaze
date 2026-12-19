@@ -40,6 +40,13 @@ jobs:
           "$BIN" render examples/materials/brick_wall.glaze --out ci-out/brick --size 64 --no-previews > /dev/null
           test -f ci-out/brick/basecolor.png
           test -f ci-out/brick/manifest.json
+          "$BIN" export examples/materials/engine_trim.glaze --out ci-out/engine --target gltf --format png16 --size 64 --material > /dev/null
+          test -f ci-out/engine/Engine_Trim.gltf
+          test -f ci-out/engine/Engine_Trim_baseColor.png
+          test -f ci-out/engine/Engine_Trim_orm.png
+          test -f ci-out/engine/manifest.json
+          "$BIN" import ci-out/engine/Engine_Trim.gltf --out ci-out/imported.glaze > /dev/null
+          "$BIN" validate ci-out/imported.glaze > /dev/null
 
   docs:
     name: Docs are current
@@ -64,11 +71,16 @@ jobs:
           grep -Eq '^## v0\.3\.0 - .+' docs/ROADMAP.md
           grep -Eq '^## v0\.4\.0 - .+' docs/ROADMAP.md
           grep -Eq '^## v0\.5\.0 - Export interchange' docs/ROADMAP.md
+          grep -Eq '^## v0\.6\.0 - Extensible nodes and plugins' docs/ROADMAP.md
+          grep -Eq '^## v0\.7\.0 - Library browser and batch farm' docs/ROADMAP.md
           grep -Eq '^## v1\.0\.0 - Parity with the big tools$' docs/ROADMAP.md
           grep -Eq '^## \[0\.1\.0\] - ' docs/CHANGELOG.md
           grep -Eq '^## \[0\.2\.0\] - ' docs/CHANGELOG.md
           grep -Eq '^## \[0\.3\.0\] - ' docs/CHANGELOG.md
           grep -Eq '^## \[0\.4\.0\] - ' docs/CHANGELOG.md
+          grep -Eq '^## \[0\.5\.0\] - ' docs/CHANGELOG.md
+          grep -Eq '^## \[0\.6\.0\] - Extensible nodes and plugins' docs/CHANGELOG.md
+          grep -Eq '^## \[0\.7\.0\] - Library browser and batch farm' docs/CHANGELOG.md
           node -e '
             const fs = require("fs");
             const files = fs.readdirSync(".github/workflows").sort();
@@ -121,14 +133,19 @@ jobs:
             libxkbcommon0 libxkbcommon-x11-0 libgl1 libegl1 libxcursor1 libxrandr2 \
             libxi6 libxext6 libxfixes3 libxrender1 libwayland-client0 \
             mesa-vulkan-drivers libvulkan1
-      - name: Build editor
-        run: cargo build -p glaze-app --locked
+      - name: Build editor and prewarm library cache
+        run: |
+          set -euo pipefail
+          cargo build -p glaze-app -p glaze-cli --locked
+          export GLAZE_LIBRARY_DIR="$PWD/target/editor-library-cache"
+          ./target/debug/glaze library scan examples/library
+          ./target/debug/glaze library thumbnails --size 128
       - name: Window and UI smoke tests under Xvfb (software Vulkan)
         env:
           GLAZE_REQUIRE_DISPLAY: "1"
         run: |
           set -euo pipefail
-          # x11-xkb-utils provides xkbcomp, which Xvfb needs to compile the keymap.
+          # x11-xkb-utils provides kbcomp, which Xvfb needs to compile the keymap.
           xvfb-run -a -s "-screen 0 1280x800x24" \
             cargo test -p glaze-app --test ui_smoke --locked -- --nocapture --test-threads=1
       - name: Capture editor screenshots with the app under Xvfb
@@ -145,6 +162,9 @@ jobs:
             ./target/debug/glaze-app --preset brick_wall --view export \
             --size 1280x800 --screenshot ci-out/editor/editor-export.png
           xvfb-run -a -s "-screen 0 1280x800x24" \
+            ./target/debug/glaze-app --preset engine_trim --view export \
+            --size 1280x800 --screenshot ci-out/editor/editor-export-panel.png
+          xvfb-run -a -s "-screen 0 1280x800x24" \
             ./target/debug/glaze-app --preset starter --view errors \
             --size 1280x800 --screenshot ci-out/editor/editor-errors.png
           xvfb-run -a -s "-screen 0 1280x800x24" \
@@ -159,14 +179,35 @@ jobs:
           xvfb-run -a -s "-screen 0 1280x800x24" \
             ./target/debug/glaze-app --preset painted_metal --view post \
             --size 1280x800 --screenshot ci-out/editor/editor-post.png
+          xvfb-run -a -s "-screen 0 1280x800x24" \
+            ./target/debug/glaze-app --preset terrain_material --view groups \
+            --size 1280x800 --screenshot ci-out/editor/editor-groups.png
+          xvfb-run -a -s "-screen 0 1280x800x24" \
+            ./target/debug/glaze-app --preset terrain_material --view plugins \
+            --size 1280x800 --screenshot ci-out/editor/editor-plugins.png
+          ./target/debug/glaze batch run examples/batch/jobs.json --jobs 2 > /dev/null
+          export GLAZE_LIBRARY_SOURCE="$PWD/examples/library"
+          export GLAZE_LIBRARY_DIR="$PWD/target/editor-library-cache"
+          export GLAZE_BATCH_FILE="$PWD/examples/batch/jobs.json"
+          xvfb-run -a -s "-screen 0 1280x800x24" \
+            ./target/debug/glaze-app --preset brick_wall --view library \
+            --size 1280x800 --screenshot ci-out/editor/editor-library.png
+          xvfb-run -a -s "-screen 0 1280x800x24" \
+            ./target/debug/glaze-app --preset brick_wall --view batch \
+            --size 1280x800 --screenshot ci-out/editor/editor-batch.png
           test -s ci-out/editor/editor-open.png
           test -s ci-out/editor/editor-node-edit.png
           test -s ci-out/editor/editor-export.png
+          test -s ci-out/editor/editor-export-panel.png
           test -s ci-out/editor/editor-errors.png
           test -s ci-out/editor/editor-masks.png
           test -s ci-out/editor/editor-scatter.png
           test -s ci-out/editor/editor-layers.png
           test -s ci-out/editor/editor-post.png
+          test -s ci-out/editor/editor-groups.png
+          test -s ci-out/editor/editor-plugins.png
+          test -s ci-out/editor/editor-library.png
+          test -s ci-out/editor/editor-batch.png
           echo "Editor screenshots captured with the app under Xvfb (expected adapter: llvmpipe software Vulkan)."
       - uses: actions/upload-artifact@v4
         with:
