@@ -171,7 +171,7 @@ jobs:
             ./target/debug/glaze-app --preset worn_pavement --view open \
             --size 1280x800 --screenshot ci-out/editor/editor-masks.png
           xvfb-run -a -s "-screen 0 1280x800x24" \
-            ./target/debug/glaze-app --preset terrazazo_tiles --view open \
+            ./target/debug/glaze-app --preset terrazzo_tiles --view open \
             --size 1280x800 --screenshot ci-out/editor/editor-scatter.png
           xvfb-run -a -s "-screen 0 1280x800x24" \
             ./target/debug/glaze-app --preset painted_metal --view layers \
