@@ -528,7 +528,8 @@ fn v050_render_and_export_hashes_are_unchanged() {
     // Export hashes recorded from the v0.5.0 binary:
     // glaze export engine_trim --size 64 --target gltf --format png16 --material
     // Every PNG map is byte-identical; the glTF/manifest text differs only in the
-    // generator version string ("glaze 0.5.0" -> current workspace version).
+    // generator version string. Normalise the current generator string back to the
+    // v0.6.0 baseline ("glaze 0.6.0") before hashing.
     let project = load_preset("engine_trim").unwrap();
     let ev = evaluate(&project, Some(64)).unwrap();
     let dir = std::env::temp_dir().join(format!("glaze-v060-stable-export-{}", std::process::id()));
@@ -572,8 +573,8 @@ fn v050_render_and_export_hashes_are_unchanged() {
         text.extend(std::fs::read(dir.join(name)).unwrap());
     }
     let normalized = String::from_utf8(text).unwrap().replace(
-        "glaze 0.5.0",
         &format!("glaze {}", env!("CARGO_PKG_VERSION")),
+        "glaze 0.6.0",
     );
     assert_eq!(
         format!("{:016x}", fnv1a64(normalized.as_bytes())),

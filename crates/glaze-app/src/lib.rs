@@ -157,6 +157,25 @@ impl Editor {
         &self.project
     }
 
+    /// Apply an edit to the current project as one undoable step. On error the
+    /// previous project is restored unchanged.
+    pub fn mutate_project<R>(
+        &mut self,
+        edit: impl FnOnce(&mut Project) -> Result<R>,
+    ) -> Result<R> {
+        let before = self.project.clone();
+        match edit(&mut self.project) {
+            Ok(value) => {
+                self.commit_snapshot(before);
+                Ok(value)
+            }
+            Err(e) => {
+                self.project = before;
+                Err(e)
+            }
+        }
+    }
+
     /// Selected node id, if any.
     pub fn selected(&self) -> Option<&str> {
         self.selected.as_deref()

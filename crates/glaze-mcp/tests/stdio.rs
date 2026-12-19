@@ -123,7 +123,7 @@ fn stdio_server_speaks_jsonrpc_and_runs_tools() {
     assert!(init["result"]["capabilities"]["tools"].is_object());
 
     let tools = by_id(2)["result"]["tools"].as_array().unwrap().clone();
-    assert_eq!(tools.len(), 30, "MCP tool count");
+    assert_eq!(tools.len(), 34, "MCP tool count");
     let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
     for required in [
         "glaze_list_nodes",
@@ -156,6 +156,10 @@ fn stdio_server_speaks_jsonrpc_and_runs_tools() {
         "glaze_validate_plugin",
         "glaze_create_group",
         "glaze_expand_group",
+        "glaze_scan_library",
+        "glaze_list_library",
+        "glaze_get_library_entry",
+        "glaze_create_project_from_library",
     ] {
         assert!(names.contains(&required), "missing tool {required}");
     }
@@ -476,5 +480,139 @@ fn mcp_validates_plugins_and_creates_and_expands_groups() {
     let added = tool_result_text(by_id(9));
     assert_eq!(added["valid"], true, "{added}");
     assert_eq!(added["type"], "plugin_checker_tile");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn mcp_scans_lists_gets_and_creates_from_library() {
+    let dir: PathBuf = std::env::temp_dir().join(format!("glaze-mcp-v070-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let source_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/library")
+        .canonicalize()
+        .expect("examples/library exists");
+    let source_s = source_dir.to_str().unwrap();
+    let library_dir = dir.join("library");
+    let library_s = library_dir.to_str().unwrap();
+    let out_project = dir.join("from_library.glaze");
+    let out_s = out_project.to_str().unwrap();
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_glaze-mcp"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn glaze-mcp");
+    {
+        let stdin = child.stdin.as_mut().unwrap();
+        send(
+            stdin,
+            &json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}),
+        );
+        send(
+            stdin,
+            &json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+        );
+        // 2: scan built-in presets plus examples/library into a temp library folder.
+        send(
+            stdin,
+            &json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"glaze_scan_library","arguments":{"source_dir":source_s,"library_dir":library_s}}}),
+        );
+        // 3: search by text.
+        send(
+            stdin,
+            &json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"glaze_list_library","arguments":{"library_dir":library_s,"query":"brick"}}}),
+        );
+        // 4: filter saved groups.
+        send(
+            stdin,
+            &json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"glaze_list_library","arguments":{"library_dir":library_s,"category":"group"}}}),
+        );
+        // 5: get one entry's metadata.
+        send(
+            stdin,
+            &json!({"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"glaze_get_library_entry","arguments":{"library_dir":library_s,"id":"preset:brick_wall"}}}),
+        );
+        // 6: create a new project from that library entry.
+        send(
+            stdin,
+            &json!({"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"glaze_create_project_from_library","arguments":{"library_dir":library_s,"id":"preset:brick_wall","path":out_s}}}),
+        );
+        // 7: get a missing entry is a clean tool error.
+        send(
+            stdin,
+            &json!({"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"glaze_get_library_entry","arguments":{"library_dir":library_s,"id":"preset:does_not_exist"}}}),
+        );
+    }
+    let output = child.wait_with_output().expect("wait for server");
+    assert!(
+        output.status.success(),
+        "server exited non-zero: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let responses: Vec<Value> = stdout
+        .lines()
+        .map(|l| serde_json::from_str(l).expect("json line"))
+        .collect();
+    let by_id = |id: u64| {
+        responses
+            .iter()
+            .find(|r| r["id"] == id)
+            .unwrap_or_else(|| panic!("no response id {id}: {stdout}"))
+    };
+
+    let scanned = tool_result_text(by_id(2));
+    assert_eq!(scanned["counts"]["preset"], 14, "{scanned}");
+    assert_eq!(scanned["counts"]["project"], 4, "{scanned}");
+    assert!(scanned["counts"]["group"].as_u64().unwrap() >= 1, "{scanned}");
+    assert_eq!(scanned["skipped"].as_array().unwrap().len(), 0, "{scanned}");
+    assert!(scanned["entries"].as_array().unwrap().len() >= 19);
+    assert!(library_dir.join("index.json").is_file());
+
+    let found = tool_result_text(by_id(3));
+    assert!(found["count"].as_u64().unwrap() >= 2, "{found}");
+    let ids: Vec<&str> = found["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|e| e["id"].as_str())
+        .collect();
+    assert!(ids.contains(&"preset:brick_wall"), "{ids:?}");
+    assert!(ids.iter().any(|id| id.starts_with("project:brick_sample-")), "{ids:?}");
+
+    let groups = tool_result_text(by_id(4));
+    assert!(groups["count"].as_u64().unwrap() >= 2, "{groups}");
+    let group_entry = &groups["entries"][0];
+    assert_eq!(group_entry["kind"], "group", "{group_entry}");
+    assert_eq!(group_entry["category"], "group");
+    assert!(group_entry["group_id"].is_string(), "{group_entry}");
+    assert!(group_entry["group_source"].is_string(), "{group_entry}");
+
+    let got = tool_result_text(by_id(5));
+    assert_eq!(got["entry"]["id"], "preset:brick_wall", "{got}");
+    assert_eq!(got["entry"]["kind"], "preset");
+    assert_eq!(got["entry"]["preset"], "brick_wall");
+    assert_eq!(got["entry"]["category"], "preset");
+    assert!(got["entry"]["tags"].as_array().unwrap().len() > 1);
+    assert!(!got["entry"]["source_hash"].as_str().unwrap().is_empty());
+    assert!(got["entry"]["thumbnail_path"].as_str().unwrap().contains("thumbnails"));
+
+    let created = tool_result_text(by_id(6));
+    assert_eq!(created["valid"], true, "{created}");
+    assert_eq!(created["id"], "preset:brick_wall");
+    assert_eq!(created["name"], "Brick Wall");
+    assert_eq!(created["kind"], "preset");
+    assert!(created["node_count"].as_u64().unwrap() > 5);
+    assert!(out_project.is_file());
+    let saved: Value =
+        serde_json::from_str(&std::fs::read_to_string(&out_project).unwrap()).unwrap();
+    assert_eq!(saved["version"], 3);
+    assert!(!saved["nodes"].as_array().unwrap().is_empty());
+
+    assert_eq!(by_id(7)["result"]["isError"], true, "missing entry is a tool error");
+    let missing_text = by_id(7)["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(missing_text.contains("does not exist"), "{missing_text}");
     let _ = std::fs::remove_dir_all(&dir);
 }

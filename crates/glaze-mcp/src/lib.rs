@@ -2,9 +2,10 @@
 //! # glaze-mcp
 //!
 //! Model Context Protocol (MCP) server for Glaze. It speaks newline-delimited JSON-RPC
-//! 2.0 on stdin/stdout and exposes 30 tools for browsing the node library, creating and
+//! 2.0 on stdin/stdout and exposes 34 tools for browsing the node library, creating and
 //! editing projects and layer stacks, validating graphs, rendering maps and previews,
-//! checking tiling, listing presets, exporting map sets and engine interchange materials.
+//! checking tiling, listing presets, exporting map sets and engine interchange materials,
+//! working with groups/plugins and scanning and using the material library.
 //!
 //! Stdout carries protocol messages only. Diagnostics go to stderr. The server is
 //! stateless: every tool reads and writes `.glaze` files by path, so it is safe to call
@@ -19,6 +20,7 @@ use glaze_core::groups::{
 };
 use glaze_core::interchange::{self, ColorSpaceMode, ExportRequest, ExportTarget, ImageFormat};
 use glaze_core::layers::{self, LayerPatch};
+use glaze_core::library::{self, LibraryEntry, LibraryIndex, LibraryKind};
 use glaze_core::nodes::{node_reference_markdown, node_spec, node_specs, node_to_json};
 use glaze_core::plugins::{
     active_registry, default_plugins_dir, validate_plugin_file, NodeLookup, PluginRegistry,
@@ -34,7 +36,7 @@ pub const PROTOCOL_VERSION: &str = "2024-11-05";
 /// Server name reported in `initialize`.
 pub const SERVER_NAME: &str = "glaze";
 /// Number of tools exposed through `tools/list`.
-pub const TOOL_COUNT: usize = 30;
+pub const TOOL_COUNT: usize = 34;
 
 /// Run the stdio JSON-RPC loop until stdin closes.
 pub fn serve_stdio() -> std::io::Result<()> {
@@ -108,7 +110,7 @@ pub fn handle_request(msg: &Json) -> Json {
                 "protocolVersion": PROTOCOL_VERSION,
                 "capabilities": {"tools": {"listChanged": false}},
                 "serverInfo": {"name": SERVER_NAME, "version": env!("CARGO_PKG_VERSION")},
-                "instructions": "Glaze is a procedural PBR material studio. Use glaze_list_nodes and glaze_list_presets to explore, glaze_create_project to start, glaze_add_node / glaze_set_param / glaze_connect to edit, glaze_validate_project to check, glaze_tile_check to verify seamless tiling, glaze_preview for a lit wgpu render glaze_export for the v0.4 map set, or glaze_export_interchange for engine-ready targets (Unity, Unreal, glTF, USD, generic), glaze_read_material and glaze_import_material for portable material round trips."
+                "instructions": "Glaze is a procedural PBR material studio. Use glaze_list_nodes and glaze_list_presets to explore, glaze_create_project to start, glaze_add_node / glaze_set_param / glaze_connect to edit, glaze_validate_project to check, glaze_tile_check to verify seamless tiling, glaze_preview for a lit wgpu render glaze_export for the v0.4 map set, or glaze_export_interchange for engine-ready targets (Unity, Unreal, glTF, USD, generic), glaze_read_material and glaze_import_material for portable material round trips. Use glaze_scan_library, glaze_list_library, glaze_get_library_entry and glaze_create_project_from_library to find a library material and build on it."
             });
             ok_response(id, result)
         }
@@ -457,6 +459,50 @@ pub fn tool_definitions() -> Vec<Json> {
             "node": {"type": "string", "description": "Optional group node id to ungroup in place instead of expanding all groups to a flat view."},
             "overwrite": {"type": "boolean", "default": false, "description": "Allow replacing an existing out_path."}
         }), &["path"]),
+    );
+    add(
+        "glaze_scan_library",
+        "Scan the material library: index all built-in presets, every .glaze project under source_dir recursively, and every saved group. Reads metadata without changing source files and writes the library index under library_dir. Returns counts by source kind, entries and skipped files with reasons.",
+        schema(json!({
+            "source_dir": {"type": "string", "description": "Folder to scan recursively for .glaze projects; defaults to examples/library when present, otherwise the working directory."},
+            "library_dir": {"type": "string", "description": "Library cache/index folder; defaults to GLAZE_LIBRARY_DIR or .glaze-library."}
+        }), &[]),
+    );
+    add(
+        "glaze_list_library",
+        "List and search material library entries in deterministic order. Scans first when the index is missing or scan=true. Filters by name/description/tag text, tag, category, preset id or group source.",
+        schema(json!({
+            "source_dir": {"type": "string", "description": "Folder scanned when the index is missing or scan=true."},
+            "library_dir": {"type": "string", "description": "Library cache/index folder; defaults to GLAZE_LIBRARY_DIR or .glaze-library."},
+            "query": {"type": "string", "description": "Case-insensitive text matched against name, description, id, tags, preset and group source."},
+            "tag": {"type": "string", "description": "Exact tag filter."},
+            "category": {"type": "string", "description": "Category filter: preset, material or group."},
+            "preset": {"type": "string", "description": "Preset id filter."},
+            "group_source": {"type": "string", "description": "Group source filter, for example preset:terrain_material or a project path."},
+            "scan": {"type": "boolean", "default": false, "description": "Scan source_dir before listing."}
+        }), &[]),
+    );
+    add(
+        "glaze_get_library_entry",
+        "Get one material library entry's metadata by id, including source hash, tags, group source, node counts and cached thumbnail path when present. Scans automatically when the index is missing.",
+        schema(json!({
+            "id": {"type": "string", "description": "Library entry id, for example preset:brick_wall or project:brick_sample-..."},
+            "source_dir": {"type": "string", "description": "Folder scanned when the index is missing or scan=true."},
+            "library_dir": {"type": "string", "description": "Library cache/index folder; defaults to GLAZE_LIBRARY_DIR or .glaze-library."},
+            "scan": {"type": "boolean", "default": false, "description": "Scan source_dir before reading the entry."}
+        }), &["id"]),
+    );
+    add(
+        "glaze_create_project_from_library",
+        "Create a new .glaze project from a library entry (preset, project file or saved group rendered as a standalone project). Loads the entry, validates it and saves it to path; fails if path exists unless overwrite is true.",
+        schema(json!({
+            "id": {"type": "string", "description": "Library entry id to build on."},
+            "path": path,
+            "source_dir": {"type": "string", "description": "Folder scanned when the index is missing or scan=true."},
+            "library_dir": {"type": "string", "description": "Library cache/index folder; defaults to GLAZE_LIBRARY_DIR or .glaze-library."},
+            "scan": {"type": "boolean", "default": false, "description": "Scan source_dir before creating the project."},
+            "overwrite": {"type": "boolean", "default": false, "description": "Allow replacing an existing output file."}
+        }), &["id", "path"]),
     );
     out
 }
@@ -1491,8 +1537,192 @@ pub fn call_tool(name: &str, args: &Json) -> Result<Json> {
                 "material": desc
             }))
         }
+        "glaze_scan_library" => {
+            let source_dir = library_source_from_args(args);
+            let library_dir = library_dir_from_args(args);
+            let index = library::scan_library(&source_dir, &library_dir)?;
+            let entries: Vec<Json> = index
+                .entries
+                .iter()
+                .map(|e| library_entry_json(e, &library_dir))
+                .collect();
+            let skipped: Vec<Json> = index
+                .skipped
+                .iter()
+                .map(|s| json!({"path": s.path, "reason": s.reason}))
+                .collect();
+            Ok(json!({
+                "source_dir": source_dir.display().to_string(),
+                "library_dir": library_dir.display().to_string(),
+                "counts": library_counts(&index),
+                "scanned_roots": index.scanned_roots,
+                "entries": entries,
+                "skipped": skipped
+            }))
+        }
+        "glaze_list_library" => {
+            let (library_dir, index) = library_index_from_args(args, false)?;
+            let query = opt_str(args, "query");
+            let tag = opt_str(args, "tag");
+            let category = opt_str(args, "category");
+            let preset = opt_str(args, "preset");
+            let group_source = opt_str(args, "group_source");
+            let matches = library::search_library(
+                &index,
+                query,
+                tag,
+                category,
+                preset,
+                group_source,
+            );
+            let entries: Vec<Json> = matches
+                .iter()
+                .map(|e| library_entry_json(e, &library_dir))
+                .collect();
+            Ok(json!({
+                "library_dir": library_dir.display().to_string(),
+                "count": entries.len(),
+                "total_entries": index.entries.len(),
+                "filters": {
+                    "query": query,
+                    "tag": tag,
+                    "category": category,
+                    "preset": preset,
+                    "group_source": group_source
+                },
+                "entries": entries
+            }))
+        }
+        "glaze_get_library_entry" => {
+            let id = arg_str(args, "id")?;
+            let (library_dir, index) = library_index_from_args(args, false)?;
+            let entry = library::find_entry(&index, id)
+                .ok_or_else(|| GlazeError::not_found(format!("library entry '{id}' does not exist")))?;
+            let meta = library_entry_json(entry, &library_dir);
+            Ok(json!({
+                "library_dir": library_dir.display().to_string(),
+                "thumbnail_path": meta["thumbnail_path"],
+                "thumbnail_cached": meta["thumbnail_cached"],
+                "entry": meta
+            }))
+        }
+        "glaze_create_project_from_library" => {
+            let id = arg_str(args, "id")?;
+            let path = PathBuf::from(arg_str(args, "path")?);
+            if path.exists() && !opt_bool(args, "overwrite", false)? {
+                return Err(GlazeError::io(format!(
+                    "'{}' already exists; pass overwrite=true to replace it",
+                    path.display()
+                )));
+            }
+            let (_library_dir, index) = library_index_from_args(args, false)?;
+            let entry = library::find_entry(&index, id)
+                .ok_or_else(|| GlazeError::not_found(format!("library entry '{id}' does not exist")))?;
+            let project = library::create_project_from_entry(&index, id)?;
+            if let Some(parent) = path.parent() {
+                if !parent.as_os_str().is_empty() {
+                    std::fs::create_dir_all(parent).map_err(|e| {
+                        GlazeError::io(format!(
+                            "cannot create output folder '{}': {e}",
+                            parent.display()
+                        ))
+                    })?;
+                }
+            }
+            save_project(&path, &project)?;
+            Ok(json!({
+                "path": path.display().to_string(),
+                "id": entry.id,
+                "name": project.name,
+                "kind": entry.kind.as_str(),
+                "category": entry.category,
+                "preset": entry.preset,
+                "group_id": entry.group_id,
+                "node_count": project.nodes.len(),
+                "group_count": project.groups.len(),
+                "resolution": project.resolution,
+                "valid": true
+            }))
+        }
         other => Err(GlazeError::usage(format!("unknown tool '{other}'"))),
     }
+}
+
+fn library_dir_from_args(args: &Json) -> PathBuf {
+    library::resolve_library_dir(opt_str(args, "library_dir").map(Path::new))
+}
+
+fn library_source_from_args(args: &Json) -> PathBuf {
+    if let Some(dir) = opt_str(args, "source_dir") {
+        return PathBuf::from(dir);
+    }
+    let examples = Path::new("examples/library");
+    if examples.is_dir() {
+        examples.to_path_buf()
+    } else {
+        PathBuf::from(".")
+    }
+}
+
+fn library_index_from_args(args: &Json, force_scan: bool) -> Result<(PathBuf, LibraryIndex)> {
+    let library_dir = library_dir_from_args(args);
+    let scan = force_scan || opt_bool(args, "scan", false)?;
+    if scan {
+        let source_dir = library_source_from_args(args);
+        let index = library::scan_library(&source_dir, &library_dir)?;
+        return Ok((library_dir, index));
+    }
+    match library::load_library_index(&library_dir) {
+        Ok(index) => Ok((library_dir, index)),
+        Err(_) => {
+            let source_dir = library_source_from_args(args);
+            let index = library::scan_library(&source_dir, &library_dir)?;
+            Ok((library_dir, index))
+        }
+    }
+}
+
+fn library_counts(index: &LibraryIndex) -> Json {
+    let mut presets = 0usize;
+    let mut projects = 0usize;
+    let mut groups = 0usize;
+    for e in &index.entries {
+        match e.kind {
+            LibraryKind::Preset => presets += 1,
+            LibraryKind::Project => projects += 1,
+            LibraryKind::Group => groups += 1,
+        }
+    }
+    json!({
+        "total": index.entries.len(),
+        "preset": presets,
+        "project": projects,
+        "group": groups,
+        "skipped": index.skipped.len()
+    })
+}
+
+fn library_entry_json(entry: &LibraryEntry, library_dir: &Path) -> Json {
+    let thumb = library::thumbnail_path(library_dir, entry);
+    json!({
+        "id": entry.id,
+        "name": entry.name,
+        "description": entry.description,
+        "kind": entry.kind.as_str(),
+        "category": entry.category,
+        "tags": entry.tags,
+        "source": entry.source,
+        "file": entry.file,
+        "preset": entry.preset,
+        "group_id": entry.group_id,
+        "group_source": entry.group_source,
+        "source_hash": entry.source_hash,
+        "node_count": entry.node_count,
+        "group_count": entry.group_count,
+        "resolution": entry.resolution,
+        "thumbnail_path": thumb.display().to_string(),
+        "thumbnail_cached": thumb.is_file()
+    })
 }
 
 /// Render the MCP tool reference (used to generate `docs/MCP.md`).
@@ -1583,6 +1813,10 @@ pub fn tools_markdown() -> String {
     s.push_str("## Groups and plugins (v0.6.0)\n\n");
     s.push_str("- `glaze_create_group` turns selected top-level nodes into a saved group in the `.glaze` v3 document and saves the project; `glaze_expand_group` expands all groups deterministically into a flat graph (`out_path` saves it) or ungroups one group instance when `node` is passed.\n");
     s.push_str("- `glaze_list_plugins` reports installed declarative plugins and rejected specs; `glaze_validate_plugin` returns `{valid, errors}` without loading code. Plugins are plain JSON specs in the plugins folder (or `GLAZE_PLUGINS_DIR`); bad specs are reported and skipped, and plugin nodes are expanded to built-in node templates before evaluation.\n\n");
+    s.push_str("## Material library (v0.7.0)\n\n");
+    s.push_str("- `glaze_scan_library` indexes all built-in presets, every `.glaze` file under `source_dir` recursively and every saved group, writes `index.json` under `library_dir` (default `GLAZE_LIBRARY_DIR` or `.glaze-library`) and never changes source files. Skipped files include a reason.\n");
+    s.push_str("- `glaze_list_library` lists and searches entries in deterministic order by query, tag, category, preset and group source; it scans automatically when no index exists. `glaze_get_library_entry` returns one entry's metadata and cached thumbnail path.\n");
+    s.push_str("- `glaze_create_project_from_library` creates a valid `.glaze` project from a preset, project or saved-group entry so an agent can build on a library material. Thumbnails are real base-colour renders cached by the CLI or editor; the MCP tools index entries and report thumbnail status without pretending a thumbnail exists.\n\n");
     s.push_str("## Limits\n\n");
     s.push_str("- Paths only: there is no tool that returns an image inline; render tools write PNG files and return their paths.\n");
     s.push_str("- No undo history is kept by the MCP server; the client owns rollback.\n");
@@ -1628,6 +1862,10 @@ mod tests {
             "glaze_export_interchange",
             "glaze_read_material",
             "glaze_import_material",
+            "glaze_scan_library",
+            "glaze_list_library",
+            "glaze_get_library_entry",
+            "glaze_create_project_from_library",
         ] {
             assert!(names.contains(&required), "missing tool {required}");
         }

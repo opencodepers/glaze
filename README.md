@@ -5,10 +5,10 @@
 It is a native Rust application for Linux, macOS and Windows. There is no web wrapper and no Python. The same engine ships in three front ends:
 
 - **`glaze`** — the command line tool for authoring, validating, editing layer stacks, rendering, batch jobs and benchmarks.
-- **`glaze mcp`** — a built-in Model Context Protocol server (stdio, JSON-RPC 2.0) with 30 tools, so an AI assistant can build, layer, group, extend, render and export materials directly.
-- **`glaze-app`** — the native interactive editor window (egui on the wgpu renderer): node canvas with group nodes and nested group view, Groups and Plugins panels, layers panel with blend preview, parameter inspector, live lit and 2x2 tiled previews, export interchange panel, file dialogs and an error list linked to nodes and ports.
+- **`glaze mcp`** — a built-in Model Context Protocol server (stdio, JSON-RPC 2.0) with 34 tools, so an AI assistant can build, layer, group, extend, search the library, render and export materials directly.
+- **`glaze-app`** — the native interactive editor window (egui on the wgpu renderer): node canvas with group nodes and nested group view, Groups, Plugins, Library and Batch panels, layers panel with blend preview, parameter inspector, live lit and 2x2 tiled previews, export interchange panel, file dialogs and an error list linked to nodes and ports.
 
-Glaze v0.6.0 is the extensible nodes and plugins release. It adds **node groups** as saved subgraphs in `.glaze` format v3 (create from a selection, expose ports and parameters, nest, ungroup; deterministic expansion that evaluates identically to the ungrouped graph) and **declarative JSON plugins** that define new node types from built-in template graphs and a small parameter expression form, with strict validation and no native code. It ships the example `plugin_checker_tile` plugin and the grouped `terrain_material` preset (fourteen presets), plus CLI, MCP and editor support (Groups and Plugins panels, group nodes and nested view), on top of v0.5.0 export interchange, v0.4.0 layers and post nodes, v0.3.0 masks and scattering, and the v0.2.0 editor. Read [Limits](#limits), [docs/GROUPS.md](docs/GROUPS.md), [docs/PLUGINS.md](docs/PLUGINS.md) and [docs/EXPORT.md](docs/EXPORT.md) before you rely on it.
+Glaze v0.7.0 is the library browser and batch farm release. It adds a **material library** that scans built-in presets, project folders recursively and saved groups, caches real rendered thumbnails under `.glaze-library/`, supports search and filters, and has a responsive editor Library panel plus CLI and MCP tools. It also adds a **batch farm** with strict job files, validation, parallel `--jobs N` export workers, per-job timings, output sizes and hashes, `batch-report.json`, and an editor Batch panel with Start/Stop and partial reports on stop. It keeps all fourteen presets, groups, declarative plugins, the editor, and v0.5/v0.6 output stability. Read [Limits](#limits), [docs/LIBRARY.md](docs/LIBRARY.md), [docs/BATCH.md](docs/BATCH.md), [docs/GROUPS.md](docs/GROUPS.md), [docs/PLUGINS.md](docs/PLUGINS.md) and [docs/EXPORT.md](docs/EXPORT.md) before you rely on it.
 
 ## Showcase
 
@@ -70,9 +70,15 @@ These are real frames captured by the `glaze-app` window under Xvfb with Mesa ll
 |---|---|
 | ![Editor post node on Painted Metal](examples/renders/editor-post.png) | ![Editor Groups panel](examples/renders/editor-groups.png) |
 
-| Plugins panel | |
+| Plugins panel | Library panel |
 |---|---|
-| ![Editor Plugins panel](examples/renders/editor-plugins.png) | |
+| ![Editor Plugins panel](examples/renders/editor-plugins.png) | ![Editor Library panel with real rendered thumbnails](examples/renders/editor-library.png) |
+
+| Batch panel with queue and report | Library example renders |
+|---|---|
+| ![Editor Batch panel](examples/renders/editor-batch.png) | ![Library example brick render](examples/renders/library/brick_sample.png) |
+
+The generated library example materials are in `examples/library/`; real rendered previews of those four projects are in `examples/renders/library/`.
 
 ## Install
 
@@ -80,9 +86,9 @@ Prebuilt archives are attached to the [GitHub release](https://github.com/openco
 
 | Platform | Archive |
 |---|---|
-| Linux x86_64 | `glaze-v0.6.0-linux-x86_64.tar.gz` |
-| macOS arm64 | `glaze-v0.6.0-macos-arm64.tar.gz` |
-| Windows x86_64 | `glaze-v0.6.0-windows-x86_64.zip` |
+| Linux x86_64 | `glaze-v0.7.0-linux-x86_64.tar.gz` |
+| macOS arm64 | `glaze-v0.7.0-macos-arm64.tar.gz` |
+| Windows x86_64 | `glaze-v0.7.0-windows-x86_64.zip` |
 
 Each archive contains `glaze`, `glaze-mcp` and `glaze-app` (`.exe` on Windows), the fourteen example `.glaze` materials, the README, the docs and the MIT licence. Verify with `sha256sum -c <asset>.sha256` or `SHA256SUMS.txt`.
 
@@ -158,19 +164,37 @@ glaze preview demo.glaze --out out/painted_height_tiled.png --mode tiled --map h
 glaze graph demo.glaze --format png --output out/graph.png
 glaze graph demo.glaze --format mermaid
 
+# Library: scan, list/search, generate real thumbnails and export an entry
+glaze library scan examples/library
+glaze library list --query brick
+glaze library list --category group
+glaze library thumbnails --size 128
+glaze library export preset:brick_wall --out out/library
+
+# Batch farm: validate and run a job file with parallel workers
+glaze batch validate examples/batch/jobs.json
+glaze batch run examples/batch/jobs.json --jobs 2
+
 # Open the native interactive editor
 glaze-app
 glaze-app --open examples/materials/painted_metal.glaze
 glaze-app --preset painted_metal --view layers
 glaze-app --preset terrain_material --view groups
 glaze-app --view plugins
+glaze-app --preset brick_wall --view library
+glaze-app --preset brick_wall --view batch
 ```
 
-In the editor: pan by dragging empty canvas or the middle mouse button, zoom with the scroll wheel, drag nodes to place them, drag from an output port to an input port to connect, drag a connected input to re-route, right-click an input to disconnect, add nodes from the palette, edit parameters in the inspector, watch the live lit and 2x2 tiled previews refresh, undo/redo with Ctrl+Z / Ctrl+Shift+Z, save with Ctrl+S, and open the Export interchange panel with Export... (or Ctrl+E). The **Groups** panel lets you select nodes, create a named group from the selection, edit exposed ports, open a group node into a nested view, and ungroup; group nodes draw as a single node with their exposed ports on the canvas. The **Plugins** panel lists installed plugins and nodes, shows validation errors from bad spec files, and reloads the plugins folder. The **Layers** panel on the left lists the layer stack and lets you add a layer, select one (the canvas selects its material node), rename it, change blend mode, opacity and mask, toggle mute (`M`) and solo (`S`), reorder it with `^`/`v`, delete it, and choose a blend preview scope (composite, base only, or base plus the first N layers). The error list at the bottom links each validation or evaluation error to its node and port with a Locate button.
+In the editor: pan by dragging empty canvas or the middle mouse button, zoom with the scroll wheel, drag nodes to place them, drag from an output port to an input port to connect, drag a connected input to re-route, right-click an input to disconnect, add nodes from the palette, edit parameters in the inspector, watch the live lit and 2x2 tiled previews refresh, undo/redo with Ctrl+Z / Ctrl+Shift+Z, save with Ctrl+S, and open the Export interchange panel with Export... (or Ctrl+E). The **Groups** panel lets you select nodes, create a named group from the selection, edit exposed ports, open a group node into a nested view, and ungroup; group nodes draw as a single node with their exposed ports on the canvas. The **Plugins** panel lists installed plugins and nodes, shows validation errors from bad spec files, and reloads the plugins folder. The **Library** panel shows a searchable, filterable grid of real rendered thumbnails and can open a project, start from a preset or insert a saved group into the open graph; scanning and thumbnail rendering run in a background worker so the canvas stays responsive. The **Batch** panel loads a job file, shows the queue with status, starts and stops the batch run in a background worker, and shows the finished or partial `batch-report.json`. The **Layers** panel on the left lists the layer stack and lets you add a layer, select one (the canvas selects its material node), rename it, change blend mode, opacity and mask, toggle mute (`M`) and solo (`S`), reorder it with `^`/`v`, delete it, and choose a blend preview scope (composite, base only, or base plus the first N layers). The error list at the bottom links each validation or evaluation error to its node and port with a Locate button.
 
 `glaze-app --preset painted_metal --view layers --size 1280x800 --screenshot editor.png` runs the same window non-interactively for smoke tests and screenshots (on headless Linux wrap it in `xvfb-run -a -s "-screen 0 1280x800x24"`).
 
 `glaze render` keeps the v0.4.0 behaviour and bytes: `basecolor.png` (8-bit sRGB RGB), `height.png`, `roughness.png`, `metallic.png`, `ao.png` (linear grayscale, 8 or 16 bit), `normal.png` and `orm.png` (linear RGB, 8 or 16 bit), `preview_tiled.png` (2×2 base colour), `manifest.json` (file list, fingerprints, conventions), and `preview_lit.png` unless `--no-previews` is given. ORM packs R = AO, G = roughness, B = metallic. Normal maps use the OpenGL convention by default; `--normal directx` flips green. `glaze export` is the new interchange path (see [docs/EXPORT.md](docs/EXPORT.md)) and writes the target's files and export manifest without previews.
+
+## Library and Batch
+
+- **Material library (new in v0.7.0):** `glaze library scan <dir>` indexes all fourteen built-in presets, every `.glaze` project under `<dir>` recursively and every saved group, reading plain metadata without modifying source files. `glaze library list` searches and filters by name, tag, category, preset and group source; `glaze library thumbnails` generates real base-colour renders at a small size into `.glaze-library/` and regenerates them when a source file changes; `glaze library export <id> --out <dir>` writes a valid project for any entry. MCP adds scan, list/search, get-entry and create-project tools (34 tools total). The editor Library panel has a thumbnail grid, search, filters, preview and open/new/insert actions. See [docs/LIBRARY.md](docs/LIBRARY.md).
+- **Batch farm (new in v0.7.0):** `glaze batch run <jobs.json> [--jobs N]` exports jobs from a strict JSON job file (`project`, `out`, `target`, `format`, `size`, `maps`, optional `id` and `material`). `glaze batch validate <jobs.json>` checks paths, targets, formats, sizes, maps and project validity without rendering. Runs print per-job wall time, export time, file count and output bytes, continue after failing jobs, write `batch-report.json` next to the job file with statuses, timings, sizes and per-file FNV-1a hashes, and exit non-zero if any job failed. `--jobs N` runs independent jobs in parallel; each job evaluates single-threaded. On the 4-vCPU benchmark VM, 4 jobs at 512 px measured a median 1,374 ms with 1 worker, 782 ms with 2 workers and 550 ms with 4 workers, with identical per-job output hashes. The editor Batch panel loads a job file, shows the queue, Start/Stop and the finished report; stopping leaves a valid partial report. See [docs/BATCH.md](docs/BATCH.md).
 
 ## Extend
 
@@ -178,8 +202,15 @@ Glaze can be extended without recompiling.
 
 - **Node groups** wrap a selection into a named subgraph saved in the `.glaze` file (format v3). Choose which internal ports are exposed (`inputs`/`outputs`), optionally expose internal built-in/plugin parameters (`params`) and override them per instance, nest groups inside groups, and ungroup to splice the nodes back. Group nodes draw as one node with their exposed ports and open into a nested view in the editor. Groups expand deterministically before evaluation; a single group keeps its internal node ids (preserving seeds) so it evaluates bit-identically to the ungrouped graph. Terminal material/output nodes and layer materials cannot be grouped. See [docs/GROUPS.md](docs/GROUPS.md) and the `terrain_material` preset, which reuses one `stone_base` group twice with different row, gap, variation and colour-ramp parameters.
 - **Declarative plugins** are plain JSON specs in `plugins/` (or `GLAZE_PLUGINS_DIR`) that define new node types (id, category, display name, description, typed parameters with ranges/defaults, input/output bindings) by composing built-in nodes into a template graph with a small documented arithmetic expression form for numeric parameters. Strict validation rejects unknown fields, built-in node id shadowing, duplicates, bad ranges/types, bad expressions, cycles, missing bindings and terminal template nodes; a bad plugin is reported and skipped, never crashes. There is no native code, no dynamic-library loading and no arbitrary code execution. The example [`plugins/plugin_checker_tile.json`](plugins/plugin_checker_tile.json) defines `plugin_checker_tile` with four parameters. See [docs/PLUGINS.md](docs/PLUGINS.md).
-- **CLI and MCP:** `glaze plugins list|validate|install|remove|example`, `glaze groups list|create|expand`, and `glaze nodes` lists plugin nodes in their category marked plugin-supplied ([docs/CLI.md](docs/CLI.md)). MCP adds tools to list plugins, validate a spec, create a group from a node set and expand a group (30 tools total; regenerated [docs/MCP.md](docs/MCP.md)). The editor has a Groups panel and a Plugins panel with reload. See the real screenshots `editor-groups.png` and `editor-plugins.png`.
+- **CLI and MCP:** `glaze plugins list|validate|install|remove|example`, `glaze groups list|create|expand`, and `glaze nodes` lists plugin nodes in their category marked plugin-supplied ([docs/CLI.md](docs/CLI.md)). MCP adds tools to list plugins, validate a spec, create a group from a node set and expand a group (34 tools total including v0.7.0 library tools; regenerated [docs/MCP.md](docs/MCP.md)). The editor has a Groups panel and a Plugins panel with reload. See the real screenshots `editor-groups.png` and `editor-plugins.png`.
 - **Limits to know:** plugins are declarative only (`float`/`int`/`bool`/`enum` parameters, numeric expressions, built-in template nodes only; no `material`, `pbr_*` or `map_splitter` in templates); groups cannot contain layer materials or terminal nodes and cannot cross project files; plugins are folder-local (no registry/remote install). There is no hardware GPU in this environment (editor only under Xvfb + Mesa llvmpipe), macOS/Windows binaries are built but not launched, binaries are unsigned, and evaluation/expansion are single-threaded.
+
+## Features in v0.7.0
+
+- **Material library:** recursive preset/project/group scan, skipped-file reasons, deterministic order, search and filters by name/tag/category/preset/group source, real rendered thumbnails cached by content hash, export to a valid `.glaze`, CLI/MCP support and editor Library panel with background workers. `examples/library/` ships four generated example projects and a README; showcase adds their real renders.
+- **Batch farm:** strict job file schema, validation without rendering, parallel `--jobs N` workers, per-job wall/export timings and output sizes, per-file hashes, `batch-report.json`, failure continuation with non-zero exit, cancellation partial reports, CLI `batch run`/`batch validate`, legacy batch preserved, editor Batch panel with Start/Stop and real screenshot `editor-batch.png`. `examples/batch/jobs.json` is a real worked example.
+- **Tests:** 135 workspace tests (up from 119 in v0.6.0), covering library metadata and skip reasons, thumbnail invalidation, deterministic order, source file immutability, batch validation errors, failing-job continuation, parallel hash equality, cancellation partial reports and unchanged v0.6.0 output hashes.
+- **Showcase:** keeps every existing render and adds real screenshots `editor-library.png` and `editor-batch.png` plus library example renders under `examples/renders/library/`.
 
 ## Features in v0.6.0
 
@@ -219,27 +250,29 @@ Glaze can be extended without recompiling.
 - **Deterministic evaluation:** the same project, seed and resolution give bit-identical buffers. A golden FNV-1a 64 fingerprint is asserted in tests; evaluation does not depend on node insertion order.
 - **Material node:** gathers base colour, height, roughness, metallic and ambient occlusion, auto-generates a normal map from height when no normal input is wired (OpenGL convention), and outputs the packed ORM channels. Marker nodes (`pbr_*`) are supported as a fallback output style for projects without layers.
 - **wgpu lit preview:** an offscreen PBR shader (GGX specular, three lights, procedural studio environment, ACES tone mapping) renders the 2×2 tiled maps at any preview size, with a software-adapter note when wgpu picks llvmpipe.
-- **CLI:** `new`, `info`, `validate`, `graph`, `nodes`, `plugins`, `groups`, `layer`, `render`, `export`, `import`, `preview`, `tile-check`, `batch`, `mcp`, `mcp-docs`, `presets`, `bench`. See [docs/CLI.md](docs/CLI.md).
-- **MCP server:** 30 tools over newline-delimited JSON-RPC 2.0 (protocol `2024-11-05`), stateless and file-path based. See [docs/MCP.md](docs/MCP.md).
+- **CLI:** `new`, `info`, `validate`, `graph`, `nodes`, `plugins`, `groups`, `library`, `layer`, `render`, `export`, `import`, `preview`, `tile-check`, `batch run|validate` (and legacy `batch`), `mcp`, `mcp-docs`, `presets`, `bench`. See [docs/CLI.md](docs/CLI.md).
+- **MCP server:** 34 tools over newline-delimited JSON-RPC 2.0 (protocol `2024-11-05`), stateless and file-path based. See [docs/MCP.md](docs/MCP.md).
 - **Fourteen presets** in `examples/materials/`: `brick_wall`, `wood_planks`, `rusted_metal`, `concrete`, `fabric_weave`, `cobblestone`, `worn_pavement`, `terrazzo_tiles`, `deco_starburst`, `painted_metal`, `engine_trim`, `layered_stone_wall`, `laminated_floor`, `terrain_material`.
-- **Showcase:** 42 preset PNG renders, 27 node demo renders, 11 real editor screenshots plus fourteen full map sets in `examples/renders/` (80 top-level PNGs), rebuilt by `scripts/build-showcase.sh`. The showcase workflow stays upload-only and never commits renders back to main.
+- **Showcase:** 42 preset PNG renders, 27 node demo renders, 13 real editor screenshots plus four library example renders and fourteen full map sets in `examples/renders/` (82 top-level PNGs plus the library example folder), rebuilt by `scripts/build-showcase.sh`. The showcase workflow stays upload-only and never commits renders back to main.
 
 ## Repository layout
 
 ```
 crates/
-  glaze-core/    graph, groups, layers, nodes, plugins, eval, image, noise, color, tile, export, graphviz, presets
+  glaze-core/    graph, groups, layers, nodes, plugins, library, batch, eval, image, noise, color, tile, export, graphviz, presets
   glaze-render/  wgpu offscreen lit preview shader and PNG writer
   glaze-cli/     the `glaze` binary
   glaze-mcp/     MCP server library and `glaze-mcp` binary
   glaze-app/     editor document model and native editor binary (egui + wgpu)
-docs/            CLI, MCP, FORMAT, EXPORT, GROUPS, PLUGINS, NODES, CHANGELOG, ROADMAP, PERFORMANCE, DECISIONS
+docs/            CLI, MCP, FORMAT, EXPORT, GROUPS, PLUGINS, LIBRARY, BATCH, NODES, CHANGELOG, ROADMAP, PERFORMANCE, DECISIONS
 plugins/         example declarative plugin spec (plugin_checker_tile.json)
 examples/
   materials/     fourteen preset .glaze projects
+  library/       four generated example projects for the library and their README
+  batch/         example jobs.json for the batch farm
   nodes/         one demo .glaze project per new v0.3.0 and v0.4.0 node (27 files)
   renders/       showcase renders and map sets
-scripts/         build-showcase.sh, gen-nodes-doc.sh, bench.sh
+scripts/         build-showcase.sh, build-library-examples.sh, gen-nodes-doc.sh, bench.sh
 .github/workflows/  ci.yml, release.yml, showcase.yml
 ```
 
@@ -251,7 +284,9 @@ cargo test --workspace
 
 The suite covers noise periodicity and math, image wrapping, blend math, graph validation and version handling, a golden fingerprint, all 74 node types (evaluation, determinism and seamless tiling of every output), focused tests for the v0.3.0 mask/generator/shape nodes, v0.4.0 layer evaluation, every blend mode, mask/mute/solo, format v1 to v2 migration, layer editing helpers, determinism and tiling for every new post node output, all fourteen presets (validation, evaluation, tiling, distinct fingerprints), PNG bit-depth and normal-convention layout, CLI commands against the real binary (including layer commands), the MCP stdio protocol and layer tools, the editor document model (selection, layer edits, group edits, undo/redo, error linking to nodes/ports/params, node moves), canvas transforms/layout/hit tests and the export runner. v0.5.0 adds colour-space conversion values, EXR read-back of every map with channel count and sample type for half and float, Unity and Unreal channel packing, glTF and USD material parsing and material round trips through `glaze import`, determinism of exported bytes for every format, planned file names matching written files for every target, and unchanged v0.4.0 8-bit PNG hashes for two presets. v0.6.0 adds group round trip, nested groups, ungrouping, exposed port/parameter checks, v2-to-v3 lossless migration, plugin spec validation and malformed-spec rejection (including bad-plugin folder skipping), deterministic plugin rendering (same map twice byte-identically), the grouped `terrain_material` preset, and hash checks that v0.5.0 `brick_wall`/`painted_metal` render map PNGs and `engine_trim` export map PNGs stay byte-identical (its glTF/manifest text changes only in the generator version string). All of these run without a GPU.
 
-The window and UI smoke tests in `crates/glaze-app/tests/ui_smoke.rs` open the real editor window, load a preset, build a graph, edit a parameter, open the layers panel, Groups panel and Plugins panel and a post node, render frames and capture real screenshots. They run in the Linux CI `editor-ui-smoke` job under Xvfb with Mesa llvmpipe (software Vulkan) and skip themselves when no display is available:
+v0.7.0 adds library scan metadata and skip reasons, deterministic entry ordering, source-file immutability under scan and thumbnail refresh, thumbnail cache reuse and invalidation, library export for preset/project/group entries, batch validation errors, a batch run with one deliberately failing job (other jobs still run, report marks failure, exit non-zero), identical per-job output hashes for `--jobs 1` and `--jobs 2`, cancellation partial reports, and keeps the v0.6.0 render/export hash checks (the engine_trim glTF/manifest generator-version string is normalised to the v0.6.0 baseline).
+
+The window and UI smoke tests in `crates/glaze-app/tests/ui_smoke.rs` open the real editor window, load a preset, build a graph, edit a parameter, open the layers panel, Groups panel, Plugins panel, Library panel and Batch panel and a post node, render frames and capture real screenshots. They run in the Linux CI `editor-ui-smoke` job under Xvfb with Mesa llvmpipe (software Vulkan) and skip themselves when no display is available:
 
 ```bash
 xvfb-run -a -s "-screen 0 1280x800x24" \
@@ -262,25 +297,26 @@ Lit previews are also exercised by the `showcase` workflow on Mesa llvmpipe and 
 
 ## Limits
 
-These are the real limits of v0.6.0. Do not assume more.
+These are the real limits of v0.7.0. Do not assume more.
 
 - **Editor verified only under Xvfb with software Vulkan.** The editor was run and screenshotted only under Xvfb on Linux with Mesa llvmpipe (software Vulkan, CPU). No hardware GPU was available, and there was no real macOS or Windows run; the macOS and Windows editor binaries are built by the release workflow but were not launched on those operating systems. Release binaries are unsigned.
-- **Editor previews are interactive quality.** The editor evaluates previews at up to 256 px and renders the lit preview at 320 px so edits stay responsive on the VM; final output comes from the export dialog or CLI at full size. Preview evaluation and lit rendering run synchronously on the UI thread, so large graphs can lag.
+- **Editor previews are interactive quality.** The editor evaluates previews at up to 256 px and renders the lit preview at 320 px so edits stay responsive on the VM; final output comes from the export dialog or CLI at full size. Preview evaluation and lit rendering run synchronously on the UI thread, so large graphs can lag. Library scanning/thumbnail rendering and Batch runs use background worker threads; the UI polls their results without blocking the canvas.
 - **Editor workflow scope.** The editor has a Groups panel (select nodes, create a group, edit exposed ports, ungroup; group nodes draw as one node with exposed ports and open into a nested view) and a Plugins panel (installed plugins, validation errors, reload), but the nested group view is for inspection/selection and group creation/port editing/ungrouping happen at top level. There are no comments, frames, copy/paste, auto-layout or general multi-select beyond grouping yet; node positions are stored in `.glaze` `position` fields (auto-layout is used for nodes without one). Text fields edit in place; drags coalesce into one undo step. Layer reorder uses `^`/`v` buttons, not drag and drop.
 - **Group and plugin scope.** Groups cannot contain `material`, `pbr_*` output markers, `map_splitter` or layer materials; exposed parameters target direct internal built-in/plugin nodes, not nested groups; groups cannot cross project files or contain cycles; there are no group-local transforms. Plugins are declarative JSON only: no native dynamic libraries and no arbitrary code execution; templates use built-in nodes only (no plugin-in-plugin or groups); expressions cover numeric parameters only (no loops, conditionals, strings, colours or per-pixel shaders); plugin `enum` parameters cannot drive expressions; plugins are folder-local with no registry/remote install or per-plugin resource quotas. Bad specs are reported and skipped. The editor reloads plugins only through the Plugins panel/reload or restart.
 - **Layer design scope.** A layer is a reference to a `material` node in the project graph; all layer nodes share one canvas and one graph, and a layer cannot hold a separate embedded subgraph or an arbitrary single node. Blend modes are `normal`, `add`, `multiply`, `overlay`, `screen`, `max`, `min` and `height`. There is no separate normal-based blend mode: normals are mixed as decoded vectors and renormalised for every mode. There is no merge-down or flatten command; layers evaluate at render time.
 - **Post-processing scope.** Finishing nodes run per-node on the CPU. Some post ideas (for example local dodge/burn or resolution-dependent grain) are not included. The preview shader's tone mapping is separate from the `tonemap` node.
 - **Preview shader, not a DCC renderer.** The lit preview is a compact GGX studio shader for judging materials. It is not a path tracer and does not match Substance Designer, Unreal, Unity or Blender lighting.
-- **CPU evaluation, single-threaded.** Evaluation, layer blending, filtering, tiling checks and PNG encoding run on one CPU thread. There is no GPU evaluation. 2048 px maps work but are slow; see [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
+- **CPU evaluation, single-threaded per job.** Evaluation, layer blending, filtering, tiling checks and PNG encoding run on one CPU thread per job. There is no GPU evaluation and no parallel evaluation inside one project; batch `--jobs N` runs independent jobs at the same time. 2048 px maps work but are slow; see [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 - **Presets are procedural approximations.** The fourteen materials read clearly as brick, timber, corroded steel, concrete, twill cloth, cobbles, worn flagstones, terrazzo tiles, deco starbursts, painted metal, engine trim, layered stone, a laminated floor and grouped terrain stone, and they tile, but they are stylised procedural patterns, not scans. They will not fool a look-dev artist at close range.
-- **Node library scope.** 74 built-in nodes cover generators, masks, filters, adjustments, operations, colour, post-processing and PBR output, and declarative plugins can add template-composed nodes without recompiling. There are no parallax/height-blend nodes, no native dynamic-library nodes and no library/farm yet. Those are later roadmap milestones.
+- **Node library scope.** 74 built-in nodes cover generators, masks, filters, adjustments, operations, colour, post-processing and PBR output, and declarative plugins can add template-composed nodes without recompiling. There are no parallax/height-blend nodes and no native dynamic-library nodes. The v0.7.0 library and batch farm are local-only; remote/distributed workers and library packs remain v1.0.0 work.
 - **No hardware GPU was available to test.** wgpu was exercised only on Mesa llvmpipe (software Vulkan, CPU) on the Linux benchmark VM. Hardware Vulkan, macOS Metal and Windows DX12 runs are built by CI/release workflows but were not run on real hardware in this release. The macOS and Windows archives are cross-compiled in GitHub Actions and the binaries were not run on those operating systems (the archive smoke test extracts them and runs `--version` on Linux only).
 - **Format v3 is intentionally small.** Textures are square, power-of-two is not enforced (any 64–4096 px), and groups are saved subgraphs inside one file; there are no comments, frames, metadata blocks or embedded previews. v1/v2 files load losslessly and upgrade on save to v3. Plugin node types are supplied by local specs, not embedded in the project.
 - **Determinism is within one build.** Evaluation uses f32 math and deterministic ordering. Same binary and inputs give bit-identical results. Different CPUs, compilers or future Glaze versions may differ in the last bit of a float; the format version and changelog will mark deliberate node-math changes.
-- **Batch mode is sequential.** `glaze batch` runs jobs one after another on one machine; there is no farm or queue yet.
+- **Batch farm scope.** `glaze batch run --jobs N` runs independent interchange export jobs in parallel on one machine; each job evaluates single-threaded. There is no distributed/remote worker, job dependency graph, retry policy, watch folder, progress bar per job, per-job log file or resume-by-id. The legacy op-based `glaze batch` runner stays sequential. The editor Batch panel loads one job file, shows queue status and Start/Stop, and shows the finished or partial report. Measured parallel timings are on one 4-vCPU VM only; no speedup is claimed on other hardware.
 - **Export interchange scope and verification.** Export targets are written by Glaze with documented naming, packing and colour-space assumptions, but **they were not opened in real Unity, Unreal Engine or USD tools** on this VM; only Glaze's own parser and independent image/JSON readers were used. No decals, baked lighting, shader graph generation, Unreal material instance/`.uasset`, FBX/OBJ, GLB/mesh, channel-packing editor, texture import-setting automation or general third-party glTF/USD import is implemented. `glaze import` creates a starter project with the imported name/texture references in its description; it does not rebuild a texture-driven node graph. PNG/TIFF/EXR files do not embed ICC profiles. See [docs/EXPORT.md](docs/EXPORT.md) for the full list.
-- **No thumbnails in project files, no GLB export.**
-- **Single-threaded evaluation and expansion.** Group/plugin expansion and evaluation run on one CPU thread; no parallel evaluation is implemented and no speed comparison with other tools is claimed.
+- **Library scope.** The library caches thumbnails and plain metadata locally under `.glaze-library/`; thumbnails are not embedded in `.glaze` files, and there are no favourites, star ratings, library/plugin packs, remote catalogues or folder watching. Thumbnail rendering is bounded by the chosen size (default 128 px) and one background worker in the editor; scanning never modifies source files. See [docs/LIBRARY.md](docs/LIBRARY.md).
+- **No GLB export, no embedded thumbnails.**
+- **Single-threaded evaluation and expansion.** Group/plugin expansion and evaluation run on one CPU thread per job; no parallel evaluation inside one project is implemented and no speed comparison with other tools is claimed. Batch parallelism runs independent jobs at the same time.
 - **Linux glibc floor.** The `glaze` and `glaze-mcp` Linux binaries need glibc 2.35 or newer; the `glaze-app` Linux binary links glibc symbols up to `GLIBC_2.39` and needs glibc 2.39 as published (for example Ubuntu 24.04).
 
 ## Documentation
@@ -290,6 +326,8 @@ These are the real limits of v0.6.0. Do not assume more.
 - [docs/FORMAT.md](docs/FORMAT.md) — `.glaze` format v3, groups, layers and map-set layout
 - [docs/GROUPS.md](docs/GROUPS.md) — node groups: creation, exposed ports, nesting, ungrouping, expansion and limits
 - [docs/PLUGINS.md](docs/PLUGINS.md) — declarative plugin schema, expressions, validation, worked example and limits
+- [docs/LIBRARY.md](docs/LIBRARY.md) — material library scan, metadata, search, thumbnails, export and limits
+- [docs/BATCH.md](docs/BATCH.md) — batch job schema, validation, parallel workers, report format, measured timings and limits
 - [docs/EXPORT.md](docs/EXPORT.md) — export formats, colour space, engine targets, packing, material files and limits
 - [docs/NODES.md](docs/NODES.md) — node reference (generated)
 - [docs/CHANGELOG.md](docs/CHANGELOG.md) — release notes

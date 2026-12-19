@@ -1,0 +1,221 @@
+# Batch farm
+
+Glaze v0.7.0 adds a job-file batch farm that exports many materials without manual
+repetition. It is separate from the older op-based `glaze batch <legacy-jobs.json>`
+runner, which still works for `render`, `export`, `preview`, `tile-check` and `graph`
+operations.
+
+The batch farm is implemented in `glaze_core::batch` and exposed by
+`glaze batch run`, `glaze batch validate`, the MCP-independent CLI and the editor Batch
+panel.
+
+## Job file schema
+
+A job file is strict JSON: unknown fields are rejected at the top level and inside each
+job.
+
+```json
+{
+  "jobs": [
+    {
+      "id": "brick_gltf",
+      "project": "../materials/brick_wall.glaze",
+      "out": "../../batch-out/brick_gltf",
+      "target": "gltf",
+      "format": "png16",
+      "size": 64,
+      "maps": ["basecolor", "height", "normal", "roughness", "metallic", "ao", "orm"],
+      "material": true
+    }
+  ]
+}
+```
+
+| Field | Required | Meaning |
+|---|---|---|
+| `jobs` | yes | Non-empty array of job objects. |
+| `id` | no | Unique job id inside the file. Defaults to `job_1`, `job_2`, ... in file order. |
+| `project` | yes | Path to a `.glaze` file. Relative paths resolve against the folder that contains the job file. |
+| `out` | yes | Output folder. Relative paths resolve against the folder that contains the job file. Created when needed. |
+| `target` | yes | `generic`, `unity`, `unreal`, `gltf` or `usd`. |
+| `format` | yes | `png8`, `png16`, `exr-half`, `exr-float`, `tiff8` or `tiff16`. |
+| `size` | yes | Square output resolution, `64..=4096`. |
+| `maps` | no | Subset of `basecolor`, `height`, `normal`, `roughness`, `metallic`, `ao`, `orm`. Missing means all seven. Duplicates and unknown names are rejected. |
+| `material` | no | Boolean. When `true`, writes the portable material description for targets that support it (glTF JSON or USD USDA). Default `false`. |
+
+Exports use the same engine interchange rules as `glaze export`: automatic colour space
+per map (base colour and AO sRGB, data maps linear), OpenGL normal convention and the
+target's documented naming, packing and manifest. See [EXPORT.md](EXPORT.md).
+
+## Validation
+
+`glaze batch validate <jobs.json>` checks without rendering and creates no files or
+folders:
+
+- JSON syntax and strict schema (unknown fields, missing fields, wrong types);
+- non-empty job list and unique effective ids;
+- project path exists, is a file, loads and passes strict validation;
+- output path is not an existing regular file;
+- target is one of the five allowed targets;
+- format is one of the six allowed formats;
+- size is in `64..=4096`;
+- maps exist, are known and are not duplicated.
+
+Valid files print `VALID batch job file '<path>': N job(s), no issues.` and exit `0`.
+Invalid files print every issue with job id, field and message and exit non-zero.
+Projects are loaded and validated but never evaluated, so validation is fast and CPU
+light.
+
+Known validation boundary: validation rejects an `out` path that already exists as a
+non-directory, but it does not check whether an ancestor of a not-yet-created `out` folder
+is a file. That case fails at run time for that job and is recorded as a failed job.
+
+## Running
+
+```bash
+glaze batch run <jobs.json> [--jobs N]
+```
+
+- `--jobs N` (default `1`) runs up to `N` independent jobs at the same time. Each job
+  still evaluates its graph on one CPU thread. `N = 0` is rejected.
+- The runner validates first. If validation fails it prints all issues, exits non-zero
+  and renders nothing.
+- Each job loads its project, evaluates at the job size, calls the interchange exporter
+  and records the exported files.
+- A failing job is recorded with status `failed` and its error. The other jobs still run.
+  The command exits non-zero at the end if any job failed (or was cancelled).
+- Results and report order follow the job file order, even when jobs finish in a
+  different order with `--jobs N`.
+- Per-job wall time, export time, output bytes, file count and each exported file's
+  FNV-1a 64-bit hash are printed/written. Output hashes are identical for `--jobs 1`,
+  `--jobs 2` and any other worker count.
+
+Output lines look like this:
+
+```text
+[ok] brick_gltf: wall 25 ms, export 8 ms, 9 file(s), 82353 bytes -> ../../batch-out/brick_gltf
+[ok] painted_unity: wall 39 ms, export 3 ms, 5 file(s), 30452 bytes -> ../../batch-out/painted_unity
+[ok] engine_usd: wall 40 ms, export 4 ms, 9 file(s), 42923 bytes -> ../../batch-out/engine_usd
+Batch finished: 3 ok, 0 failed, 0 cancelled, 3 total; 1 worker(s); wall 109 ms; output 155728 bytes.
+Report: examples/batch/batch-report.json
+```
+
+`examples/batch/jobs.json` is the worked example. It runs three real jobs at 64 px:
+`brick_wall` → glTF png16 with material, `painted_metal` → Unity png8, and `engine_trim`
+→ USD png8. Validate it with:
+
+```bash
+glaze batch validate examples/batch/jobs.json
+glaze batch run examples/batch/jobs.json --jobs 2
+```
+
+## Report: `batch-report.json`
+
+Every run writes `batch-report.json` next to the job file. The file is valid JSON even
+when some jobs fail or when a run is stopped; a stopped run is a valid partial report with
+remaining jobs marked `cancelled`.
+
+```json
+{
+  "version": 1,
+  "job_file": "examples/batch/jobs.json",
+  "workers": 1,
+  "total_jobs": 3,
+  "ok": 3,
+  "failed": 0,
+  "cancelled": 0,
+  "total_wall_ms": 109,
+  "total_export_ms": 15,
+  "total_output_bytes": 155728,
+  "jobs": [
+    {
+      "id": "brick_gltf",
+      "project": "../materials/brick_wall.glaze",
+      "out": "../../batch-out/brick_gltf",
+      "target": "gltf",
+      "format": "png16",
+      "size": 64,
+      "status": "ok",
+      "wall_ms": 25,
+      "export_ms": 8,
+      "output_bytes": 82353,
+      "files": [
+        { "name": "Brick_Wall.gltf", "size": 1952, "fnv1a64": "f00e6234cdd86885" },
+        { "name": "Brick_Wall_baseColor.png", "size": 24708, "fnv1a64": "01594c164f139680" }
+      ]
+    }
+  ]
+}
+```
+
+Per-job fields:
+
+- `status`: `ok`, `failed` or `cancelled`.
+- `wall_ms`: total time for the job (load, validate, evaluate, export and file hashing).
+- `export_ms`: time spent in the export call only.
+- `output_bytes`: sum of exported file sizes.
+- `files`: sorted by file name; each has `name`, `size` and `fnv1a64` (16 hex digits).
+- `error`: present for `failed` and `cancelled` jobs.
+
+Timings are real measured wall-clock values on the machine that ran the job. They vary
+with CPU load, filesystem cache, size, target and format.
+
+## Measured parallel timings (this VM)
+
+These are measured values from the benchmark VM used for this release. They are not a
+comparison with any other tool.
+
+- VM: `358t8yl4um`, Ubuntu 24.04.5 LTS, Linux 7.0.0 x86_64, 4 vCPU (Intel Xeon E-2386G
+  @ 3.50 GHz, 4 cores/4 threads), 7.8 GiB RAM, no GPU used.
+- Workload: 4 independent jobs (`brick_wall`, `painted_metal`, `engine_trim`,
+  `terrain_material`), glTF target, `png16`, size 512, all 7 maps with material, release
+  build of `glaze` 0.7.0, each worker count run 3 times.
+- Metric: `total_wall_ms` from `batch-report.json` (median of 3 runs, individual runs in
+  brackets):
+
+| Workers | Median wall | Runs (ms) | Per-job output hashes |
+|---:|---:|---|---|
+| 1 | 1,374 ms | 1,622 / 1,374 / 1,364 | identical |
+| 2 | 782 ms | 762 / 782 / 879 | identical to 1 worker |
+| 4 | 550 ms | 584 / 550 / 514 | identical to 1 worker |
+
+On this 4-vCPU VM the measured internal wall time drops from 1,374 ms with 1 worker to
+782 ms with 2 workers and 550 ms with 4 workers for this 4-job workload. Each job's
+evaluation remains single-threaded; parallelism comes only from running independent jobs
+at the same time. No speed win over another application is claimed.
+
+The small example file (`examples/batch/jobs.json`, 3 jobs at 64 px) measured 25 ms
+(1 worker), 16 ms (2 workers) and 10 ms (4 workers) in single release-build runs on the
+same VM.
+
+## Editor Batch panel
+
+Open the **Batch** panel (or `glaze-app --view batch` for the showcase state). The panel:
+
+- loads a job file (default `examples/batch/jobs.json`, or `GLAZE_BATCH_FILE` /
+  `--jobs-file <path>`);
+- shows the queue table with job id, project, target, format, size and status;
+- has **Start** and **Stop** buttons;
+- runs the jobs in a background worker thread, so the node canvas stays responsive;
+- polls progress without blocking and loads `batch-report.json` when the run finishes,
+  showing the summary counts, per-job wall/export times, output bytes and per-file hashes;
+- **Stop** sets the core cancellation flag. Jobs that have not started are marked
+  `cancelled`; the job already running finishes and the core still writes a valid partial
+  `batch-report.json`.
+
+The panel does not auto-run jobs in automated screenshot mode; it loads the existing
+report when present so the screenshot shows a real finished report from an earlier run.
+
+## Limits
+
+- Parallelism is across independent jobs only. A single job evaluates and exports on one
+  thread.
+- There is no job dependency graph, retry policy, priority queue, remote worker, watch
+  folder, distributed queue or resumable resume-by-id in v0.7.0. A rerun redoes its jobs.
+- Cancellation stops new jobs from starting; a job already in progress completes before
+  the run returns and writes the partial report.
+- The batch farm only runs interchange export jobs. The older op-based `glaze batch`
+  runner remains for legacy `render`/`preview`/`tile-check`/`graph` jobs and runs
+  sequentially.
+- `batch-report.json` is written next to the job file and overwrites the previous report.
+- No hardware GPU is used. Evaluation and export are CPU-only.

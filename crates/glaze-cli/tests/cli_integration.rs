@@ -57,7 +57,7 @@ fn png_header(bytes: &[u8]) -> (u8, u8) {
 fn version_and_help_cover_the_cli() {
     let (ok, out, _) = run(&["--version"]);
     assert!(ok);
-    assert!(out.contains("glaze 0.6.0"), "version output: {out}");
+    assert!(out.contains("glaze 0.7.0"), "version output: {out}");
     let (ok, out, _) = run(&["--help"]);
     assert!(ok);
     for cmd in [
@@ -73,6 +73,7 @@ fn version_and_help_cover_the_cli() {
         "preview",
         "tile-check",
         "batch",
+        "library",
         "mcp",
         "mcp-docs",
         "presets",
@@ -171,8 +172,8 @@ fn node_library_is_complete_and_documented() {
     assert!(ok);
     assert_eq!(
         out.matches("### `glaze_").count(),
-        30,
-        "30 documented MCP tools"
+        34,
+        "34 documented MCP tools"
     );
 }
 
@@ -832,5 +833,304 @@ fn group_commands_list_create_and_expand() {
     ]);
     assert!(!ok, "bad selection must exit non-zero");
     assert!(err.contains("does not exist"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn library_scan_list_thumbnails_and_export() {
+    let dir = temp_dir("library");
+    let source = dir.join("source");
+    std::fs::create_dir_all(source.join("nested")).unwrap();
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/library");
+    for name in [
+        "brick_sample.glaze",
+        "painted_metal_sample.glaze",
+        "wood_sample.glaze",
+        "terrain_sample.glaze",
+    ] {
+        std::fs::copy(examples.join(name), source.join(name)).unwrap();
+    }
+    std::fs::copy(
+        examples.join("wood_sample.glaze"),
+        source.join("nested/wood_nested.glaze"),
+    )
+    .unwrap();
+    std::fs::write(source.join("bad.glaze"), "{ not json").unwrap();
+    let source_files: Vec<PathBuf> = vec![
+        source.join("brick_sample.glaze"),
+        source.join("terrain_sample.glaze"),
+        source.join("nested/wood_nested.glaze"),
+    ];
+    let before: Vec<Vec<u8>> = source_files
+        .iter()
+        .map(|p| std::fs::read(p).unwrap())
+        .collect();
+
+    let lib = dir.join("lib");
+    let lib_s = lib.to_str().unwrap();
+    let source_s = source.to_str().unwrap();
+    let (ok, out, err) = run(&["library", "scan", source_s, "--library", lib_s, "--json"]);
+    assert!(ok, "library scan failed: {out} {err}");
+    let scan: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(scan["counts"]["presets"], 14);
+    assert_eq!(scan["counts"]["projects"], 5, "four flat + one nested project");
+    assert_eq!(scan["counts"]["groups"], 2, "preset and file stone_base groups");
+    let skipped = scan["skipped"].as_array().unwrap();
+    assert_eq!(skipped.len(), 1);
+    assert!(skipped[0]["path"].as_str().unwrap().ends_with("bad.glaze"));
+    let reason = skipped[0]["reason"].as_str().unwrap();
+    assert!(
+        reason.contains("E_PARSE") || reason.to_lowercase().contains("parse"),
+        "skip reason: {reason}"
+    );
+    let entries = scan["entries"].as_array().unwrap();
+    let ids: Vec<&str> = entries.iter().filter_map(|e| e["id"].as_str()).collect();
+    let mut unique = ids.clone();
+    unique.sort();
+    unique.dedup();
+    assert_eq!(unique.len(), ids.len(), "ids are unique");
+    let group_id = entries
+        .iter()
+        .find(|e| {
+            e["kind"] == "group" && e["group_source"].as_str() == Some("preset:terrain_material")
+        })
+        .expect("preset group entry")["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let project_id = entries
+        .iter()
+        .find(|e| {
+            e["kind"] == "project"
+                && e["file"]
+                    .as_str()
+                    .map(|f| f.ends_with("brick_sample.glaze"))
+                    .unwrap_or(false)
+        })
+        .expect("project entry")["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // Deterministic output across two scans.
+    let (ok, out2, _) = run(&["library", "scan", source_s, "--library", lib_s]);
+    assert!(ok, "{out2}");
+    assert!(out2.contains("14 presets, 5 projects, 2 groups"), "{out2}");
+    assert!(out2.contains("bad.glaze"), "{out2}");
+    let (ok, out3, _) = run(&["library", "scan", source_s, "--library", lib_s]);
+    assert!(ok);
+    assert_eq!(out2, out3, "scan output must be deterministic");
+
+    // Source files are never modified by scan, list or thumbnails.
+    for (path, bytes) in source_files.iter().zip(before.iter()) {
+        assert_eq!(&std::fs::read(path).unwrap(), bytes, "source file changed: {}", path.display());
+    }
+
+    // List and filters.
+    let (ok, out, err) = run(&["library", "list", "--library", lib_s, "--json"]);
+    assert!(ok, "library list failed: {out} {err}");
+    let list: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(list["count"].as_u64().unwrap() as usize, entries.len());
+    let (ok, out, _) = run(&["library", "list", "--library", lib_s, "--preset", "brick_wall", "--json"]);
+    assert!(ok);
+    let filtered: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(filtered["count"], 1);
+    assert_eq!(filtered["entries"][0]["id"], "preset:brick_wall");
+    let (ok, out, _) = run(&["library", "list", "--library", lib_s, "--category", "group", "--json"]);
+    assert!(ok);
+    let groups: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(groups["count"], 2);
+    let (ok, out, _) = run(&[
+        "library",
+        "list",
+        "--library",
+        lib_s,
+        "--group-source",
+        "preset:terrain_material",
+        "--json",
+    ]);
+    assert!(ok);
+    let by_group: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(by_group["count"], 1);
+    assert_eq!(by_group["entries"][0]["id"], group_id);
+    let (ok, out, _) = run(&["library", "list", "--library", lib_s, "--query", "terrain", "--json"]);
+    assert!(ok);
+    let query: Value = serde_json::from_str(&out).unwrap();
+    assert!(query["count"].as_u64().unwrap() >= 2, "{out}");
+    let (ok, out, _) = run(&["library", "list", "--library", lib_s, "--tag", "stone_base", "--json"]);
+    assert!(ok);
+    let tagged: Value = serde_json::from_str(&out).unwrap();
+    assert!(tagged["count"].as_u64().unwrap() >= 1, "{out}");
+
+    // Thumbnails: real renders cached, then reused; env var selects the library folder.
+    let (ok, out, err) = run_env(&[
+        "library",
+        "thumbnails",
+        "--library",
+        lib_s,
+        "--size",
+        "64",
+        "--json",
+    ], &[]);
+    assert!(ok, "thumbnails failed: {out} {err}");
+    let thumbs: Value = serde_json::from_str(&out).unwrap();
+    let generated = thumbs["generated"].as_array().unwrap();
+    assert!(!generated.is_empty(), "{out}");
+    assert!(thumbs["failed"].as_array().unwrap().is_empty(), "{out}");
+    let thumb_dir = lib.join("thumbnails");
+    let pngs: Vec<PathBuf> = std::fs::read_dir(&thumb_dir)
+        .unwrap()
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("png"))
+        .collect();
+    assert!(!pngs.is_empty());
+    for png in &pngs {
+        let bytes = std::fs::read(png).unwrap();
+        assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n", "{}", png.display());
+    }
+    let envs = [("GLAZE_LIBRARY_DIR", lib_s)];
+    let (ok, out, err) = run_env(&["library", "thumbnails", "--size", "64", "--json"], &envs);
+    assert!(ok, "second thumbnails failed: {out} {err}");
+    let thumbs2: Value = serde_json::from_str(&out).unwrap();
+    assert!(thumbs2["generated"].as_array().unwrap().is_empty(), "{out}");
+    assert_eq!(
+        thumbs2["reused"].as_array().unwrap().len() as usize,
+        entries.len(),
+        "all entries reused"
+    );
+    let (ok, out, _) = run_env(&["library", "list", "--query", "Brick Wall", "--json"], &envs);
+    assert!(ok);
+    let env_list: Value = serde_json::from_str(&out).unwrap();
+    assert!(env_list["count"].as_u64().unwrap() >= 1, "{out}");
+
+    // Export preset, project and group entries and validate the written projects.
+    for id in ["preset:brick_wall", project_id.as_str(), group_id.as_str()] {
+        let out_dir = dir.join(format!("export_{}", id.replace([':', '/'], "_")));
+        let (ok, out, err) = run(&[
+            "library",
+            "export",
+            id,
+            "--out",
+            out_dir.to_str().unwrap(),
+            "--library",
+            lib_s,
+        ]);
+        assert!(ok, "export {id} failed: {out} {err}");
+        assert!(out.contains("Exported library entry"), "{out}");
+        let glaze_file = std::fs::read_dir(&out_dir)
+            .unwrap()
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .find(|p| p.extension().and_then(|s| s.to_str()) == Some("glaze"))
+            .unwrap_or_else(|| panic!("no .glaze exported for {id}"));
+        let (ok, out, err) = run(&["validate", glaze_file.to_str().unwrap()]);
+        assert!(ok, "exported project for {id} must validate: {out} {err}");
+    }
+    let (ok, _, err) = run(&[
+        "library",
+        "export",
+        "preset:does_not_exist",
+        "--out",
+        dir.join("missing").to_str().unwrap(),
+        "--library",
+        lib_s,
+    ]);
+    assert!(!ok);
+    assert!(err.contains("does not exist"), "{err}");
+
+    for (path, bytes) in source_files.iter().zip(before.iter()) {
+        assert_eq!(&std::fs::read(path).unwrap(), bytes, "source file changed after thumbnail/export: {}", path.display());
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn batch_farm_validate_run_parallel_and_failures() {
+    let dir = temp_dir("batch_farm");
+    let project = dir.join("project.glaze");
+    std::fs::copy(preset("brick_wall"), &project).unwrap();
+    let project_s = project.to_str().unwrap().to_string();
+
+    // Example job file validates without rendering.
+    let example_jobs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/batch/jobs.json");
+    let (ok, out, err) = run(&["batch", "validate", example_jobs.to_str().unwrap()]);
+    assert!(ok, "example batch validate failed: {out} {err}");
+    assert!(out.contains("VALID batch job file"), "{out}");
+    assert!(out.contains("3 job(s)"), "{out}");
+
+    // Validation errors cover missing paths, target, format and duplicate ids.
+    let bad = dir.join("bad_jobs.json");
+    let bad_doc = serde_json::json!({"jobs": [
+        {"id": "dup", "project": "missing.glaze", "out": "out/a", "target": "generic", "format": "png8", "size": 64},
+        {"id": "dup", "project": "project.glaze", "out": "out/b", "target": "bogus", "format": "png8", "size": 64},
+        {"id": "third", "project": "project.glaze", "out": "out/c", "target": "generic", "format": "bogus", "size": 64}
+    ]});
+    std::fs::write(&bad, serde_json::to_string_pretty(&bad_doc).unwrap()).unwrap();
+    let (ok, out, err) = run(&["batch", "validate", bad.to_str().unwrap()]);
+    assert!(!ok, "bad batch must exit non-zero");
+    let text = format!("{out}{err}");
+    assert!(text.contains("INVALID batch job file"), "{text}");
+    assert!(text.contains("missing.glaze") || text.contains("does not exist"), "{text}");
+    assert!(text.contains("target"), "{text}");
+    assert!(text.contains("format"), "{text}");
+    assert!(text.contains("duplicate") || text.contains("unique"), "{text}");
+    assert!(!dir.join("out").exists(), "validate must not create output directories");
+    let (ok, _, err) = run(&["batch", "run", bad.to_str().unwrap()]);
+    assert!(!ok);
+    assert!(err.contains("validation") || err.contains("INVALID"), "{err}");
+    assert!(!dir.join("out").exists(), "failed validation must not render");
+
+    // One deliberately failing job: other jobs still run and the report marks the failure.
+    std::fs::write(dir.join("blocked"), "a file blocks this output path").unwrap();
+    let fail_jobs = dir.join("fail_jobs.json");
+    let fail_doc = serde_json::json!({"jobs": [
+        {"id": "first", "project": project_s, "out": "out/first", "target": "generic", "format": "png8", "size": 64},
+        {"id": "blocked-job", "project": project_s, "out": "blocked/child", "target": "generic", "format": "png8", "size": 64},
+        {"id": "third", "project": project_s, "out": "out/third", "target": "generic", "format": "png8", "size": 64}
+    ]});
+    std::fs::write(&fail_jobs, serde_json::to_string_pretty(&fail_doc).unwrap()).unwrap();
+    let (ok, out, err) = run(&["batch", "run", fail_jobs.to_str().unwrap()]);
+    assert!(!ok, "a failed job must make the command exit non-zero");
+    assert!(out.contains("[ok] first"), "{out} {err}");
+    assert!(out.contains("[failed] blocked-job"), "{out} {err}");
+    assert!(out.contains("[ok] third"), "{out} {err}");
+    assert!(out.contains("2 ok, 1 failed, 0 cancelled, 3 total"), "{out}");
+    let report_path = dir.join("batch-report.json");
+    assert!(report_path.exists(), "batch-report.json must exist");
+    let report: Value = serde_json::from_str(&std::fs::read_to_string(&report_path).unwrap()).unwrap();
+    assert_eq!(report["ok"], 2);
+    assert_eq!(report["failed"], 1);
+    assert_eq!(report["jobs"][1]["id"], "blocked-job");
+    assert_eq!(report["jobs"][1]["status"], "failed");
+    assert!(report["jobs"][1]["error"].as_str().unwrap().contains("blocked"));
+    assert_eq!(report["jobs"][0]["status"], "ok");
+    assert_eq!(report["jobs"][2]["status"], "ok");
+    assert!(report["jobs"][0]["files"].as_array().unwrap().len() >= 7);
+    assert!(report["jobs"][0]["wall_ms"].as_u64().is_some());
+    assert!(report["jobs"][0]["export_ms"].as_u64().is_some());
+
+    // Parallel --jobs 2 gives identical per-job hashes to --jobs 1.
+    let ok_jobs = dir.join("ok_jobs.json");
+    let ok_doc = serde_json::json!({"jobs": [
+        {"id": "a", "project": project_s, "out": "par1/a", "target": "gltf", "format": "png16", "size": 64, "material": true},
+        {"id": "b", "project": project_s, "out": "par1/b", "target": "generic", "format": "png8", "size": 64}
+    ]});
+    std::fs::write(&ok_jobs, serde_json::to_string_pretty(&ok_doc).unwrap()).unwrap();
+    let (ok, out, err) = run(&["batch", "run", ok_jobs.to_str().unwrap(), "--jobs", "1"]);
+    assert!(ok, "jobs 1 failed: {out} {err}");
+    assert!(out.contains("1 worker(s)"), "{out}");
+    let report1: Value = serde_json::from_str(&std::fs::read_to_string(&report_path).unwrap()).unwrap();
+    let (ok, out, err) = run(&["batch", "run", ok_jobs.to_str().unwrap(), "--jobs", "2"]);
+    assert!(ok, "jobs 2 failed: {out} {err}");
+    assert!(out.contains("2 worker(s)"), "{out}");
+    let report2: Value = serde_json::from_str(&std::fs::read_to_string(&report_path).unwrap()).unwrap();
+    for i in 0..2 {
+        let f1 = report1["jobs"][i]["files"].as_array().unwrap();
+        let f2 = report2["jobs"][i]["files"].as_array().unwrap();
+        assert_eq!(f1, f2, "per-job hashes differ between --jobs 1 and --jobs 2 for job {i}");
+        assert_eq!(report1["jobs"][i]["output_bytes"], report2["jobs"][i]["output_bytes"]);
+    }
+    let (ok, _, err) = run(&["batch", "run", ok_jobs.to_str().unwrap(), "--jobs", "0"]);
+    assert!(!ok);
+    assert!(err.contains("at least 1"), "{err}");
     let _ = std::fs::remove_dir_all(&dir);
 }

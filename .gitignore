@@ -6,3 +6,6 @@
 /_site
 *.swp
 .localtools/
+.glaze-library/
+/batch-out/
+/examples/batch/batch-report.json

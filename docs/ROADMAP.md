@@ -84,11 +84,18 @@ Shipped. This release.
 
 ## v0.7.0 - Library browser and batch farm
 
-- Material library browser with tags, search, thumbnails, favourites and import/export of library packs, including reusable group/plugin packs across projects.
-- Thumbnail cache and preview grid in the editor.
-- Batch farm: job queues with parallel workers, resumable batches, progress reporting, per-job logs, watch folders.
-- Remote/headless render mode using the same job format as `glaze batch`.
-- Remaining v0.6.0 limits carried forward: no hardware GPU verification (editor remains Xvfb + llvmpipe on the benchmark VM), macOS/Windows binaries built but not launched, unsigned binaries, single-threaded evaluation unless a parallel path is implemented and measured, no native dynamic-library plugins, and no editor nested-group editing beyond the top-level Groups panel.
+Shipped. This release.
+
+- Material library indexing all fourteen built-in presets, every `.glaze` project under a chosen folder recursively and every saved group, with plain metadata, skipped-file reasons, deterministic ordering and search/filters by name, tag, category, preset and group source.
+- Real rendered thumbnails cached under the library folder (default `.glaze-library/`), reused by source content hash and regenerated when the source file changes; source projects are never modified.
+- Editor Library panel with real thumbnail grid, search, filters, preview and Open project / New from preset / Insert group actions; scanning and thumbnail rendering run in a background worker thread.
+- Batch farm strict JSON job files, validation without rendering, `glaze batch run --jobs N` parallel workers across independent jobs, per-job wall/export times, output sizes and per-file hashes, failure continuation with non-zero exit, and `batch-report.json` with `ok`/`failed`/`cancelled` statuses. Cancellation leaves a valid partial report.
+- Editor Batch panel with queue, Start/Stop, background worker execution and finished or partial report display.
+- CLI `glaze library scan|list|thumbnails|export` and `glaze batch run|validate` (legacy batch preserved); four MCP library tools (34 total); generated library examples in `examples/library/`; example job file in `examples/batch/`.
+- Docs: new [LIBRARY.md](LIBRARY.md) and [BATCH.md](BATCH.md), updated CLI/MCP/NODES/README/CHANGELOG/ROADMAP; real showcase screenshots `editor-library.png` and `editor-batch.png` plus library example renders.
+- Not shipped from the original v0.7.0 sketch and moved forward to v1.0.0: favourites and star ratings, import/export of library packs and cross-project plugin packs, resumable batches by job id, per-job log files, watch folders, progress bars per job and remote/headless render workers. Thumbnails are cached locally only and are not embedded in project files.
+- Measured parallel batch timings on the benchmark VM (`358t8yl4um`, 4 vCPU Xeon E-2386G, release build, 4 jobs at 512 px glTF png16): median wall 1,374 ms (`--jobs 1`), 782 ms (`--jobs 2`), 550 ms (`--jobs 4`), identical per-job output hashes. No comparison with another tool is claimed.
+- Remaining v0.6.0 limits carried forward: no hardware GPU verification (editor remains Xvfb + llvmpipe on the benchmark VM), macOS/Windows binaries built but not launched, unsigned binaries, evaluation single-threaded per job, no native dynamic-library plugins, and no editor nested-group editing beyond the top-level Groups panel.
 
 ## v1.0.0 - Parity with the big tools
 

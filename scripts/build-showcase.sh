@@ -1,39 +1,7 @@
 #!/usr/bin/env bash
-# Rebuild every showcase asset in examples/renders/ from the fourteen built-in presets,
-# the new-node demo projects in examples/nodes/ and the native editor.
-#
-# Outputs per preset (under examples/renders/):
-#   <preset>_lit.png     lit PBR preview (wgpu shader over the 2x2 tiled maps)
-#   <preset>_tiled.png   2x2 tiled base colour
-#   <preset>_graph.png   node graph illustration
-#   <preset>/            full map set (7 PNG maps, previews and manifest.json)
-#
-# Node demo renders (one .glaze per new v0.3.0 node under examples/nodes/):
-#   node_<id>.png         2x2 tiled preview of that node's demo project
-#
-# Editor screenshots (real frames captured by the native glaze-app window):
-#   editor-open.png       brick_wall loaded in the editor
-#   editor-node-edit.png  a node added, connected and its parameter edited
-#   editor-export.png     the export interchange panel over the graph (Brick Wall)
-#   editor-export-panel.png  the export interchange panel on Engine Trim
-#   editor-errors.png     error list linked to material.roughness
-#   editor-masks.png      worn_pavement open, with the mask nodes visible
-#   editor-scatter.png    terrazzo_tiles open, with tile/scatter nodes visible
-#   editor-layers.png     painted_metal open with the layer stack visible
-#   editor-post.png       painted_metal open with post nodes visible
-#   editor-groups.png     terrain_material open with the Groups panel and group nodes
-#   editor-plugins.png    the Plugins panel with the installed example plugin
-#
-# Environment:
-#   MAP_SIZE=512      map resolution
-#   PREVIEW_SIZE=768  lit preview size
-#   GLAZE_BIN=...     path to the glaze binary (default target/release/glaze)
-#   GLAZE_APP_BIN=... path to the glaze-app binary (default target/release/glaze-app)
-#   DISPLAY=...       existing X display for the editor; when unset the editor runs
-#                     through xvfb-run (needed on headless CI machines)
-#   VK_ICD_FILENAMES / VK_DRIVER_FILES: set these on headless machines using
-#     Mesa llvmpipe (see docs/PERFORMANCE.md). The lit previews need a Vulkan or
-#     other wgpu adapter; on the benchmark VM that adapter is llvmpipe (CPU).
+# Rebuild the complete showcase in examples/renders from the real Glaze binaries.
+# Preset/node/library renders need no GPU. Editor screenshots come from the real
+# glaze-app window under Xvfb with Mesa llvmpipe (software Vulkan) or an existing DISPLAY.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -75,7 +43,28 @@ for project in examples/nodes/*.glaze; do
   count=$((count + 1))
 done
 
-echo "Showcase built: ${count} preset/node top-level PNG renders plus 14 map sets in examples/renders/ (11 editor screenshots follow)."
+# Library example renders. The library cache is prewarmed with real base-colour
+# renders so the editor Library screenshot can load cached thumbnails at once.
+LIB_SOURCE="$PWD/examples/library"
+LIB_CACHE="${TMPDIR:-/tmp}/glaze-showcase-library-$$"
+rm -rf "$LIB_CACHE"
+echo "== library examples and thumbnail cache"
+"$BIN" library scan "$LIB_SOURCE" --library "$LIB_CACHE"
+"$BIN" library thumbnails --library "$LIB_CACHE" --size 128
+rm -rf examples/renders/library
+mkdir -p examples/renders/library
+for project in examples/library/*.glaze; do
+  stem="$(basename "$project" .glaze)"
+  echo "== library ${stem}"
+  "$BIN" preview "$project" \
+    --out "examples/renders/library/${stem}.png" \
+    --mode tiled \
+    --map basecolor \
+    --size 512
+  count=$((count + 1))
+done
+
+echo "Showcase built: ${count} preset/node/library top-level PNG renders plus 14 map sets in examples/renders/ (13 editor screenshots follow)."
 
 # Editor screenshots from the native glaze-app window (wgpu + egui). On headless
 # Linux these run under Xvfb with the Mesa llvmpipe software Vulkan adapter.
@@ -91,6 +80,16 @@ else
   echo "No DISPLAY and no xvfb-run: skipping editor screenshots." >&2
   exit 1
 fi
+
+# Produce a real batch report so the Batch panel screenshot shows real finished statuses.
+if [ -f examples/batch/jobs.json ]; then
+  echo "== batch example jobs"
+  "$BIN" batch run examples/batch/jobs.json --jobs 2
+fi
+export GLAZE_LIBRARY_SOURCE="$LIB_SOURCE"
+export GLAZE_LIBRARY_DIR="$LIB_CACHE"
+export GLAZE_BATCH_FILE="$PWD/examples/batch/jobs.json"
+
 echo "== editor screenshots (glaze-app under ${DISPLAY:-Xvfb})"
 for spec in \
   "editor-open:brick_wall:open" \
@@ -103,11 +102,17 @@ for spec in \
   "editor-layers:painted_metal:layers" \
   "editor-post:painted_metal:post" \
   "editor-groups:terrain_material:groups" \
-  "editor-plugins:terrain_material:plugins"; do
+  "editor-plugins:terrain_material:plugins" \
+  "editor-library:brick_wall:library" \
+  "editor-batch:brick_wall:batch"; do
   IFS=: read -r name preset view <<< "$spec"
   echo "-- ${name}.png (preset ${preset}, view ${view})"
   "${EDITOR_RUN[@]}" --preset "$preset" --view "$view" \
     --size 1280x800 --screenshot "examples/renders/${name}.png"
   test -s "examples/renders/${name}.png"
 done
-echo "Editor screenshots built: editor-open.png, editor-node-edit.png, editor-export.png, editor-export-panel.png, editor-errors.png, editor-masks.png, editor-scatter.png, editor-layers.png, editor-post.png, editor-groups.png, editor-plugins.png"
+
+# Keep the generated batch report and outputs out of the repository tree.
+rm -f examples/batch/batch-report.json
+rm -rf batch-out "$LIB_CACHE"
+echo "Editor screenshots built: editor-open.png, editor-node-edit.png, editor-export.png, editor-export-panel.png, editor-errors.png, editor-masks.png, editor-scatter.png, editor-layers.png, editor-post.png, editor-groups.png, editor-plugins.png, editor-library.png, editor-batch.png"

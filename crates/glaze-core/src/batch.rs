@@ -1,0 +1,728 @@
+//! Batch farm job validation, execution and reporting (v0.7.0).
+//!
+//! A batch job file is plain JSON with a `jobs` array. Every job names one
+//! `.glaze` project, an export target and image format, a resolution, a map
+//! selection and an output folder. Paths in the job file are resolved relative
+//! to the folder that contains the job file.
+//!
+//! Independent jobs can run in parallel with `workers > 1`. Each job is still
+//! evaluated single-threaded; parallelism is across jobs only. Results are
+//! always reported in the original job file order, so output hashes are
+//! identical for `--jobs 1` and `--jobs N`.
+
+use crate::error::{GlazeError, Result};
+use crate::eval::{evaluate, MAP_KEYS};
+use crate::export::fnv1a64;
+use crate::graph::{load_project, MAX_RESOLUTION, MIN_RESOLUTION};
+use crate::interchange::{
+    export_target, ColorSpaceMode, ExportRequest, ExportTarget, ImageFormat,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+/// Report file written next to the job file after a run.
+pub const REPORT_FILE_NAME: &str = "batch-report.json";
+
+/// Canonical target names accepted in job files.
+pub const ALLOWED_TARGETS: [&str; 5] = ["generic", "unity", "unreal", "gltf", "usd"];
+
+/// Canonical image format names accepted in job files.
+pub const ALLOWED_FORMATS: [&str; 6] = ["png8", "png16", "exr-half", "exr-float", "tiff8", "tiff16"];
+
+/// A batch job file. Unknown fields are rejected.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BatchJobFile {
+    pub jobs: Vec<BatchJob>,
+}
+
+/// One job in a batch farm job file. Unknown fields are rejected.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BatchJob {
+    /// Optional unique job id. Defaults to `job_1`, `job_2`, ... in file order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// Path to the `.glaze` project, relative to the job file folder.
+    pub project: String,
+    /// Output folder, relative to the job file folder.
+    pub out: String,
+    /// Export target: generic, unity, unreal, gltf or usd.
+    pub target: String,
+    /// Image format: png8, png16, exr-half, exr-float, tiff8 or tiff16.
+    pub format: String,
+    /// Square output resolution in pixels, 64..=4096.
+    pub size: u32,
+    /// Selected maps. Missing means all seven maps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub maps: Option<Vec<String>>,
+    /// Write the portable material description (glTF JSON or USD usda).
+    #[serde(default)]
+    pub material: bool,
+}
+
+impl BatchJob {
+    /// Effective job id: the given id, or `job_<index>` (1-based).
+    pub fn effective_id(&self, index: usize) -> String {
+        match &self.id {
+            Some(id) if !id.trim().is_empty() => id.clone(),
+            _ => format!("job_{}", index + 1),
+        }
+    }
+
+    /// Effective map selection: explicit maps, or all seven maps.
+    pub fn effective_maps(&self) -> Vec<String> {
+        match &self.maps {
+            Some(maps) => maps.clone(),
+            None => MAP_KEYS.iter().map(|k| k.to_string()).collect(),
+        }
+    }
+}
+
+/// One validation problem in a batch job file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BatchIssue {
+    /// Job id, or `job_<index>` for a job without an id.
+    pub job: String,
+    /// Field name, for example `project`, `target` or `size`.
+    pub field: String,
+    /// Clear human-readable problem description.
+    pub message: String,
+}
+
+/// Result of validating a job file without rendering.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BatchValidation {
+    pub valid: bool,
+    pub job_count: usize,
+    pub issues: Vec<BatchIssue>,
+}
+
+/// Per-job status in a batch report.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BatchJobStatus {
+    Ok,
+    Failed,
+    Cancelled,
+}
+
+impl BatchJobStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ok => "ok",
+            Self::Failed => "failed",
+            Self::Cancelled => "cancelled",
+        }
+    }
+}
+
+/// One exported file recorded in a batch report.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BatchFile {
+    pub name: String,
+    pub size: u64,
+    /// FNV-1a 64-bit hash of the file bytes as 16 lowercase hex digits.
+    pub fnv1a64: String,
+}
+
+/// Result of one batch job.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BatchJobResult {
+    pub id: String,
+    /// Project path as written in the job file.
+    pub project: String,
+    /// Output folder as written in the job file.
+    pub out: String,
+    pub target: String,
+    pub format: String,
+    pub size: u32,
+    pub status: BatchJobStatus,
+    /// Wall time for this job in milliseconds, including load, evaluation and hash read-back.
+    pub wall_ms: u64,
+    /// Time spent inside the export call only, in milliseconds.
+    pub export_ms: u64,
+    /// Sum of the sizes of the exported files recorded in `files`.
+    pub output_bytes: u64,
+    /// Exported files in sorted name order, each with size and FNV-1a 64-bit hash.
+    pub files: Vec<BatchFile>,
+    /// Error text when the job failed or was cancelled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// Summary report written to `batch-report.json` next to the job file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BatchReport {
+    pub version: u32,
+    /// Job file path as given to the runner.
+    pub job_file: String,
+    /// Worker count requested (at least 1).
+    pub workers: usize,
+    pub total_jobs: usize,
+    pub ok: usize,
+    pub failed: usize,
+    pub cancelled: usize,
+    /// Overall wall time for the whole run in milliseconds.
+    pub total_wall_ms: u64,
+    /// Sum of per-job export times in milliseconds.
+    pub total_export_ms: u64,
+    /// Sum of per-job output bytes.
+    pub total_output_bytes: u64,
+    /// Job results in original job file order.
+    pub jobs: Vec<BatchJobResult>,
+}
+
+/// Standard report path next to a job file.
+pub fn batch_report_path(job_file: &Path) -> PathBuf {
+    match job_file.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent.join(REPORT_FILE_NAME),
+        _ => PathBuf::from(REPORT_FILE_NAME),
+    }
+}
+
+fn base_dir(job_file: &Path) -> PathBuf {
+    match job_file.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
+        _ => PathBuf::from("."),
+    }
+}
+
+fn resolve_path(base: &Path, value: &str) -> PathBuf {
+    let path = Path::new(value);
+    if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        base.join(path)
+    }
+}
+
+fn read_job_file(job_file: &Path) -> Result<BatchJobFile> {
+    let text = std::fs::read_to_string(job_file)
+        .map_err(|e| GlazeError::io(format!("cannot read '{}': {e}", job_file.display())))?;
+    serde_json::from_str(&text).map_err(|e| {
+        GlazeError::parse(format!(
+            "batch job file '{}' is not valid JSON or does not match the job schema: {e}",
+            job_file.display()
+        ))
+        .with_subject(job_file.display().to_string())
+    })
+}
+
+fn validate_model(model: &BatchJobFile, base: &Path) -> BatchValidation {
+    let mut issues = Vec::new();
+    if model.jobs.is_empty() {
+        issues.push(BatchIssue {
+            job: "*".to_string(),
+            field: "jobs".to_string(),
+            message: "job file has no jobs".to_string(),
+        });
+    }
+    let mut seen_ids: BTreeMap<String, usize> = BTreeMap::new();
+    for (index, job) in model.jobs.iter().enumerate() {
+        let job_label = if let Some(id) = &job.id {
+            if id.trim().is_empty() {
+                format!("job_{}", index + 1)
+            } else {
+                id.clone()
+            }
+        } else {
+            format!("job_{}", index + 1)
+        };
+        let mut issue = |field: &str, message: String| {
+            issues.push(BatchIssue {
+                job: job_label.clone(),
+                field: field.to_string(),
+                message,
+            });
+        };
+
+        // id
+        if let Some(id) = &job.id {
+            if id.trim().is_empty() {
+                issue("id", "id must not be empty".to_string());
+            } else if id.chars().count() > 96 {
+                issue("id", "id must be 96 characters or fewer".to_string());
+            }
+        }
+        if seen_ids.insert(job_label.clone(), index).is_some() {
+            issue(
+                "id",
+                format!("duplicate job id '{job_label}'; every job needs a unique id"),
+            );
+        }
+
+        // project
+        if job.project.trim().is_empty() {
+            issue("project", "project path must not be empty".to_string());
+        } else {
+            let path = resolve_path(base, &job.project);
+            if !path.exists() {
+                issue(
+                    "project",
+                    format!(
+                        "project file '{}' does not exist (resolved to '{}')",
+                        job.project,
+                        path.display()
+                    ),
+                );
+            } else if !path.is_file() {
+                issue(
+                    "project",
+                    format!(
+                        "project path '{}' is not a file (resolved to '{}')",
+                        job.project,
+                        path.display()
+                    ),
+                );
+            } else {
+                match load_project(&path) {
+                    Ok(project) => {
+                        if let Err(e) = project.validate_strict() {
+                            issue(
+                                "project",
+                                format!("project '{}' is invalid: {}", job.project, e.one_line()),
+                            );
+                        }
+                    }
+                    Err(e) => {
+                        issue(
+                            "project",
+                            format!("cannot load project '{}': {}", job.project, e.one_line()),
+                        );
+                    }
+                }
+            }
+        }
+
+        // out
+        if job.out.trim().is_empty() {
+            issue("out", "output folder must not be empty".to_string());
+        } else {
+            let path = resolve_path(base, &job.out);
+            if path.exists() && !path.is_dir() {
+                issue(
+                    "out",
+                    format!(
+                        "output path '{}' exists and is not a directory (resolved to '{}')",
+                        job.out,
+                        path.display()
+                    ),
+                );
+            }
+        }
+
+        // target
+        if job.target.trim().is_empty() {
+            issue("target", "target must not be empty".to_string());
+        } else if !ALLOWED_TARGETS.contains(&job.target.as_str()) {
+            issue(
+                "target",
+                format!(
+                    "unknown export target '{}'; use generic, unity, unreal, gltf or usd",
+                    job.target
+                ),
+            );
+        }
+
+        // format
+        if job.format.trim().is_empty() {
+            issue("format", "format must not be empty".to_string());
+        } else if !ALLOWED_FORMATS.contains(&job.format.as_str()) {
+            issue(
+                "format",
+                format!(
+                    "unknown image format '{}'; use png8, png16, exr-half, exr-float, tiff8 or tiff16",
+                    job.format
+                ),
+            );
+        }
+
+        // size
+        if !(MIN_RESOLUTION..=MAX_RESOLUTION).contains(&job.size) {
+            issue(
+                "size",
+                format!(
+                    "size {} is outside the allowed range {}..={}",
+                    job.size, MIN_RESOLUTION, MAX_RESOLUTION
+                ),
+            );
+        }
+
+        // maps
+        let maps = job.effective_maps();
+        if maps.is_empty() {
+            issue("maps", "maps must contain at least one map name".to_string());
+        }
+        let mut seen_maps = BTreeSet::new();
+        for map in &maps {
+            if !MAP_KEYS.contains(&map.as_str()) {
+                issue(
+                    "maps",
+                    format!(
+                        "unknown map '{}'; choose basecolor, height, normal, roughness, metallic, ao or orm",
+                        map
+                    ),
+                );
+            } else if !seen_maps.insert(map.clone()) {
+                issue("maps", format!("duplicate map '{map}'"));
+            }
+        }
+    }
+    BatchValidation {
+        valid: issues.is_empty(),
+        job_count: model.jobs.len(),
+        issues,
+    }
+}
+
+fn parse_and_validate(job_file: &Path) -> Result<(BatchJobFile, BatchValidation)> {
+    let model = read_job_file(job_file)?;
+    let validation = validate_model(&model, &base_dir(job_file));
+    Ok((model, validation))
+}
+
+/// Validate a batch job file without rendering anything. Paths, targets,
+/// formats, map names, sizes, ids and project validity are checked. Nothing is
+/// created on disk.
+pub fn validate_batch_file(job_file: &Path) -> Result<BatchValidation> {
+    let (_model, validation) = parse_and_validate(job_file)?;
+    Ok(validation)
+}
+
+fn invalid_batch_error(job_file: &Path, validation: &BatchValidation) -> GlazeError {
+    let details = validation
+        .issues
+        .iter()
+        .map(|issue| format!("  job {}: {}: {}", issue.job, issue.field, issue.message))
+        .collect::<Vec<_>>()
+        .join("\n");
+    GlazeError::validation(format!(
+        "batch job file has {} validation problem(s):\n{}",
+        validation.issues.len(),
+        details
+    ))
+    .with_subject(job_file.display().to_string())
+}
+
+fn failed_result(
+    job: &BatchJob,
+    id: String,
+    wall_ms: u64,
+    export_ms: u64,
+    error: String,
+) -> BatchJobResult {
+    BatchJobResult {
+        id,
+        project: job.project.clone(),
+        out: job.out.clone(),
+        target: job.target.clone(),
+        format: job.format.clone(),
+        size: job.size,
+        status: BatchJobStatus::Failed,
+        wall_ms,
+        export_ms,
+        output_bytes: 0,
+        files: Vec::new(),
+        error: Some(error),
+    }
+}
+
+fn execute_job(job: &BatchJob, id: &str, base: &Path) -> BatchJobResult {
+    let started = Instant::now();
+    let project_path = resolve_path(base, &job.project);
+    let project = match load_project(&project_path) {
+        Ok(project) => project,
+        Err(e) => {
+            return failed_result(
+                job,
+                id.to_string(),
+                started.elapsed().as_millis() as u64,
+                0,
+                e.one_line(),
+            );
+        }
+    };
+    let evaluation = match evaluate(&project, Some(job.size as usize)) {
+        Ok(evaluation) => evaluation,
+        Err(e) => {
+            return failed_result(
+                job,
+                id.to_string(),
+                started.elapsed().as_millis() as u64,
+                0,
+                e.one_line(),
+            );
+        }
+    };
+    let maps = job.effective_maps();
+    let selected: Vec<&str> = maps.iter().map(|s| s.as_str()).collect();
+    let target = match ExportTarget::parse(&job.target) {
+        Ok(target) => target,
+        Err(e) => {
+            return failed_result(
+                job,
+                id.to_string(),
+                started.elapsed().as_millis() as u64,
+                0,
+                e.one_line(),
+            );
+        }
+    };
+    let format = match ImageFormat::parse(&job.format) {
+        Ok(format) => format,
+        Err(e) => {
+            return failed_result(
+                job,
+                id.to_string(),
+                started.elapsed().as_millis() as u64,
+                0,
+                e.one_line(),
+            );
+        }
+    };
+    let out_dir = resolve_path(base, &job.out);
+    let request = ExportRequest {
+        target,
+        format,
+        color_space: ColorSpaceMode::Auto,
+        normal_convention: crate::export::NormalConvention::OpenGl,
+        selected: &selected,
+        material: job.material,
+    };
+    let export_started = Instant::now();
+    let report = match export_target(
+        &evaluation.material,
+        &project.name,
+        project.seed,
+        &out_dir,
+        &request,
+    ) {
+        Ok(report) => report,
+        Err(e) => {
+            return failed_result(
+                job,
+                id.to_string(),
+                started.elapsed().as_millis() as u64,
+                export_started.elapsed().as_millis() as u64,
+                e.one_line(),
+            );
+        }
+    };
+    let export_ms = export_started.elapsed().as_millis() as u64;
+
+    // Record every exported file, including the manifest and the optional
+    // material description, in sorted name order.
+    let mut names: BTreeSet<String> = report.files.iter().map(|f| f.file.clone()).collect();
+    names.insert("manifest.json".to_string());
+    if !report.material_file.is_empty() {
+        names.insert(report.material_file.clone());
+    }
+    let mut files = Vec::new();
+    let mut output_bytes = 0u64;
+    for name in names {
+        let path = out_dir.join(&name);
+        match std::fs::read(&path) {
+            Ok(bytes) => {
+                output_bytes += bytes.len() as u64;
+                files.push(BatchFile {
+                    name,
+                    size: bytes.len() as u64,
+                    fnv1a64: format!("{:016x}", fnv1a64(&bytes)),
+                });
+            }
+            Err(e) => {
+                return failed_result(
+                    job,
+                    id.to_string(),
+                    started.elapsed().as_millis() as u64,
+                    export_ms,
+                    format!(
+                        "{}: cannot read exported file '{}': {e}",
+                        GlazeError::io("").code(),
+                        path.display()
+                    ),
+                );
+            }
+        }
+    }
+    BatchJobResult {
+        id: id.to_string(),
+        project: job.project.clone(),
+        out: job.out.clone(),
+        target: job.target.clone(),
+        format: job.format.clone(),
+        size: job.size,
+        status: BatchJobStatus::Ok,
+        wall_ms: started.elapsed().as_millis() as u64,
+        export_ms,
+        output_bytes,
+        files,
+        error: None,
+    }
+}
+
+/// Run every job in a batch job file and write `batch-report.json` next to it.
+///
+/// `workers` bounds how many independent jobs run at the same time (minimum 1).
+/// Each job evaluates single-threaded. Results stay in job file order.
+///
+/// If `cancel` becomes true, no new job starts; jobs already running finish.
+/// Remaining jobs are marked `cancelled`. The partial report is still written.
+///
+/// A validation failure returns an error before any rendering and writes no
+/// report. A runtime failure in one job is recorded in the report; other jobs
+/// still run.
+pub fn run_batch_file(
+    job_file: &Path,
+    workers: usize,
+    cancel: Option<Arc<AtomicBool>>,
+) -> Result<BatchReport> {
+    let overall_started = Instant::now();
+    let (model, validation) = parse_and_validate(job_file)?;
+    if !validation.valid {
+        return Err(invalid_batch_error(job_file, &validation));
+    }
+    let workers = workers.max(1);
+    let base = base_dir(job_file);
+    let job_count = model.jobs.len();
+    let next = AtomicUsize::new(0);
+    let slots: Mutex<Vec<Option<BatchJobResult>>> =
+        Mutex::new((0..job_count).map(|_| None).collect());
+    let cancel_flag = cancel.as_deref();
+
+    let is_cancelled = || cancel_flag.map(|f| f.load(Ordering::SeqCst)).unwrap_or(false);
+
+    if !is_cancelled() {
+        let thread_count = workers.min(job_count).max(1);
+        std::thread::scope(|scope| {
+            for _ in 0..thread_count {
+                let model = &model;
+                let base = &base;
+                let next = &next;
+                let slots = &slots;
+                scope.spawn(move || loop {
+                    if is_cancelled() {
+                        break;
+                    }
+                    let index = next.fetch_add(1, Ordering::SeqCst);
+                    if index >= job_count {
+                        break;
+                    }
+                    if is_cancelled() {
+                        break;
+                    }
+                    let job = &model.jobs[index];
+                    let id = job.effective_id(index);
+                    let result = execute_job(job, &id, base);
+                    if let Ok(mut guard) = slots.lock() {
+                        guard[index] = Some(result);
+                    }
+                });
+            }
+        });
+    }
+
+    let mut results = slots
+        .into_inner()
+        .map_err(|_| GlazeError::evaluation("batch worker state lock was poisoned"))?;
+    for (index, slot) in results.iter_mut().enumerate() {
+        if slot.is_none() {
+            let job = &model.jobs[index];
+            *slot = Some(BatchJobResult {
+                id: job.effective_id(index),
+                project: job.project.clone(),
+                out: job.out.clone(),
+                target: job.target.clone(),
+                format: job.format.clone(),
+                size: job.size,
+                status: BatchJobStatus::Cancelled,
+                wall_ms: 0,
+                export_ms: 0,
+                output_bytes: 0,
+                files: Vec::new(),
+                error: Some("cancelled before start".to_string()),
+            });
+        }
+    }
+    let jobs: Vec<BatchJobResult> = results.into_iter().flatten().collect();
+    let ok = jobs
+        .iter()
+        .filter(|j| j.status == BatchJobStatus::Ok)
+        .count();
+    let failed = jobs
+        .iter()
+        .filter(|j| j.status == BatchJobStatus::Failed)
+        .count();
+    let cancelled = jobs
+        .iter()
+        .filter(|j| j.status == BatchJobStatus::Cancelled)
+        .count();
+    let report = BatchReport {
+        version: 1,
+        job_file: job_file.display().to_string(),
+        workers,
+        total_jobs: job_count,
+        ok,
+        failed,
+        cancelled,
+        total_wall_ms: overall_started.elapsed().as_millis() as u64,
+        total_export_ms: jobs.iter().map(|j| j.export_ms).sum(),
+        total_output_bytes: jobs.iter().map(|j| j.output_bytes).sum(),
+        jobs,
+    };
+    let report_path = batch_report_path(job_file);
+    let json = serde_json::to_string_pretty(&report)
+        .map_err(|e| GlazeError::io(format!("cannot serialize batch report: {e}")))?;
+    std::fs::write(&report_path, format!("{json}\n")).map_err(|e| {
+        GlazeError::io(format!(
+            "cannot write batch report '{}': {e}",
+            report_path.display()
+        ))
+    })?;
+    Ok(report)
+}
+
+/// Read a previously written batch report from next to a job file.
+pub fn load_batch_report(job_file: &Path) -> Result<BatchReport> {
+    let path = batch_report_path(job_file);
+    let text = std::fs::read_to_string(&path)
+        .map_err(|e| GlazeError::io(format!("cannot read '{}': {e}", path.display())))?;
+    serde_json::from_str(&text)
+        .map_err(|e| GlazeError::parse(format!("invalid batch report '{}': {e}", path.display())))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn report_path_is_next_to_job_file() {
+        assert_eq!(
+            batch_report_path(Path::new("/tmp/jobs/a.json")),
+            PathBuf::from("/tmp/jobs/batch-report.json")
+        );
+        assert_eq!(batch_report_path(Path::new("jobs.json")), PathBuf::from("batch-report.json"));
+    }
+
+    #[test]
+    fn effective_ids_and_maps_defaults() {
+        let job = BatchJob {
+            id: None,
+            project: "p.glaze".into(),
+            out: "out".into(),
+            target: "generic".into(),
+            format: "png8".into(),
+            size: 64,
+            maps: None,
+            material: false,
+        };
+        assert_eq!(job.effective_id(0), "job_1");
+        assert_eq!(job.effective_id(4), "job_5");
+        assert_eq!(job.effective_maps().len(), 7);
+    }
+}

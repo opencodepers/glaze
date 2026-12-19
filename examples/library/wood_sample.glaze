@@ -1,0 +1,343 @@
+{
+  "format": "glaze",
+  "version": 3,
+  "name": "Wood Planks",
+  "description": "Weathered timber boards with staggered butt joints, wavy ring grain, elongated pores, per-board tone variation and a soft oiled roughness.",
+  "resolution": 256,
+  "seed": 202,
+  "nodes": [
+    {
+      "id": "plank_warp",
+      "type": "value_noise",
+      "params": {
+        "contrast": 1.2,
+        "scale": 4,
+        "seed": 3
+      }
+    },
+    {
+      "id": "planks_raw",
+      "type": "bricks",
+      "params": {
+        "bevel": 0.035,
+        "cols": 2,
+        "gap": 0.018,
+        "offset": 0.5,
+        "rows": 4,
+        "seed": 31,
+        "variation": 0.45
+      }
+    },
+    {
+      "id": "planks",
+      "type": "warp",
+      "params": {
+        "amount": 0.004
+      }
+    },
+    {
+      "id": "rings",
+      "type": "wave",
+      "params": {
+        "angle": 90,
+        "frequency": 16,
+        "phase": 0.0,
+        "seed": 33,
+        "warp": 0.55,
+        "warp_scale": 3,
+        "wave_type": "sine"
+      }
+    },
+    {
+      "id": "fine",
+      "type": "fbm",
+      "params": {
+        "contrast": 1.6,
+        "gain": 0.55,
+        "octaves": 4,
+        "scale": 44,
+        "seed": 35
+      }
+    },
+    {
+      "id": "grain",
+      "type": "blend_gray",
+      "params": {
+        "mode": "overlay",
+        "opacity": 0.6
+      }
+    },
+    {
+      "id": "pores_raw",
+      "type": "turbulence",
+      "params": {
+        "contrast": 1.8,
+        "gain": 0.55,
+        "octaves": 3,
+        "scale": 28,
+        "seed": 38
+      }
+    },
+    {
+      "id": "streak",
+      "type": "directional_blur",
+      "params": {
+        "angle": 0,
+        "radius": 10,
+        "samples": 21
+      }
+    },
+    {
+      "id": "tone",
+      "type": "blend_gray",
+      "params": {
+        "mode": "overlay",
+        "opacity": 0.7
+      }
+    },
+    {
+      "id": "tone2",
+      "type": "blend_gray",
+      "params": {
+        "mode": "overlay",
+        "opacity": 0.3
+      }
+    },
+    {
+      "id": "height",
+      "type": "blend_gray",
+      "params": {
+        "mode": "add",
+        "opacity": 0.22
+      }
+    },
+    {
+      "id": "wood_base",
+      "type": "color_ramp",
+      "params": {
+        "mode": "smooth",
+        "stops": "0:#1a120c;0.2:#3b2718;0.4:#6a4528;0.58:#8d5f3b;0.75:#ad7b52;0.9:#c79a6d;1:#d7b086"
+      }
+    },
+    {
+      "id": "tint",
+      "type": "fbm",
+      "params": {
+        "contrast": 1.6,
+        "gain": 0.5,
+        "octaves": 4,
+        "scale": 3,
+        "seed": 39
+      }
+    },
+    {
+      "id": "tint_color",
+      "type": "color_ramp",
+      "params": {
+        "mode": "linear",
+        "stops": "0:#3a281b;0.5:#7c5d40;1:#d0b08a"
+      }
+    },
+    {
+      "id": "basecolor",
+      "type": "blend",
+      "params": {
+        "mode": "soft_light",
+        "opacity": 0.3
+      }
+    },
+    {
+      "id": "rough_base",
+      "type": "levels",
+      "params": {
+        "gamma": 1.0,
+        "in_high": 0.9,
+        "in_low": 0.1,
+        "out_high": 0.52,
+        "out_low": 0.9
+      }
+    },
+    {
+      "id": "roughness",
+      "type": "blend_gray",
+      "params": {
+        "mode": "add",
+        "opacity": 0.15
+      }
+    },
+    {
+      "id": "metallic",
+      "type": "uniform",
+      "params": {
+        "value": 0.0
+      }
+    },
+    {
+      "id": "ao",
+      "type": "ambient_occlusion",
+      "params": {
+        "intensity": 3.0,
+        "radius": 6
+      }
+    },
+    {
+      "id": "material",
+      "type": "material",
+      "params": {
+        "normal_strength": 5.0
+      }
+    }
+  ],
+  "connections": [
+    {
+      "from_node": "planks_raw",
+      "from_port": "out",
+      "to_node": "planks",
+      "to_port": "image"
+    },
+    {
+      "from_node": "plank_warp",
+      "from_port": "out",
+      "to_node": "planks",
+      "to_port": "warp_x"
+    },
+    {
+      "from_node": "rings",
+      "from_port": "out",
+      "to_node": "grain",
+      "to_port": "a"
+    },
+    {
+      "from_node": "fine",
+      "from_port": "out",
+      "to_node": "grain",
+      "to_port": "b"
+    },
+    {
+      "from_node": "pores_raw",
+      "from_port": "out",
+      "to_node": "streak",
+      "to_port": "in"
+    },
+    {
+      "from_node": "grain",
+      "from_port": "out",
+      "to_node": "tone",
+      "to_port": "a"
+    },
+    {
+      "from_node": "planks",
+      "from_port": "out",
+      "to_node": "tone",
+      "to_port": "b"
+    },
+    {
+      "from_node": "tone",
+      "from_port": "out",
+      "to_node": "tone2",
+      "to_port": "a"
+    },
+    {
+      "from_node": "streak",
+      "from_port": "out",
+      "to_node": "tone2",
+      "to_port": "b"
+    },
+    {
+      "from_node": "planks",
+      "from_port": "out",
+      "to_node": "height",
+      "to_port": "a"
+    },
+    {
+      "from_node": "grain",
+      "from_port": "out",
+      "to_node": "height",
+      "to_port": "b"
+    },
+    {
+      "from_node": "planks",
+      "from_port": "out",
+      "to_node": "height",
+      "to_port": "mask"
+    },
+    {
+      "from_node": "tone2",
+      "from_port": "out",
+      "to_node": "wood_base",
+      "to_port": "in"
+    },
+    {
+      "from_node": "tint",
+      "from_port": "out",
+      "to_node": "tint_color",
+      "to_port": "in"
+    },
+    {
+      "from_node": "wood_base",
+      "from_port": "out",
+      "to_node": "basecolor",
+      "to_port": "a"
+    },
+    {
+      "from_node": "tint_color",
+      "from_port": "out",
+      "to_node": "basecolor",
+      "to_port": "b"
+    },
+    {
+      "from_node": "tone2",
+      "from_port": "out",
+      "to_node": "rough_base",
+      "to_port": "in"
+    },
+    {
+      "from_node": "rough_base",
+      "from_port": "out",
+      "to_node": "roughness",
+      "to_port": "a"
+    },
+    {
+      "from_node": "fine",
+      "from_port": "out",
+      "to_node": "roughness",
+      "to_port": "b"
+    },
+    {
+      "from_node": "height",
+      "from_port": "out",
+      "to_node": "ao",
+      "to_port": "height"
+    },
+    {
+      "from_node": "basecolor",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "base_color"
+    },
+    {
+      "from_node": "height",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "height"
+    },
+    {
+      "from_node": "roughness",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "roughness"
+    },
+    {
+      "from_node": "metallic",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "metallic"
+    },
+    {
+      "from_node": "ao",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "ao"
+    }
+  ]
+}

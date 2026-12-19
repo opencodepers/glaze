@@ -80,10 +80,16 @@ fn assert_real_ui_screenshot(path: &Path, width: u32, height: u32) {
 }
 
 fn run_automated(args: &[&str]) -> String {
-    let output = Command::new(app_bin())
-        .args(args)
-        .output()
-        .expect("failed to launch glaze-app");
+    run_automated_env(args, &[])
+}
+
+fn run_automated_env(args: &[&str], envs: &[(&str, String)]) -> String {
+    let mut command = Command::new(app_bin());
+    command.args(args);
+    for (key, value) in envs {
+        command.env(key, value);
+    }
+    let output = command.output().expect("failed to launch glaze-app");
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
@@ -412,4 +418,71 @@ fn window_shows_groups_and_plugins_views() {
     assert_eq!(fields.get("plugin_issues").map(String::as_str), Some("0"));
     assert_real_ui_screenshot(&plugins_shot, 1280, 800);
     let _ = std::fs::remove_file(&plugins_shot);
+}
+
+#[test]
+fn window_shows_library_and_batch_views() {
+    if !have_display() {
+        return;
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let library_source = root.join("examples/library");
+    let library_dir = root.join("target/editor-library-cache");
+    let batch_file = root.join("examples/batch/jobs.json");
+    let envs = [
+        ("GLAZE_LIBRARY_SOURCE", library_source.to_string_lossy().to_string()),
+        ("GLAZE_LIBRARY_DIR", library_dir.to_string_lossy().to_string()),
+        ("GLAZE_BATCH_FILE", batch_file.to_string_lossy().to_string()),
+    ];
+
+    let library_shot = temp_out("editor-library-view");
+    let stdout = run_automated_env(
+        &[
+            "--preset",
+            "terrain_material",
+            "--view",
+            "library",
+            "--size",
+            "1280x800",
+            "--screenshot",
+            library_shot.to_str().unwrap(),
+        ],
+        &envs,
+    );
+    let fields = smoke_line(&stdout);
+    assert_eq!(fields.get("view").map(String::as_str), Some("library"));
+    assert_eq!(fields.get("preview").map(String::as_str), Some("lit+tiled"));
+    assert_eq!(fields.get("valid").map(String::as_str), Some("true"));
+    assert!(
+        fields
+            .get("library_entries")
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or(0)
+            > 0,
+        "library entries should be indexed: {:?}",
+        fields.get("library_entries")
+    );
+    assert_real_ui_screenshot(&library_shot, 1280, 800);
+    let _ = std::fs::remove_file(&library_shot);
+
+    let batch_shot = temp_out("editor-batch-view");
+    let stdout = run_automated_env(
+        &[
+            "--preset",
+            "brick_wall",
+            "--view",
+            "batch",
+            "--size",
+            "1280x800",
+            "--screenshot",
+            batch_shot.to_str().unwrap(),
+        ],
+        &envs,
+    );
+    let fields = smoke_line(&stdout);
+    assert_eq!(fields.get("view").map(String::as_str), Some("batch"));
+    assert_eq!(fields.get("preview").map(String::as_str), Some("lit+tiled"));
+    assert_eq!(fields.get("batch_jobs").map(String::as_str), Some("3"));
+    assert_real_ui_screenshot(&batch_shot, 1280, 800);
+    let _ = std::fs::remove_file(&batch_shot);
 }

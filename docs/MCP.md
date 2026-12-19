@@ -1,6 +1,6 @@
 # Glaze MCP server
 
-The `glaze-mcp` binary (also available as `glaze mcp`) is a Model Context Protocol server over stdio. It implements protocol revision `2024-11-05` and exposes **30 tools**.
+The `glaze-mcp` binary (also available as `glaze mcp`) is a Model Context Protocol server over stdio. It implements protocol revision `2024-11-05` and exposes **34 tools**.
 
 ## Transport and startup
 
@@ -348,6 +348,54 @@ Deterministically expand groups into a flat graph. By default expands every grou
 | `overwrite` | boolean | no | Allow replacing an existing out_path. Default: false. |
 | `path` | string (.glaze) | yes | Path to a .glaze project file. |
 
+### `glaze_scan_library`
+
+Scan the material library: index all built-in presets, every .glaze project under source_dir recursively, and every saved group. Reads metadata without changing source files and writes the library index under library_dir. Returns counts by source kind, entries and skipped files with reasons.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `library_dir` | string | no | Library cache/index folder; defaults to GLAZE_LIBRARY_DIR or .glaze-library. |
+| `source_dir` | string | no | Folder to scan recursively for .glaze projects; defaults to examples/library when present, otherwise the working directory. |
+
+### `glaze_list_library`
+
+List and search material library entries in deterministic order. Scans first when the index is missing or scan=true. Filters by name/description/tag text, tag, category, preset id or group source.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `category` | string | no | Category filter: preset, material or group. |
+| `group_source` | string | no | Group source filter, for example preset:terrain_material or a project path. |
+| `library_dir` | string | no | Library cache/index folder; defaults to GLAZE_LIBRARY_DIR or .glaze-library. |
+| `preset` | string | no | Preset id filter. |
+| `query` | string | no | Case-insensitive text matched against name, description, id, tags, preset and group source. |
+| `scan` | boolean | no | Scan source_dir before listing. Default: false. |
+| `source_dir` | string | no | Folder scanned when the index is missing or scan=true. |
+| `tag` | string | no | Exact tag filter. |
+
+### `glaze_get_library_entry`
+
+Get one material library entry's metadata by id, including source hash, tags, group source, node counts and cached thumbnail path when present. Scans automatically when the index is missing.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `id` | string | yes | Library entry id, for example preset:brick_wall or project:brick_sample-... |
+| `library_dir` | string | no | Library cache/index folder; defaults to GLAZE_LIBRARY_DIR or .glaze-library. |
+| `scan` | boolean | no | Scan source_dir before reading the entry. Default: false. |
+| `source_dir` | string | no | Folder scanned when the index is missing or scan=true. |
+
+### `glaze_create_project_from_library`
+
+Create a new .glaze project from a library entry (preset, project file or saved group rendered as a standalone project). Loads the entry, validates it and saves it to path; fails if path exists unless overwrite is true.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `id` | string | yes | Library entry id to build on. |
+| `library_dir` | string | no | Library cache/index folder; defaults to GLAZE_LIBRARY_DIR or .glaze-library. |
+| `overwrite` | boolean | no | Allow replacing an existing output file. Default: false. |
+| `path` | string (.glaze) | yes | Path to a .glaze project file. |
+| `scan` | boolean | no | Scan source_dir before creating the project. Default: false. |
+| `source_dir` | string | no | Folder scanned when the index is missing or scan=true. |
+
 ## Graph editing behaviour
 
 - `glaze_add_node`, `glaze_connect` and `glaze_remove_node` save the project and return `{valid, errors}`. Adds and connects that would make the graph structurally invalid (unknown node type, duplicate id, missing port, type mismatch, cycle, missing required input) are rejected with `isError: true` and the file is not changed.
@@ -361,6 +409,12 @@ Deterministically expand groups into a flat graph. By default expands every grou
 - `glaze_create_group` turns selected top-level nodes into a saved group in the `.glaze` v3 document and saves the project; `glaze_expand_group` expands all groups deterministically into a flat graph (`out_path` saves it) or ungroups one group instance when `node` is passed.
 - `glaze_list_plugins` reports installed declarative plugins and rejected specs; `glaze_validate_plugin` returns `{valid, errors}` without loading code. Plugins are plain JSON specs in the plugins folder (or `GLAZE_PLUGINS_DIR`); bad specs are reported and skipped, and plugin nodes are expanded to built-in node templates before evaluation.
 
+## Material library (v0.7.0)
+
+- `glaze_scan_library` indexes all built-in presets, every `.glaze` file under `source_dir` recursively and every saved group, writes `index.json` under `library_dir` (default `GLAZE_LIBRARY_DIR` or `.glaze-library`) and never changes source files. Skipped files include a reason.
+- `glaze_list_library` lists and searches entries in deterministic order by query, tag, category, preset and group source; it scans automatically when no index exists. `glaze_get_library_entry` returns one entry's metadata and cached thumbnail path.
+- `glaze_create_project_from_library` creates a valid `.glaze` project from a preset, project or saved-group entry so an agent can build on a library material. Thumbnails are real base-colour renders cached by the CLI or editor; the MCP tools index entries and report thumbnail status without pretending a thumbnail exists.
+
 ## Limits
 
 - Paths only: there is no tool that returns an image inline; render tools write PNG files and return their paths.
@@ -369,4 +423,4 @@ Deterministically expand groups into a flat graph. By default expands every grou
 - A single server process handles one request at a time in arrival order.
 - Node reference for tool responses: see `docs/NODES.md` (generated from the same registry).
 
-<!-- Generated with `glaze mcp-docs` (74 node types, 30 tools). -->
+<!-- Generated with `glaze mcp-docs` (74 node types, 34 tools). -->

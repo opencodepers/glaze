@@ -1,0 +1,34 @@
+{
+  "jobs": [
+    {
+      "id": "brick_gltf",
+      "project": "../materials/brick_wall.glaze",
+      "out": "../../batch-out/brick_gltf",
+      "target": "gltf",
+      "format": "png16",
+      "size": 64,
+      "maps": ["basecolor", "height", "normal", "roughness", "metallic", "ao", "orm"],
+      "material": true
+    },
+    {
+      "id": "painted_unity",
+      "project": "../materials/painted_metal.glaze",
+      "out": "../../batch-out/painted_unity",
+      "target": "unity",
+      "format": "png8",
+      "size": 64,
+      "maps": ["basecolor", "normal", "orm", "height"],
+      "material": true
+    },
+    {
+      "id": "engine_usd",
+      "project": "../materials/engine_trim.glaze",
+      "out": "../../batch-out/engine_usd",
+      "target": "usd",
+      "format": "png8",
+      "size": 64,
+      "maps": ["basecolor", "height", "normal", "roughness", "metallic", "ao"],
+      "material": true
+    }
+  ]
+}

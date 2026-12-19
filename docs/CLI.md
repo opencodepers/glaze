@@ -1,6 +1,6 @@
 # Glaze CLI reference
 
-Binary: `glaze` (crate `glaze-cli`). Run `glaze --help` or `glaze <command> --help` for the built-in help. `glaze --version` prints `glaze 0.6.0`.
+Binary: `glaze` (crate `glaze-cli`). Run `glaze --help` or `glaze <command> --help` for the built-in help. `glaze --version` prints `glaze 0.7.0`.
 
 The native editor binary `glaze-app` is documented in the [glaze-app section](#glaze-app-editor-binary) at the end of this file.
 
@@ -110,6 +110,33 @@ glaze groups create wall.glaze --select brick_raw,bricks --name "Brick Core" --o
 glaze groups expand wall_grouped.glaze --out wall_flat.glaze
 glaze groups list wall_grouped.glaze --json
 ```
+
+## `glaze library`
+
+```
+glaze library scan <DIR> [--library <DIR>] [--json]
+glaze library list [--library <DIR>] [--query <TEXT>] [--tag <TAG>] [--category <CATEGORY>] [--preset <ID>] [--group-source <SOURCE>] [--json]
+glaze library thumbnails [--library <DIR>] [--size <N>] [--json]
+glaze library export <ID> --out <DIR> [--library <DIR>] [--json]
+```
+
+The library indexes all 14 built-in presets, every valid `.glaze` project found recursively under `<DIR>` and every saved group in those projects. Source files are read only; scanning never changes them. The index and thumbnail cache live in the library folder: `--library` if given, else `GLAZE_LIBRARY_DIR`, else `.glaze-library` in the current folder.
+
+- `scan <dir>` walks the folder in sorted order, parses and validates each `.glaze` file, writes `index.json` and prints entry counts by source (presets, projects, groups) and every skipped file with its reason (malformed JSON, future format version, invalid graph, or unreadable file). Output order is deterministic. `--json` includes `counts`, `skipped` and the full `entries` list.
+- `list` loads the saved index and prints deterministic rows or JSON (`{library_dir, count, entries}`). `--query` matches name, description, id, category, tags, preset and group source; `--tag`, `--category` (`preset`, `material`, `group`), `--preset` and `--group-source` (for example `preset:terrain_material` or the project path) filter exactly. Each row shows whether a cached thumbnail exists.
+- `thumbnails` renders a real base-colour map thumbnail for every indexed entry at `--size` (default 128, minimum 64), writes PNGs under `<library>/thumbnails/` and records source content hashes in `thumbnails.json`. Unchanged entries are reused; changed or missing sources are rendered again. One failed entry is reported and does not stop the rest; the command exits non-zero if any entry failed.
+- `export <id> --out <dir>` writes a valid `.glaze` project for a preset, project or saved-group entry into `<dir>` and copies its cached thumbnail beside it when present. The project can be opened directly with `glaze validate`, `glaze render`, `glaze export` or the editor.
+
+```bash
+glaze library scan examples/library
+glaze library list --category group
+glaze library list --query brick --json
+glaze library thumbnails --size 128
+glaze library export preset:brick_wall --out out/library
+glaze library export group:stone_base-5d00a8b0 --out out/library
+```
+
+See [LIBRARY.md](LIBRARY.md) for the entry fields, cache invalidation rules and limits.
 
 ## `glaze graph`
 
@@ -262,29 +289,41 @@ Evaluates the project and checks all seven material maps. For each map and axis 
 ## `glaze batch`
 
 ```
-glaze batch <JOBS.json>
+glaze batch run <JOBS.json> [--jobs N]
+glaze batch validate <JOBS.json>
+glaze batch <LEGACY-JOBS.json>
 ```
 
-Runs a list of jobs sequentially. The file is an object with a `jobs` array. Relative paths in jobs resolve against the directory of the job file. Each job has an `op`:
+The v0.7.0 batch farm runs interchange export jobs from a strict JSON job file. Each job has `project`, `out`, `target`, `format`, `size`, `maps` and optional `id` and `material`. Relative paths resolve against the folder that contains the job file.
 
-| `op` | Fields | Action |
-|---|---|---|
-| `render` or `export` | `project`, `out`, optional `size`, `bit_depth`, `normal`, `previews` (bool), `preview_size` | Full map set export |
-| `preview` | `project`, `out`, optional `size`, `preview_size`, `normal` | Lit preview PNG |
-| `tile-check` | `project`, optional `size` | Tiling check; a failed check fails the job |
-| `graph` | `project`, `out` | Graph PNG |
+- `batch validate <jobs.json>` checks JSON shape, unknown fields, ids, project paths (loads and validates each project without rendering), output paths (not an existing regular file), target, format, size, map names and duplicates. It creates no files or folders. Valid files print `VALID batch job file ...`; invalid files print every issue and exit non-zero.
+- `batch run <jobs.json> [--jobs N]` validates first, then runs every job. `--jobs N` (default 1) runs up to N independent jobs at the same time; each job evaluates single-threaded. `run` prints per-job status, wall time, export time, file count, output bytes and output folder, then summary counts and the report path. It writes `batch-report.json` next to the job file with per-job status, timings, output sizes and FNV-1a 64 hashes of every exported file. A failed job is recorded and the other jobs still run; the command exits non-zero at the end if any job failed. Results and report order follow the job file order, and per-job output hashes are identical for `--jobs 1` and `--jobs N`.
+- `batch <legacy-jobs.json>` keeps the v0.3–v0.6 op-based runner. Each legacy job has an `op` (`render`/`export`, `preview`, `tile-check`, `graph`) and runs sequentially; the summary prints `[ok]`/`[fail]` per job and `Batch finished: N ok, M failed, T total.`
 
-All jobs run even if one fails. The summary prints `[ok]`/`[fail]` per job and `Batch finished: N ok, M failed, T total.` Exit code is non-zero if any job failed.
+```bash
+glaze batch validate examples/batch/jobs.json
+glaze batch run examples/batch/jobs.json --jobs 2
+glaze batch legacy_jobs.json
+```
 
 ```json
 {
   "jobs": [
-    {"op": "tile-check", "project": "examples/materials/brick_wall.glaze", "size": 512},
-    {"op": "render", "project": "examples/materials/brick_wall.glaze", "out": "out/brick", "size": 512, "bit_depth": 16, "previews": false},
-    {"op": "graph", "project": "examples/materials/brick_wall.glaze", "out": "out/brick_graph.png"}
+    {
+      "id": "brick_gltf",
+      "project": "../materials/brick_wall.glaze",
+      "out": "../../batch-out/brick_gltf",
+      "target": "gltf",
+      "format": "png16",
+      "size": 64,
+      "maps": ["basecolor", "height", "normal", "roughness", "metallic", "ao", "orm"],
+      "material": true
+    }
   ]
 }
 ```
+
+See [BATCH.md](BATCH.md) for the full schema, validation errors, report format and the worked example.
 
 ## `glaze presets`
 
@@ -300,7 +339,7 @@ Lists the fourteen built-in materials. `--write DIR` writes every preset `.glaze
 glaze mcp
 ```
 
-Runs the MCP server on stdin/stdout (newline-delimited JSON-RPC 2.0) and loads the active plugin registry at startup. Diagnostics go to stderr only. The standalone binary `glaze-mcp` does the same. It exposes 30 tools, including plugin listing/validation and group creation/expansion. See [MCP.md](MCP.md).
+Runs the MCP server on stdin/stdout (newline-delimited JSON-RPC 2.0) and loads the active plugin registry at startup. Diagnostics go to stderr only. The standalone binary `glaze-mcp` does the same. It exposes 34 tools, including plugin listing/validation, group creation/expansion and library scan/search/get/create-project tools. See [MCP.md](MCP.md).
 
 ## `glaze mcp-docs`
 
@@ -308,7 +347,7 @@ Runs the MCP server on stdin/stdout (newline-delimited JSON-RPC 2.0) and loads t
 glaze mcp-docs [--output <FILE>]
 ```
 
-Prints the generated MCP reference (the content of `docs/MCP.md`, 30 tools).
+Prints the generated MCP reference (the content of `docs/MCP.md`, 34 tools).
 
 ## `glaze bench`
 
@@ -330,7 +369,10 @@ The interactive editor is a separate binary, `glaze-app`, bundled in the release
 glaze-app [OPTIONS]
   --open <FILE>        Open a .glaze project
   --preset <ID>        Start from a built-in preset (or 'starter')
-  --view <NAME>        Initial state: open, edit, export, errors, layers, post (default: open)
+  --view <NAME>        Initial state: open, edit, export, errors, layers, post, groups, plugins, library, batch (default: open)
+  --library-source <DIR>  Library source folder for the Library panel
+  --library-dir <DIR>     Library cache folder (default .glaze-library)
+  --jobs-file <FILE>      Batch job file for the Batch panel
   --screenshot <PNG>   Save a real window frame to PNG and exit
   --size <WxH>         Window size in pixels [default: 1280x800]
   --frames <N>         Close automatically after N frames (smoke tests)
@@ -370,12 +412,23 @@ xvfb-run -a -s "-screen 0 1280x800x24" \
 xvfb-run -a -s "-screen 0 1280x800x24" \
   ./target/release/glaze-app --preset painted_metal --view post \
   --size 1280x800 --screenshot editor-post.png
+
+# Library panel with cached real thumbnails, and Batch panel with a finished report
+GLAZE_LIBRARY_SOURCE="$PWD/examples/library" GLAZE_LIBRARY_DIR="$PWD/.glaze-library" \
+  xvfb-run -a -s "-screen 0 1280x800x24" \
+  ./target/release/glaze-app --preset brick_wall --view library \
+  --size 1280x800 --screenshot editor-library.png
+GLAZE_BATCH_FILE="$PWD/examples/batch/jobs.json" \
+  xvfb-run -a -s "-screen 0 1280x800x24" \
+  ./target/release/glaze-app --preset brick_wall --view batch \
+  --size 1280x800 --screenshot editor-batch.png
 ```
 
 ## Environment and headless notes
 
 - `GLAZE_PLUGINS_DIR` selects the declarative plugins folder loaded at startup (default: `plugins` in the current working directory). Bad spec files in that folder are reported and skipped; they never crash a command. `glaze plugins list --json` and the MCP `glaze_list_plugins` tool report them.
-- `glaze render --no-previews`, `glaze export`, `glaze import`, `glaze preview --mode tiled`, `glaze tile-check`, `glaze graph`, `glaze batch` jobs with `"previews": false`: no GPU or display needed.
+- `GLAZE_LIBRARY_DIR` selects the library index and thumbnail cache folder (default: `.glaze-library` in the current working directory); `--library <DIR>` overrides it for one command. `GLAZE_LIBRARY_SOURCE` and `--library-source <DIR>` set the editor Library source folder; `GLAZE_BATCH_FILE` and `--jobs-file <FILE>` set the editor Batch job file. `glaze library scan` reads source projects only and never writes to the scanned folder.
+- `glaze render --no-previews`, `glaze export`, `glaze import`, `glaze preview --mode tiled`, `glaze tile-check`, `glaze graph`, `glaze library`, `glaze batch run`/`validate` and legacy `glaze batch` jobs with `"previews": false`: no GPU or display needed.
 - On a headless Linux box with Mesa llvmpipe, point Vulkan at the lavapipe ICD (`VK_ICD_FILENAMES` / `VK_DRIVER_FILES`) as described in [PERFORMANCE.md](PERFORMANCE.md). Glaze does not create a window; offscreen wgpu rendering works under llvmpipe without X11 or Wayland.
 - No command modifies a file unless you point it at an output path; `new` refuses to overwrite unless `--force` is given.
 - `glaze-app` needs an X display (or Wayland) and a wgpu adapter. On Linux CI install `xvfb`, `x11-xkb-utils` (xkbcomp is required by Xvfb), `xkb-data`, Mesa (`mesa-vulkan-drivers`, `libvulkan1`) and the usual X11 client libraries, then run it through `xvfb-run -a -s "-screen 0 1280x800x24"`. `glaze-app --screenshot` captures the real window frame through eframe/egui.

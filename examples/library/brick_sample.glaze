@@ -1,0 +1,372 @@
+{
+  "format": "glaze",
+  "version": 3,
+  "name": "Brick Wall",
+  "description": "Running-bond clay bricks with worn mortar, per-brick colour variation, coarse surface relief, grime stains and a subtle hand-made wobble. Height, roughness, metallic and AO are driven from the same brick mask.",
+  "resolution": 256,
+  "seed": 101,
+  "nodes": [
+    {
+      "id": "brick_warp",
+      "type": "value_noise",
+      "params": {
+        "contrast": 1.3,
+        "scale": 8,
+        "seed": 3
+      }
+    },
+    {
+      "id": "brick_raw",
+      "type": "bricks",
+      "params": {
+        "bevel": 0.06,
+        "cols": 4,
+        "gap": 0.05,
+        "offset": 0.5,
+        "rows": 8,
+        "seed": 11,
+        "variation": 0.5
+      }
+    },
+    {
+      "id": "bricks",
+      "type": "warp",
+      "params": {
+        "amount": 0.004
+      }
+    },
+    {
+      "id": "grit",
+      "type": "fbm",
+      "params": {
+        "contrast": 1.5,
+        "gain": 0.55,
+        "octaves": 4,
+        "scale": 56,
+        "seed": 5
+      }
+    },
+    {
+      "id": "grit_coarse",
+      "type": "fbm",
+      "params": {
+        "contrast": 1.6,
+        "gain": 0.55,
+        "octaves": 4,
+        "scale": 20,
+        "seed": 9
+      }
+    },
+    {
+      "id": "height0",
+      "type": "blend_gray",
+      "params": {
+        "mode": "add",
+        "opacity": 0.14
+      }
+    },
+    {
+      "id": "height",
+      "type": "blend_gray",
+      "params": {
+        "mode": "overlay",
+        "opacity": 0.46
+      }
+    },
+    {
+      "id": "base",
+      "type": "color_ramp",
+      "params": {
+        "mode": "smooth",
+        "stops": "0:#5e574f;0.1:#6a5a4b;0.26:#70473b;0.46:#834c3e;0.66:#97594a;0.82:#a86b59;0.92:#b67b69;1:#c18a78"
+      }
+    },
+    {
+      "id": "dirt",
+      "type": "fbm",
+      "params": {
+        "contrast": 1.7,
+        "gain": 0.55,
+        "octaves": 5,
+        "scale": 10,
+        "seed": 17
+      }
+    },
+    {
+      "id": "dirt_color",
+      "type": "color_ramp",
+      "params": {
+        "mode": "linear",
+        "stops": "0:#2e2620;0.4:#7a6a59;0.7:#c9b79f;1:#efe3cf"
+      }
+    },
+    {
+      "id": "basecolor_mul",
+      "type": "blend",
+      "params": {
+        "mode": "multiply",
+        "opacity": 0.5
+      }
+    },
+    {
+      "id": "grit_color",
+      "type": "color_ramp",
+      "params": {
+        "mode": "linear",
+        "stops": "0:#3a3632;0.5:#b0a69a;1:#f2ece2"
+      }
+    },
+    {
+      "id": "basecolor_grit",
+      "type": "blend",
+      "params": {
+        "mode": "soft_light",
+        "opacity": 0.25
+      }
+    },
+    {
+      "id": "grunge",
+      "type": "fbm",
+      "params": {
+        "contrast": 1.9,
+        "gain": 0.55,
+        "octaves": 5,
+        "scale": 5,
+        "seed": 21
+      }
+    },
+    {
+      "id": "grunge_color",
+      "type": "color_ramp",
+      "params": {
+        "mode": "linear",
+        "stops": "0:#463a31;0.5:#9a8875;1:#eadbc6"
+      }
+    },
+    {
+      "id": "basecolor",
+      "type": "blend",
+      "params": {
+        "mode": "multiply",
+        "opacity": 0.38
+      }
+    },
+    {
+      "id": "rough_base",
+      "type": "levels",
+      "params": {
+        "gamma": 0.8,
+        "in_high": 0.85,
+        "in_low": 0.0,
+        "out_high": 0.64,
+        "out_low": 0.97
+      }
+    },
+    {
+      "id": "roughness",
+      "type": "blend_gray",
+      "params": {
+        "mode": "add",
+        "opacity": 0.2
+      }
+    },
+    {
+      "id": "metallic",
+      "type": "uniform",
+      "params": {
+        "value": 0.0
+      }
+    },
+    {
+      "id": "ao",
+      "type": "ambient_occlusion",
+      "params": {
+        "intensity": 2.3,
+        "radius": 6
+      }
+    },
+    {
+      "id": "material",
+      "type": "material",
+      "params": {
+        "normal_strength": 7.0
+      }
+    }
+  ],
+  "connections": [
+    {
+      "from_node": "brick_raw",
+      "from_port": "out",
+      "to_node": "bricks",
+      "to_port": "image"
+    },
+    {
+      "from_node": "brick_warp",
+      "from_port": "out",
+      "to_node": "bricks",
+      "to_port": "warp_x"
+    },
+    {
+      "from_node": "bricks",
+      "from_port": "out",
+      "to_node": "height0",
+      "to_port": "a"
+    },
+    {
+      "from_node": "grit",
+      "from_port": "out",
+      "to_node": "height0",
+      "to_port": "b"
+    },
+    {
+      "from_node": "bricks",
+      "from_port": "out",
+      "to_node": "height0",
+      "to_port": "mask"
+    },
+    {
+      "from_node": "height0",
+      "from_port": "out",
+      "to_node": "height",
+      "to_port": "a"
+    },
+    {
+      "from_node": "grit_coarse",
+      "from_port": "out",
+      "to_node": "height",
+      "to_port": "b"
+    },
+    {
+      "from_node": "bricks",
+      "from_port": "out",
+      "to_node": "height",
+      "to_port": "mask"
+    },
+    {
+      "from_node": "bricks",
+      "from_port": "out",
+      "to_node": "base",
+      "to_port": "in"
+    },
+    {
+      "from_node": "dirt",
+      "from_port": "out",
+      "to_node": "dirt_color",
+      "to_port": "in"
+    },
+    {
+      "from_node": "base",
+      "from_port": "out",
+      "to_node": "basecolor_mul",
+      "to_port": "a"
+    },
+    {
+      "from_node": "dirt_color",
+      "from_port": "out",
+      "to_node": "basecolor_mul",
+      "to_port": "b"
+    },
+    {
+      "from_node": "dirt",
+      "from_port": "out",
+      "to_node": "basecolor_mul",
+      "to_port": "mask"
+    },
+    {
+      "from_node": "grit_coarse",
+      "from_port": "out",
+      "to_node": "grit_color",
+      "to_port": "in"
+    },
+    {
+      "from_node": "basecolor_mul",
+      "from_port": "out",
+      "to_node": "basecolor_grit",
+      "to_port": "a"
+    },
+    {
+      "from_node": "grit_color",
+      "from_port": "out",
+      "to_node": "basecolor_grit",
+      "to_port": "b"
+    },
+    {
+      "from_node": "grunge",
+      "from_port": "out",
+      "to_node": "grunge_color",
+      "to_port": "in"
+    },
+    {
+      "from_node": "basecolor_grit",
+      "from_port": "out",
+      "to_node": "basecolor",
+      "to_port": "a"
+    },
+    {
+      "from_node": "grunge_color",
+      "from_port": "out",
+      "to_node": "basecolor",
+      "to_port": "b"
+    },
+    {
+      "from_node": "grunge",
+      "from_port": "out",
+      "to_node": "basecolor",
+      "to_port": "mask"
+    },
+    {
+      "from_node": "bricks",
+      "from_port": "out",
+      "to_node": "rough_base",
+      "to_port": "in"
+    },
+    {
+      "from_node": "rough_base",
+      "from_port": "out",
+      "to_node": "roughness",
+      "to_port": "a"
+    },
+    {
+      "from_node": "grit",
+      "from_port": "out",
+      "to_node": "roughness",
+      "to_port": "b"
+    },
+    {
+      "from_node": "height",
+      "from_port": "out",
+      "to_node": "ao",
+      "to_port": "height"
+    },
+    {
+      "from_node": "basecolor",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "base_color"
+    },
+    {
+      "from_node": "height",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "height"
+    },
+    {
+      "from_node": "roughness",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "roughness"
+    },
+    {
+      "from_node": "metallic",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "metallic"
+    },
+    {
+      "from_node": "ao",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "ao"
+    }
+  ]
+}

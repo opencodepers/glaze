@@ -10,7 +10,10 @@ use std::path::PathBuf;
 
 fn usage() -> String {
     format!(
-        "glaze-app {}\n\nNative interactive editor for Glaze: node canvas, layers panel, parameter\ninspector, live lit and 2x2 tiled previews, export dialog and linked error list.\n\nUSAGE:\n  glaze-app [OPTIONS]\n\nOPTIONS:\n  --open <FILE>        Open a .glaze project\n  --preset <ID>        Start from a built-in preset (or 'starter')\n  --view <NAME>        Initial state for tests/screenshots: open, edit, export, errors, layers, post, groups, plugins\n  --screenshot <PNG>   Save a real window screenshot to PNG and exit\n  --size <WxH>         Window size in pixels (default 1280x800)\n  --frames <N>         Close automatically after N frames (automation/smoke tests)\n  --version            Print the version and exit\n  --help               Print this help and exit\n",
+        "glaze-app {}\n\nNative interactive editor for Glaze: node canvas, layers panel, parameter\ninspector, live lit and 2x2 tiled previews, export dialog and linked error list.\n\nUSAGE:\n  glaze-app [OPTIONS]\n\nOPTIONS:\n  --open <FILE>        Open a .glaze project\n  --preset <ID>        Start from a built-in preset (or 'starter')\n  --view <NAME>        Initial state for tests/screenshots: open, edit, export, errors, layers, post, groups, plugins, library, batch
+  --library-source <DIR>  Library source folder for the Library panel
+  --library-dir <DIR>     Library cache folder (default .glaze-library)
+  --jobs-file <FILE>      Batch job file for the Batch panel\n  --screenshot <PNG>   Save a real window screenshot to PNG and exit\n  --size <WxH>         Window size in pixels (default 1280x800)\n  --frames <N>         Close automatically after N frames (automation/smoke tests)\n  --version            Print the version and exit\n  --help               Print this help and exit\n",
         env!("CARGO_PKG_VERSION")
     )
 }
@@ -60,10 +63,15 @@ fn parse_args(args: &[String]) -> Result<Option<AppOptions>, String> {
                 let value = next("--view")?;
                 options.view = AppView::parse(&value).ok_or_else(|| {
                     format!(
-                        "unknown --view '{value}': use open, edit, export, errors, layers, post, groups or plugins"
+                        "unknown --view '{value}': use open, edit, export, errors, layers, post, groups, plugins, library or batch"
                     )
                 })?;
             }
+            "--library-source" => {
+                options.library_source = Some(PathBuf::from(next("--library-source")?))
+            }
+            "--library-dir" => options.library_dir = Some(PathBuf::from(next("--library-dir")?)),
+            "--jobs-file" => options.batch_file = Some(PathBuf::from(next("--jobs-file")?)),
             "--screenshot" => options.screenshot = Some(PathBuf::from(next("--screenshot")?)),
             "--size" => {
                 let (w, h) = parse_size(&next("--size")?)?;

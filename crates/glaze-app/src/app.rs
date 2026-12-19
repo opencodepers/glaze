@@ -14,12 +14,18 @@ use crate::export::ExportDialog;
 use crate::{Editor, InternalGroupPort, Problem};
 use eframe::egui;
 use egui::{Color32, RichText, Ui};
+use glaze_core::batch::{
+    self, BatchJob, BatchJobFile, BatchJobStatus, BatchReport,
+};
 use glaze_core::color::{parse_hex, to_hex};
 use glaze_core::export::{normal_for_convention, NormalConvention};
 use glaze_core::graph::{load_project, save_project, Node, PortRef, Project};
 use glaze_core::groups::{self, GROUP_NODE_TYPE};
 use glaze_core::image::Image;
 use glaze_core::layers::LAYER_BLEND_MODES;
+use glaze_core::library::{
+    self, LibraryEntry, LibraryIndex, LibraryKind, ThumbnailReport,
+};
 use glaze_core::nodes::{
     node_spec, node_specs, NodeCategory, NodeSpec, ParamInfo, ParamKind, ParamSpec, PortInfo,
 };
@@ -31,6 +37,8 @@ use glaze_core::MAP_KEYS;
 use serde_json::{json, Value as Json};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::{Arc, Mutex};
 
 /// Starting screen state used by the screenshot and smoke runs.
@@ -44,6 +52,8 @@ pub enum AppView {
     Post,
     Groups,
     Plugins,
+    Library,
+    Batch,
 }
 
 impl AppView {
@@ -57,6 +67,8 @@ impl AppView {
             "post" => Some(AppView::Post),
             "groups" | "group" => Some(AppView::Groups),
             "plugins" | "plugin" => Some(AppView::Plugins),
+            "library" | "lib" => Some(AppView::Library),
+            "batch" | "farm" => Some(AppView::Batch),
             _ => None,
         }
     }
@@ -71,6 +83,8 @@ impl AppView {
             AppView::Post => "post",
             AppView::Groups => "groups",
             AppView::Plugins => "plugins",
+            AppView::Library => "library",
+            AppView::Batch => "batch",
         }
     }
 }
@@ -90,6 +104,12 @@ pub struct AppOptions {
     pub height: f32,
     /// Close after this many frames (0 = run interactively until the user closes it).
     pub frames: u32,
+    /// Library source folder override (`--library-source`).
+    pub library_source: Option<PathBuf>,
+    /// Library cache folder override (`--library-dir`).
+    pub library_dir: Option<PathBuf>,
+    /// Batch job file override (`--jobs-file`).
+    pub batch_file: Option<PathBuf>,
 }
 
 impl Default for AppOptions {
@@ -102,6 +122,9 @@ impl Default for AppOptions {
             width: 1280.0,
             height: 800.0,
             frames: 0,
+            library_source: None,
+            library_dir: None,
+            batch_file: None,
         }
     }
 }
@@ -131,6 +154,41 @@ struct PreviewState {
     info: Option<String>,
     software: bool,
     eval_res: usize,
+}
+
+type LibraryWorkerResult = Result<(LibraryIndex, ThumbnailReport), String>;
+
+struct LibraryPanelState {
+    source_dir: PathBuf,
+    library_dir: PathBuf,
+    query: String,
+    category: String,
+    tag: String,
+    preset: String,
+    group_source: String,
+    index: Option<LibraryIndex>,
+    entries: Vec<LibraryEntry>,
+    thumbnails: HashMap<String, egui::TextureHandle>,
+    selected: Option<String>,
+    loading: bool,
+    worker_done: bool,
+    worker_started: bool,
+    message: String,
+    error: Option<String>,
+    rx: Option<Receiver<LibraryWorkerResult>>,
+}
+
+struct BatchPanelState {
+    job_file: PathBuf,
+    jobs: Vec<BatchJob>,
+    statuses: Vec<String>,
+    workers: usize,
+    running: bool,
+    report: Option<BatchReport>,
+    message: String,
+    error: Option<String>,
+    cancel: Option<Arc<AtomicBool>>,
+    rx: Option<Receiver<Result<BatchReport, String>>>,
 }
 
 struct GlazeApp {
@@ -170,6 +228,10 @@ struct GlazeApp {
     group_message_error: bool,
     expose_name_buffers: HashMap<String, String>,
     plugins_message: String,
+    show_library_panel: bool,
+    show_batch_panel: bool,
+    library: LibraryPanelState,
+    batch: BatchPanelState,
 }
 
 fn load_plugin_registry() -> (PathBuf, PluginRegistry) {
@@ -189,6 +251,92 @@ fn load_plugin_registry() -> (PathBuf, PluginRegistry) {
     (dir, reg)
 }
 
+fn default_library_source(options: &AppOptions) -> PathBuf {
+    if let Some(p) = &options.library_source {
+        return p.clone();
+    }
+    if let Ok(v) = std::env::var("GLAZE_LIBRARY_SOURCE") {
+        if !v.trim().is_empty() {
+            return PathBuf::from(v);
+        }
+    }
+    let repo_examples = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/library");
+    if Path::new("examples/library").exists() {
+        PathBuf::from("examples/library")
+    } else if repo_examples.exists() {
+        repo_examples
+    } else {
+        PathBuf::from(".")
+    }
+}
+
+fn default_batch_file(options: &AppOptions) -> PathBuf {
+    if let Some(p) = &options.batch_file {
+        return p.clone();
+    }
+    if let Ok(v) = std::env::var("GLAZE_BATCH_FILE") {
+        if !v.trim().is_empty() {
+            return PathBuf::from(v);
+        }
+    }
+    let repo_examples = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/batch/jobs.json");
+    if Path::new("examples/batch/jobs.json").exists() {
+        PathBuf::from("examples/batch/jobs.json")
+    } else {
+        repo_examples
+    }
+}
+
+fn load_batch_state(job_file: PathBuf, workers: usize) -> BatchPanelState {
+    let mut state = BatchPanelState {
+        job_file: job_file.clone(),
+        jobs: Vec::new(),
+        statuses: Vec::new(),
+        workers: workers.max(1),
+        running: false,
+        report: None,
+        message: String::new(),
+        error: None,
+        cancel: None,
+        rx: None,
+    };
+    let text = match std::fs::read_to_string(&job_file) {
+        Ok(t) => t,
+        Err(e) => {
+            state.error = Some(format!("cannot read job file '{}': {e}", job_file.display()));
+            return state;
+        }
+    };
+    match serde_json::from_str::<BatchJobFile>(&text) {
+        Ok(model) => {
+            state.statuses = (0..model.jobs.len())
+                .map(|_| "pending".to_string())
+                .collect();
+            state.jobs = model.jobs;
+        }
+        Err(e) => {
+            state.error = Some(format!("job file is not valid: {e}"));
+            return state;
+        }
+    }
+    if let Ok(report) = batch::load_batch_report(&job_file) {
+        for (i, job) in state.jobs.iter().enumerate() {
+            let id = job.effective_id(i);
+            if let Some(res) = report.jobs.iter().find(|r| r.id == id) {
+                state.statuses[i] = res.status.as_str().to_string();
+            }
+        }
+        state.message = format!(
+            "Loaded report: {} ok, {} failed, {} cancelled, {} job(s)",
+            report.ok, report.failed, report.cancelled, report.total_jobs
+        );
+        state.report = Some(report);
+    } else {
+        state.message = format!("Loaded {} job(s); press Start to run", state.jobs.len());
+    }
+    state
+}
+
 impl GlazeApp {
     fn new(
         cc: &eframe::CreationContext<'_>,
@@ -202,6 +350,9 @@ impl GlazeApp {
 
         let (plugins_dir, plugins) = load_plugin_registry();
         set_active_registry(plugins.clone());
+        let library_source = default_library_source(&options);
+        let library_dir = library::resolve_library_dir(options.library_dir.as_deref());
+        let batch_file = default_batch_file(&options);
         let mut app = Self {
             editor: Editor::new(starter_project("Untitled", 512)),
             path: None,
@@ -237,6 +388,28 @@ impl GlazeApp {
             group_message_error: false,
             expose_name_buffers: HashMap::new(),
             plugins_message: String::new(),
+            show_library_panel: false,
+            show_batch_panel: false,
+            library: LibraryPanelState {
+                source_dir: library_source,
+                library_dir,
+                query: String::new(),
+                category: String::new(),
+                tag: String::new(),
+                preset: String::new(),
+                group_source: String::new(),
+                index: None,
+                entries: Vec::new(),
+                thumbnails: HashMap::new(),
+                selected: None,
+                loading: false,
+                worker_done: false,
+                worker_started: false,
+                message: "Library not scanned yet".to_string(),
+                error: None,
+                rx: None,
+            },
+            batch: load_batch_state(batch_file, 1),
         };
         app.setup_initial_state();
         app
@@ -441,6 +614,35 @@ impl GlazeApp {
                     self.plugins.plugins.len(),
                     self.plugins.nodes.len(),
                     self.plugins.issues.len()
+                );
+            }
+            AppView::Library => {
+                self.show_library_panel = true;
+                self.show_groups_panel = false;
+                self.show_plugins_panel = false;
+                self.show_batch_panel = false;
+                self.library.worker_done = false;
+                self.library.worker_started = false;
+                self.status = format!(
+                    "Library view: source '{}', cache '{}'",
+                    self.library.source_dir.display(),
+                    self.library.library_dir.display()
+                );
+            }
+            AppView::Batch => {
+                self.show_batch_panel = true;
+                self.show_groups_panel = false;
+                self.show_plugins_panel = false;
+                self.show_library_panel = false;
+                let path = self.batch.job_file.clone();
+                let workers = self.batch.workers;
+                self.batch = load_batch_state(path, workers);
+                self.status = format!(
+                    "Batch view: {}",
+                    self.batch
+                        .error
+                        .clone()
+                        .unwrap_or_else(|| self.batch.message.clone())
                 );
             }
         }
@@ -783,6 +985,24 @@ impl GlazeApp {
                 .clicked()
             {
                 self.show_plugins_panel = !self.show_plugins_panel;
+            }
+            if ui
+                .selectable_label(self.show_library_panel, "Library")
+                .on_hover_text("Show the Library panel: scan folders, search, preview and open materials or insert groups")
+                .clicked()
+            {
+                self.show_library_panel = !self.show_library_panel;
+                if self.show_library_panel {
+                    self.library.worker_done = false;
+                    self.library.worker_started = false;
+                }
+            }
+            if ui
+                .selectable_label(self.show_batch_panel, "Batch")
+                .on_hover_text("Show the Batch panel: load a job file, run or stop the queue and inspect the report")
+                .clicked()
+            {
+                self.show_batch_panel = !self.show_batch_panel;
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let name = &self.editor.project().name;
@@ -2680,6 +2900,720 @@ impl GlazeApp {
         }
     }
 
+    // ---- UI: library and batch workers ---------------------------------------
+    fn start_library_worker(&mut self, ctx: &egui::Context) {
+        if self.library.loading {
+            return;
+        }
+        let source = self.library.source_dir.clone();
+        let library_dir = self.library.library_dir.clone();
+        let (tx, rx) = mpsc::channel();
+        self.library.rx = Some(rx);
+        self.library.loading = true;
+        self.library.worker_done = false;
+        self.library.worker_started = true;
+        self.library.error = None;
+        self.library.message = format!("Scanning '{}' in a worker thread...", source.display());
+        let repaint = ctx.clone();
+        std::thread::spawn(move || {
+            let result = library::scan_library(&source, &library_dir)
+                .and_then(|index| {
+                    library::refresh_thumbnails(
+                        &library_dir,
+                        &index,
+                        library::DEFAULT_THUMB_SIZE,
+                    )
+                    .map(|report| (index, report))
+                })
+                .map_err(|e| e.one_line());
+            let _ = tx.send(result);
+            repaint.request_repaint();
+        });
+    }
+
+    fn poll_workers(&mut self, ctx: &egui::Context) {
+        let lib_msg = self.library.rx.as_ref().and_then(|rx| match rx.try_recv() {
+            Ok(res) => Some(res),
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => Some(Err("library worker stopped".to_string())),
+        });
+        if let Some(msg) = lib_msg {
+            self.library.rx = None;
+            self.library.loading = false;
+            self.library.worker_done = true;
+            match msg {
+                Ok((index, report)) => {
+                    self.library.entries = index.entries.clone();
+                    if self.library.selected.is_none() {
+                        self.library.selected = index.entries.first().map(|e| e.id.clone());
+                    }
+                    let failed = report.failed.len();
+                    self.library.message = format!(
+                        "{} entries: {} thumbnails rendered, {} reused, {} failed; {} skipped file(s)",
+                        index.entries.len(),
+                        report.generated.len(),
+                        report.reused.len(),
+                        failed,
+                        index.skipped.len()
+                    );
+                    self.library.index = Some(index);
+                    if failed > 0 {
+                        self.library.error = Some(format!(
+                            "{} thumbnail(s) could not be rendered: {}",
+                            failed,
+                            report
+                                .failed
+                                .iter()
+                                .take(3)
+                                .map(|(id, err)| format!("{id}: {err}"))
+                                .collect::<Vec<_>>()
+                                .join("; ")
+                        ));
+                    }
+                    self.status = format!("Library: {}", self.library.message);
+                }
+                Err(e) => {
+                    self.library.error = Some(e.clone());
+                    self.library.message = format!("Library scan failed: {e}");
+                }
+            }
+            ctx.request_repaint();
+        }
+
+        let batch_msg = self.batch.rx.as_ref().and_then(|rx| match rx.try_recv() {
+            Ok(res) => Some(res),
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => {
+                Some(Err("batch worker stopped without a report".to_string()))
+            }
+        });
+        if let Some(msg) = batch_msg {
+            self.batch.rx = None;
+            self.batch.running = false;
+            self.batch.cancel = None;
+            match msg {
+                Ok(report) => {
+                    for (i, job) in self.batch.jobs.iter().enumerate() {
+                        let id = job.effective_id(i);
+                        if let Some(res) = report.jobs.iter().find(|r| r.id == id) {
+                            self.batch.statuses[i] = res.status.as_str().to_string();
+                        }
+                    }
+                    self.batch.message = format!(
+                        "Finished: {} ok, {} failed, {} cancelled in {} ms; report: {}",
+                        report.ok,
+                        report.failed,
+                        report.cancelled,
+                        report.total_wall_ms,
+                        batch::batch_report_path(&self.batch.job_file).display()
+                    );
+                    self.batch.error = None;
+                    self.batch.report = Some(report);
+                }
+                Err(e) => {
+                    self.batch.error = Some(e.clone());
+                    self.batch.message = format!("Batch run failed: {e}");
+                    if let Ok(report) = batch::load_batch_report(&self.batch.job_file) {
+                        self.batch.report = Some(report);
+                    }
+                }
+            }
+            ctx.request_repaint();
+        }
+
+        if self.library.loading {
+            ctx.request_repaint_after(std::time::Duration::from_millis(60));
+        }
+        if self.batch.running {
+            ctx.request_repaint_after(std::time::Duration::from_millis(80));
+        }
+    }
+
+    fn library_texture(
+        &mut self,
+        ctx: &egui::Context,
+        entry: &LibraryEntry,
+    ) -> Option<egui::TextureHandle> {
+        if let Some(t) = self.library.thumbnails.get(&entry.id) {
+            return Some(t.clone());
+        }
+        let path = library::thumbnail_path(&self.library.library_dir, entry);
+        let image = decode_png_for_texture(&path)?;
+        let tex = ctx.load_texture(
+            format!("library-thumb-{}", entry.id),
+            image,
+            egui::TextureOptions::LINEAR,
+        );
+        self.library.thumbnails.insert(entry.id.clone(), tex.clone());
+        Some(tex)
+    }
+
+    fn open_library_entry(&mut self, entry: &LibraryEntry) {
+        if entry.kind == LibraryKind::Project {
+            if let Some(file) = &entry.file {
+                let path = PathBuf::from(file);
+                if path.exists() {
+                    self.open_path(&path);
+                    return;
+                }
+            }
+        }
+        if let Some(preset_id) = &entry.preset {
+            if entry.kind == LibraryKind::Preset {
+                self.new_from_preset(preset_id);
+                return;
+            }
+        }
+        match library::load_entry_project(entry) {
+            Ok(project) => {
+                let name = project.name.clone();
+                self.editor.replace_project(project);
+                self.path = None;
+                self.file_error = None;
+                self.preview.key = None;
+                self.param_drag_before = None;
+                self.param_text_before.clear();
+                self.param_text_buffers.clear();
+                self.label_edit = None;
+                self.preview_layers = None;
+                self.export_dialog.reset();
+                self.canvas.request_fit();
+                self.status = format!("Opened library entry '{}' (\"{name}\")", entry.id);
+            }
+            Err(e) => {
+                self.library.error = Some(e.one_line());
+                self.status = format!("Cannot open library entry: {}", e.one_line());
+            }
+        }
+    }
+
+    fn insert_library_group(&mut self, entry: &LibraryEntry) {
+        let Some(group_id) = entry.group_id.clone() else {
+            return;
+        };
+        let source = match entry.group_source.as_deref() {
+            Some(gs) if gs.starts_with("preset:") => {
+                load_preset(gs.trim_start_matches("preset:"))
+            }
+            Some(gs) => {
+                let path = PathBuf::from(gs);
+                load_project(&path).ok()
+            }
+            None => None,
+        };
+        let Some(source) = source else {
+            self.library.error = Some(format!(
+                "cannot load source project for group '{}'",
+                entry.name
+            ));
+            return;
+        };
+        match self
+            .editor
+            .mutate_project(|project| library::insert_group_into_project(project, &source, &group_id))
+        {
+            Ok(node_id) => {
+                let _ = self.editor.select(Some(&node_id));
+                self.preview.key = None;
+                self.canvas.request_fit();
+                self.status = format!(
+                    "Inserted saved group '{}' as node '{}'",
+                    entry.name, node_id
+                );
+                self.library.error = None;
+            }
+            Err(e) => {
+                self.library.error = Some(e.one_line());
+                self.status = format!("Insert group failed: {}", e.one_line());
+            }
+        }
+    }
+
+    fn library_panel_ui(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        enum Act {
+            Refresh,
+            Select(String),
+            Open(LibraryEntry),
+            NewPreset(LibraryEntry),
+            InsertGroup(LibraryEntry),
+        }
+        let mut act: Option<Act> = None;
+        ui.horizontal(|ui| {
+            ui.heading("Library");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.small_button("Refresh").clicked() {
+                    act = Some(Act::Refresh);
+                }
+            });
+        });
+        ui.label(
+            RichText::new(format!(
+                "Source: {}  ·  Cache: {}",
+                self.library.source_dir.display(),
+                self.library.library_dir.display()
+            ))
+            .small()
+            .color(Color32::from_gray(150)),
+        );
+        if self.library.loading {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(
+                    RichText::new(&self.library.message)
+                        .small()
+                        .color(Color32::from_rgb(240, 196, 120)),
+                );
+            });
+        } else {
+            ui.label(
+                RichText::new(&self.library.message)
+                    .small()
+                    .color(Color32::from_gray(175)),
+            );
+        }
+        if let Some(err) = self.library.error.clone() {
+            ui.label(
+                RichText::new(err)
+                    .small()
+                    .color(Color32::from_rgb(250, 140, 140)),
+            );
+        }
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Search").small());
+            ui.add(
+                egui::TextEdit::singleline(&mut self.library.query)
+                    .hint_text("name, tag or text")
+                    .desired_width(170.0),
+            );
+            ui.label(RichText::new("Category").small());
+            egui::ComboBox::from_id_salt("library-category")
+                .selected_text(if self.library.category.is_empty() {
+                    "all".to_string()
+                } else {
+                    self.library.category.clone()
+                })
+                .show_ui(ui, |ui| {
+                    for option in ["", "preset", "material", "group"] {
+                        ui.selectable_value(
+                            &mut self.library.category,
+                            option.to_string(),
+                            if option.is_empty() { "all" } else { option },
+                        );
+                    }
+                });
+        });
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Tag").small());
+            ui.add(
+                egui::TextEdit::singleline(&mut self.library.tag)
+                    .hint_text("exact tag")
+                    .desired_width(82.0),
+            );
+            ui.label(RichText::new("Preset").small());
+            ui.add(
+                egui::TextEdit::singleline(&mut self.library.preset)
+                    .hint_text("preset id")
+                    .desired_width(82.0),
+            );
+            ui.label(RichText::new("Group source").small());
+            ui.add(
+                egui::TextEdit::singleline(&mut self.library.group_source)
+                    .hint_text("preset: or path")
+                    .desired_width(120.0),
+            );
+        });
+        let entries: Vec<LibraryEntry> = match &self.library.index {
+            Some(index) => library::search_library(
+                index,
+                Some(self.library.query.as_str()),
+                if self.library.tag.trim().is_empty() {
+                    None
+                } else {
+                    Some(self.library.tag.as_str())
+                },
+                if self.library.category.trim().is_empty() {
+                    None
+                } else {
+                    Some(self.library.category.as_str())
+                },
+                if self.library.preset.trim().is_empty() {
+                    None
+                } else {
+                    Some(self.library.preset.as_str())
+                },
+                if self.library.group_source.trim().is_empty() {
+                    None
+                } else {
+                    Some(self.library.group_source.as_str())
+                },
+            ),
+            None => Vec::new(),
+        };
+        ui.label(
+            RichText::new(format!("{} matching entries", entries.len()))
+                .small()
+                .color(Color32::from_gray(160)),
+        );
+        ui.separator();
+        egui::ScrollArea::vertical()
+            .id_salt("library-grid-scroll")
+            .max_height(360.0)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                for chunk in entries.chunks(3) {
+                    ui.horizontal_top(|ui| {
+                        for entry in chunk {
+                            ui.vertical(|ui| {
+                                ui.set_width(168.0);
+                                let texture = self.library_texture(ctx, entry);
+                                if let Some(tex) = texture {
+                                    let resp = ui.add(
+                                        egui::ImageButton::new(egui::Image::new((
+                                            tex.id(),
+                                            egui::vec2(112.0, 112.0),
+                                        )))
+                                        .frame(false),
+                                    );
+                                    if resp.clicked() {
+                                        act = Some(Act::Select(entry.id.clone()));
+                                    }
+                                } else if ui
+                                    .add_sized(
+                                        [112.0, 112.0],
+                                        egui::Button::new(if self.library.loading {
+                                            "rendering..."
+                                        } else {
+                                            "no thumbnail"
+                                        }),
+                                    )
+                                    .clicked()
+                                {
+                                    act = Some(Act::Select(entry.id.clone()));
+                                }
+                                let selected = self.library.selected.as_deref() == Some(entry.id.as_str());
+                                let label = format!("{} [{}]", entry.name, entry.kind.as_str());
+                                if ui
+                                    .selectable_label(selected, RichText::new(label).small())
+                                    .on_hover_text(&entry.description)
+                                    .clicked()
+                                {
+                                    act = Some(Act::Select(entry.id.clone()));
+                                }
+                                ui.label(
+                                    RichText::new(entry.category.clone())
+                                        .small()
+                                        .color(Color32::from_gray(140)),
+                                );
+                            });
+                        }
+                    });
+                }
+            });
+        ui.separator();
+        let selected_entry = entries
+            .iter()
+            .find(|e| self.library.selected.as_deref() == Some(e.id.as_str()))
+            .cloned();
+        if let Some(entry) = selected_entry {
+            ui.label(RichText::new(&entry.name).strong().color(Color32::from_rgb(130, 225, 195)));
+            ui.label(
+                RichText::new(format!(
+                    "{}  ·  id: {}  ·  {} node(s), {} group(s)",
+                    entry.kind.as_str(),
+                    entry.id,
+                    entry.node_count,
+                    entry.group_count
+                ))
+                .small()
+                .color(Color32::from_gray(155)),
+            );
+            ui.label(RichText::new(&entry.description).small());
+            ui.label(
+                RichText::new(format!(
+                    "source: {}  ·  preset: {}  ·  group source: {}  ·  tags: {}",
+                    entry.source,
+                    entry.preset.as_deref().unwrap_or("-"),
+                    entry.group_source.as_deref().unwrap_or("-"),
+                    entry.tags.join(", ")
+                ))
+                .small()
+                .color(Color32::from_gray(140)),
+            );
+            ui.horizontal(|ui| {
+                if entry.kind != LibraryKind::Group && ui.button("Open project").clicked() {
+                    act = Some(Act::Open(entry.clone()));
+                }
+                if entry.kind == LibraryKind::Preset && ui.button("New from preset").clicked() {
+                    act = Some(Act::NewPreset(entry.clone()));
+                }
+                if entry.kind == LibraryKind::Group && ui.button("Insert group").clicked() {
+                    act = Some(Act::InsertGroup(entry.clone()));
+                }
+            });
+        } else if !entries.is_empty() {
+            ui.label(RichText::new("Select an entry to preview and open it.").small());
+        }
+        match act {
+            Some(Act::Refresh) => {
+                self.library.worker_done = false;
+                self.library.worker_started = false;
+                self.library.rx = None;
+                self.library.loading = false;
+                self.start_library_worker(ctx);
+            }
+            Some(Act::Select(id)) => self.library.selected = Some(id),
+            Some(Act::Open(entry)) | Some(Act::NewPreset(entry)) => self.open_library_entry(&entry),
+            Some(Act::InsertGroup(entry)) => self.insert_library_group(&entry),
+            None => {}
+        }
+    }
+
+    fn start_batch_run(&mut self, ctx: &egui::Context) {
+        if self.batch.running {
+            return;
+        }
+        let path = self.batch.job_file.clone();
+        let (tx, rx) = mpsc::channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.batch.cancel = Some(cancel.clone());
+        self.batch.rx = Some(rx);
+        self.batch.running = true;
+        self.batch.error = None;
+        self.batch.message = "Running batch queue in a worker thread...".to_string();
+        for s in &mut self.batch.statuses {
+            *s = "queued".to_string();
+        }
+        let repaint = ctx.clone();
+        std::thread::spawn(move || {
+            let result = batch::run_batch_file(&path, 1, Some(cancel)).map_err(|e| e.one_line());
+            let _ = tx.send(result);
+            repaint.request_repaint();
+        });
+    }
+
+    fn stop_batch_run(&mut self) {
+        if let Some(cancel) = &self.batch.cancel {
+            cancel.store(true, Ordering::SeqCst);
+            self.batch.message =
+                "Stop requested: the current job finishes, then a valid partial report is written"
+                    .to_string();
+        }
+    }
+
+    fn batch_panel_ui(&mut self, ui: &mut Ui) {
+        enum Act {
+            Load,
+            Start,
+            Stop,
+        }
+        let mut act: Option<Act> = None;
+        ui.horizontal(|ui| {
+            ui.heading("Batch farm");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .add_enabled(!self.batch.running, egui::Button::new("Start"))
+                    .clicked()
+                {
+                    act = Some(Act::Start);
+                }
+                if ui
+                    .add_enabled(self.batch.running, egui::Button::new("Stop"))
+                    .clicked()
+                {
+                    act = Some(Act::Stop);
+                }
+                if ui
+                    .add_enabled(!self.batch.running, egui::Button::new("Load"))
+                    .clicked()
+                {
+                    act = Some(Act::Load);
+                }
+            });
+        });
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Job file").small());
+            let mut text = self.batch.job_file.display().to_string();
+            if ui
+                .add(
+                    egui::TextEdit::singleline(&mut text)
+                        .desired_width(260.0)
+                        .interactive(!self.batch.running),
+                )
+                .changed()
+            {
+                self.batch.job_file = PathBuf::from(text);
+            }
+            ui.label(RichText::new("Workers").small());
+            ui.add_enabled(
+                !self.batch.running,
+                egui::DragValue::new(&mut self.batch.workers).range(1..=8),
+            );
+        });
+        if self.batch.running {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(
+                    RichText::new(&self.batch.message)
+                        .small()
+                        .color(Color32::from_rgb(240, 196, 120)),
+                );
+            });
+        } else {
+            ui.label(
+                RichText::new(&self.batch.message)
+                    .small()
+                    .color(Color32::from_gray(175)),
+            );
+        }
+        if let Some(err) = self.batch.error.clone() {
+            ui.label(
+                RichText::new(err)
+                    .small()
+                    .color(Color32::from_rgb(250, 140, 140)),
+            );
+        }
+        ui.separator();
+        ui.label(
+            RichText::new("Queue")
+                .strong()
+                .color(Color32::from_rgb(130, 225, 195)),
+        );
+        egui::ScrollArea::vertical()
+            .id_salt("batch-queue-scroll")
+            .max_height(170.0)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                egui::Grid::new("batch-queue-grid")
+                    .num_columns(6)
+                    .striped(true)
+                    .show(ui, |ui| {
+                        for h in ["id", "project", "target", "format", "size", "status"] {
+                            ui.label(RichText::new(h).small().strong());
+                        }
+                        ui.end_row();
+                        for (i, job) in self.batch.jobs.iter().enumerate() {
+                            let id = job.effective_id(i);
+                            let status = self
+                                .batch
+                                .statuses
+                                .get(i)
+                                .cloned()
+                                .unwrap_or_else(|| "pending".to_string());
+                            ui.label(RichText::new(id).small().monospace());
+                            ui.label(
+                                RichText::new(Path::new(&job.project)
+                                    .file_name()
+                                    .map(|s| s.to_string_lossy().to_string())
+                                    .unwrap_or_else(|| job.project.clone()))
+                                .small(),
+                            );
+                            ui.label(RichText::new(&job.target).small());
+                            ui.label(RichText::new(&job.format).small());
+                            ui.label(RichText::new(job.size.to_string()).small());
+                            let color = match status.as_str() {
+                                "ok" => Color32::from_rgb(140, 215, 160),
+                                "failed" => Color32::from_rgb(250, 140, 140),
+                                "cancelled" => Color32::from_rgb(240, 196, 120),
+                                "queued" | "running" => Color32::from_rgb(150, 190, 250),
+                                _ => Color32::from_gray(165),
+                            };
+                            ui.label(RichText::new(status).small().color(color));
+                            ui.end_row();
+                        }
+                    });
+            });
+        ui.separator();
+        ui.label(
+            RichText::new("Finished report")
+                .strong()
+                .color(Color32::from_rgb(130, 225, 195)),
+        );
+        if let Some(report) = self.batch.report.clone() {
+            ui.label(
+                RichText::new(format!(
+                    "{} job(s): {} ok, {} failed, {} cancelled  ·  wall {} ms  ·  export {} ms  ·  {} bytes",
+                    report.total_jobs,
+                    report.ok,
+                    report.failed,
+                    report.cancelled,
+                    report.total_wall_ms,
+                    report.total_export_ms,
+                    report.total_output_bytes
+                ))
+                .small(),
+            );
+            ui.label(
+                RichText::new(format!(
+                    "report: {}",
+                    batch::batch_report_path(&self.batch.job_file).display()
+                ))
+                .small()
+                .color(Color32::from_gray(150)),
+            );
+            egui::ScrollArea::vertical()
+                .id_salt("batch-report-scroll")
+                .max_height(190.0)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    for job in &report.jobs {
+                        let color = match job.status {
+                            BatchJobStatus::Ok => Color32::from_rgb(140, 215, 160),
+                            BatchJobStatus::Failed => Color32::from_rgb(250, 140, 140),
+                            BatchJobStatus::Cancelled => Color32::from_rgb(240, 196, 120),
+                        };
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(format!(
+                                "{} [{}] wall {} ms, export {} ms, {} bytes, {} file(s)",
+                                job.id,
+                                job.status.as_str(),
+                                job.wall_ms,
+                                job.export_ms,
+                                job.output_bytes,
+                                job.files.len()
+                            ))
+                            .small()
+                            .color(color));
+                        });
+                        if let Some(err) = &job.error {
+                            ui.label(
+                                RichText::new(format!("  error: {err}"))
+                                    .small()
+                                    .color(Color32::from_rgb(250, 160, 160)),
+                            );
+                        }
+                        for file in &job.files {
+                            ui.label(
+                                RichText::new(format!(
+                                    "  {}  {} bytes  {}",
+                                    file.name, file.size, file.fnv1a64
+                                ))
+                                .small()
+                                .monospace()
+                                .color(Color32::from_gray(145)),
+                            );
+                        }
+                    }
+                });
+        } else {
+            ui.label(
+                RichText::new("No report loaded yet. Press Start to run the queue.")
+                    .small()
+                    .color(Color32::from_gray(150)),
+            );
+        }
+        match act {
+            Some(Act::Load) => {
+                let path = self.batch.job_file.clone();
+                let workers = self.batch.workers;
+                self.batch = load_batch_state(path, workers);
+                self.status = format!("Batch: {}", self.batch.message);
+            }
+            Some(Act::Start) => self.start_batch_run(ui.ctx()),
+            Some(Act::Stop) => self.stop_batch_run(),
+            None => {}
+        }
+    }
+
     // ---- UI: status bar --------------------------------------------------------
     fn status_ui(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
@@ -2788,8 +3722,14 @@ impl GlazeApp {
         } else {
             "pending"
         };
+        let batch_status = self
+            .batch
+            .report
+            .as_ref()
+            .map(|r| format!("ok{}_failed{}_cancelled{}", r.ok, r.failed, r.cancelled))
+            .unwrap_or_else(|| if self.batch.running { "running".to_string() } else { "none".to_string() });
         let line = format!(
-            "glaze-app smoke: view={} frames={} avg_update_ms={:.2} project=\"{}\" nodes={} connections={} layers={} groups={} plugins={} plugin_issues={} selected={} selected_layer={} edited={} dirty={} undo_depth={} redo_depth={} valid={} errors={} preview={} screenshot={}",
+            "glaze-app smoke: view={} frames={} avg_update_ms={:.2} project=\"{}\" nodes={} connections={} layers={} groups={} plugins={} plugin_issues={} selected={} selected_layer={} edited={} dirty={} undo_depth={} redo_depth={} valid={} errors={} preview={} screenshot={} library_entries={} library_loading={} batch_jobs={} batch_status={}",
             self.options.view.as_str(),
             self.frame,
             if self.update_count == 0 { 0.0 } else { self.update_ms_total / self.update_count as f64 },
@@ -2810,6 +3750,10 @@ impl GlazeApp {
             self.problems().len(),
             preview_state,
             self.report.lock().unwrap().screenshot_saved.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "-".to_string()),
+            self.library.entries.len(),
+            self.library.loading,
+            self.batch.jobs.len(),
+            batch_status,
         );
         println!("{line}");
         self.report.lock().unwrap().smoke_line = Some(line);
@@ -2820,6 +3764,14 @@ impl GlazeApp {
             return;
         }
         ctx.request_repaint();
+        if self.options.view == AppView::Library
+            && self.options.screenshot.is_some()
+            && self.library.loading
+            && !self.library.worker_done
+        {
+            ctx.request_repaint_after(std::time::Duration::from_millis(60));
+            return;
+        }
         self.frame += 1;
         let max_frames = if self.options.frames == 0 {
             60
@@ -2878,6 +3830,14 @@ impl eframe::App for GlazeApp {
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let update_started = std::time::Instant::now();
+        self.poll_workers(ctx);
+        if self.show_library_panel
+            && !self.library.loading
+            && !self.library.worker_started
+            && !self.library.worker_done
+        {
+            self.start_library_worker(ctx);
+        }
         self.handle_shortcuts(ctx);
         self.refresh_preview(ctx);
         if ctx.input(|i| i.pointer.primary_released()) {
@@ -3027,6 +3987,26 @@ impl eframe::App for GlazeApp {
                     self.plugins_panel_ui(ui);
                 });
         }
+        if self.show_library_panel {
+            egui::Window::new("Library")
+                .default_pos(egui::pos2(520.0, 72.0))
+                .default_size(egui::vec2(640.0, 660.0))
+                .min_width(520.0)
+                .resizable(true)
+                .show(ctx, |ui| {
+                    self.library_panel_ui(ui, ctx);
+                });
+        }
+        if self.show_batch_panel {
+            egui::Window::new("Batch farm")
+                .default_pos(egui::pos2(520.0, 72.0))
+                .default_size(egui::vec2(660.0, 620.0))
+                .min_width(520.0)
+                .resizable(true)
+                .show(ctx, |ui| {
+                    self.batch_panel_ui(ui);
+                });
+        }
 
         if self.export_dialog.ui(ctx, self.editor.project()) {
             self.export_dialog.show = true;
@@ -3040,6 +4020,37 @@ impl eframe::App for GlazeApp {
         self.update_ms_total += update_started.elapsed().as_secs_f64() * 1000.0;
         self.update_count += 1;
         self.drive_automation(ctx);
+    }
+}
+
+fn decode_png_for_texture(path: &Path) -> Option<egui::ColorImage> {
+    let file = std::fs::File::open(path).ok()?;
+    let decoder = png::Decoder::new(std::io::BufReader::new(file));
+    let mut reader = decoder.read_info().ok()?;
+    let mut buffer = vec![0u8; reader.output_buffer_size()];
+    let info = reader.next_frame(&mut buffer).ok()?;
+    let bytes = &buffer[..info.buffer_size()];
+    let size = [info.width as usize, info.height as usize];
+    match info.color_type {
+        png::ColorType::Rgb => Some(egui::ColorImage::from_rgb(size, bytes)),
+        png::ColorType::Rgba => Some(egui::ColorImage::from_rgba_unmultiplied(size, bytes)),
+        png::ColorType::Grayscale => {
+            let mut rgba = Vec::with_capacity(size[0] * size[1] * 4);
+            for &g in bytes {
+                rgba.extend_from_slice(&[g, g, g, 255]);
+            }
+            Some(egui::ColorImage::from_rgba_unmultiplied(size, &rgba))
+        }
+        png::ColorType::GrayscaleAlpha => {
+            let mut rgba = Vec::with_capacity(size[0] * size[1] * 4);
+            let mut i = 0;
+            while i + 1 < bytes.len() {
+                rgba.extend_from_slice(&[bytes[i], bytes[i], bytes[i], bytes[i + 1]]);
+                i += 2;
+            }
+            Some(egui::ColorImage::from_rgba_unmultiplied(size, &rgba))
+        }
+        _ => None,
     }
 }
 
@@ -3136,6 +4147,8 @@ mod tests {
         assert_eq!(AppView::parse("post"), Some(AppView::Post));
         assert_eq!(AppView::parse("groups"), Some(AppView::Groups));
         assert_eq!(AppView::parse("plugins"), Some(AppView::Plugins));
+        assert_eq!(AppView::parse("library"), Some(AppView::Library));
+        assert_eq!(AppView::parse("batch"), Some(AppView::Batch));
         assert_eq!(AppView::parse("nope"), None);
     }
 

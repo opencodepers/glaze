@@ -7,6 +7,7 @@
 //! `glaze`: command line interface for the Glaze procedural material studio.
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
+use glaze_core::batch::{self, BatchJobStatus};
 use glaze_core::error::{GlazeError, Result};
 use glaze_core::eval::evaluate;
 use glaze_core::export::{self, NormalConvention};
@@ -15,6 +16,7 @@ use glaze_core::graphviz::{graph_svg, write_graph_png};
 use glaze_core::groups::{create_group, expand_groups, GROUP_NODE_TYPE};
 use glaze_core::interchange::{self, ColorSpaceMode, ExportRequest, ExportTarget, ImageFormat};
 use glaze_core::layers::{self, LayerPatch};
+use glaze_core::library::{self, LibraryKind};
 use glaze_core::nodes::{
     node_reference_markdown, node_spec, node_specs, node_to_json, NodeCategory, ParamInfo, PortInfo,
 };
@@ -75,11 +77,10 @@ enum Command {
     Preview(PreviewArgs),
     /// Check that all PBR maps tile seamlessly across their edges
     TileCheck(TileCheckArgs),
-    /// Run a batch of jobs from a JSON job file
-    Batch {
-        /// JSON job file
-        jobs: PathBuf,
-    },
+    /// Scan, list, search, render thumbnails and export material library entries
+    Library(LibraryArgs),
+    /// Run a batch of jobs: `batch run <jobs.json> [--jobs N]`, `batch validate <jobs.json>`, or legacy `<jobs.json>`
+    Batch(BatchArgs),
     /// Run the MCP server on stdio
     Mcp,
     /// Print the MCP tool reference (docs/MCP.md)
@@ -116,6 +117,85 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+}
+
+#[derive(Args)]
+struct LibraryArgs {
+    #[command(subcommand)]
+    command: LibraryCommand,
+}
+
+#[derive(Subcommand)]
+#[command(rename_all = "kebab-case")]
+enum LibraryCommand {
+    /// Scan a folder recursively and index presets, projects and saved groups
+    Scan {
+        /// Folder to scan recursively for .glaze projects
+        dir: PathBuf,
+        /// Library cache folder (default: --library, GLAZE_LIBRARY_DIR, .glaze-library)
+        #[arg(long)]
+        library: Option<PathBuf>,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// List or search indexed library entries in deterministic order
+    List {
+        /// Library cache folder
+        #[arg(long)]
+        library: Option<PathBuf>,
+        /// Search text over name, description, tags, preset and group source
+        #[arg(long)]
+        query: Option<String>,
+        /// Filter by tag
+        #[arg(long)]
+        tag: Option<String>,
+        /// Filter by category: preset, material or group
+        #[arg(long)]
+        category: Option<String>,
+        /// Filter by preset id
+        #[arg(long)]
+        preset: Option<String>,
+        /// Filter by group source (for example preset:terrain_material or a project path)
+        #[arg(long)]
+        group_source: Option<String>,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Render and cache real thumbnails for every indexed entry
+    Thumbnails {
+        /// Library cache folder
+        #[arg(long)]
+        library: Option<PathBuf>,
+        /// Thumbnail edge size in pixels (minimum 64)
+        #[arg(long)]
+        size: Option<u32>,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Export a library entry as a valid .glaze project into an output folder
+    Export {
+        /// Library entry id, for example preset:brick_wall or group:stone_base-...
+        id: String,
+        /// Destination folder
+        #[arg(long)]
+        out: PathBuf,
+        /// Library cache folder
+        #[arg(long)]
+        library: Option<PathBuf>,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Args)]
+struct BatchArgs {
+    /// `run <jobs.json> [--jobs N]`, `validate <jobs.json>`, or a legacy jobs JSON path
+    #[arg(value_name = "ARGS", num_args = 0.., allow_hyphen_values = true, trailing_var_arg = true)]
+    args: Vec<String>,
 }
 
 #[derive(Args)]
@@ -434,7 +514,8 @@ fn run(command: Command) -> Result<i32> {
         Command::Import(args) => cmd_import(args),
         Command::Preview(args) => cmd_preview(args),
         Command::TileCheck(args) => cmd_tile_check(args),
-        Command::Batch { jobs } => cmd_batch(&jobs),
+        Command::Library(args) => cmd_library(args),
+        Command::Batch(args) => cmd_batch_command(&args),
         Command::Mcp => {
             glaze_mcp::serve_stdio()
                 .map_err(|e| GlazeError::io(format!("MCP stdio failed: {e}")))?;
@@ -460,6 +541,416 @@ fn run(command: Command) -> Result<i32> {
             preview_size,
             json,
         } => cmd_bench(&size, presets.as_deref(), preview_size, json),
+    }
+}
+
+fn cmd_library(args: LibraryArgs) -> Result<i32> {
+    match args.command {
+        LibraryCommand::Scan {
+            dir,
+            library,
+            json,
+        } => cmd_library_scan(&dir, library.as_deref(), json),
+        LibraryCommand::List {
+            library,
+            query,
+            tag,
+            category,
+            preset,
+            group_source,
+            json,
+        } => cmd_library_list(
+            library.as_deref(),
+            query.as_deref(),
+            tag.as_deref(),
+            category.as_deref(),
+            preset.as_deref(),
+            group_source.as_deref(),
+            json,
+        ),
+        LibraryCommand::Thumbnails {
+            library,
+            size,
+            json,
+        } => cmd_library_thumbnails(library.as_deref(), size, json),
+        LibraryCommand::Export {
+            id,
+            out,
+            library,
+            json,
+        } => cmd_library_export(library.as_deref(), &id, &out, json),
+    }
+}
+
+fn cmd_library_scan(dir: &Path, library_arg: Option<&Path>, json: bool) -> Result<i32> {
+    let library_dir = library::resolve_library_dir(library_arg);
+    let index = library::scan_library(dir, &library_dir)?;
+    let presets = index
+        .entries
+        .iter()
+        .filter(|e| e.kind == LibraryKind::Preset)
+        .count();
+    let projects = index
+        .entries
+        .iter()
+        .filter(|e| e.kind == LibraryKind::Project)
+        .count();
+    let groups = index
+        .entries
+        .iter()
+        .filter(|e| e.kind == LibraryKind::Group)
+        .count();
+    let index_path = library_dir.join("index.json");
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "source_dir": dir.display().to_string(),
+                "library_dir": library_dir.display().to_string(),
+                "index": index_path.display().to_string(),
+                "counts": {"presets": presets, "projects": projects, "groups": groups, "total": index.entries.len()},
+                "skipped_count": index.skipped.len(),
+                "skipped": index.skipped,
+                "entries": index.entries,
+            }))
+            .unwrap()
+        );
+    } else {
+        println!(
+            "Scanned {} into {}: {} entries ({} presets, {} projects, {} groups).",
+            dir.display(),
+            index_path.display(),
+            index.entries.len(),
+            presets,
+            projects,
+            groups
+        );
+        if index.skipped.is_empty() {
+            println!("Skipped 0 files.");
+        } else {
+            println!("Skipped {} file(s):", index.skipped.len());
+            for s in &index.skipped {
+                println!("  {}: {}", s.path, s.reason);
+            }
+        }
+    }
+    Ok(0)
+}
+
+fn cmd_library_list(
+    library_arg: Option<&Path>,
+    query: Option<&str>,
+    tag: Option<&str>,
+    category: Option<&str>,
+    preset: Option<&str>,
+    group_source: Option<&str>,
+    json: bool,
+) -> Result<i32> {
+    let library_dir = library::resolve_library_dir(library_arg);
+    let index = library::load_library_index(&library_dir)?;
+    let entries = library::search_library(&index, query, tag, category, preset, group_source);
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "library_dir": library_dir.display().to_string(),
+                "count": entries.len(),
+                "entries": entries,
+            }))
+            .unwrap()
+        );
+    } else {
+        println!("Library: {}", library_dir.display());
+        println!(
+            "{:<26} {:<8} {:<9} {:<24} {:<20} {:<6}",
+            "ID", "KIND", "CATEGORY", "NAME", "PRESET/GROUP SOURCE", "THUMB"
+        );
+        for e in &entries {
+            let source = e
+                .group_source
+                .as_deref()
+                .or(e.preset.as_deref())
+                .unwrap_or("-");
+            let thumb = if library::thumbnail_path(&library_dir, e).exists() {
+                "yes"
+            } else {
+                "no"
+            };
+            println!(
+                "{:<26} {:<8} {:<9} {:<24} {:<20} {:<6}",
+                e.id,
+                e.kind.as_str(),
+                e.category,
+                e.name,
+                source,
+                thumb
+            );
+        }
+        println!("{} entries.", entries.len());
+    }
+    Ok(0)
+}
+
+fn cmd_library_thumbnails(
+    library_arg: Option<&Path>,
+    size: Option<u32>,
+    json: bool,
+) -> Result<i32> {
+    let library_dir = library::resolve_library_dir(library_arg);
+    let index = library::load_library_index(&library_dir)?;
+    let size = size.unwrap_or(library::DEFAULT_THUMB_SIZE);
+    let report = library::refresh_thumbnails(&library_dir, &index, size)?;
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "library_dir": library_dir.display().to_string(),
+                "size": size,
+                "generated": report.generated,
+                "reused": report.reused,
+                "failed": report.failed,
+            }))
+            .unwrap()
+        );
+    } else {
+        println!(
+            "Thumbnails in {} ({}x{}): {} generated, {} reused, {} failed.",
+            library_dir.display(),
+            size,
+            size,
+            report.generated.len(),
+            report.reused.len(),
+            report.failed.len()
+        );
+        for id in &report.generated {
+            println!("  generated: {id}");
+        }
+        for id in &report.reused {
+            println!("  reused: {id}");
+        }
+        for (id, msg) in &report.failed {
+            eprintln!("  failed: {id}: {msg}");
+        }
+    }
+    Ok(if report.failed.is_empty() { 0 } else { 1 })
+}
+
+fn cmd_library_export(
+    library_arg: Option<&Path>,
+    id: &str,
+    out: &Path,
+    json: bool,
+) -> Result<i32> {
+    let library_dir = library::resolve_library_dir(library_arg);
+    let index = library::load_library_index(&library_dir)?;
+    let entry = library::find_entry(&index, id)
+        .ok_or_else(|| GlazeError::not_found(format!("library entry '{id}' does not exist")))?;
+    let kind = entry.kind.as_str().to_string();
+    let source = entry.source.clone();
+    let name = entry.name.clone();
+    let project_path = library::export_library_entry(&library_dir, &index, id, out)?;
+    let stem = project_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("material");
+    let thumb_path = out.join(format!("{stem}_thumb.png"));
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "id": id,
+                "name": name,
+                "kind": kind,
+                "source": source,
+                "project": project_path.display().to_string(),
+                "thumbnail": if thumb_path.exists() { Some(thumb_path.display().to_string()) } else { None },
+            }))
+            .unwrap()
+        );
+    } else {
+        println!(
+            "Exported library entry '{id}' ({kind}, {name}) from {source} to {}.",
+            project_path.display()
+        );
+        if thumb_path.exists() {
+            println!("Copied thumbnail to {}.", thumb_path.display());
+        } else {
+            println!("No cached thumbnail yet; run `glaze library thumbnails` to render it.");
+        }
+    }
+    Ok(0)
+}
+
+fn batch_help_text() -> &'static str {
+    "Run and validate batch farm job files.\n\nUSAGE:\n  glaze batch run <jobs.json> [--jobs N]\n  glaze batch validate <jobs.json>\n  glaze batch <legacy-jobs.json>\n\nThe farm commands use the JSON schema in docs/BATCH.md. `--jobs N` runs up to N\nindependent jobs at once (default 1); each job evaluates single-threaded. `run`\nwrites batch-report.json next to the job file. The legacy form runs op-based\ntile-check/render/preview/graph jobs."
+}
+
+fn cmd_batch_command(args: &BatchArgs) -> Result<i32> {
+    let items = &args.args;
+    match items.first().map(String::as_str) {
+        None => {
+            eprintln!("{}", batch_help_text());
+            Err(GlazeError::usage("batch needs a job file or `run`/`validate`"))
+        }
+        Some("--help") | Some("-h") => {
+            println!("{}", batch_help_text());
+            Ok(0)
+        }
+        Some("run") => cmd_batch_run(&items[1..]),
+        Some("validate") => cmd_batch_validate(&items[1..]),
+        Some(_) => {
+            if items.len() != 1 {
+                return Err(GlazeError::usage(
+                    "legacy batch takes one jobs JSON path; use `glaze batch run <jobs.json>` for farm jobs",
+                ));
+            }
+            cmd_batch(Path::new(&items[0]))
+        }
+    }
+}
+
+fn parse_batch_run_args(rest: &[String]) -> Result<Option<(PathBuf, usize)>> {
+    let mut jobs_path: Option<PathBuf> = None;
+    let mut workers = 1usize;
+    let mut i = 0;
+    while i < rest.len() {
+        let arg = rest[i].as_str();
+        if arg == "--help" || arg == "-h" {
+            println!("{}", batch_help_text());
+            return Ok(None);
+        }
+        if arg == "--jobs" {
+            i += 1;
+            let value = rest
+                .get(i)
+                .ok_or_else(|| GlazeError::usage("--jobs needs a worker count"))?;
+            workers = value
+                .parse::<usize>()
+                .map_err(|_| GlazeError::usage(format!("invalid --jobs value '{value}'")))?;
+            if workers == 0 {
+                return Err(GlazeError::usage("--jobs must be at least 1"));
+            }
+        } else if let Some(value) = arg.strip_prefix("--jobs=") {
+            workers = value
+                .parse::<usize>()
+                .map_err(|_| GlazeError::usage(format!("invalid --jobs value '{value}'")))?;
+            if workers == 0 {
+                return Err(GlazeError::usage("--jobs must be at least 1"));
+            }
+        } else if arg.starts_with('-') {
+            return Err(GlazeError::usage(format!(
+                "unknown option '{arg}' for `glaze batch run`"
+            )));
+        } else {
+            if jobs_path.is_some() {
+                return Err(GlazeError::usage(
+                    "`glaze batch run` accepts one job file path",
+                ));
+            }
+            jobs_path = Some(PathBuf::from(arg));
+        }
+        i += 1;
+    }
+    let jobs_path = jobs_path
+        .ok_or_else(|| GlazeError::usage("`glaze batch run` needs a jobs JSON path"))?;
+    Ok(Some((jobs_path, workers)))
+}
+
+fn print_batch_issues(validation: &batch::BatchValidation) {
+    for issue in &validation.issues {
+        eprintln!("  job {}: {}: {}", issue.job, issue.field, issue.message);
+    }
+}
+
+fn cmd_batch_run(rest: &[String]) -> Result<i32> {
+    let Some((jobs_path, workers)) = parse_batch_run_args(rest)? else {
+        return Ok(0);
+    };
+    let validation = batch::validate_batch_file(&jobs_path)?;
+    if !validation.valid {
+        eprintln!(
+            "INVALID batch job file '{}': {} validation problem(s):",
+            jobs_path.display(),
+            validation.issues.len()
+        );
+        print_batch_issues(&validation);
+        return Ok(1);
+    }
+    let report = batch::run_batch_file(&jobs_path, workers, None)?;
+    for job in &report.jobs {
+        match job.status {
+            BatchJobStatus::Ok => println!(
+                "[ok] {}: wall {} ms, export {} ms, {} file(s), {} bytes -> {}",
+                job.id,
+                job.wall_ms,
+                job.export_ms,
+                job.files.len(),
+                job.output_bytes,
+                job.out
+            ),
+            BatchJobStatus::Failed => println!(
+                "[failed] {}: wall {} ms, export {} ms, {} bytes; error: {}",
+                job.id,
+                job.wall_ms,
+                job.export_ms,
+                job.output_bytes,
+                job.error.as_deref().unwrap_or("unknown error")
+            ),
+            BatchJobStatus::Cancelled => println!(
+                "[cancelled] {}: {}",
+                job.id,
+                job.error.as_deref().unwrap_or("cancelled")
+            ),
+        }
+    }
+    println!(
+        "Batch finished: {} ok, {} failed, {} cancelled, {} total; {} worker(s); wall {} ms; output {} bytes.",
+        report.ok,
+        report.failed,
+        report.cancelled,
+        report.total_jobs,
+        report.workers,
+        report.total_wall_ms,
+        report.total_output_bytes
+    );
+    println!(
+        "Report: {}",
+        batch::batch_report_path(&jobs_path).display()
+    );
+    Ok(if report.failed == 0 && report.cancelled == 0 {
+        0
+    } else {
+        1
+    })
+}
+
+fn cmd_batch_validate(rest: &[String]) -> Result<i32> {
+    if rest.iter().any(|a| a == "--help" || a == "-h") {
+        println!("{}", batch_help_text());
+        return Ok(0);
+    }
+    if rest.len() != 1 || rest[0].starts_with('-') {
+        return Err(GlazeError::usage(
+            "`glaze batch validate` needs one jobs JSON path",
+        ));
+    }
+    let jobs_path = Path::new(&rest[0]);
+    let validation = batch::validate_batch_file(jobs_path)?;
+    if validation.valid {
+        println!(
+            "VALID batch job file '{}': {} job(s), no issues.",
+            jobs_path.display(),
+            validation.job_count
+        );
+        Ok(0)
+    } else {
+        eprintln!(
+            "INVALID batch job file '{}': {} validation problem(s):",
+            jobs_path.display(),
+            validation.issues.len()
+        );
+        print_batch_issues(&validation);
+        Ok(1)
     }
 }
 
