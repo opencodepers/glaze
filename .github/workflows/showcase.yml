@@ -1,1 +1,75 @@
-<°s‹D
+name: Showcase
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "examples/materials/**"
+      - "crates/**"
+      - "scripts/build-showcase.sh"
+      - ".github/workflows/showcase.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  showcase:
+    name: Build showcase renders (llvmpipe) and commit them
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install Xvfb, X11 libraries and software Vulkan (lavapipe)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            xvfb xauth x11-xkb-utils xkb-data libx11-6 libx11-xcb1 libxcb1 \
+            libxkbcommon0 libxkbcommon-x11-0 libgl1 libegl1 libxcursor1 libxrandr2 \
+            libxi6 libxext6 libxfixes3 libxrender1 libwayland-client0 \
+            mesa-vulkan-drivers libvulkan1
+      - name: Build release CLI and editor
+        run: cargo build --release -p glaze-cli -p glaze-app --locked
+      - name: Build showcase
+        run: ./scripts/build-showcase.sh
+        env:
+          MAP_SIZE: "512"
+          PREVIEW_SIZE: "768"
+      - name: Check showcase inventory
+        run: |
+          set -euo pipefail
+          n=$(find examples/renders -maxdepth 1 -name '*.png' | wc -l)
+          echo "top-level showcase PNGs: $n"
+          test "$n" -ge 22
+          for id in brick_wall wood_planks rusted_metal concrete fabric_weave cobblestone; do
+            test -s "examples/renders/${id}_lit.png"
+            test -s "examples/renders/${id}_tiled.png"
+            test -s "examples/renders/${id}_graph.png"
+            test -s "examples/renders/${id}/manifest.json"
+          done
+          for name in editor-open editor-node-edit editor-export editor-errors; do
+            test -s "examples/renders/${name}.png"
+          done
+      - name: Commit showcase renders to main
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add examples/renders
+          if git diff --cached --quiet; then
+            echo "Showcase already up to date."
+          else
+            git commit -m "Build showcase renders for v0.2.0"
+            git pull --rebase origin main
+            git push origin HEAD:main
+          fi
+          git log --oneline -3
+      - name: Upload showcase artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: glaze-showcase-v0.2.0
+          path: examples/renders
+          if-no-files-found: error
