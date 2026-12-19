@@ -338,6 +338,10 @@ fn plugin_spec_validation_accepts_example_and_rejects_bad_specs() {
     let dir = std::env::temp_dir().join(format!("glaze-v060-plugin-bad-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
+    // Normalise line endings so the string edits below also work on CRLF checkouts.
+    let source_text = std::fs::read_to_string(path)
+        .unwrap()
+        .replace("\r\n", "\n");
     // Unknown field at top level.
     let bad_field = dir.join("a_unknown.json");
     std::fs::write(
@@ -348,9 +352,7 @@ fn plugin_spec_validation_accepts_example_and_rejects_bad_specs() {
     let err = validate_plugin_file(&bad_field).unwrap_err();
     assert!(err.contains("unknown spec field 'bogus'"), "{err}");
     // Trying to shadow a built-in node id.
-    let text = std::fs::read_to_string(path)
-        .unwrap()
-        .replace("plugin_checker_tile", "bricks");
+    let text = source_text.replace("plugin_checker_tile", "bricks");
     let shadow = dir.join("b_shadow.json");
     std::fs::write(&shadow, &text).unwrap();
     let err = validate_plugin_file(&shadow).unwrap_err();
@@ -359,15 +361,13 @@ fn plugin_spec_validation_accepts_example_and_rejects_bad_specs() {
         "{err}"
     );
     // Malformed expression.
-    let bad_expr_text = std::fs::read_to_string(path)
-        .unwrap()
-        .replace("\"cells\" }", "\"cells + nope\" }");
+    let bad_expr_text = source_text.replace("\"cells\" }", "\"cells + nope\" }");
     let bad_expr = dir.join("c_expr.json");
     std::fs::write(&bad_expr, bad_expr_text).unwrap();
     let err = validate_plugin_file(&bad_expr).unwrap_err();
     assert!(err.contains("unknown parameter 'nope'"), "{err}");
     // Out-of-range default.
-    let bad_range_text = std::fs::read_to_string(path).unwrap().replace(
+    let bad_range_text = source_text.replace(
         "\"max\": 16,\n          \"default\": 6",
         "\"max\": 16,\n          \"default\": 99",
     );
