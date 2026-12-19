@@ -1,0 +1,213 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to release (must point at a commit on main), for example v0.1.0"
+        required: true
+        default: "v0.1.0"
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  meta:
+    name: Release metadata
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      title: ${{ steps.meta.outputs.title }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          fetch-depth: 0
+      - name: Read version, roadmap title and changelog body
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${{ inputs.tag || github.ref_name }}"
+          VERSION="${TAG#v}"
+          if [ "$TAG" != "v$VERSION" ]; then echo "tag must look like vX.Y.Z, got $TAG"; exit 1; fi
+          git fetch --no-tags origin main:refs/remotes/origin/main
+          if ! git merge-base --is-ancestor HEAD refs/remotes/origin/main; then
+            echo "tag commit must be on main"; exit 1
+          fi
+          TITLE=$(grep -E "^## v${VERSION} - " docs/ROADMAP.md | head -1 | sed -E "s/^## v${VERSION} - //")
+          if [ -z "$TITLE" ]; then echo "no roadmap heading for v${VERSION}"; exit 1; fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "title=Glaze v${VERSION} \"${TITLE}\"" >> "$GITHUB_OUTPUT"
+          awk -v ver="$VERSION" '
+            $0 ~ "^## \\[\\" ver "\\]" { on=1; print; next }
+            on && /^## \\[/ { exit }
+            on && /^\\[[^]]+\\]:/ { exit }
+            on { print }
+          ' docs/CHANGELOG.md | sed -e :a -e '/^[[:space:]]*$/{$d;N;ba' -e '}' > release_body.md
+          test -s release_body.md
+          echo "--- title ---"; echo "Glaze v${VERSION} \"${TITLE}\""
+          echo "--- body head ---"; head -5 release_body.md
+      - name: Upload release body
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-body
+          path: release_body.md
+          if-no-files-found: error
+
+  build:
+    name: Build ${{ matrix.target }}
+    needs: meta
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: linux-x86_64
+            archive: tar.gz
+          - os: macos-14
+            target: macos-arm64
+            archive: tar.gz
+          - os: windows-latest
+            target: windows-x86_64
+            archive: zip
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.meta.outputs.tag }}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build binaries
+        run: cargo build --release --locked -p glaze-cli -p glaze-mcp
+      - name: Package archive
+        id: package
+        shell: bash
+        run: |
+          set -euo pipefail
+          V="${{ needs.meta.outputs.version }}"
+          NAME="glaze-v${V}-${{ matrix.target }}"
+          STAGE="dist/${NAME}"
+          mkdir -p "$STAGE/docs" "$STAGE/examples/materials"
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            cp target/release/glaze.exe "$STAGE/"
+            cp target/release/glaze-mcp.exe "$STAGE/"
+            cp README.md LICENSE "$STAGE/"
+            cp docs/*.md "$STAGE/docs/"
+            cp examples/materials/*.glaze "$STAGE/examples/materials/"
+            7z a -tzip "dist/${NAME}.zip" "./${STAGE}" > /dev/null
+          else
+            cp target/release/glaze "$STAGE/"
+            cp target/release/glaze-mcp "$STAGE/"
+            cp README.md LICENSE "$STAGE/"
+            cp docs/*.md "$STAGE/docs/"
+            cp examples/materials/*.glaze "$STAGE/examples/materials/"
+            tar -C dist -czf "dist/${NAME}.tar.gz" "$NAME"
+          fi
+          ls -lh dist/
+      - name: Smoke test archive contents locally
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            unzip -l dist/*.zip
+            unzip -l dist/*.zip | grep -q "glaze.exe"
+            unzip -l dist/*.zip | grep -q "glaze-mcp.exe"
+          else
+            tar -tzf dist/*.tar.gz
+            tar -tzf dist/*.tar.gz | grep -q "/glaze$"
+            tar -tzf dist/*.tar.gz | grep -q "/glaze-mcp$"
+          fi
+      - name: Upload archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: asset-${{ matrix.target }}
+          path: dist/glaze-v${{ needs.meta.outputs.version }}-${{ matrix.target }}.${{ matrix.archive }}
+          if-no-files-found: error
+
+  publish:
+    name: Verify assets and publish release
+    needs: [meta, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.meta.outputs.tag }}
+          fetch-depth: 0
+      - name: Download archives and release body
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+      - name: Collect assets and build source archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          V="${{ needs.meta.outputs.version }}"
+          mkdir -p assets
+          find dist -name 'glaze-v*.tar.gz' -o -name 'glaze-v*.zip' | while read -r f; do cp "$f" assets/; done
+          git archive --format=tar.gz --prefix="glaze-v${V}-source/" -o "assets/glaze-v${V}-source.tar.gz" HEAD
+          cp dist/release-body/release_body.md release_body.md
+          ls -lh assets
+      - name: Checksums (four per-asset files and SHA256SUMS.txt)
+        shell: bash
+        run: |
+          set -euo pipefail
+          V="${{ needs.meta.outputs.version }}"
+          cd assets
+          for a in "glaze-v${V}-linux-x86_64.tar.gz" "glaze-v${V}-macos-arm64.tar.gz" "glaze-v${V}-windows-x86_64.zip" "glaze-v${V}-source.tar.gz"; do
+            test -s "$a" || { echo "missing asset $a"; exit 1; }
+            sha256sum "$a" > "${a}.sha256"
+          done
+          sha256sum "glaze-v${V}-linux-x86_64.tar.gz" "glaze-v${V}-macos-arm64.tar.gz" "glaze-v${V}-windows-x86_64.zip" "glaze-v${V}-source.tar.gz" > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Smoke test - verify checksums, extract every archive, run published binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          V="${{ needs.meta.outputs.version }}"
+          cd assets
+          sha256sum -c SHA256SUMS.txt
+          for f in *.sha256; do sha256sum -c "$f"; done
+          mkdir -p ../smoke
+          for a in "glaze-v${V}-linux-x86_64.tar.gz" "glaze-v${V}-macos-arm64.tar.gz" "glaze-v${V}-source.tar.gz"; do
+            tar -xzf "$a" -C ../smoke
+          done
+          unzip -q "glaze-v${V}-windows-x86_64.zip" -d ../smoke
+          test -x "../smoke/glaze-v${V}-linux-x86_64/glaze"
+          test -x "../smoke/glaze-v${V}-linux-x86_64/glaze-mcp"
+          test -f "../smoke/glaze-v${V}-macos-arm64/glaze"
+          test -f "../smoke/glaze-v${V}-macos-arm64/glaze-mcp"
+          test -f "../smoke/glaze-v${V}-windows-x86_64/glaze.exe"
+          test -f "../smoke/glaze-v${V}-windows-x86_64/glaze-mcp.exe"
+          test -f "../smoke/glaze-v${V}-source/Cargo.toml"
+          "../smoke/glaze-v${V}-linux-x86_64/glaze" --version
+          "../smoke/glaze-v${V}-linux-x86_64/glaze" tile-check "../smoke/glaze-v${V}-source/examples/materials/brick_wall.glaze" --size 96 --json > /dev/null
+          ../smoke/glaze-v${V}-linux-x86_64/glaze-mcp <<'EOF' | grep -q '"serverInfo"'
+          {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"smoke","version":"1"}}}
+          EOF
+          echo "Smoke test passed: all archives extracted, all checksums verified."
+      - name: Publish GitHub release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.meta.outputs.tag }}
+          TITLE: ${{ needs.meta.outputs.title }}
+        run: |
+          set -euo pipefail
+          TAG="${{ needs.meta.outputs.tag }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; uploading assets"
+            gh release upload "$TAG" assets/* --clobber
+            gh release edit "$TAG" --title "$TITLE" --notes-file release_body.md
+          else
+            gh release create "$TAG" assets/* --title "$TITLE" --notes-file release_body.md --verify-tag
+          fi
+          echo "Published release $TAG"
+          gh release view "$TAG" --json name,url,assets --jq '{name,url,assets:[.assets[]|{name,size}]}'

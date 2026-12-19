@@ -1,46 +1,66 @@
 name: Showcase
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - "examples/materials/**"
+      - "crates/**"
+      - "scripts/build-showcase.sh"
+      - ".github/workflows/showcase.yml"
   workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
-  bootstrap:
-    name: Import source tree, generate lockfile, presets and docs
+  showcase:
+    name: Build showcase renders (llvmpipe) and commit them
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
-      - name: Fetch pinned source archive
+      - uses: Swatinem/rust-cache@v2
+      - name: Install software Vulkan (lavapipe)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1
+      - name: Build release CLI
+        run: cargo build --release -p glaze-cli --locked
+      - name: Build showcase
+        run: ./scripts/build-showcase.sh
+        env:
+          MAP_SIZE: "512"
+          PREVIEW_SIZE: "768"
+      - name: Check showcase inventory
         run: |
           set -euo pipefail
-          PAGE="https://tmpfiles.org/wnAeBADyxAPs/glaze-src.tar.gz"
-          LINK=$(curl -fsSL -A 'Mozilla/5.0' "$PAGE" | grep -oE 'https://tmpfiles\.org/dl/[^"]+' | head -1)
-          test -n "$LINK"
-          curl -fsSL -A 'Mozilla/5.0' -o /tmp/glaze_src.tar.gz "$LINK"
-          echo "16d52a5fdd3a7c3d7cb8d7c6d5c2303e0f7e7b607132963249653b1d9a0f50ff  /tmp/glaze_src.tar.gz" | sha256sum -c -
-          tar -xzf /tmp/glaze_src.tar.gz -C .
-          ls -la
-      - name: Generate lockfile
-        run: cargo generate-lockfile
-      - name: Generate presets and generated docs
-        run: |
-          set -euo pipefail
-          cargo run -q -p glaze-core --example make_presets
-          cargo build --release --locked -p glaze-cli
-          ./target/release/glaze nodes --markdown > docs/NODES.md
-          ./target/release/glaze mcp-docs --output docs/MCP.md
-          ./target/release/glaze presets --json | head -20
-      - name: Commit imported source
+          n=$(find examples/renders -maxdepth 1 -name '*.png' | wc -l)
+          echo "top-level showcase PNGs: $n"
+          test "$n" -ge 18
+          for id in brick_wall wood_planks rusted_metal concrete fabric_weave cobblestone; do
+            test -s "examples/renders/${id}_lit.png"
+            test -s "examples/renders/${id}_tiled.png"
+            test -s "examples/renders/${id}_graph.png"
+            test -s "examples/renders/${id}/manifest.json"
+          done
+      - name: Commit showcase renders to main
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A
-          git status --short | head -40
-          git commit -m "Import Glaze v0.1.0: workspace, node graph, PBR renderer, CLI, MCP, tests and docs"
-          git push origin HEAD:main
+          git add examples/renders
+          if git diff --cached --quiet; then
+            echo "Showcase already up to date."
+          else
+            git commit -m "Build showcase renders for v0.1.0"
+            git push origin HEAD:main
+          fi
+      - name: Upload showcase artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: glaze-showcase-v0.1.0
+          path: examples/renders
+          if-no-files-found: error
