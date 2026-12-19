@@ -1,6 +1,6 @@
 # Design decisions
 
-Short records of the choices behind Glaze v0.1.0 and their trade-offs. Dates are December 2026.
+Short records of the choices behind Glaze v0.1.0 and v0.2.0 and their trade-offs. Dates are December 2026.
 
 ## D1. Rust workspace with five focused crates
 
@@ -105,3 +105,27 @@ Short records of the choices behind Glaze v0.1.0 and their trade-offs. Dates are
 **Why.** A material tool is judged by its output. Early drafts were flat, pastel or noisy; each was rejected after looking at the actual lit render. Keeping the preset generator in the repo makes the `.glaze` files reproducible and reviewable.
 
 **Trade-off.** The presets remain procedural approximations with a stylised look; they are not scans and do not match high-end scanned libraries. This is stated in the README and changelog.
+
+## D14. Native editor with egui 0.29 on eframe's wgpu renderer
+
+**Decision.** `glaze-app` is a native Rust binary: egui 0.29 for the interface, eframe's wgpu renderer for the window, winit for windowing and `rfd` for native open/save/folder dialogs. There is no web wrapper, no Python and no extra UI runtime. The editor links `glaze-render`, `glaze-core` and the document model in `Editor`; previews use the same offscreen PBR shader and export code as the CLI. `glaze-render` was upgraded from wgpu 0.20 to wgpu 22 so the whole workspace uses one wgpu version (egui-wgpu 0.29 needs wgpu 22).
+
+**Why.** One native codebase for Linux, macOS and Windows, with the exact same evaluation and export engine as the CLI and MCP server. Sharing the engine avoids a second renderer drifting from the CLI. Using one wgpu version avoids duplicate C symbols at link time and shrinks the build.
+
+**Trade-off.** The editor binary is much larger than the CLI because it bundles egui, winit and wgpu. Preview evaluation runs synchronously on the UI thread and is capped at 256 px (lit preview 320 px) so edits stay responsive on the llvmpipe benchmark VM; final quality comes from the export dialog or CLI. Drag interactions coalesce into one undo snapshot, other edits push one snapshot each.
+
+## D15. Structured error locations in `GlazeError`
+
+**Decision.** `GlazeError` keeps its kind, message and subject, and adds optional `node`, `port` and `param` fields. Graph validation fills them for missing inputs, unknown ports, type mismatches, duplicate connections, cycles, node ids, bad parameters and multiple material nodes; evaluation fills them for node and output failures. `Editor::problems()` turns errors into `Problem` values, falling back to parsing the subject and the `parameter '<name>'` prefix when an error only has a clause list.
+
+**Why.** The editor error list must link each error to the node and port that cause it. Structured fields are more reliable than parsing prose, and keeping the fields optional preserves every existing error constructor and CLI/MCP message format (`one_line()` is unchanged).
+
+**Trade-off.** A few error sites still rely on the fallback parser, and the fields are an internal API addition rather than part of the `.glaze` file format.
+
+## D16. Editor verification limits and the GLIBC note
+
+**Decision.** The editor is tested headless (document model, canvas transforms, export runner) on all platforms, and under Xvfb on Linux with Mesa llvmpipe for the window and UI smoke tests and screenshots. CI installs `xvfb`, `x11-xkb-utils` (`xkbcomp`) and `mesa-vulkan-drivers`. The docs state the real Linux binary requirement: `readelf --version-info` and `objdump -T` on the published v0.1.0 `glaze` binary show a highest symbol version of `GLIBC_2.35`, not the 2.39 glibc of the Ubuntu 24.04 build machine.
+
+**Why.** Shipping a GUI claim without a real window run would be unverifiable. Xvfb with software Vulkan exercises the real window, egui, wgpu surface and screenshot path on CI hardware without claiming a GPU run. Correcting the glibc note keeps the install instructions honest; Debian 12 (glibc 2.36) ran the v0.1.0 binary.
+
+**Trade-off.** No hardware GPU and no real macOS or Windows editor run are verified in this release; those binaries are compiled and archive-smoke-tested in CI but not launched. Binaries are unsigned.

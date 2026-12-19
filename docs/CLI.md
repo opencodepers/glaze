@@ -1,6 +1,8 @@
 # Glaze CLI reference
 
-Binary: `glaze` (crate `glaze-cli`). Run `glaze --help` or `glaze <command> --help` for the built-in help. `glaze --version` prints `glaze 0.1.0`.
+Binary: `glaze` (crate `glaze-cli`). Run `glaze --help` or `glaze <command> --help` for the built-in help. `glaze --version` prints `glaze 0.2.0`.
+
+The native editor binary `glaze-app` is documented in the [glaze-app section](#glaze-app-editor-binary) at the end of this file.
 
 All commands exit `0` on success and non-zero on failure. Errors go to stderr as one line starting with a stable code, for example `error: E_VALIDATION: node 'material' (material): missing input 'base_color' (color): ...`. Codes: `E_IO`, `E_PARSE`, `E_VERSION`, `E_FORMAT`, `E_VALIDATION`, `E_EVALUATION`, `E_RENDER`, `E_USAGE`, `E_NOT_FOUND`.
 
@@ -196,8 +198,49 @@ glaze bench [OPTIONS]
 
 Measures single-run wall time for evaluation and for a wgpu lit preview for each preset/size, and reports the wgpu adapter name, backend, device type and whether it is a software rasteriser. Numbers are single runs on the current machine, not statistically robust benchmarks. See [PERFORMANCE.md](PERFORMANCE.md).
 
+## `glaze-app` (editor binary)
+
+The interactive editor is a separate binary, `glaze-app`, bundled in the release archives next to `glaze` and `glaze-mcp`. With no arguments it opens an editable starter project. It needs a window system (X11/Wayland, macOS or Windows) and a wgpu adapter; on headless Linux run it under Xvfb with Mesa llvmpipe (software Vulkan).
+
+```
+glaze-app [OPTIONS]
+  --open <FILE>        Open a .glaze project
+  --preset <ID>        Start from a built-in preset (or 'starter')
+  --view <NAME>        Initial state: open, edit, export, errors (default: open)
+  --screenshot <PNG>   Save a real window frame to PNG and exit
+  --size <WxH>         Window size in pixels [default: 1280x800]
+  --frames <N>         Close automatically after N frames (smoke tests)
+  --version            Print the version and exit
+  --help               Print help
+```
+
+Inside the window:
+
+- **Canvas:** drag empty space or the middle mouse button to pan, scroll to zoom, drag nodes to move them, drag from an output port to an input port to connect, drag a connected input to re-route it, right-click an input to disconnect, click a node to select it, and use the Nodes palette on the left to add nodes.
+- **Inspector (right):** parameters for the selected node, label, reset buttons, input connections, delete node, plus project name, resolution and seed when nothing is selected.
+- **Previews (right):** live wgpu lit preview and 2x2 tiled preview (map and OpenGL/DirectX normal choice). Both refresh when the graph or a parameter changes. The editor evaluates previews at up to 256 px and shows the wgpu adapter; a software rasteriser is labelled.
+- **Toolbar and shortcuts:** New, From preset, Open (Ctrl+O), Save (Ctrl+S), Save As, Undo (Ctrl+Z), Redo (Ctrl+Shift+Z or Ctrl+Y), Export (Ctrl+E), Fit view, Delete node (Delete).
+- **Export dialog:** output folder, map size 64-4096, map selection, 8/16-bit data maps, OpenGL/DirectX normals, tiled and lit previews with preview size; same options as `glaze render`.
+- **Error list:** validation and evaluation errors with a Locate button that selects the node, centres the canvas and highlights the port in red.
+
+Example automated runs (used by CI and the showcase):
+
+```bash
+# Open brick_wall, add a node, connect it, edit a parameter and save a real screenshot
+xvfb-run -a -s "-screen 0 1280x800x24" \
+  ./target/release/glaze-app --preset brick_wall --view edit \
+  --size 1280x800 --screenshot editor-node-edit.png
+
+# Open the export dialog over the graph
+xvfb-run -a -s "-screen 0 1280x800x24" \
+  ./target/release/glaze-app --preset brick_wall --view export \
+  --size 1280x800 --screenshot editor-export.png
+```
+
 ## Environment and headless notes
 
 - `glaze render --no-previews`, `glaze preview --mode tiled`, `glaze tile-check`, `glaze graph`, `glaze batch` jobs with `"previews": false`: no GPU or display needed.
 - On a headless Linux box with Mesa llvmpipe, point Vulkan at the lavapipe ICD (`VK_ICD_FILENAMES` / `VK_DRIVER_FILES`) as described in [PERFORMANCE.md](PERFORMANCE.md). Glaze does not create a window; offscreen wgpu rendering works under llvmpipe without X11 or Wayland.
 - No command modifies a file unless you point it at an output path; `new` refuses to overwrite unless `--force` is given.
+- `glaze-app` needs an X display (or Wayland) and a wgpu adapter. On Linux CI install `xvfb`, `x11-xkb-utils` (xkbcomp is required by Xvfb), `xkb-data`, Mesa (`mesa-vulkan-drivers`, `libvulkan1`) and the usual X11 client libraries, then run it through `xvfb-run -a -s "-screen 0 1280x800x24"`. `glaze-app --screenshot` captures the real window frame through eframe/egui.
+- Linux release binaries need glibc 2.35 or newer (highest symbol version `GLIBC_2.35` in the v0.1.0 `glaze` binary, checked with `readelf --version-info` / `objdump -T`; it ran on Debian 12 with glibc 2.36). They are built on Ubuntu 24.04 but do not require its glibc 2.39.

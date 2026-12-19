@@ -1,6 +1,8 @@
 # Performance on the benchmark VM
 
-All numbers in this file were measured on the Freebuff cloud VM that built Glaze v0.1.0. **The VM has no hardware GPU.** wgpu ran on Mesa llvmpipe, a software rasteriser on the CPU. None of these numbers are hardware GPU numbers, and they must not be quoted as such.
+All numbers in this file were measured on the Freebuff cloud VM that built Glaze v0.1.0 and v0.2.0. **The VM has no hardware GPU.** wgpu ran on Mesa llvmpipe, a software rasteriser on the CPU. None of these numbers are hardware GPU numbers, and they must not be quoted as such.
+
+The numbers below are from a 2 vCPU VM with 3.8 GiB RAM and no root (the Xvfb and Mesa libraries were unpacked into a local prefix). The editor was run under Xvfb (`1280x800x24`) with llvmpipe on the same machine.
 
 ## Machine
 
@@ -25,6 +27,52 @@ source /path/to/vkenv.sh   # sets VK_ICD_FILENAMES / VK_DRIVER_FILES for lavapip
 ./scripts/bench.sh         # target/release/glaze bench --size 512,1024 --preview-size 768
 ./scripts/bench.sh --json  # same measurement, JSON output
 ```
+
+## v0.2.0: editor, graph evaluation and export (software Vulkan)
+
+Measured on the same VM on 2026-12-19 with the release profile (`cargo build --release --locked`) and the Mesa llvmpipe adapter `llvmpipe (LLVM 17.0.6, 256 bits)` (Vulkan, Cpu). All timings here are **software Vulkan (CPU)**; there is no hardware GPU in this VM. The editor was verified only under Xvfb on Linux.
+
+### Graph evaluation and lit preview (`glaze bench`)
+
+`glaze bench --presets brick_wall --size 256,512 --preview-size 320 --json` (single warmed-up run per cell, brick_wall has 21 nodes / 29 connections):
+
+| Map size | Eval (ms) | Lit preview 320² on llvmpipe (ms) |
+|---|---:|---:|
+| 256 | 66 | 28 |
+| 512 | 271 | 50 |
+
+These are the sizes the editor uses for live previews (eval at up to 256 px, lit preview at 320 px) and a CLI-quality size for comparison.
+
+### Editor frame time under Xvfb (1280x800 window, llvmpipe)
+
+Measured with the release `glaze-app` binary, automated run (`--size 1280x800`, no screenshot), reading `avg_update_ms` from the smoke line. The value is the average `update()` time (UI layout/paint plus preview refresh when the graph changed) over the rendered frames, on the software Vulkan adapter:
+
+| Run | Frames | Average update (ms) |
+|---|---:|---:|
+| `--preset brick_wall --view open` | 10 | 10.47 |
+| `--preset brick_wall --view open` | 30 | 3.73 |
+| `--preset brick_wall --view edit` (node added, connected, value edited) | 10 | 10.43 |
+
+The 10-frame runs include the first-frame preview refresh: the 256 px brick_wall graph evaluation (66 ms) and the 320² wgpu lit preview render on llvmpipe (28 ms) happen in one frame. The 30-frame average shows steady-state frames without preview changes at 3.73 ms on llvmpipe. A graph or parameter change triggers a fresh preview refresh, so interaction on this VM costs roughly the eval + lit preview time above per change (about 0.1 s for brick_wall) plus frame time. This is a software-rasteriser measurement, not a hardware GPU frame rate.
+
+### Export wall time (`glaze render`, brick_wall)
+
+Wall-clock time of the whole process including startup, evaluation, PNG encoding and disk writes (measured with Python `time.perf_counter` around the release binary):
+
+| Command | Maps | Previews | Wall time (ms) |
+|---|---|---:|---:|
+| `glaze render --size 256 --no-previews` | 7 PNG + tiled preview + manifest | no lit | 85 |
+| `glaze render --size 512 --no-previews` | 7 PNG + tiled preview + manifest | no lit | 313 |
+| `glaze render --size 256 --preview-size 320` | 7 PNG + tiled preview + manifest | lit 320² | 125 |
+| `glaze render --size 512` (CLI default preview 768) | 7 PNG + tiled preview + manifest | lit 768² | 379 |
+
+The export dialog uses the same `glaze_core` evaluation and export path; its lit preview uses the same wgpu shader. It adds map selection and an output folder, and shows the measured elapsed time of the export it ran.
+
+### What is not measured for v0.2.0
+
+- No hardware GPU frame time, no real macOS or Windows editor run and no input-latency benchmark. The editor's interactive feel on real hardware is not claimed.
+- Drag, pan and zoom interaction timing was not benchmarked separately; they only repaint the egui canvas and do not trigger preview evaluation until a node or parameter actually changes.
+- Only `brick_wall` was measured for the editor and export table; the other presets have not been re-timed for v0.2.0.
 
 ## Method
 
@@ -83,4 +131,4 @@ A 2048 px `brick_wall` evaluation took 5.5 seconds on one CPU thread; a 2048 px 
 
 - All numbers come from a shared 2 vCPU cloud VM with software Vulkan (`llvmpipe`). They show what a CPU-only headless machine can do; they say nothing about hardware GPU acceleration.
 - Results depend on CPU load from other tenants, compiler version and crate versions. Rebuild with the locked `Cargo.lock` for comparable numbers.
-- Performance work (multi-threaded evaluation, optional GPU compute) is a v1.0.0 roadmap item, not part of v0.1.0.
+- Performance work (multi-threaded evaluation, optional GPU compute) is a v1.0.0 roadmap item, not part of v0.2.0.

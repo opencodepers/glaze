@@ -229,6 +229,7 @@ pub fn render_lit_preview(
             label: Some("glaze-preview-device"),
             required_features: wgpu::Features::empty(),
             required_limits: limits,
+            memory_hints: Default::default(),
         },
         None,
     ))
@@ -343,6 +344,7 @@ pub fn render_lit_preview(
         depth_stencil: None,
         multisample: wgpu::MultisampleState::default(),
         multiview: None,
+        cache: None,
     });
 
     let target = device.create_texture(&wgpu::TextureDescriptor {

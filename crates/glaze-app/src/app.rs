@@ -1,0 +1,1271 @@
+//! Native Glaze editor window: egui UI on eframe's wgpu renderer (no web wrapper).
+//!
+//! Layout: toolbar on top, node palette on the left, live lit preview + 2x2 tiled
+//! preview + parameter inspector + project settings on the right, error list at the
+//! bottom, and the interactive node canvas in the centre. The export dialog floats
+//! over the window.
+//!
+//! The same window supports automated headless runs for tests and screenshots:
+//! `--screenshot <png>` captures the real window frame through eframe/egui and
+//! `--frames N` closes after N frames. Both run under Xvfb with llvmpipe on Linux CI.
+
+use crate::canvas::{self, CanvasState};
+use crate::export::ExportDialog;
+use crate::{Editor, Problem};
+use eframe::egui;
+use egui::{Color32, RichText, Ui};
+use glaze_core::color::{parse_hex, to_hex};
+use glaze_core::export::{normal_for_convention, NormalConvention};
+use glaze_core::MAP_KEYS;
+use glaze_core::graph::{load_project, save_project, Node, Project};
+use glaze_core::image::Image;
+use glaze_core::nodes::{node_spec, node_specs, NodeCategory, NodeSpec, ParamKind, ParamSpec};
+use glaze_core::presets::{load_preset, starter_project, PRESETS};
+use serde_json::{json, Value as Json};
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+/// Starting screen state used by the screenshot and smoke runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AppView {
+    Open,
+    Edit,
+    Export,
+    Errors,
+}
+
+impl AppView {
+    pub fn parse(text: &str) -> Option<Self> {
+        match text.trim().to_ascii_lowercase().as_str() {
+            "open" => Some(AppView::Open),
+            "edit" | "node-edit" => Some(AppView::Edit),
+            "export" => Some(AppView::Export),
+            "errors" | "error" => Some(AppView::Errors),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AppView::Open => "open",
+            AppView::Edit => "edit",
+            AppView::Export => "export",
+            AppView::Errors => "errors",
+        }
+    }
+}
+
+/// Command line options for the editor binary (used by the app, tests and showcase).
+#[derive(Debug, Clone)]
+pub struct AppOptions {
+    /// Open this `.glaze` file on start.
+    pub open: Option<PathBuf>,
+    /// Start from this built-in preset (`starter` for the starter graph).
+    pub preset: Option<String>,
+    /// State to set up before the first frame (screenshot/smoke views).
+    pub view: AppView,
+    /// Save a real screenshot of the window to this PNG and exit.
+    pub screenshot: Option<PathBuf>,
+    pub width: f32,
+    pub height: f32,
+    /// Close after this many frames (0 = run interactively until the user closes it).
+    pub frames: u32,
+}
+
+impl Default for AppOptions {
+    fn default() -> Self {
+        Self {
+            open: None,
+            preset: None,
+            view: AppView::Open,
+            screenshot: None,
+            width: 1280.0,
+            height: 800.0,
+            frames: 0,
+        }
+    }
+}
+
+impl AppOptions {
+    pub fn automated(&self) -> bool {
+        self.frames > 0 || self.screenshot.is_some()
+    }
+}
+
+/// Outcome of a window run, used by the binary to pick an exit code and by tests.
+#[derive(Debug, Clone, Default)]
+pub struct RunStatus {
+    pub frames: u32,
+    pub screenshot_saved: Option<PathBuf>,
+    pub smoke_line: Option<String>,
+    pub error: Option<String>,
+}
+
+#[derive(Default)]
+struct PreviewState {
+    lit: Option<egui::TextureHandle>,
+    tiled: Option<egui::TextureHandle>,
+    key: Option<(Project, String)>,
+    eval_error: Option<Problem>,
+    lit_error: Option<String>,
+    info: Option<String>,
+    software: bool,
+    eval_res: usize,
+}
+
+struct GlazeApp {
+    editor: Editor,
+    path: Option<PathBuf>,
+    canvas: CanvasState,
+    palette_search: String,
+    status: String,
+    file_error: Option<Problem>,
+    preview: PreviewState,
+    preview_map: usize,
+    preview_convention: NormalConvention,
+    export_dialog: ExportDialog,
+    show_export: bool,
+    options: AppOptions,
+    report: Arc<Mutex<RunStatus>>,
+    frame: u32,
+    screenshot_requested: bool,
+    smoke_printed: bool,
+    last_title: String,
+    param_drag_before: Option<((String, String), Project)>,
+    param_text_buffers: HashMap<String, String>,
+    param_text_before: HashMap<String, Project>,
+    label_edit: Option<(String, String)>,
+    smoke_edited: String,
+    update_ms_total: f64,
+    update_count: u32,
+}
+
+impl GlazeApp {
+    fn new(cc: &eframe::CreationContext<'_>, options: AppOptions, report: Arc<Mutex<RunStatus>>) -> Self {
+        cc.egui_ctx.set_visuals(egui::Visuals::dark());
+        let mut style = (*cc.egui_ctx.style()).clone();
+        style.spacing.item_spacing = egui::vec2(8.0, 5.0);
+        cc.egui_ctx.set_style(style);
+
+        let mut app = Self {
+            editor: Editor::new(starter_project("Untitled", 512)),
+            path: None,
+            canvas: CanvasState::default(),
+            palette_search: String::new(),
+            status: "Ready".to_string(),
+            file_error: None,
+            preview: PreviewState::default(),
+            preview_map: 0,
+            preview_convention: NormalConvention::OpenGl,
+            export_dialog: ExportDialog::default(),
+            show_export: false,
+            options,
+            report,
+            frame: 0,
+            screenshot_requested: false,
+            smoke_printed: false,
+            last_title: String::new(),
+            param_drag_before: None,
+            param_text_buffers: HashMap::new(),
+            param_text_before: HashMap::new(),
+            label_edit: None,
+            smoke_edited: String::new(),
+            update_ms_total: 0.0,
+            update_count: 0,
+        };
+        app.setup_initial_state();
+        app
+    }
+
+    fn setup_initial_state(&mut self) {
+        // 1. Pick the starting project.
+        if let Some(path) = self.options.open.clone() {
+            self.open_path(&path);
+        } else if let Some(preset) = self.options.preset.clone() {
+            self.new_from_preset(&preset);
+        } else if self.options.view != AppView::Open {
+            self.new_from_preset("brick_wall");
+        }
+
+        // 2. Apply the view-specific setup (also used by smoke tests and screenshots).
+        match self.options.view {
+            AppView::Open => {}
+            AppView::Edit => {
+                if self.editor.project().node("material").is_none() && self.options.open.is_none() {
+                    self.new_from_preset("brick_wall");
+                }
+                // Build a graph: add a node and wire it into the material.
+                let id = self.editor.unique_node_id("uniform");
+                let pos = [1090.0, 420.0];
+                let node = Node::new(&id, "uniform").with_param("value", 0.55).with_position(pos[0], pos[1]);
+                if let Err(e) = self.editor.add_node(node) {
+                    self.status = e.one_line();
+                }
+                let has_material_roughness = self
+                    .editor
+                    .project()
+                    .node("material")
+                    .and_then(|n| node_spec(&n.node_type))
+                    .map(|s| s.input("roughness").is_some())
+                    .unwrap_or(false);
+                if has_material_roughness {
+                    if let Err(e) = self.editor.connect(&id, "out", "material", "roughness") {
+                        self.status = e.one_line();
+                    }
+                }
+                let _ = self.editor.select(Some(&id));
+                // Edit a parameter through the editor model, then check undo/redo.
+                if let Err(e) = self.editor.set_param(&id, "value", json!(0.42)) {
+                    self.status = e.one_line();
+                }
+                self.smoke_edited = format!("{id}.value=0.42");
+                let undone = self.editor.undo();
+                let redone = self.editor.redo();
+                if undone && redone {
+                    self.status = format!("Added node '{id}', connected it to material.roughness and edited value to 0.42 (undo/redo verified)");
+                } else {
+                    self.status = "undo/redo check failed".to_string();
+                }
+                self.canvas.request_fit();
+            }
+            AppView::Export => {
+                if self.options.open.is_none() && self.editor.project().node("material").is_none() {
+                    self.new_from_preset("brick_wall");
+                }
+                self.export_dialog.open_for(self.editor.project());
+                self.show_export = true;
+                self.status = "Export dialog open: choose size, maps, bit depth, normal convention and previews".to_string();
+            }
+            AppView::Errors => {
+                if self.options.open.is_none() {
+                    self.new_from_preset("starter");
+                }
+                if self.editor.project().node("material").is_some() {
+                    let _ = self.editor.disconnect("material", "roughness");
+                    self.status = "Disconnected material.roughness: the error list shows the problem linked to its node and port".to_string();
+                }
+                if let Some(first) = self.problems().into_iter().find(|p| p.has_location()) {
+                    self.locate_problem(&first);
+                }
+            }
+        }
+        self.canvas.request_fit();
+    }
+
+    fn problems(&self) -> Vec<Problem> {
+        let mut problems = self.editor.problems();
+        if let Some(err) = &self.file_error {
+            problems.insert(0, err.clone());
+        }
+        if problems.is_empty() {
+            if let Some(err) = &self.preview.eval_error {
+                problems.push(err.clone());
+            }
+        }
+        problems
+    }
+
+    fn new_from_preset(&mut self, id: &str) {
+        let project = if id == "starter" {
+            Some(starter_project("Starter", 512))
+        } else {
+            load_preset(id)
+        };
+        match project {
+            Some(project) => {
+                let name = project.name.clone();
+                self.editor.replace_project(project);
+                self.path = None;
+                self.file_error = None;
+                self.preview.key = None;
+                self.param_drag_before = None;
+                self.param_text_before.clear();
+                self.param_text_buffers.clear();
+                self.label_edit = None;
+                self.export_dialog.reset();
+                self.canvas.request_fit();
+                self.status = format!("New project from {}: \"{name}\"", if id == "starter" { "starter graph".to_string() } else { format!("preset '{id}'") });
+            }
+            None => {
+                self.status = format!("Unknown preset '{id}'");
+            }
+        }
+    }
+
+    fn new_starter(&mut self) {
+        self.new_from_preset("starter");
+    }
+
+    fn open_path(&mut self, path: &Path) {
+        match load_project(path) {
+            Ok(project) => {
+                let name = project.name.clone();
+                self.editor.replace_project(project);
+                self.path = Some(path.to_path_buf());
+                self.file_error = None;
+                self.preview.key = None;
+                self.param_drag_before = None;
+                self.param_text_before.clear();
+                self.param_text_buffers.clear();
+                self.label_edit = None;
+                self.export_dialog.reset();
+                self.canvas.request_fit();
+                self.status = format!("Opened {} (\"{name}\")", path.display());
+            }
+            Err(e) => {
+                let problem = Problem::from_error(e);
+                self.status = format!("Open failed: {}", problem.error.one_line());
+                self.file_error = Some(problem);
+            }
+        }
+    }
+
+    fn open_dialog(&mut self) {
+        let mut dialog = rfd::FileDialog::new().add_filter("Glaze project", &["glaze"]);
+        if let Some(dir) = self.path.as_ref().and_then(|p| p.parent()) {
+            if !dir.as_os_str().is_empty() {
+                dialog = dialog.set_directory(dir);
+            }
+        }
+        if let Some(path) = dialog.pick_file() {
+            self.open_path(&path);
+        }
+    }
+
+    fn save_to(&mut self, path: &Path) {
+        match save_project(path, self.editor.project()) {
+            Ok(()) => {
+                self.editor.mark_saved();
+                self.path = Some(path.to_path_buf());
+                self.file_error = None;
+                self.status = format!("Saved {}", path.display());
+            }
+            Err(e) => {
+                self.status = format!("Save failed: {}", e.one_line());
+                self.file_error = Some(Problem::from_error(e));
+            }
+        }
+    }
+
+    fn save(&mut self) {
+        if let Some(path) = self.path.clone() {
+            self.save_to(&path);
+        } else {
+            self.save_as();
+        }
+    }
+
+    fn save_as(&mut self) {
+        let mut dialog = rfd::FileDialog::new()
+            .add_filter("Glaze project", &["glaze"])
+            .set_file_name(format!("{}.glaze", slug_name(&self.editor.project().name)));
+        if let Some(dir) = self.path.as_ref().and_then(|p| p.parent()) {
+            if !dir.as_os_str().is_empty() {
+                dialog = dialog.set_directory(dir);
+            }
+        }
+        if let Some(path) = dialog.save_file() {
+            let path = if path.extension().is_none() {
+                path.with_extension("glaze")
+            } else {
+                path
+            };
+            self.save_to(&path);
+        }
+    }
+
+    fn locate_problem(&mut self, problem: &Problem) {
+        let Some(node_id) = problem.node.clone() else {
+            self.status = "This error is not attached to a single node".to_string();
+            return;
+        };
+        if self.editor.project().node(&node_id).is_none() {
+            self.status = format!("Node '{node_id}' is not in the current graph");
+            return;
+        }
+        let _ = self.editor.select(Some(&node_id));
+        self.canvas.focus_port = problem.port.clone().map(|p| (node_id.clone(), p));
+        if let Some(pos) = canvas::node_position(self.editor.project(), &node_id) {
+            let size = self
+                .editor
+                .project()
+                .node(&node_id)
+                .and_then(|n| node_spec(&n.node_type))
+                .map(canvas::node_size)
+                .unwrap_or(egui::vec2(canvas::NODE_WIDTH, 80.0));
+            self.canvas.center_on(pos, size);
+        }
+        self.status = match &problem.port {
+            Some(port) => format!("Located error at {node_id}.{port}"),
+            None => format!("Located error at node {node_id}"),
+        };
+    }
+
+    fn preview_texture_from_image(ctx: &egui::Context, name: &str, img: &Image) -> egui::TextureHandle {
+        let rgba: Vec<u8> = img
+            .to_rgba()
+            .rgba_data()
+            .iter()
+            .flat_map(|p| {
+                [
+                    (p[0].clamp(0.0, 1.0) * 255.0 + 0.5).floor() as u8,
+                    (p[1].clamp(0.0, 1.0) * 255.0 + 0.5).floor() as u8,
+                    (p[2].clamp(0.0, 1.0) * 255.0 + 0.5).floor() as u8,
+                    255u8,
+                ]
+            })
+            .collect();
+        let color_image = egui::ColorImage::from_rgba_unmultiplied([img.width, img.height], &rgba);
+        ctx.load_texture(name, color_image, egui::TextureOptions::LINEAR)
+    }
+
+    fn refresh_preview(&mut self, ctx: &egui::Context) {
+        let project = self.editor.project().clone();
+        let map_key = MAP_KEYS[self.preview_map].to_string();
+        let key = (project.clone(), map_key.clone());
+        if self.preview.key.as_ref() == Some(&key) {
+            return;
+        }
+        let size = (project.resolution as usize).clamp(64, 4096).min(256);
+        match glaze_core::eval::evaluate(&project, Some(size)) {
+            Ok(ev) => {
+                let img = if map_key == "normal" {
+                    normal_for_convention(&ev.material, self.preview_convention)
+                } else {
+                    ev.material.map(&map_key).cloned().unwrap_or_else(|| ev.material.base_color.clone())
+                };
+                let tiled = img.tiled(2);
+                self.preview.tiled = Some(Self::preview_texture_from_image(ctx, "glaze-tiled-preview", &tiled));
+                match glaze_render::render_lit_preview(&ev.material, self.preview_convention, 320, 320) {
+                    Ok(preview) => {
+                        self.preview.lit = Some(Self::preview_texture_from_image(ctx, "glaze-lit-preview", &preview.image));
+                        self.preview.info = Some(preview.info.summary());
+                        self.preview.software = preview.info.is_software();
+                        self.preview.lit_error = None;
+                    }
+                    Err(e) => {
+                        self.preview.lit = None;
+                        self.preview.info = None;
+                        self.preview.lit_error = Some(e.one_line());
+                    }
+                }
+                self.preview.eval_error = None;
+                self.preview.eval_res = size;
+                self.preview.key = Some(key);
+            }
+            Err(e) => {
+                self.preview.eval_error = Some(Problem::from_error(e));
+                self.preview.lit = None;
+                self.preview.tiled = None;
+                self.preview.info = None;
+                self.preview.eval_res = size;
+                self.preview.key = Some(key);
+            }
+        }
+    }
+
+    // ---- UI: toolbar -----------------------------------------------------------
+    fn toolbar_ui(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Glaze").strong().size(16.0));
+            ui.separator();
+            if ui.button("New").on_hover_text("New project from the starter graph").clicked() {
+                self.new_starter();
+            }
+            egui::ComboBox::from_id_salt("preset-combo")
+                .selected_text("From preset")
+                .width(110.0)
+                .show_ui(ui, |ui| {
+                    for preset in PRESETS {
+                        if ui
+                            .selectable_label(false, preset.name)
+                            .on_hover_text(preset.summary)
+                            .clicked()
+                        {
+                            self.new_from_preset(preset.id);
+                        }
+                    }
+                });
+            if ui.button("Open").on_hover_text("Open a .glaze project (Ctrl+O)").clicked() {
+                self.open_dialog();
+            }
+            if ui.button("Save").on_hover_text("Save the project (Ctrl+S)").clicked() {
+                self.save();
+            }
+            if ui.button("Save As").clicked() {
+                self.save_as();
+            }
+            ui.separator();
+            let can_undo = self.editor.undo_depth() > 0;
+            if ui.add_enabled(can_undo, egui::Button::new("Undo")).on_hover_text("Undo (Ctrl+Z)").clicked() {
+                if self.editor.undo() {
+                    self.status = "Undo".to_string();
+                    self.refresh_buffers();
+                }
+            }
+            let can_redo = self.editor.redo_depth() > 0;
+            if ui.add_enabled(can_redo, egui::Button::new("Redo")).on_hover_text("Redo (Ctrl+Shift+Z / Ctrl+Y)").clicked() {
+                if self.editor.redo() {
+                    self.status = "Redo".to_string();
+                    self.refresh_buffers();
+                }
+            }
+            ui.separator();
+            if ui.button("Export...").on_hover_text("Export maps with size, bit depth, normal convention and previews").clicked() {
+                self.export_dialog.open_for(self.editor.project());
+                self.show_export = true;
+            }
+            if ui.button("Fit view").clicked() {
+                self.canvas.request_fit();
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let name = &self.editor.project().name;
+                let dirty = if self.editor.is_dirty() { " *" } else { "" };
+                let label = match &self.path {
+                    Some(p) => format!("{} ({}){}", name, p.file_name().unwrap_or_default().to_string_lossy(), dirty),
+                    None => format!("{name}{dirty}"),
+                };
+                ui.label(RichText::new(label).color(if self.editor.is_dirty() { Color32::from_rgb(240, 200, 120) } else { Color32::from_gray(190) }));
+            });
+        });
+    }
+
+    fn refresh_buffers(&mut self) {
+        self.param_text_before.clear();
+        self.param_drag_before = None;
+        self.label_edit = None;
+    }
+
+    // ---- UI: palette -----------------------------------------------------------
+    fn palette_ui(&mut self, ui: &mut Ui) {
+        ui.heading("Nodes");
+        ui.add(egui::TextEdit::singleline(&mut self.palette_search).hint_text("Search nodes...").desired_width(f32::INFINITY));
+        ui.add_space(2.0);
+        let query = self.palette_search.trim().to_ascii_lowercase();
+        let specs = node_specs();
+        let mut to_add: Option<&'static str> = None;
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            let mut last_cat: Option<NodeCategory> = None;
+            for spec in specs {
+                if !query.is_empty()
+                    && !spec.id.to_ascii_lowercase().contains(&query)
+                    && !spec.category.as_str().contains(&query)
+                    && !spec.doc.to_ascii_lowercase().contains(&query)
+                {
+                    continue;
+                }
+                if last_cat != Some(spec.category) {
+                    last_cat = Some(spec.category);
+                    ui.add_space(6.0);
+                    ui.label(
+                        RichText::new(spec.category.as_str().to_ascii_uppercase())
+                            .small()
+                            .color(canvas::category_color(spec.category)),
+                    );
+                }
+                let resp = ui
+                    .add(egui::Button::new(RichText::new(spec.id).monospace()).small().min_size(egui::vec2(ui.available_width(), 20.0)))
+                    .on_hover_text(format!("{}\n\nClick to add to the canvas.", spec.doc));
+                if resp.clicked() {
+                    to_add = Some(spec.id);
+                }
+            }
+            if last_cat.is_none() {
+                ui.label("No nodes match the search.");
+            }
+        });
+        if let Some(spec_id) = to_add {
+            if let Some(node) = canvas::new_node_at_center(&self.editor, &self.canvas, spec_id) {
+                let id = node.id.clone();
+                match self.editor.add_node(node) {
+                    Ok(()) => {
+                        let _ = self.editor.select(Some(&id));
+                        self.label_edit = None;
+                        self.status = format!("Added node '{id}' ({spec_id})");
+                    }
+                    Err(e) => self.status = e.one_line(),
+                }
+            }
+        }
+    }
+
+    // ---- UI: preview -----------------------------------------------------------
+    fn preview_ui(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Live preview").strong());
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(RichText::new(format!("eval {} px", self.preview.eval_res)).small().color(Color32::from_gray(140)));
+            });
+        });
+        if let Some(tex) = &self.preview.lit {
+            ui.add(egui::Image::new((tex.id(), egui::vec2(296.0, 296.0))));
+        } else if let Some(err) = &self.preview.eval_error {
+            ui.colored_label(Color32::from_rgb(240, 130, 130), format!("Cannot evaluate the graph:\n{}", err.error.message));
+        } else if let Some(err) = &self.preview.lit_error {
+            ui.colored_label(Color32::from_rgb(240, 130, 130), format!("Lit preview unavailable:\n{err}"));
+        } else {
+            ui.allocate_space(egui::vec2(296.0, 60.0));
+            ui.label("No lit preview yet.");
+        }
+        if let Some(info) = &self.preview.info {
+            let text = if self.preview.software {
+                format!("{info} - software rasteriser (no hardware GPU)")
+            } else {
+                info.clone()
+            };
+            ui.label(RichText::new(text).small().color(if self.preview.software { Color32::from_rgb(220, 190, 120) } else { Color32::from_gray(160) }));
+        }
+
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("2x2 tiled").strong());
+            let current = MAP_KEYS[self.preview_map];
+            egui::ComboBox::from_id_salt("tiled-map-combo")
+                .selected_text(current)
+                .width(96.0)
+                .show_ui(ui, |ui| {
+                    for (i, key) in MAP_KEYS.iter().enumerate() {
+                        if ui.selectable_value(&mut self.preview_map, i, *key).changed() {
+                            self.preview.key = None;
+                        }
+                    }
+                });
+            egui::ComboBox::from_id_salt("preview-normal-combo")
+                .selected_text(self.preview_convention.as_str())
+                .width(76.0)
+                .show_ui(ui, |ui| {
+                    if ui.selectable_value(&mut self.preview_convention, NormalConvention::OpenGl, "opengl").changed() {
+                        self.preview.key = None;
+                    }
+                    if ui.selectable_value(&mut self.preview_convention, NormalConvention::DirectX, "directx").changed() {
+                        self.preview.key = None;
+                    }
+                });
+        });
+        if let Some(tex) = &self.preview.tiled {
+            ui.add(egui::Image::new((tex.id(), egui::vec2(160.0, 160.0))));
+        }
+    }
+
+    // ---- UI: inspector ---------------------------------------------------------
+    fn inspector_ui(&mut self, ui: &mut Ui) {
+        let project = self.editor.project().clone();
+        let selected = self.editor.selected().map(|s| s.to_string());
+        let Some(node_id) = selected else {
+            self.project_settings_ui(ui, &project);
+            return;
+        };
+        let Some(node) = project.node(&node_id).cloned() else {
+            self.project_settings_ui(ui, &project);
+            return;
+        };
+        let Some(spec) = node_spec(&node.node_type) else {
+            ui.label(format!("Unknown node type '{}'", node.node_type));
+            return;
+        };
+
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Inspector").strong());
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("Delete node").on_hover_text("Remove this node and its connections").clicked() {
+                    match self.editor.remove_node(&node_id) {
+                        Ok(()) => {
+                            self.status = format!("Removed node '{node_id}'");
+                            self.label_edit = None;
+                        }
+                        Err(e) => self.status = e.one_line(),
+                    }
+                }
+            });
+        });
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(&node.id).monospace().strong());
+            ui.label(RichText::new(format!("({})", spec.id)).color(canvas::category_color(spec.category)));
+        });
+        ui.label(RichText::new(spec.doc).small().color(Color32::from_gray(165)));
+        ui.add_space(4.0);
+
+        // Display label.
+        let key = format!("label:{node_id}");
+        if self.label_edit.as_ref().map(|(id, _)| id != &key).unwrap_or(true) {
+            self.label_edit = Some((key.clone(), node.name.clone().unwrap_or_default()));
+        }
+        ui.horizontal(|ui| {
+            ui.label("Label");
+            let buf = &mut self.label_edit.as_mut().unwrap().1;
+            let resp = ui.add(egui::TextEdit::singleline(buf).hint_text(&node.id).desired_width(150.0));
+            if resp.lost_focus() {
+                let new_label = if buf.trim().is_empty() { None } else { Some(buf.trim().to_string()) };
+                if new_label.as_deref() != node.name.as_deref() {
+                    if let Err(e) = self.editor.set_label(&node_id, new_label) {
+                        self.status = e.one_line();
+                    }
+                }
+            }
+        });
+
+        // Parameters.
+        ui.add_space(4.0);
+        ui.label(RichText::new("Parameters").strong());
+        if spec.params.is_empty() {
+            ui.label(RichText::new("This node has no parameters.").italics().small());
+        }
+        for param in spec.params {
+            self.param_row(ui, &node_id, &spec, param, &node.params);
+        }
+
+        // Connections.
+        ui.add_space(6.0);
+        ui.label(RichText::new("Connections").strong());
+        for port in spec.inputs {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(format!("{}:", port.name)).monospace().small());
+                match project.input_connection(&node.id, port.name) {
+                    Some(conn) => {
+                        ui.label(
+                            RichText::new(format!("{}.{}", conn.from_node, conn.from_port))
+                                .monospace()
+                                .small()
+                                .color(Color32::from_rgb(150, 190, 240)),
+                        );
+                        if ui.small_button("x").on_hover_text("Disconnect").clicked() {
+                            let _ = self.editor.disconnect(&node_id, port.name);
+                            self.status = format!("Disconnected {node_id}.{}", port.name);
+                        }
+                    }
+                    None => {
+                        ui.label(RichText::new(if port.optional { "optional" } else { "missing" }).small().color(if port.optional { Color32::from_gray(130) } else { Color32::from_rgb(230, 120, 120) }));
+                    }
+                }
+            });
+        }
+        if !spec.outputs.is_empty() {
+            let outs: Vec<String> = spec.outputs.iter().map(|p| format!("{}:{}", p.name, p.ty.as_str())).collect();
+            ui.label(RichText::new(format!("Outputs: {}", outs.join(", "))).small().color(Color32::from_gray(150)));
+        }
+    }
+
+    fn project_settings_ui(&mut self, ui: &mut Ui, project: &Project) {
+        ui.label(RichText::new("Project").strong());
+        ui.label(RichText::new("Select a node on the canvas to edit its parameters.").small().color(Color32::from_gray(150)));
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.label("Name");
+            let key = "project-name".to_string();
+            self.param_text_buffers.entry(key.clone()).or_insert_with(|| project.name.clone());
+            let buf = self.param_text_buffers.get_mut(&key).unwrap();
+            let resp = ui.add(egui::TextEdit::singleline(buf).desired_width(160.0));
+            if resp.lost_focus() && resp.changed() {
+                if let Err(e) = self.editor.set_name(buf) {
+                    self.status = e.one_line();
+                }
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.label("Resolution");
+            let mut res = project.resolution;
+            let resp = ui.add(egui::DragValue::new(&mut res).range(64..=4096).speed(8));
+            if resp.changed() && res != project.resolution {
+                if let Err(e) = self.editor.set_resolution(res) {
+                    self.status = e.one_line();
+                }
+            }
+            ui.label("px");
+        });
+        ui.horizontal(|ui| {
+            ui.label("Seed");
+            let mut seed = project.seed;
+            let resp = ui.add(egui::DragValue::new(&mut seed).speed(1));
+            if resp.changed() && seed != project.seed {
+                if let Err(e) = self.editor.set_seed(seed) {
+                    self.status = e.one_line();
+                }
+            }
+        });
+        ui.add_space(4.0);
+        ui.label(format!("Nodes: {}   Connections: {}", project.nodes.len(), project.connections.len()));
+        ui.label(RichText::new(format!("File: {}", self.path.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "(not saved yet)".to_string()))).small().color(Color32::from_gray(150)));
+        let problems = self.problems();
+        if problems.is_empty() {
+            ui.colored_label(Color32::from_rgb(130, 210, 150), "Graph is valid.");
+        } else {
+            ui.colored_label(Color32::from_rgb(240, 110, 110), format!("{} problem(s) - see the error list below.", problems.len()));
+        }
+    }
+
+    fn param_row(&mut self, ui: &mut Ui, node_id: &str, _spec: &NodeSpec, param: &ParamSpec, raw: &BTreeMap<String, Json>) {
+        let name = param.name;
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(name).monospace().small()).on_hover_text(param.doc);
+            let current = raw.get(name).cloned().unwrap_or_else(|| param.kind.default_json());
+            let mut changed_value: Option<Json> = None;
+            match &param.kind {
+                ParamKind::Float { min, max, default } => {
+                    let mut v = current.as_f64().unwrap_or(*default as f64) as f32;
+                    let resp = ui.add(egui::Slider::new(&mut v, *min..=*max).max_decimals(3));
+                    if resp.changed() {
+                        let key = (node_id.to_string(), name.to_string());
+                        if self.param_drag_before.is_none() {
+                            self.param_drag_before = Some((key.clone(), self.editor.project().clone()));
+                        }
+                        let rounded = ((v as f64) * 1000.0).round() / 1000.0;
+                        let _ = self.editor.set_param_live(node_id, name, json!(rounded));
+                        if !resp.dragged() {
+                            if let Some((pending_key, before)) = self.param_drag_before.take() {
+                                if pending_key == key {
+                                    self.editor.commit_snapshot(before);
+                                }
+                            }
+                        }
+                    }
+                    if resp.drag_stopped() {
+                        if let Some((pending_key, before)) = self.param_drag_before.take() {
+                            if pending_key == (node_id.to_string(), name.to_string()) {
+                                self.editor.commit_snapshot(before);
+                            }
+                        }
+                    }
+                }
+                ParamKind::Int { min, max, default } => {
+                    let mut v = current.as_i64().unwrap_or(*default);
+                    let resp = ui.add(egui::DragValue::new(&mut v).range(*min..=*max).speed(0.25));
+                    if resp.changed() {
+                        changed_value = Some(json!(v));
+                    }
+                }
+                ParamKind::Bool { default } => {
+                    let mut v = current.as_bool().unwrap_or(*default);
+                    if ui.checkbox(&mut v, "").changed() {
+                        changed_value = Some(json!(v));
+                    }
+                }
+                ParamKind::Enum { variants, default } => {
+                    let cur = current.as_str().unwrap_or(default).to_string();
+                    let mut next = cur.clone();
+                    egui::ComboBox::from_id_salt(format!("param-{node_id}-{name}"))
+                        .selected_text(cur.clone())
+                        .width(140.0)
+                        .show_ui(ui, |ui| {
+                            for variant in *variants {
+                                ui.selectable_value(&mut next, (*variant).to_string(), *variant);
+                            }
+                        });
+                    if next != cur {
+                        changed_value = Some(json!(next));
+                    }
+                }
+                ParamKind::Color { default } => {
+                    let hex = current.as_str().unwrap_or(default);
+                    let mut rgb = parse_hex(hex).unwrap_or([0.5, 0.5, 0.5]);
+                    let resp = ui.color_edit_button_rgb(&mut rgb);
+                    ui.label(RichText::new(to_hex(rgb)).monospace().small().color(Color32::from_gray(160)));
+                    if resp.changed() {
+                        changed_value = Some(json!(to_hex(rgb)));
+                    }
+                }
+                ParamKind::Text { default } => {
+                    let cur = current.as_str().unwrap_or(default).to_string();
+                    let key = format!("text:{node_id}:{name}");
+                    self.param_text_buffers.entry(key.clone()).or_insert(cur);
+                    let buf = self.param_text_buffers.get_mut(&key).unwrap();
+                    let resp = ui.add(egui::TextEdit::singleline(buf).desired_width(150.0));
+                    if resp.changed() {
+                        self.param_text_before
+                            .entry(key.clone())
+                            .or_insert_with(|| self.editor.project().clone());
+                        let _ = self.editor.set_param_live(node_id, name, json!(buf.clone()));
+                    }
+                    if resp.lost_focus() {
+                        if let Some(before) = self.param_text_before.remove(&key) {
+                            self.editor.commit_snapshot(before);
+                        }
+                    }
+                }
+            }
+            if let Some(value) = changed_value {
+                if let Err(e) = self.editor.set_param(node_id, name, value) {
+                    self.status = e.one_line();
+                }
+            }
+            let is_modified = raw.contains_key(name);
+            if is_modified && ui.small_button("reset").on_hover_text("Reset to the default value").clicked() {
+                if let Err(e) = self.editor.reset_param(node_id, name) {
+                    self.status = e.one_line();
+                }
+                self.param_text_buffers.remove(&format!("text:{node_id}:{name}"));
+            }
+        });
+    }
+
+    // ---- UI: error list --------------------------------------------------------
+    fn errors_ui(&mut self, ui: &mut Ui, problems: &[Problem]) {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(format!("Errors ({})", problems.len())).strong().color(Color32::from_rgb(245, 120, 120)));
+            ui.label(RichText::new("Click Locate to select the node and highlight the port that causes the error.").small().color(Color32::from_gray(150)));
+        });
+        egui::ScrollArea::vertical().max_height(96.0).auto_shrink([false, false]).show(ui, |ui| {
+            for (i, problem) in problems.iter().enumerate() {
+                ui.horizontal_wrapped(|ui| {
+                    if problem.has_location() {
+                        if ui.small_button("Locate").clicked() {
+                            self.status = format!("locate:{i}");
+                        }
+                    }
+                    ui.label(
+                        RichText::new(format!("{}  {}", problem.error.code(), problem.error.message))
+                            .monospace()
+                            .small()
+                            .color(Color32::from_rgb(255, 160, 160)),
+                    );
+                    if let Some(node) = &problem.node {
+                        let target = match (&problem.port, &problem.param) {
+                            (Some(port), _) => format!("{node}.{port}"),
+                            (None, Some(param)) => format!("{node}.{param}"),
+                            _ => node.clone(),
+                        };
+                        ui.label(RichText::new(format!("-> {target}")).monospace().small().color(Color32::from_rgb(150, 190, 240)));
+                    }
+                });
+            }
+        });
+    }
+
+    // ---- UI: status bar --------------------------------------------------------
+    fn status_ui(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(&self.status).small().color(Color32::from_gray(185)));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(RichText::new(format!("zoom {:.0}%  pan {:.0},{:.0}", self.canvas.zoom * 100.0, self.canvas.pan.x, self.canvas.pan.y)).small().color(Color32::from_gray(130)));
+            });
+        });
+    }
+
+    fn handle_shortcuts(&mut self, ctx: &egui::Context) {
+        let undo = ctx.input_mut(|i| i.consume_shortcut(&egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::Z)));
+        let redo_shift = ctx.input_mut(|i| {
+            i.consume_shortcut(&egui::KeyboardShortcut::new(
+                egui::Modifiers { shift: true, ..egui::Modifiers::COMMAND },
+                egui::Key::Z,
+            ))
+        });
+        let redo_y = ctx.input_mut(|i| i.consume_shortcut(&egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::Y)));
+        let save = ctx.input_mut(|i| i.consume_shortcut(&egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::S)));
+        let open = ctx.input_mut(|i| i.consume_shortcut(&egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::O)));
+        let export = ctx.input_mut(|i| i.consume_shortcut(&egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::E)));
+        let delete = ctx.input(|i| i.key_pressed(egui::Key::Delete)) && ctx.memory(|m| m.focused().is_none());
+        if undo && self.editor.undo() {
+            self.status = "Undo".to_string();
+            self.refresh_buffers();
+        }
+        if (redo_shift || redo_y) && self.editor.redo() {
+            self.status = "Redo".to_string();
+            self.refresh_buffers();
+        }
+        if save {
+            self.save();
+        }
+        if open {
+            self.open_dialog();
+        }
+        if export {
+            self.export_dialog.open_for(self.editor.project());
+            self.show_export = true;
+        }
+        if delete {
+            if let Some(id) = self.editor.selected().map(|s| s.to_string()) {
+                match self.editor.remove_node(&id) {
+                    Ok(()) => self.status = format!("Removed node '{id}'"),
+                    Err(e) => self.status = e.one_line(),
+                }
+            }
+        }
+    }
+
+    fn print_smoke(&mut self) {
+        if self.smoke_printed {
+            return;
+        }
+        self.smoke_printed = true;
+        let project = self.editor.project();
+        let preview_state = if self.preview.lit.is_some() && self.preview.tiled.is_some() {
+            "lit+tiled"
+        } else if self.preview.eval_error.is_some() {
+            "error"
+        } else if self.preview.lit_error.is_some() {
+            "lit-error"
+        } else {
+            "pending"
+        };
+        let line = format!(
+            "glaze-app smoke: view={} frames={} avg_update_ms={:.2} project=\"{}\" nodes={} connections={} selected={} edited={} dirty={} undo_depth={} redo_depth={} valid={} errors={} preview={} screenshot={}",
+            self.options.view.as_str(),
+            self.frame,
+            if self.update_count == 0 { 0.0 } else { self.update_ms_total / self.update_count as f64 },
+            project.name,
+            project.nodes.len(),
+            project.connections.len(),
+            self.editor.selected().unwrap_or("-"),
+            if self.smoke_edited.is_empty() { "-" } else { &self.smoke_edited },
+            self.editor.is_dirty(),
+            self.editor.undo_depth(),
+            self.editor.redo_depth(),
+            self.editor.validate().is_empty(),
+            self.problems().len(),
+            preview_state,
+            self.report.lock().unwrap().screenshot_saved.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "-".to_string()),
+        );
+        println!("{line}");
+        self.report.lock().unwrap().smoke_line = Some(line);
+    }
+
+    fn drive_automation(&mut self, ctx: &egui::Context) {
+        if !self.options.automated() {
+            return;
+        }
+        ctx.request_repaint();
+        self.frame += 1;
+        let max_frames = if self.options.frames == 0 { 60 } else { self.options.frames };
+
+        if let Some(path) = self.options.screenshot.clone() {
+            if !self.screenshot_requested && self.frame >= 8 && self.preview.key.is_some() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot);
+                self.screenshot_requested = true;
+            }
+            let shot = ctx.input(|i| {
+                i.events.iter().find_map(|event| match event {
+                    egui::Event::Screenshot { image, .. } => Some(image.clone()),
+                    _ => None,
+                })
+            });
+            if let Some(image) = shot {
+                match save_screenshot(&path, &image) {
+                    Ok(()) => {
+                        self.report.lock().unwrap().screenshot_saved = Some(path.clone());
+                        self.status = format!("Screenshot saved to {}", path.display());
+                    }
+                    Err(e) => {
+                        self.report.lock().unwrap().error = Some(e);
+                    }
+                }
+                self.print_smoke();
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                return;
+            }
+        }
+
+        if self.frame >= max_frames {
+            if self.options.screenshot.is_some() && self.report.lock().unwrap().screenshot_saved.is_none() {
+                let mut r = self.report.lock().unwrap();
+                if r.error.is_none() {
+                    r.error = Some(format!("screenshot was not captured within {max_frames} frames"));
+                }
+            }
+            self.print_smoke();
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+}
+
+impl eframe::App for GlazeApp {
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        [0.055, 0.07, 0.1, 1.0]
+    }
+
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let update_started = std::time::Instant::now();
+        self.handle_shortcuts(ctx);
+        self.refresh_preview(ctx);
+        if ctx.input(|i| i.pointer.primary_released()) {
+            // release is handled in the canvas; nothing else to do here
+        }
+
+        // Window title.
+        let title = format!(
+            "Glaze v{} - {}{}",
+            env!("CARGO_PKG_VERSION"),
+            self.editor.project().name,
+            if self.editor.is_dirty() { " *" } else { "" }
+        );
+        if title != self.last_title {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
+            self.last_title = title;
+        }
+
+        egui::TopBottomPanel::top("toolbar").show(ctx, |ui| {
+            ui.add_space(2.0);
+            self.toolbar_ui(ui);
+            ui.add_space(2.0);
+        });
+
+        egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
+            self.status_ui(ui);
+        });
+
+        let problems = self.problems();
+        let mut locate_request: Option<usize> = None;
+        if !problems.is_empty() {
+            egui::TopBottomPanel::bottom("errors")
+                .resizable(false)
+                .default_height(132.0)
+                .min_height(70.0)
+                .show(ctx, |ui| {
+                    self.errors_ui(ui, &problems);
+                });
+            // `errors_ui` records a locate request in the status string to avoid
+            // borrowing self twice; decode it after the panel is drawn.
+            if let Some(rest) = self.status.strip_prefix("locate:") {
+                if let Ok(index) = rest.parse::<usize>() {
+                    locate_request = Some(index);
+                }
+            }
+        }
+        if let Some(index) = locate_request {
+            if let Some(problem) = problems.get(index).cloned() {
+                self.locate_problem(&problem);
+            }
+        }
+
+        egui::SidePanel::left("palette")
+            .resizable(false)
+            .exact_width(184.0)
+            .show(ctx, |ui| {
+                self.palette_ui(ui);
+            });
+
+        egui::SidePanel::right("inspector-panel")
+            .resizable(false)
+            .exact_width(324.0)
+            .show(ctx, |ui| {
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    self.preview_ui(ui);
+                    ui.separator();
+                    self.inspector_ui(ui);
+                });
+            });
+
+        egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| {
+            let response = canvas::show(ui, &mut self.editor, &mut self.canvas, &problems);
+            // Keyboard shortcuts that only make sense over the canvas are handled above.
+            let _ = response;
+        });
+
+        if self.export_dialog.ui(ctx, self.editor.project()) {
+            self.export_dialog.show = true;
+            self.status = "Export finished: see the export dialog for the file list".to_string();
+        }
+        if self.show_export {
+            self.export_dialog.show = true;
+            self.show_export = false;
+        }
+
+        self.update_ms_total += update_started.elapsed().as_secs_f64() * 1000.0;
+        self.update_count += 1;
+        self.drive_automation(ctx);
+    }
+}
+
+fn slug_name(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.chars() {
+        if c.is_ascii_alphanumeric() {
+            out.push(c.to_ascii_lowercase());
+        } else if !out.ends_with('_') && !out.is_empty() {
+            out.push('_');
+        }
+    }
+    let out = out.trim_matches('_').to_string();
+    if out.is_empty() {
+        "material".to_string()
+    } else {
+        out
+    }
+}
+
+fn save_screenshot(path: &Path, image: &egui::ColorImage) -> Result<(), String> {
+    if image.size[0] == 0 || image.size[1] == 0 {
+        return Err("captured screenshot is empty".to_string());
+    }
+    let mut img = Image::new_rgba(image.size[0], image.size[1], [0.0, 0.0, 0.0, 1.0]);
+    for (dst, src) in img.rgba_data_mut().iter_mut().zip(image.pixels.iter()) {
+        let [r, g, b, a] = src.to_array();
+        *dst = [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, a as f32 / 255.0];
+    }
+    let bytes = glaze_core::export::encode_png(&img, 8, true).map_err(|e| e.one_line())?;
+    glaze_core::export::write_bytes(path, &bytes).map_err(|e| e.one_line())?;
+    Ok(())
+}
+
+/// Open the native editor window. Blocks until the window closes (or an automated
+/// screenshot/smoke run finishes).
+pub fn run_native_window(options: AppOptions) -> Result<RunStatus, String> {
+    let report = Arc::new(Mutex::new(RunStatus::default()));
+    let report_for_app = report.clone();
+    let options_for_app = options.clone();
+    let viewport = egui::ViewportBuilder::default()
+        .with_inner_size([options.width, options.height])
+        .with_min_inner_size([820.0, 540.0])
+        .with_title("Glaze");
+    let native_options = eframe::NativeOptions {
+        viewport,
+        ..Default::default()
+    };
+    eframe::run_native(
+        "Glaze",
+        native_options,
+        Box::new(move |cc| Ok(Box::new(GlazeApp::new(cc, options_for_app, report_for_app)))),
+    )
+    .map_err(|e| format!("cannot start Glaze window: {e}"))?;
+    let out = report.lock().unwrap().clone();
+    Ok(out)
+}
+
+/// Run the app and return a process exit code (0 on success).
+pub fn run_app(options: AppOptions) -> i32 {
+    match run_native_window(options) {
+        Ok(report) => {
+            if let Some(err) = report.error {
+                eprintln!("glaze-app: {err}");
+                1
+            } else {
+                0
+            }
+        }
+        Err(e) => {
+            eprintln!("glaze-app: {e}");
+            1
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::export::ExportSettings;
+
+    #[test]
+    fn app_view_parses_names() {
+        assert_eq!(AppView::parse("open"), Some(AppView::Open));
+        assert_eq!(AppView::parse("node-edit"), Some(AppView::Edit));
+        assert_eq!(AppView::parse("export"), Some(AppView::Export));
+        assert_eq!(AppView::parse("errors"), Some(AppView::Errors));
+        assert_eq!(AppView::parse("nope"), None);
+    }
+
+    #[test]
+    fn slug_name_is_stable() {
+        assert_eq!(slug_name("Brick Wall"), "brick_wall");
+        assert_eq!(slug_name("!!!"), "material");
+    }
+
+    #[test]
+    fn export_settings_match_cli_defaults() {
+        let project = starter_project("Demo", 128);
+        let s = ExportSettings::for_project(&project);
+        assert_eq!(s.size, 128);
+        assert_eq!(s.bit_depth, 8);
+        assert_eq!(s.convention, NormalConvention::OpenGl);
+        assert!(s.previews);
+        assert_eq!(s.preview_size, 768);
+    }
+}

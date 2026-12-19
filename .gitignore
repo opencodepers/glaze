@@ -5,3 +5,4 @@
 /tmp
 /_site
 *.swp
+.localtools/

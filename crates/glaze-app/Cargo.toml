@@ -6,9 +6,15 @@ license.workspace = true
 authors.workspace = true
 repository.workspace = true
 homepage.workspace = true
-description = "Editor document model for Glaze: project edits, selection and undo/redo. GUI shell lands in v0.2.0."
+description = "Native interactive editor for Glaze: node canvas, parameter inspector, live preview, export dialog."
 
 [dependencies]
 glaze-core.workspace = true
+glaze-render.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+png.workspace = true
+eframe.workspace = true
+rfd.workspace = true
+
+[dev-dependencies]

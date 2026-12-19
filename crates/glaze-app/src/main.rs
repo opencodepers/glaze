@@ -1,0 +1,93 @@
+//! `glaze-app`: native interactive editor for Glaze (wgpu + egui, no web wrapper).
+//!
+//! Launch with no arguments to open an empty starter project, or pass `--open file.glaze`
+//! or `--preset brick_wall`. `--screenshot out.png`, `--frames N` and `--view` drive the
+//! same window headlessly for UI smoke tests and showcase screenshots under Xvfb.
+
+use glaze_app::{run_app, AppOptions, AppView};
+use std::path::PathBuf;
+
+fn usage() -> String {
+    format!(
+        "glaze-app {}\n\nNative interactive editor for Glaze: node canvas, parameter inspector,\nlive lit and 2x2 tiled previews, export dialog and linked error list.\n\nUSAGE:\n  glaze-app [OPTIONS]\n\nOPTIONS:\n  --open <FILE>        Open a .glaze project\n  --preset <ID>        Start from a built-in preset (or 'starter')\n  --view <NAME>        Initial state for tests/screenshots: open, edit, export, errors\n  --screenshot <PNG>   Save a real window screenshot to PNG and exit\n  --size <WxH>         Window size in pixels (default 1280x800)\n  --frames <N>         Close automatically after N frames (automation/smoke tests)\n  --version            Print the version and exit\n  --help               Print this help and exit\n",
+        env!("CARGO_PKG_VERSION")
+    )
+}
+
+fn parse_size(text: &str) -> Result<(f32, f32), String> {
+    let (w, h) = text
+        .split_once(['x', 'X'])
+        .ok_or_else(|| format!("invalid --size '{text}': expected WxH, for example 1280x800"))?;
+    let w: f32 = w.parse().map_err(|_| format!("invalid width in --size '{text}'"))?;
+    let h: f32 = h.parse().map_err(|_| format!("invalid height in --size '{text}'"))?;
+    if w < 320.0 || h < 240.0 || w > 7680.0 || h > 4320.0 {
+        return Err(format!("--size '{text}' is outside the supported range 320x240..7680x4320"));
+    }
+    Ok((w, h))
+}
+
+fn parse_args(args: &[String]) -> Result<Option<AppOptions>, String> {
+    let mut options = AppOptions::default();
+    let mut frames_set = false;
+    let mut i = 0;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        let mut next = |name: &str| -> Result<String, String> {
+            i += 1;
+            args.get(i).cloned().ok_or_else(|| format!("{name} needs a value"))
+        };
+        match arg {
+            "--version" | "-V" => {
+                println!("glaze-app {}", env!("CARGO_PKG_VERSION"));
+                return Ok(None);
+            }
+            "--help" | "-h" => {
+                print!("{}", usage());
+                return Ok(None);
+            }
+            "--open" => options.open = Some(PathBuf::from(next("--open")?)),
+            "--preset" => options.preset = Some(next("--preset")?),
+            "--view" => {
+                let value = next("--view")?;
+                options.view = AppView::parse(&value)
+                    .ok_or_else(|| format!("unknown --view '{value}': use open, edit, export or errors"))?;
+            }
+            "--screenshot" => options.screenshot = Some(PathBuf::from(next("--screenshot")?)),
+            "--size" => {
+                let (w, h) = parse_size(&next("--size")?)?;
+                options.width = w;
+                options.height = h;
+            }
+            "--frames" => {
+                let value = next("--frames")?;
+                options.frames = value
+                    .parse::<u32>()
+                    .map_err(|_| format!("invalid --frames '{value}': expected a positive integer"))?;
+                if options.frames == 0 {
+                    return Err("--frames must be at least 1".to_string());
+                }
+                frames_set = true;
+            }
+            other => return Err(format!("unknown argument '{other}'; run `glaze-app --help`")),
+        }
+        i += 1;
+    }
+    if options.screenshot.is_some() && !frames_set {
+        options.frames = 45;
+    }
+    Ok(Some(options))
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let options = match parse_args(&args) {
+        Ok(Some(options)) => options,
+        Ok(None) => return,
+        Err(message) => {
+            eprintln!("glaze-app: {message}");
+            std::process::exit(2);
+        }
+    };
+    let code = run_app(options);
+    std::process::exit(code);
+}

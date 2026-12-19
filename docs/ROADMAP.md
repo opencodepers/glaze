@@ -15,11 +15,14 @@ Shipped. This release.
 
 ## v0.2.0 - Interactive editor
 
-- Native `glaze-app` window (wgpu + egui or equivalent) with node canvas, pan/zoom, connection editing, parameter inspector and live lit/tiled viewport.
-- Undo/redo wired to the existing document model, dirty tracking, save/reload, file dialogs.
-- Export dialog matching the CLI options (size, bit depth, normal convention, previews).
-- New project from starter or preset inside the app; error list linked to nodes and ports.
-- Headless editor-model tests stay, plus UI smoke tests under Xvfb where possible.
+Shipped. This release.
+
+- Native `glaze-app` window (wgpu + egui via eframe, no web wrapper) with node canvas, pan/zoom, node placement and selection, connection editing, parameter inspector and live lit/tiled previews that refresh on changes.
+- Undo/redo wired to the existing document model, dirty tracking, new from starter or preset, open/save with file dialogs.
+- Export dialog matching the CLI options (size, map selection, 8/16-bit, OpenGL/DirectX normals, previews).
+- Error list linked to the nodes and ports that cause validation or evaluation errors (structured `node`/`port`/`param` fields on `GlazeError`).
+- Headless editor-model, canvas and export tests stay, plus window/UI smoke tests and real editor screenshots under Xvfb with llvmpipe (software Vulkan) on Linux; no hardware GPU and no real macOS or Windows run.
+- `glaze-app` bundled in the Linux, macOS and Windows release archives.
 
 ## v0.3.0 - Masks, generators and scattering
 

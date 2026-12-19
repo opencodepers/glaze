@@ -2,7 +2,7 @@
 
 ## Project file
 
-A `.glaze` file is UTF-8 JSON. Glaze v0.1.0 reads and writes format version 1. Unknown top-level or node fields are rejected on load (`E_FORMAT` / `E_PARSE`), while missing optional fields take their defaults. A file whose `version` is newer than the running build returns `E_VERSION` telling you to upgrade Glaze, even if the rest of the document would not parse as v1.
+A `.glaze` file is UTF-8 JSON. Glaze v0.2.0 reads and writes format version 1. Unknown top-level or node fields are rejected on load (`E_FORMAT` / `E_PARSE`), while missing optional fields take their defaults. A file whose `version` is newer than the running build returns `E_VERSION` telling you to upgrade Glaze, even if the rest of the document would not parse as v1.
 
 ```json
 {
@@ -30,7 +30,7 @@ A `.glaze` file is UTF-8 JSON. Glaze v0.1.0 reads and writes format version 1. U
 | Field | Type | Required | Notes |
 |---|---|---|---|
 | `format` | string | yes | Must be exactly `"glaze"`. |
-| `version` | integer | yes | Format version. v0.1.0 supports `1..=1`. |
+| `version` | integer | yes | Format version. v0.2.0 supports `1..=1`. |
 | `name` | string | yes | Display name; also used in manifest and graph drawings. |
 | `description` | string | no | Notes; omitted when empty. |
 | `resolution` | integer | yes | Preferred square map size, 64..=4096. Used when `render`/`preview` have no `--size`. |

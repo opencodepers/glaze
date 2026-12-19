@@ -222,13 +222,15 @@ impl Project {
                     GlazeError::validation(
                         "node id may only contain letters, digits, '_', '-' and '.' (max 64 characters)",
                     )
-                    .with_subject(subject.clone()),
+                    .with_subject(subject.clone())
+                    .with_node(node.id.clone()),
                 );
             }
             if !seen_ids.insert(node.id.as_str()) && !node.id.is_empty() {
                 errors.push(
                     GlazeError::validation("duplicate node id; every node needs a unique id")
-                        .with_subject(subject.clone()),
+                        .with_subject(subject.clone())
+                        .with_node(node.id.clone()),
                 );
             }
             match node_spec(&node.node_type) {
@@ -242,11 +244,15 @@ impl Project {
                             crate::nodes::node_count()
                         )
                     };
-                    errors.push(GlazeError::validation(hint).with_subject(subject.clone()));
+                    errors.push(
+                        GlazeError::validation(hint)
+                            .with_subject(subject.clone())
+                            .with_node(node.id.clone()),
+                    );
                 }
                 Some(spec) => {
                     if let Err(e) = Params::compile(spec, &node.id, &node.params) {
-                        errors.push(e);
+                        errors.push(with_param_from_message(e.with_node(node.id.clone())));
                     }
                 }
             }
@@ -254,7 +260,8 @@ impl Project {
                 if !x.is_finite() || !y.is_finite() {
                     errors.push(
                         GlazeError::validation("position must contain finite numbers")
-                            .with_subject(subject.clone()),
+                            .with_subject(subject.clone())
+                            .with_node(node.id.clone()),
                     );
                 }
             }
@@ -274,14 +281,16 @@ impl Project {
                         "source node '{}' does not exist",
                         c.from_node
                     ))
-                    .with_subject(subject.clone()),
+                    .with_subject(subject.clone())
+                    .with_node(c.from_node.clone()),
                 );
                 ok = false;
             }
             if to_node.is_none() {
                 errors.push(
                     GlazeError::validation(format!("target node '{}' does not exist", c.to_node))
-                        .with_subject(subject.clone()),
+                        .with_subject(subject.clone())
+                        .with_node(c.to_node.clone()),
                 );
                 ok = false;
             }
@@ -301,7 +310,9 @@ impl Project {
                             "node '{}' ({}) has no output port '{}'. Outputs: {}",
                             from_node.id, spec.id, c.from_port, if valid.is_empty() { "(none)" } else { &valid }
                         ))
-                        .with_subject(subject.clone()),
+                        .with_subject(subject.clone())
+                        .with_node(from_node.id.clone())
+                        .with_port(c.from_port.clone()),
                     );
                 }
             }
@@ -313,7 +324,9 @@ impl Project {
                             "node '{}' ({}) has no input port '{}'. Inputs: {}",
                             to_node.id, spec.id, c.to_port, if valid.is_empty() { "(none)" } else { &valid }
                         ))
-                        .with_subject(subject.clone()),
+                        .with_subject(subject.clone())
+                        .with_node(to_node.id.clone())
+                        .with_port(c.to_port.clone()),
                     );
                 }
             }
@@ -330,7 +343,9 @@ impl Project {
                             c.to_node,
                             c.to_port
                         ))
-                        .with_subject(subject.clone()),
+                        .with_subject(subject.clone())
+                        .with_node(c.to_node.clone())
+                        .with_port(c.to_port.clone()),
                     );
                 }
                 if c.from_node == c.to_node {
@@ -344,7 +359,9 @@ impl Project {
                         "input '{}.{}' already has a connection; each input accepts one connection",
                         c.to_node, c.to_port
                     ))
-                    .with_subject(subject.clone()),
+                    .with_subject(subject.clone())
+                    .with_node(c.to_node.clone())
+                    .with_port(c.to_port.clone()),
                 );
             }
             edges.push((c.from_node.clone(), c.to_node.clone()));
@@ -367,7 +384,9 @@ impl Project {
                             node.id,
                             port.name
                         ))
-                        .with_subject(format!("node '{}' ({})", node.id, spec.id)),
+                        .with_subject(format!("node '{}' ({})", node.id, spec.id))
+                        .with_node(node.id.clone())
+                        .with_port(port.name),
                     );
                 }
             }
@@ -385,7 +404,8 @@ impl Project {
                     "found {} material nodes; only one is allowed",
                     materials.len()
                 ))
-                .with_subject("graph"),
+                .with_subject("graph")
+                .with_node(materials[1].id.clone()),
             );
         }
         if materials.is_empty() {
@@ -505,6 +525,22 @@ impl Project {
     }
 }
 
+/// Copy the parameter name out of a `parameter '<name>' ...` validation message so the
+/// editor can highlight the exact parameter row.
+fn with_param_from_message(e: GlazeError) -> GlazeError {
+    if e.param.is_some() {
+        return e;
+    }
+    let param = e
+        .message
+        .strip_prefix("parameter '")
+        .and_then(|rest| rest.find('\'').map(|end| rest[..end].to_string()));
+    match param {
+        Some(param) => e.with_param(param),
+        None => e,
+    }
+}
+
 fn dfs_cycles<'a>(
     node: &'a str,
     adj: &BTreeMap<&'a str, Vec<&'a str>>,
@@ -527,7 +563,8 @@ fn dfs_cycles<'a>(
                     if seen.insert(key.clone()) {
                         errors.push(
                             GlazeError::validation(format!("cycle detected: {key}"))
-                                .with_subject("graph"),
+                                .with_subject("graph")
+                                .with_node(path[0].to_string()),
                         );
                     }
                 }

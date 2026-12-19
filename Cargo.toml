@@ -9,7 +9,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "MIT"
 authors = ["Cudic"]
@@ -25,6 +25,8 @@ font8x8 = "0.3"
 glaze-core = { path = "crates/glaze-core" }
 glaze-render = { path = "crates/glaze-render" }
 glaze-mcp = { path = "crates/glaze-mcp" }
+eframe = { version = "0.29", default-features = false, features = ["wgpu", "x11", "wayland", "default_fonts", "accesskit"] }
+rfd = "0.15"
 
 [profile.release]
 opt-level = 3

@@ -1,19 +1,85 @@
 //! # glaze-app
 //!
-//! Editor document model for Glaze. This crate is the foundation for the interactive
-//! editor planned for v0.2.0. It owns the open project, the selected node, dirty
-//! tracking and a snapshot based undo/redo stack, and exposes every graph edit as a
-//! small, testable method.
+//! Interactive editor for Glaze. The library holds the document model ([`Editor`]) and
+//! the native editor shell: a node canvas with pan/zoom and connection editing
+//! (`canvas`), the egui/wgpu application window with previews, inspector and error list
+//! (`app`), and the export dialog that mirrors the CLI options (`export`).
 //!
-//! v0.1.0 ships this crate as a library only. There is no GUI window yet; the native
-//! editor shell (live preview, node canvas, parameter inspector) is the v0.2.0
-//! milestone. All editing today goes through `.glaze` files, the CLI or the MCP server.
+//! The window is native Rust (wgpu + egui via `eframe`) on Linux, macOS and Windows.
+//! Document editing is headless and unit tested; the UI smoke tests and screenshots
+//! run under Xvfb with the Mesa llvmpipe software Vulkan adapter.
 
 use glaze_core::error::{GlazeError, Result};
 use glaze_core::graph::{Connection, Node, Project};
 use glaze_core::nodes::node_spec;
-use std::collections::BTreeMap;
 use serde_json::Value as Json;
+use std::collections::BTreeMap;
+
+pub mod app;
+pub mod canvas;
+pub mod export;
+
+pub use app::{run_app, run_native_window, AppOptions, AppView, RunStatus};
+pub use canvas::{CanvasState, PendingLink};
+pub use export::{run_export, ExportSettings, ExportSummary};
+
+/// A validation or evaluation error paired with the node, port and parameter it
+/// belongs to, so the editor can link the error list to the graph.
+#[derive(Debug, Clone)]
+pub struct Problem {
+    pub error: GlazeError,
+    pub node: Option<String>,
+    pub port: Option<String>,
+    pub param: Option<String>,
+}
+
+impl Problem {
+    /// Build a problem from an error, using structured location fields when present
+    /// and falling back to parsing the subject (`node '<id>' (...)`) and the
+    /// `parameter '<name>'` prefix of the message.
+    pub fn from_error(error: GlazeError) -> Self {
+        let mut node = error.node.clone();
+        let port = error.port.clone();
+        let mut param = error.param.clone();
+        if node.is_none() {
+            if let Some(subject) = &error.subject {
+                if let Some(rest) = subject.strip_prefix("node '") {
+                    if let Some(end) = rest.find('\'') {
+                        node = Some(rest[..end].to_string());
+                    }
+                }
+            }
+        }
+        if param.is_none() {
+            if let Some(rest) = error.message.strip_prefix("parameter '") {
+                if let Some(end) = rest.find('\'') {
+                    param = Some(rest[..end].to_string());
+                }
+            }
+        }
+        Self { error, node, port, param }
+    }
+
+    /// Short one-line form for the error list.
+    pub fn one_line(&self) -> String {
+        let mut text = self.error.one_line();
+        if let Some(node) = &self.node {
+            match &self.port {
+                Some(port) => text.push_str(&format!("  ->  {node}.{port}")),
+                None => match &self.param {
+                    Some(param) => text.push_str(&format!("  ->  {node}.{param}")),
+                    None => text.push_str(&format!("  ->  {node}")),
+                },
+            }
+        }
+        text
+    }
+
+    /// True when the error can be located on a node in the current graph.
+    pub fn has_location(&self) -> bool {
+        self.node.is_some()
+    }
+}
 
 /// One open material with undo/redo history and selection.
 #[derive(Debug, Clone)]
@@ -38,6 +104,15 @@ impl Editor {
             selected: None,
             max_history: 200,
         }
+    }
+
+    /// Replace the open project with a fresh one (new/open). Clears history and dirty state.
+    pub fn replace_project(&mut self, project: Project) {
+        self.saved = project.clone();
+        self.project = project;
+        self.undo_stack.clear();
+        self.redo_stack.clear();
+        self.selected = None;
     }
 
     /// Current project state.
@@ -70,6 +145,11 @@ impl Editor {
         self.redo_stack.len()
     }
 
+    /// Validation errors of the current graph, linked to nodes, ports and parameters.
+    pub fn problems(&self) -> Vec<Problem> {
+        self.project.validate().into_iter().map(Problem::from_error).collect()
+    }
+
     /// Validation errors of the current graph.
     pub fn validate(&self) -> Vec<GlazeError> {
         self.project.validate()
@@ -92,6 +172,18 @@ impl Editor {
             self.undo_stack.remove(0);
         }
         self.redo_stack.clear();
+    }
+
+    /// Push a snapshot taken before a continuous interaction (for example a canvas
+    /// drag or a slider drag) onto the undo stack, but only if the project changed.
+    pub fn commit_snapshot(&mut self, before: Project) {
+        if before != self.project {
+            self.undo_stack.push(before);
+            if self.undo_stack.len() > self.max_history {
+                self.undo_stack.remove(0);
+            }
+            self.redo_stack.clear();
+        }
     }
 
     /// Undo the last graph edit. Returns false when there is nothing to undo.
@@ -132,6 +224,22 @@ impl Editor {
         Ok(())
     }
 
+    /// Generate a unique node id for a node type (`<type>`, `<type>_2`, ...).
+    pub fn unique_node_id(&self, node_type: &str) -> String {
+        let base = node_type.replace('-', "_");
+        if self.project.node(&base).is_none() {
+            return base;
+        }
+        let mut n = 2;
+        loop {
+            let id = format!("{base}_{n}");
+            if self.project.node(&id).is_none() {
+                return id;
+            }
+            n += 1;
+        }
+    }
+
     /// Remove a node and all connections that touch it.
     pub fn remove_node(&mut self, id: &str) -> Result<()> {
         if self.project.node(id).is_none() {
@@ -146,18 +254,38 @@ impl Editor {
         Ok(())
     }
 
-    /// Set (or add) one parameter value. The value is range and type checked later by
-    /// graph validation; this method only requires the node and parameter to exist.
-    pub fn set_param(&mut self, node_id: &str, param: &str, value: Json) -> Result<()> {
-        let node = self.project.node(node_id).ok_or_else(|| GlazeError::not_found(format!("node '{node_id}' does not exist")))?;
-        let spec = node_spec(&node.node_type).ok_or_else(|| GlazeError::validation(format!("unknown node type '{}'", node.node_type)))?;
+    fn check_param_target(&self, node_id: &str, param: &str) -> Result<()> {
+        let node = self
+            .project
+            .node(node_id)
+            .ok_or_else(|| GlazeError::not_found(format!("node '{node_id}' does not exist")))?;
+        let spec = node_spec(&node.node_type)
+            .ok_or_else(|| GlazeError::validation(format!("unknown node type '{}'", node.node_type)))?;
         if spec.param(param).is_none() {
             return Err(GlazeError::validation(format!(
                 "node type '{}' has no parameter '{param}'",
                 spec.id
             )));
         }
+        Ok(())
+    }
+
+    /// Set (or add) one parameter value and record an undo checkpoint. The value is
+    /// range and type checked later by graph validation; this method only requires the
+    /// node and parameter to exist.
+    pub fn set_param(&mut self, node_id: &str, param: &str, value: Json) -> Result<()> {
+        self.check_param_target(node_id, param)?;
         self.checkpoint();
+        if let Some(node) = self.project.nodes.iter_mut().find(|n| n.id == node_id) {
+            node.params.insert(param.to_string(), value);
+        }
+        Ok(())
+    }
+
+    /// Set one parameter value without recording history. Used for live dragging; pair
+    /// it with [`Editor::commit_snapshot`] when the interaction ends.
+    pub fn set_param_live(&mut self, node_id: &str, param: &str, value: Json) -> Result<()> {
+        self.check_param_target(node_id, param)?;
         if let Some(node) = self.project.nodes.iter_mut().find(|n| n.id == node_id) {
             node.params.insert(param.to_string(), value);
         }
@@ -166,12 +294,13 @@ impl Editor {
 
     /// Remove an explicit parameter value so the node falls back to its default.
     pub fn reset_param(&mut self, node_id: &str, param: &str) -> Result<()> {
-        let node = self.project.node(node_id).ok_or_else(|| GlazeError::not_found(format!("node '{node_id}' does not exist")))?;
-        let spec = node_spec(&node.node_type).ok_or_else(|| GlazeError::validation("unknown node type"))?;
-        if spec.param(param).is_none() {
-            return Err(GlazeError::validation(format!("node type '{}' has no parameter '{param}'", spec.id)));
-        }
-        if node.params.contains_key(param) {
+        self.check_param_target(node_id, param)?;
+        let has = self
+            .project
+            .node(node_id)
+            .map(|n| n.params.contains_key(param))
+            .unwrap_or(false);
+        if has {
             self.checkpoint();
             if let Some(node) = self.project.nodes.iter_mut().find(|n| n.id == node_id) {
                 node.params.remove(param);
@@ -180,7 +309,7 @@ impl Editor {
         Ok(())
     }
 
-    /// Rename a node's display label. `None` falls back to the node id.
+    /// Change a node's display label. `None` falls back to the node id.
     pub fn set_label(&mut self, node_id: &str, label: Option<String>) -> Result<()> {
         if self.project.node(node_id).is_none() {
             return Err(GlazeError::not_found(format!("node '{node_id}' does not exist")));
@@ -190,6 +319,30 @@ impl Editor {
             node.name = label.filter(|s| !s.trim().is_empty());
         }
         Ok(())
+    }
+
+    /// Move a node on the editor canvas (records an undo checkpoint).
+    pub fn move_node(&mut self, node_id: &str, x: f32, y: f32) -> Result<()> {
+        if self.project.node(node_id).is_none() {
+            return Err(GlazeError::not_found(format!("node '{node_id}' does not exist")));
+        }
+        if !x.is_finite() || !y.is_finite() {
+            return Err(GlazeError::validation("position must contain finite numbers"));
+        }
+        self.checkpoint();
+        if let Some(node) = self.project.nodes.iter_mut().find(|n| n.id == node_id) {
+            node.position = Some([x, y]);
+        }
+        Ok(())
+    }
+
+    /// Move a node without recording history (canvas drag in progress).
+    pub fn set_node_position_live(&mut self, node_id: &str, x: f32, y: f32) {
+        if x.is_finite() && y.is_finite() {
+            if let Some(node) = self.project.nodes.iter_mut().find(|n| n.id == node_id) {
+                node.position = Some([x, y]);
+            }
+        }
     }
 
     /// Connect an output to an input. Replaces any existing connection into that input.
@@ -318,5 +471,75 @@ mod tests {
         assert!(ed.add_node(Node::new("x", "not_a_node")).is_err());
         assert!(ed.set_param("missing", "value", json!(1)).is_err());
         assert_eq!(ed.undo_depth(), before);
+    }
+
+    #[test]
+    fn problems_link_validation_errors_to_nodes_ports_and_params() {
+        let mut ed = Editor::new(starter_project("Starter", 128));
+        ed.disconnect("material", "roughness").unwrap();
+        let problems = ed.problems();
+        let missing = problems
+            .iter()
+            .find(|p| p.error.message.contains("missing input 'roughness'"))
+            .expect("missing roughness problem");
+        assert_eq!(missing.node.as_deref(), Some("material"));
+        assert_eq!(missing.port.as_deref(), Some("roughness"));
+        assert!(missing.has_location());
+        assert!(missing.one_line().contains("material.roughness"));
+
+        let mut ed = Editor::new(starter_project("Starter", 128));
+        ed.set_param("roughness_value", "value", json!(9.0)).unwrap();
+        let problems = ed.problems();
+        let range = problems
+            .iter()
+            .find(|p| p.error.message.contains("outside the allowed range"))
+            .expect("range problem");
+        assert_eq!(range.node.as_deref(), Some("roughness_value"));
+        assert_eq!(range.param.as_deref(), Some("value"));
+
+        let mut ed = Editor::new(starter_project("Starter", 128));
+        ed.add_node(Node::new("badport", "uniform")).unwrap();
+        ed.connect("badport", "out", "material", "ao").unwrap();
+        // Force a bogus connection entry to check validation location.
+        let mut project = ed.project().clone();
+        project.connections.push(Connection::new("badport", "nope", "material", "base_color"));
+        let ed = Editor::new(project);
+        let problems = ed.problems();
+        let port = problems
+            .iter()
+            .find(|p| p.error.message.contains("has no output port 'nope'"))
+            .expect("bad output port problem");
+        assert_eq!(port.node.as_deref(), Some("badport"));
+        assert_eq!(port.port.as_deref(), Some("nope"));
+    }
+
+    #[test]
+    fn move_node_and_live_commit_coalesce_history() {
+        let mut ed = Editor::new(starter_project("Starter", 128));
+        let before = ed.project().clone();
+        ed.set_node_position_live("material", 10.0, 20.0);
+        ed.set_node_position_live("material", 30.0, 40.0);
+        assert_eq!(ed.undo_depth(), 0);
+        ed.commit_snapshot(before);
+        assert_eq!(ed.undo_depth(), 1);
+        assert_eq!(ed.project().node("material").unwrap().position, Some([30.0, 40.0]));
+        ed.undo();
+        assert_eq!(ed.project().node("material").unwrap().position, None);
+        assert!(ed.move_node("material", 5.0, 6.0).is_ok());
+        assert_eq!(ed.undo_depth(), 1);
+        assert!(ed.move_node("material", f32::NAN, 0.0).is_err());
+    }
+
+    #[test]
+    fn unique_node_id_and_replace_project_reset_state() {
+        let mut ed = Editor::new(starter_project("Starter", 128));
+        assert_eq!(ed.unique_node_id("uniform"), "uniform");
+        ed.add_node(Node::new("uniform", "uniform")).unwrap();
+        assert_eq!(ed.unique_node_id("uniform"), "uniform_2");
+        ed.select(Some("uniform")).unwrap();
+        ed.replace_project(starter_project("Other", 64));
+        assert!(!ed.is_dirty());
+        assert_eq!(ed.selected(), None);
+        assert_eq!(ed.undo_depth(), 0);
     }
 }

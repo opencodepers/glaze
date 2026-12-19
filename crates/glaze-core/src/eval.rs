@@ -115,7 +115,8 @@ pub fn evaluate(project: &Project, resolution: Option<usize>) -> Result<Evaluati
         }
         let produced = {
             let get = |port: &str| -> Option<&Image> { inputs.get(port) };
-            eval_node(spec, node_id, params, &get, size, size, scale, project_seed)?
+            eval_node(spec, node_id, params, &get, size, size, scale, project_seed)
+                .map_err(|e| e.with_node(node_id.clone()))?
         };
         if produced.len() != spec.outputs.len() {
             return Err(GlazeError::evaluation(format!(
@@ -124,7 +125,8 @@ pub fn evaluate(project: &Project, resolution: Option<usize>) -> Result<Evaluati
                 spec.id,
                 produced.len(),
                 spec.outputs.len()
-            )));
+            ))
+            .with_node(node_id.clone()));
         }
         for (pspec, image) in spec.outputs.iter().zip(produced) {
             outputs.insert((node_id.clone(), pspec.name.to_string()), image);
@@ -143,7 +145,11 @@ fn resolve_material(
         outputs
             .get(&(id.to_string(), port.to_string()))
             .cloned()
-            .ok_or_else(|| GlazeError::evaluation(format!("missing evaluated output '{id}.{port}'")))
+            .ok_or_else(|| {
+                GlazeError::evaluation(format!("missing evaluated output '{id}.{port}'"))
+                    .with_node(id)
+                    .with_port(port)
+            })
     };
     let material_node = project.nodes.iter().find(|n| n.node_type == "material");
     if let Some(m) = material_node {
@@ -167,11 +173,17 @@ fn resolve_material(
             .ok_or_else(|| GlazeError::evaluation(format!("missing output node '{node_type}'")))?;
         let conn = project.input_connection(&node.id, "in").ok_or_else(|| {
             GlazeError::evaluation(format!("output node '{}' has no input image", node.id))
+                .with_node(node.id.clone())
+                .with_port("in")
         })?;
         outputs
             .get(&(conn.from_node.clone(), conn.from_port.clone()))
             .cloned()
-            .ok_or_else(|| GlazeError::evaluation(format!("missing evaluated input for '{node_type}'")))
+            .ok_or_else(|| {
+                GlazeError::evaluation(format!("missing evaluated input for '{node_type}'"))
+                    .with_node(conn.from_node.clone())
+                    .with_port(conn.from_port.clone())
+            })
     };
     let base_color = marker_input("pbr_base_color")?.to_rgba();
     let height = marker_input("pbr_height")?.to_gray();

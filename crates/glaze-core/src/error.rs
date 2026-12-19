@@ -33,21 +33,62 @@ impl ErrorKind {
     }
 }
 
-/// A Glaze error with an optional subject (file, node, port or parameter).
+/// A Glaze error with an optional subject (file, node, port or parameter) and
+/// optional structured editor location (node id, port name, parameter name).
 #[derive(Debug, Clone)]
 pub struct GlazeError {
     pub kind: ErrorKind,
     pub message: String,
     pub subject: Option<String>,
+    /// Node id that caused or owns this error, when known.
+    pub node: Option<String>,
+    /// Port name on `node` that caused this error, when known.
+    pub port: Option<String>,
+    /// Parameter name on `node` that caused this error, when known.
+    pub param: Option<String>,
 }
 
 impl GlazeError {
     pub fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
-        Self { kind, message: message.into(), subject: None }
+        Self {
+            kind,
+            message: message.into(),
+            subject: None,
+            node: None,
+            port: None,
+            param: None,
+        }
     }
 
     pub fn with_subject(mut self, subject: impl Into<String>) -> Self {
         self.subject = Some(subject.into());
+        self
+    }
+
+    /// Attach the node that owns this error (used by the editor error list).
+    pub fn with_node(mut self, node: impl Into<String>) -> Self {
+        let node = node.into();
+        if !node.is_empty() {
+            self.node = Some(node);
+        }
+        self
+    }
+
+    /// Attach the port on the owning node that caused this error.
+    pub fn with_port(mut self, port: impl Into<String>) -> Self {
+        let port = port.into();
+        if !port.is_empty() {
+            self.port = Some(port);
+        }
+        self
+    }
+
+    /// Attach the parameter on the owning node that caused this error.
+    pub fn with_param(mut self, param: impl Into<String>) -> Self {
+        let param = param.into();
+        if !param.is_empty() {
+            self.param = Some(param);
+        }
         self
     }
 

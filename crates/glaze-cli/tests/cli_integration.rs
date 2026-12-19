@@ -34,7 +34,7 @@ fn png_header(bytes: &[u8]) -> (u8, u8) {
 fn version_and_help_cover_the_cli() {
     let (ok, out, _) = run(&["--version"]);
     assert!(ok);
-    assert!(out.contains("glaze 0.1.0"), "version output: {out}");
+    assert!(out.contains("glaze 0.2.0"), "version output: {out}");
     let (ok, out, _) = run(&["--help"]);
     assert!(ok);
     for cmd in ["new", "info", "validate", "graph", "nodes", "render", "preview", "tile-check", "batch", "mcp", "mcp-docs", "presets", "bench"] {

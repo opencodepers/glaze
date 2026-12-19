@@ -6,9 +6,9 @@ It is a native Rust application for Linux, macOS and Windows. There is no web wr
 
 - **`glaze`** — the command line tool for authoring, validating, rendering, batch jobs and benchmarks.
 - **`glaze mcp`** — a built-in Model Context Protocol server (stdio, JSON-RPC 2.0) with 17 tools, so an AI assistant can build and render materials directly.
-- **`glaze-app`** — the editor document model crate (selection, edits, undo/redo). The graphical shell is the v0.2.0 milestone; v0.1.0 has no editor window.
+- **`glaze-app`** — the native interactive editor window (egui on the wgpu renderer): node canvas, parameter inspector, live lit and 2x2 tiled previews, export dialog, file dialogs and an error list linked to nodes and ports.
 
-Glaze v0.1.0 is the graph core, PBR map pipeline and CLI/MCP release. Read [Limits](#limits) before you rely on it.
+Glaze v0.2.0 is the interactive editor release. It adds the native `glaze-app` window on top of the v0.1.0 graph core, PBR map pipeline and CLI/MCP server. Read [Limits](#limits) before you rely on it.
 
 ## Showcase
 
@@ -33,17 +33,31 @@ Each preset has a map set, a 2×2 tiled preview and a node graph drawing in `exa
 
 ![Brick Wall node graph](examples/renders/brick_wall_graph.png)
 
+### Editor screenshots
+
+These are real frames captured by the `glaze-app` window under Xvfb with Mesa llvmpipe (software Vulkan on Linux; no hardware GPU and no real macOS or Windows run). They are rebuilt by `scripts/build-showcase.sh` and the showcase workflow.
+
+| Editor open | Node edit |
+|---|---|
+| ![Editor open with Brick Wall](examples/renders/editor-open.png) | ![Editor with an edited node](examples/renders/editor-node-edit.png) |
+
+| Export dialog | Error list linked to a node and port |
+|---|---|
+| ![Export dialog](examples/renders/editor-export.png) | ![Editor error list](examples/renders/editor-errors.png) |
+
 ## Install
 
 Prebuilt archives are attached to the [GitHub release](https://github.com/opencodepers/glaze/releases):
 
 | Platform | Archive |
 |---|---|
-| Linux x86_64 | `glaze-v0.1.0-linux-x86_64.tar.gz` |
-| macOS arm64 | `glaze-v0.1.0-macos-arm64.tar.gz` |
-| Windows x86_64 | `glaze-v0.1.0-windows-x86_64.zip` |
+| Linux x86_64 | `glaze-v0.2.0-linux-x86_64.tar.gz` |
+| macOS arm64 | `glaze-v0.2.0-macos-arm64.tar.gz` |
+| Windows x86_64 | `glaze-v0.2.0-windows-x86_64.zip` |
 
-Each archive contains `glaze` (and `glaze.exe` on Windows), `glaze-mcp`, the six example `.glaze` materials, the README, the docs and the MIT licence. Verify with `sha256sum -c <asset>.sha256` or `SHA256SUMS.txt`.
+Each archive contains `glaze`, `glaze-mcp` and `glaze-app` (`.exe` on Windows), the six example `.glaze` materials, the README, the docs and the MIT licence. Verify with `sha256sum -c <asset>.sha256` or `SHA256SUMS.txt`.
+
+Linux binaries are built on Ubuntu 24.04 but need only glibc 2.35 or newer at runtime (the v0.1.0 `glaze` binary's highest symbol version is `GLIBC_2.35`, checked with `readelf --version-info` / `objdump -T`; it ran on Debian 12 with glibc 2.36). Release binaries are unsigned.
 
 From source (Rust stable, tested with rustc 1.100.1):
 
@@ -51,10 +65,10 @@ From source (Rust stable, tested with rustc 1.100.1):
 git clone https://github.com/opencodepers/glaze
 cd glaze
 cargo build --release --workspace
-# binaries: target/release/glaze and target/release/glaze-mcp
+# binaries: target/release/glaze, target/release/glaze-mcp and target/release/glaze-app
 ```
 
-Lit previews need a working wgpu backend (Vulkan, Metal or DX12). Map evaluation, export, tiling checks and tiled previews are CPU only.
+Lit previews and the editor window need a working wgpu backend (Vulkan, Metal or DX12) and a display. Map evaluation, export, tiling checks and tiled previews are CPU only.
 
 ## Quickstart
 
@@ -86,13 +100,23 @@ glaze preview demo.glaze --out out/brick_height_tiled.png --mode tiled --map hei
 # Draw the graph
 glaze graph demo.glaze --format png --output out/graph.png
 glaze graph demo.glaze --format mermaid
+
+# Open the native interactive editor
+glaze-app
+glaze-app --open examples/materials/brick_wall.glaze
+glaze-app --preset brick_wall
 ```
+
+In the editor: pan by dragging empty canvas or the middle mouse button, zoom with the scroll wheel, drag nodes to place them, drag from an output port to an input port to connect, drag a connected input to re-route, right-click an input to disconnect, add nodes from the palette, edit parameters in the inspector, watch the live lit and 2x2 tiled previews refresh, undo/redo with Ctrl+Z / Ctrl+Shift+Z, save with Ctrl+S, and open the export dialog with Export... (or Ctrl+E). The error list at the bottom links each validation or evaluation error to its node and port with a Locate button.
+
+`glaze-app --preset brick_wall --view edit --size 1280x800 --screenshot editor.png` runs the same window non-interactively for smoke tests and screenshots (on headless Linux wrap it in `xvfb-run -a -s "-screen 0 1280x800x24"`).
 
 `glaze render` writes: `basecolor.png` (8-bit sRGB RGB), `height.png`, `roughness.png`, `metallic.png`, `ao.png` (linear grayscale, 8 or 16 bit), `normal.png` and `orm.png` (linear RGB, 8 or 16 bit), `preview_tiled.png` (2×2 base colour), `manifest.json` (file list, fingerprints, conventions), and `preview_lit.png` unless `--no-previews` is given. ORM packs R = AO, G = roughness, B = metallic. Normal maps use the OpenGL convention by default; `--normal directx` flips green.
 
-## Features in v0.1.0
+## Features in v0.2.0
 
-- **Workspace crates:** `glaze-core` (graph, node library, evaluation, export, tiling, graph drawing), `glaze-render` (wgpu lit preview and thumbnails), `glaze-cli` (binary `glaze`), `glaze-mcp` (library and binary `glaze-mcp`), `glaze-app` (editor document model with undo/redo, tested headless).
+- **Native interactive editor (`glaze-app`):** egui 0.29 on eframe's wgpu renderer, no web wrapper and no Python. Node canvas with pan/zoom, node placement and selection, connection editing and a searchable node palette; per-node parameter inspector; live lit preview and 2x2 tiled preview (all seven maps, OpenGL/DirectX normals) that refresh when the graph or a parameter changes; undo/redo, dirty tracking, new from starter or preset; native open/save file dialogs; export dialog with size, map selection, 8/16-bit, normal convention and previews; error list linked to nodes and ports. Supported on Linux, macOS and Windows.
+- **Workspace crates:** `glaze-core` (graph, node library, evaluation, export, tiling, graph drawing), `glaze-render` (wgpu 22 lit preview and thumbnails), `glaze-cli` (binary `glaze`), `glaze-mcp` (library and binary `glaze-mcp`), `glaze-app` (editor document model plus the native editor binary).
 - **`.glaze` project format:** versioned JSON (`"format": "glaze"`, `"version": 1`), strict validation with stable error codes, helpful node/port/parameter messages and a clear "upgrade Glaze" message for newer files. See [docs/FORMAT.md](docs/FORMAT.md).
 - **Typed graph:** `gray` and `color` ports, cycle detection, missing input and type mismatch checks. A `gray` output can feed a `color` input (replicated); a `color` output cannot feed a `gray` input.
 - **47 node types** in six categories:
@@ -110,7 +134,7 @@ glaze graph demo.glaze --format mermaid
 - **CLI:** `new`, `info`, `validate`, `graph`, `nodes`, `render`, `preview`, `tile-check`, `batch`, `mcp`, `mcp-docs`, `presets`, `bench`. See [docs/CLI.md](docs/CLI.md).
 - **MCP server:** 17 tools over newline-delimited JSON-RPC 2.0 (protocol `2024-11-05`), stateless and file-path based. See [docs/MCP.md](docs/MCP.md).
 - **Six presets** in `examples/materials/`: `brick_wall`, `wood_planks`, `rusted_metal`, `concrete`, `fabric_weave`, `cobblestone`.
-- **Showcase:** 18 top-level PNG renders plus six full map sets in `examples/renders/`, rebuilt by `scripts/build-showcase.sh`.
+- **Showcase:** 18 top-level preset PNG renders, 4 real editor screenshots plus six full map sets in `examples/renders/`, rebuilt by `scripts/build-showcase.sh`.
 
 ## Repository layout
 
@@ -120,7 +144,7 @@ crates/
   glaze-render/  wgpu offscreen lit preview shader and PNG writer
   glaze-cli/     the `glaze` binary
   glaze-mcp/     MCP server library and `glaze-mcp` binary
-  glaze-app/     editor document model (undo/redo); GUI shell planned for v0.2.0
+  glaze-app/     editor document model and native editor binary (egui + wgpu)
 docs/            CLI, MCP, FORMAT, NODES, CHANGELOG, ROADMAP, PERFORMANCE, DECISIONS
 examples/
   materials/     six preset .glaze projects
@@ -135,22 +159,34 @@ scripts/         build-showcase.sh, gen-nodes-doc.sh, bench.sh
 cargo test --workspace
 ```
 
-The suite covers noise periodicity and math, image wrapping, blend math, graph validation and version handling, a golden fingerprint, all 47 node types (evaluation and seamless tiling of every output), all six presets (validation, evaluation, tiling, distinct fingerprints), PNG bit-depth and normal-convention layout, CLI commands against the real binary, and the MCP stdio protocol. The automated tests need no GPU. Lit previews are exercised by the `showcase` workflow on Mesa llvmpipe and by the benchmark run recorded in `docs/PERFORMANCE.md`.
+The suite covers noise periodicity and math, image wrapping, blend math, graph validation and version handling, a golden fingerprint, all 47 node types (evaluation and seamless tiling of every output), all six presets (validation, evaluation, tiling, distinct fingerprints), PNG bit-depth and normal-convention layout, CLI commands against the real binary, the MCP stdio protocol, the editor document model (selection, edits, undo/redo, error linking to nodes/ports/params, node moves), canvas transforms/layout/hit tests and the export runner.
+
+The window and UI smoke tests in `crates/glaze-app/tests/ui_smoke.rs` open the real editor window, load a preset, build a graph, edit a parameter, render frames and capture real screenshots. They run in the Linux CI `editor-ui-smoke` job under Xvfb with Mesa llvmpipe (software Vulkan) and skip themselves when no display is available:
+
+```bash
+xvfb-run -a -s "-screen 0 1280x800x24" \
+  cargo test -p glaze-app --test ui_smoke --locked -- --nocapture --test-threads=1
+```
+
+Lit previews are also exercised by the `showcase` workflow on Mesa llvmpipe and by the benchmark run recorded in `docs/PERFORMANCE.md`.
 
 ## Limits
 
-These are the real limits of v0.1.0. Do not assume more.
+These are the real limits of v0.2.0. Do not assume more.
 
-- **No graphical editor yet.** `glaze-app` is a document model only. Authoring happens through `.glaze` files, the CLI, MCP or your own code using `glaze-core`. An interactive editor is v0.2.0.
+- **Editor verified only under Xvfb with software Vulkan.** The editor was run and screenshotted only under Xvfb on Linux with Mesa llvmpipe (software Vulkan, CPU). No hardware GPU was available, and there was no real macOS or Windows run; the macOS and Windows editor binaries are built by the release workflow but were not launched on those operating systems. Release binaries are unsigned.
+- **Editor previews are interactive quality.** The editor evaluates previews at up to 256 px and renders the lit preview at 320 px so edits stay responsive on the VM; final output comes from the export dialog or CLI at full size. Preview evaluation and lit rendering run synchronously on the UI thread, so large graphs can lag.
+- **Editor workflow scope.** The editor has no node groups, comments, copy/paste, auto-layout or multi-select yet; node positions are stored in `.glaze` `position` fields (auto-layout is used for nodes without one). Text fields edit in place; drags coalesce into one undo step.
 - **Preview shader, not a DCC renderer.** The lit preview is a compact GGX studio shader for judging materials. It is not a path tracer and does not match Substance Designer, Unreal, Unity or Blender lighting.
 - **CPU evaluation, single-threaded.** Evaluation, filtering, tiling checks and PNG encoding run on one CPU thread. There is no GPU evaluation. 2048 px maps work but are slow; see [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 - **Presets are procedural approximations.** The six materials read clearly as brick, timber, corroded steel, concrete, twill cloth and cobbles, and they tile, but they are stylised procedural patterns, not scans. They will not fool a look-dev artist at close range.
 - **Node library scope.** 47 nodes cover a solid first library, but there are no dedicated mask/scatter nodes, no blend layers, no post-processing stack, no parallax/height-blend and no user-defined nodes yet. Those are later roadmap milestones.
-- **No hardware GPU was available to test.** wgpu was exercised only on Mesa llvmpipe (software Vulkan, CPU) on the Linux benchmark VM. Hardware Vulkan, macOS Metal and Windows DX12 runs are built by CI/release workflows but were not run on real hardware in this release. The macOS and Windows archives are cross-compiled in GitHub Actions and were not smoke-run on those operating systems.
+- **No hardware GPU was available to test.** wgpu was exercised only on Mesa llvmpipe (software Vulkan, CPU) on the Linux benchmark VM. Hardware Vulkan, macOS Metal and Windows DX12 runs are built by CI/release workflows but were not run on real hardware in this release. The macOS and Windows archives are cross-compiled in GitHub Actions and the binaries were not run on those operating systems (the archive smoke test only extracts them and runs `--version` on Linux).
 - **Format v1 is intentionally small.** Textures are square, power-of-two is not enforced (any 64–4096 px), there are no subgraphs, groups, comments, metadata blocks or embedded previews.
 - **Determinism is within one build.** Evaluation uses f32 math and deterministic ordering. Same binary and inputs give bit-identical results. Different CPUs, compilers or future Glaze versions may differ in the last bit of a float; the format version and changelog will mark deliberate node-math changes.
 - **Batch mode is sequential.** `glaze batch` runs jobs one after another on one machine; there is no farm or queue yet.
 - **No thumbnails in project files, no GLB/EXR export.** GLB was optional and is not implemented; EXR is v0.5.0.
+- **Linux glibc floor.** Linux binaries need glibc 2.35 or newer (highest symbol version `GLIBC_2.35` in the v0.1.0 binary; it ran on Debian 12, glibc 2.36). The v0.1.0 report's GLIBC 2.39 claim was wrong and is corrected here.
 
 ## Documentation
 

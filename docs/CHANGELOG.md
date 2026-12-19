@@ -2,6 +2,42 @@
 
 All notable changes to Glaze are documented here. The format follows Keep a Changelog and the project uses semantic versioning. The release workflow publishes the section for the tagged version as the GitHub release body.
 
+## [0.2.0] - 2026-12-19
+
+### Added
+
+- Native interactive editor window `glaze-app` (Rust, egui 0.29 on eframe's wgpu renderer; no web wrapper, no Python) for Linux, macOS and Windows.
+- Node canvas: pan (drag empty space or middle mouse), zoom (scroll wheel), node placement (drag nodes; positions are saved in the `position` field of `.glaze` files), adding nodes from the searchable palette, selection, connection editing (drag from an output to an input, drag a connected input to re-route it, right-click an input or use the inspector to disconnect) and type compatibility checks.
+- Per-node parameter inspector: float sliders, integers, booleans, enums, colours and text, with reset-to-default, label editing, delete node and a list of input connections.
+- Live lit preview (wgpu PBR shader) and 2x2 tiled preview (any of the seven maps, OpenGL or DirectX normals) inside the window; both refresh when the graph or a parameter changes. The editor evaluates previews at up to 256 px and shows the wgpu adapter with a software-rasteriser note.
+- Undo/redo wired to the editor document model (add/remove node, connect/disconnect, parameter edits, node moves, project settings); dirty tracking (`*` in the title bar and toolbar); New from the starter graph or any preset; Open, Save and Save As with native file dialogs (`rfd`); shortcuts Ctrl+Z, Ctrl+Shift+Z / Ctrl+Y, Ctrl+S, Ctrl+O, Ctrl+E and Delete.
+- Export dialog matching the CLI options: map size (64-4096), map selection (basecolor, height, normal, roughness, metallic, ao, orm), 8/16-bit data maps, OpenGL/DirectX normals, tiled and lit previews with preview size, and an output folder browser. It shows the exported file list, adapter note and errors.
+- Error list linked to nodes and ports: `GlazeError` now carries optional structured `node`, `port` and `param` fields, filled by graph validation and evaluation. The editor lists each error with a Locate button that selects the node, centres the canvas and highlights the port in red.
+- `glaze-app` command line options for automation and screenshots: `--open`, `--preset`, `--view open|edit|export|errors`, `--screenshot`, `--size WxH`, `--frames N`, `--version`.
+- Tests: editor model tests (now also error linking, node moves, snapshot coalescing, unique ids, project replacement), canvas transform/layout/hit-test unit tests, export runner tests, and window/UI smoke tests (`crates/glaze-app/tests/ui_smoke.rs`) that open the real window, load a graph, build a graph, edit a parameter, render frames and capture real screenshots under Xvfb with llvmpipe.
+- Showcase: real editor screenshots `editor-open.png`, `editor-node-edit.png`, `editor-export.png` and `editor-errors.png` in `examples/renders/`, rebuilt by `scripts/build-showcase.sh` and the showcase workflow under Xvfb.
+- CI: new Linux `editor-ui-smoke` job that installs Xvfb, `x11-xkb-utils` (xkbcomp) and Mesa llvmpipe, then runs the window smoke tests and captures screenshots with the app.
+- Release archives now bundle `glaze-app` (and `glaze-app.exe` on Windows) alongside `glaze` and `glaze-mcp`, and the archive smoke test runs `glaze-app --version`.
+
+### Changed
+
+- Workspace version bumped to 0.2.0.
+- `glaze-render` upgraded from wgpu 0.20 to wgpu 22 so it shares one wgpu version with the editor's egui-wgpu 0.29 (two wgpu versions caused duplicate linker symbols). The preview shader and offscreen render behavior are unchanged.
+- `glaze-core` export gained `export_map_set_selected` for the editor's map selection; `export_map_set` calls it with all maps and previews, so CLI output is unchanged.
+- README, CLI, DECISIONS, PERFORMANCE, ROADMAP and CHANGELOG updated for v0.2.0.
+
+### Fixed
+
+- Corrected the overstated Linux binary note from the v0.1.0 report: the published `glaze` v0.1.0 Linux binary does not require GLIBC 2.39. `readelf --version-info` and `objdump -T` show its highest symbol version is `GLIBC_2.35`, and it ran on Debian 12 (glibc 2.36). It is built on Ubuntu 24.04 (glibc 2.39) but does not need that glibc at runtime; the Linux binaries need a glibc-based x86_64 distribution with glibc 2.35 or newer.
+
+### Known limits
+
+- The editor was verified only under Xvfb on Linux with Mesa llvmpipe (software Vulkan, CPU). No hardware GPU was available, and there was no real macOS or Windows run; those editor binaries are built by the release workflow but were not launched on real macOS or Windows machines.
+- Release binaries are unsigned (no code signing or notarisation).
+- Editor previews evaluate at up to 256 px and the lit preview at 320 px for responsiveness. Final exports use the chosen size (up to 4096 px).
+- Editor preview evaluation and lit rendering run synchronously on the UI thread, and evaluation is still single-threaded; large graphs can lag on this VM.
+- Other v0.1.0 limits still apply: 47 node types with no mask/scatter/layer stack, CPU evaluation, no EXR/GLB, sequential batch mode.
+
 ## [0.1.0] - 2026-12-19
 
 ### Added
@@ -36,4 +72,5 @@ All notable changes to Glaze are documented here. The format follows Keep a Chan
 - Evaluation and batch jobs are single-threaded and sequential; 2048 px maps are slow.
 - Node library is 47 nodes; masks/scatter, material layers, post-processing, interchange formats (USD/glTF/EXR), plugins and a library/farm are later milestones.
 
+[0.2.0]: https://github.com/opencodepers/glaze/releases/tag/v0.2.0
 [0.1.0]: https://github.com/opencodepers/glaze/releases/tag/v0.1.0

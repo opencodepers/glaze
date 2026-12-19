@@ -181,7 +181,7 @@ pub fn material_fingerprint(maps: &MaterialMaps) -> u64 {
     h
 }
 
-/// Write the seven PBR maps (PNG), a 2x2 tiled preview of the base colour and
+/// Write all seven PBR maps (PNG), a 2x2 tiled preview of the base colour and
 /// `manifest.json` into `out_dir`. The lit preview is written by `glaze-render`.
 pub fn export_map_set(
     maps: &MaterialMaps,
@@ -191,14 +191,46 @@ pub fn export_map_set(
     bit_depth: u8,
     convention: NormalConvention,
 ) -> Result<ExportManifest> {
+    export_map_set_selected(maps, name, seed, out_dir, bit_depth, convention, &MAP_KEYS, true)
+}
+
+/// Write a selected subset of the PBR maps (PNG), an optional 2x2 tiled base colour
+/// preview and `manifest.json` into `out_dir`. Used by the editor's export dialog so its
+/// options match the CLI (size, bit depth, normal convention, previews) plus map choice.
+pub fn export_map_set_selected(
+    maps: &MaterialMaps,
+    name: &str,
+    seed: u64,
+    out_dir: &Path,
+    bit_depth: u8,
+    convention: NormalConvention,
+    selected: &[&str],
+    write_tiled_preview: bool,
+) -> Result<ExportManifest> {
     if bit_depth != 8 && bit_depth != 16 {
         return Err(GlazeError::usage(format!("bit depth must be 8 or 16, got {bit_depth}")));
+    }
+    if selected.is_empty() {
+        return Err(GlazeError::usage("select at least one map to export"));
+    }
+    let mut keys: Vec<&str> = Vec::new();
+    for key in MAP_KEYS {
+        if selected.contains(&key) {
+            keys.push(key);
+        }
+    }
+    for key in selected {
+        if !MAP_KEYS.contains(key) {
+            return Err(GlazeError::usage(format!(
+                "unknown map '{key}'; choose basecolor, height, normal, roughness, metallic, ao or orm"
+            )));
+        }
     }
     std::fs::create_dir_all(out_dir)
         .map_err(|e| GlazeError::io(format!("cannot create '{}': {e}", out_dir.display())))?;
     let normal = normal_for_convention(maps, convention);
     let mut files = Vec::new();
-    for key in MAP_KEYS {
+    for key in keys {
         let (image, color_space, channels, depth, force_rgb8): (&Image, &str, &str, u8, bool) = match key {
             "basecolor" => (&maps.base_color, "srgb", "rgb", 8, true),
             "height" => (&maps.height, "linear", "gray", bit_depth, false),
@@ -224,9 +256,14 @@ pub fn export_map_set(
     }
 
     // 2x2 tiled base colour preview. Keep it small enough to inspect seams at a glance.
-    let tiled = maps.base_color.tiled(2);
-    let preview_bytes = encode_png(&tiled, 8, true)?;
-    write_bytes(&out_dir.join("preview_tiled.png"), &preview_bytes)?;
+    let preview_tiled = if write_tiled_preview {
+        let tiled = maps.base_color.tiled(2);
+        let preview_bytes = encode_png(&tiled, 8, true)?;
+        write_bytes(&out_dir.join("preview_tiled.png"), &preview_bytes)?;
+        "preview_tiled.png".to_string()
+    } else {
+        String::new()
+    };
 
     let manifest = ExportManifest {
         format: "glaze-maps".to_string(),
@@ -238,7 +275,7 @@ pub fn export_map_set(
         normal_convention: convention,
         data_bit_depth: bit_depth,
         files,
-        preview_tiled: "preview_tiled.png".to_string(),
+        preview_tiled,
         notes: "basecolor is 8-bit sRGB RGB. Data maps are linear 8/16-bit PNG (grayscale for height/roughness/metallic/ao, RGB for normal/orm). normal follows normal_convention. orm packs R=AO, G=roughness, B=metallic. preview_lit.png is a wgpu lit preview written alongside this manifest when previews are enabled.".to_string(),
     };
     let json = serde_json::to_string_pretty(&manifest)

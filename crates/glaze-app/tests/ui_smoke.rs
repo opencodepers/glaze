@@ -1,0 +1,232 @@
+//! Window and UI smoke tests for the native editor.
+//!
+//! These tests open the real `glaze-app` window (wgpu + egui), build a graph, edit a
+//! parameter, render frames and capture real screenshots. They need an X display and
+//! a wgpu adapter, so on Linux CI they run under Xvfb with Mesa llvmpipe:
+//!
+//! ```bash
+//! xvfb-run -a -s "-screen 0 1280x800x24" \
+//!   cargo test -p glaze-app --test ui_smoke --locked -- --nocapture
+//! ```
+//!
+//! Without `DISPLAY` (for example on macOS/Windows CI runners or a plain
+//! `cargo test --workspace`) the window tests skip themselves with a clear message
+//! instead of failing for lack of a display. Set `GLAZE_REQUIRE_DISPLAY=1` to turn a
+//! missing display into a failure.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn app_bin() -> PathBuf {
+    PathBuf::from(env!("CARGO_BIN_EXE_glaze-app"))
+}
+
+fn have_display() -> bool {
+    if std::env::var_os("DISPLAY").is_some() || std::env::var_os("WAYLAND_DISPLAY").is_some() {
+        return true;
+    }
+    if std::env::var("GLAZE_REQUIRE_DISPLAY").is_ok() {
+        panic!("GLAZE_REQUIRE_DISPLAY is set but DISPLAY/WAYLAND_DISPLAY is not available");
+    }
+    eprintln!("skipping window smoke test: no DISPLAY (run under xvfb-run on headless Linux)");
+    false
+}
+
+fn temp_out(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("glaze-app-ui-{}-{}", std::process::id(), name));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.join(format!("{name}.png"))
+}
+
+fn read_png(path: &Path) -> (u32, u32, Vec<u8>) {
+    let file = std::fs::File::open(path).unwrap_or_else(|e| panic!("cannot open {}: {e}", path.display()));
+    let decoder = png::Decoder::new(std::io::BufReader::new(file));
+    let mut reader = decoder.read_info().expect("png header");
+    let mut buf = vec![0u8; reader.output_buffer_size()];
+    let info = reader.next_frame(&mut buf).expect("png frame");
+    (info.width, info.height, buf[..info.buffer_size()].to_vec())
+}
+
+fn assert_real_ui_screenshot(path: &Path, width: u32, height: u32) {
+    let (w, h, pixels) = read_png(path);
+    assert_eq!((w, h), (width, height), "screenshot size must match --size");
+    assert!(pixels.len() >= (w * h) as usize, "pixel buffer too small");
+    // A real UI frame is not a flat colour: check colour variance and a few samples.
+    let first = pixels[0];
+    let mut distinct = std::collections::BTreeSet::new();
+    let step = (pixels.len() / 4096).max(1);
+    let mut i = 0;
+    let mut non_uniform_blocks = 0usize;
+    while i + 2 < pixels.len() {
+        let key = (pixels[i], pixels[i + 1], pixels[i + 2]);
+        distinct.insert(key);
+        if key.0 != first && key.1 != first && key.2 != first {
+            non_uniform_blocks += 1;
+        }
+        i += step;
+    }
+    assert!(distinct.len() > 25, "screenshot looks blank: only {} distinct sampled colours", distinct.len());
+    assert!(non_uniform_blocks > 20, "screenshot looks mostly uniform: {} differing samples", non_uniform_blocks);
+}
+
+fn run_automated(args: &[&str]) -> String {
+    let output = Command::new(app_bin())
+        .args(args)
+        .output()
+        .expect("failed to launch glaze-app");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "glaze-app {:?} failed with {:?}\nstdout:\n{}\nstderr:\n{}",
+        args,
+        output.status.code(),
+        stdout,
+        stderr
+    );
+    stdout.to_string()
+}
+
+fn smoke_fields(line: &str) -> std::collections::BTreeMap<String, String> {
+    let mut out = std::collections::BTreeMap::new();
+    for part in line.split_whitespace().skip(1) {
+        if let Some((k, v)) = part.split_once('=') {
+            out.insert(k.to_string(), v.to_string());
+        }
+    }
+    out
+}
+
+fn smoke_line(stdout: &str) -> std::collections::BTreeMap<String, String> {
+    let line = stdout
+        .lines()
+        .find(|l| l.starts_with("glaze-app smoke:"))
+        .unwrap_or_else(|| panic!("no smoke summary printed:\n{stdout}"));
+    smoke_fields(line)
+}
+
+#[test]
+fn version_flag_needs_no_window() {
+    let output = Command::new(app_bin()).arg("--version").output().expect("run glaze-app --version");
+    assert!(output.status.success());
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(text.starts_with("glaze-app 0.2.0"), "unexpected version line: {text}");
+}
+
+#[test]
+fn window_opens_preset_and_captures_editor_open() {
+    if !have_display() {
+        return;
+    }
+    let shot = temp_out("editor-open");
+    let stdout = run_automated(&[
+        "--preset",
+        "brick_wall",
+        "--view",
+        "open",
+        "--size",
+        "1280x800",
+        "--screenshot",
+        shot.to_str().unwrap(),
+    ]);
+    let fields = smoke_line(&stdout);
+    assert_eq!(fields.get("view").map(String::as_str), Some("open"));
+    assert_eq!(fields.get("preview").map(String::as_str), Some("lit+tiled"));
+    assert_eq!(fields.get("valid").map(String::as_str), Some("true"));
+    assert!(fields["nodes"].parse::<usize>().unwrap() >= 20, "brick_wall graph should be loaded");
+    assert_eq!(fields.get("dirty").map(String::as_str), Some("false"));
+    assert_real_ui_screenshot(&shot, 1280, 800);
+    let _ = std::fs::remove_file(&shot);
+}
+
+#[test]
+fn window_builds_graph_edits_parameter_and_renders_frames() {
+    if !have_display() {
+        return;
+    }
+    let shot = temp_out("editor-node-edit");
+    let stdout = run_automated(&[
+        "--preset",
+        "brick_wall",
+        "--view",
+        "edit",
+        "--size",
+        "1280x800",
+        "--screenshot",
+        shot.to_str().unwrap(),
+    ]);
+    let fields = smoke_line(&stdout);
+    assert_eq!(fields.get("view").map(String::as_str), Some("edit"));
+    assert_eq!(fields.get("preview").map(String::as_str), Some("lit+tiled"));
+    assert_eq!(fields.get("valid").map(String::as_str), Some("true"));
+    // Graph build: brick_wall has 21 nodes / 29 connections; the edit view adds a
+    // uniform node and connects it to material.roughness, replacing that input's
+    // existing connection, so the connection count stays 29.
+    assert_eq!(fields.get("nodes").map(String::as_str), Some("22"));
+    assert_eq!(fields.get("connections").map(String::as_str), Some("29"));
+    assert_eq!(fields.get("selected").map(String::as_str), Some("uniform"));
+    assert_eq!(fields.get("edited").map(String::as_str), Some("uniform.value=0.42"));
+    assert_eq!(fields.get("dirty").map(String::as_str), Some("true"));
+    // History: add + connect + edit param; undo and redo were exercised in setup.
+    assert_eq!(fields.get("undo_depth").map(String::as_str), Some("3"));
+    assert_eq!(fields.get("redo_depth").map(String::as_str), Some("0"));
+    assert!(fields["frames"].parse::<u32>().unwrap() >= 8, "must render several frames before the screenshot");
+    assert_real_ui_screenshot(&shot, 1280, 800);
+    let _ = std::fs::remove_file(&shot);
+}
+
+#[test]
+fn window_shows_export_dialog_and_error_list() {
+    if !have_display() {
+        return;
+    }
+    let export_shot = temp_out("editor-export");
+    let stdout = run_automated(&[
+        "--preset",
+        "brick_wall",
+        "--view",
+        "export",
+        "--size",
+        "1280x800",
+        "--screenshot",
+        export_shot.to_str().unwrap(),
+    ]);
+    let fields = smoke_line(&stdout);
+    assert_eq!(fields.get("view").map(String::as_str), Some("export"));
+    assert_eq!(fields.get("preview").map(String::as_str), Some("lit+tiled"));
+    assert_real_ui_screenshot(&export_shot, 1280, 800);
+    let _ = std::fs::remove_file(&export_shot);
+
+    let errors_shot = temp_out("editor-errors");
+    let stdout = run_automated(&[
+        "--preset",
+        "starter",
+        "--view",
+        "errors",
+        "--size",
+        "1280x800",
+        "--screenshot",
+        errors_shot.to_str().unwrap(),
+    ]);
+    let fields = smoke_line(&stdout);
+    assert_eq!(fields.get("view").map(String::as_str), Some("errors"));
+    assert_eq!(fields.get("valid").map(String::as_str), Some("false"));
+    assert_eq!(fields.get("errors").map(String::as_str), Some("1"));
+    // The error list located the missing material.roughness input on the node.
+    assert_eq!(fields.get("selected").map(String::as_str), Some("material"));
+    assert_real_ui_screenshot(&errors_shot, 1280, 800);
+    let _ = std::fs::remove_file(&errors_shot);
+}
+
+#[test]
+fn window_runs_fixed_frames_without_screenshot() {
+    if !have_display() {
+        return;
+    }
+    let stdout = run_automated(&["--preset", "starter", "--view", "edit", "--frames", "10", "--size", "960x640"]);
+    let fields = smoke_line(&stdout);
+    assert_eq!(fields.get("screenshot").map(String::as_str), Some("-"));
+    assert!(fields["frames"].parse::<u32>().unwrap() >= 10);
+    assert_eq!(fields.get("preview").map(String::as_str), Some("lit+tiled"));
+}

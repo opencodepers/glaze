@@ -7,10 +7,19 @@
 #   <preset>_graph.png   node graph illustration
 #   <preset>/            full map set (7 PNG maps, previews and manifest.json)
 #
+# Editor screenshots (real frames captured by the native glaze-app window):
+#   editor-open.png       brick_wall loaded in the editor
+#   editor-node-edit.png  a node added, connected and its parameter edited
+#   editor-export.png     the export dialog over the graph
+#   editor-errors.png     error list linked to material.roughness
+#
 # Environment:
 #   MAP_SIZE=512      map resolution
 #   PREVIEW_SIZE=768  lit preview size
 #   GLAZE_BIN=...     path to the glaze binary (default target/release/glaze)
+#   GLAZE_APP_BIN=... path to the glaze-app binary (default target/release/glaze-app)
+#   DISPLAY=...       existing X display for the editor; when unset the editor runs
+#                     through xvfb-run (needed on headless CI machines)
 #   VK_ICD_FILENAMES / VK_DRIVER_FILES: set these on headless machines using
 #     Mesa llvmpipe (see docs/PERFORMANCE.md). The lit previews need a Vulkan or
 #     other wgpu adapter; on the benchmark VM that adapter is llvmpipe (CPU).
@@ -44,3 +53,31 @@ for id in brick_wall wood_planks rusted_metal concrete fabric_weave cobblestone;
 done
 
 echo "Showcase built: ${count} top-level PNG renders plus 6 map sets in examples/renders/."
+
+# Editor screenshots from the native glaze-app window (wgpu + egui). On headless
+# Linux these run under Xvfb with the Mesa llvmpipe software Vulkan adapter.
+APP_BIN="${GLAZE_APP_BIN:-target/release/glaze-app}"
+if [ ! -x "$APP_BIN" ]; then
+  cargo build --release -p glaze-app
+fi
+if [ -n "${DISPLAY:-}" ]; then
+  EDITOR_RUN=("$APP_BIN")
+elif command -v xvfb-run >/dev/null 2>&1; then
+  EDITOR_RUN=(xvfb-run -a -s "-screen 0 1280x800x24" "$APP_BIN")
+else
+  echo "No DISPLAY and no xvfb-run: skipping editor screenshots." >&2
+  exit 1
+fi
+echo "== editor screenshots (glaze-app under ${DISPLAY:-Xvfb})"
+for spec in \
+  "editor-open:brick_wall:open" \
+  "editor-node-edit:brick_wall:edit" \
+  "editor-export:brick_wall:export" \
+  "editor-errors:starter:errors"; do
+  IFS=: read -r name preset view <<< "$spec"
+  echo "-- ${name}.png (preset ${preset}, view ${view})"
+  "${EDITOR_RUN[@]}" --preset "$preset" --view "$view" \
+    --size 1280x800 --screenshot "examples/renders/${name}.png"
+  test -s "examples/renders/${name}.png"
+done
+echo "Editor screenshots built: editor-open.png, editor-node-edit.png, editor-export.png, editor-errors.png"
