@@ -47,9 +47,9 @@ jobs:
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "title=Glaze v${VERSION} \"${TITLE}\"" >> "$GITHUB_OUTPUT"
           awk -v ver="$VERSION" '
-            $0 ~ "^## \\[\\" ver "\\]" { on=1; print; next }
-            on && /^## \\[/ { exit }
-            on && /^\\[[^]]+\\]:/ { exit }
+            index($0, "## [" ver "]") == 1 { on=1; print; next }
+            on && index($0, "## [") == 1 { exit }
+            on && substr($0, 1, 1) == "[" && index($0, "]:") > 0 { exit }
             on { print }
           ' docs/CHANGELOG.md | sed -e :a -e '/^[[:space:]]*$/{$d;N;ba' -e '}' > release_body.md
           test -s release_body.md
@@ -201,7 +201,6 @@ jobs:
           TITLE: ${{ needs.meta.outputs.title }}
         run: |
           set -euo pipefail
-          TAG="${{ needs.meta.outputs.tag }}"
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release $TAG already exists; uploading assets"
             gh release upload "$TAG" assets/* --clobber
