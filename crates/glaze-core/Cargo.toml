@@ -1,0 +1,15 @@
+[package]
+name = "glaze-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Graph, node library, deterministic evaluation, image buffers and PBR export for Glaze."
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+png.workspace = true
+font8x8.workspace = true

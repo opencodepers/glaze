@@ -1,0 +1,68 @@
+# Glaze roadmap
+
+Glaze is built milestone by milestone. Each heading has the form `## vX.Y.Z - Title`; the release workflow reads the title for the matching `vX.Y.Z` tag. The last milestone is v1.0.0, parity with the big material tools.
+
+## v0.1.0 - Graph core, PBR maps and CLI/MCP
+
+Shipped. This release.
+
+- Workspace crates `glaze-core`, `glaze-render`, `glaze-cli`, `glaze-mcp`, `glaze-app` (document model).
+- `.glaze` format v1 with strict validation and forward-compatible version checking.
+- 47 documented tileable nodes, typed gray/color graph, deterministic evaluation, seamless wrapping.
+- PBR map export (base colour, height, normal, roughness, metallic, AO, ORM), 8/16-bit data maps, OpenGL/DirectX normals, 2×2 tiled preview and wgpu lit preview.
+- CLI (`glaze`) and built-in MCP server with 17 tools.
+- Six presets, 18 showcase renders plus map sets, tests, docs, CI and tagged release with cross-platform archives.
+
+## v0.2.0 - Interactive editor
+
+- Native `glaze-app` window (wgpu + egui or equivalent) with node canvas, pan/zoom, connection editing, parameter inspector and live lit/tiled viewport.
+- Undo/redo wired to the existing document model, dirty tracking, save/reload, file dialogs.
+- Export dialog matching the CLI options (size, bit depth, normal convention, previews).
+- New project from starter or preset inside the app; error list linked to nodes and ports.
+- Headless editor-model tests stay, plus UI smoke tests under Xvfb where possible.
+
+## v0.3.0 - Masks, generators and scattering
+
+- Dedicated mask nodes: curve remap, histogram scan, distance, slope, cavity, curvature, edge wear, position/gradient masks.
+- More pattern generators: tile generator with per-tile colour/rotation/scale, scatter on points and along splines, splatter, starburst, pavement and brick variations.
+- Improved shape nodes (rounded polygons, arcs, rings) and multi-channel shape outputs.
+- New presets built with masks and scattering; tiling tests for all new nodes.
+
+## v0.4.0 - Post-processing and material layers
+
+- Material blend layers: stack several material graphs with mask-driven blending of all PBR maps, including normal blending and height/paint-through.
+- Post-processing stack per material: sharpen, blur, levels on each map, colour correction, normal intensity, AO contrast.
+- Graph groups, comments, frames and reusable subgraphs; format versioning plan for groups.
+- Preview environment presets (studio, overcast, warm/cool key) and optional thumbnail sprite export.
+
+## v0.5.0 - Export interchange (USD, glTF, Unreal, Unity, EXR)
+
+- Export presets for Unreal Engine, Unity, glTF 2.0, USD Preview Surface and generic ORM/DirectX pipelines (packing, naming, colour-space metadata).
+- EXR output for 16-bit float and 32-bit float data maps; OpenEXR-compatible writer or crate.
+- Optional GLB material preview with embedded textures and a mesh (sphere, plane, cube).
+- Channel packing editor for custom packed maps.
+- Round-trip tests that read exported files with independent libraries where feasible.
+
+## v0.6.0 - Extensible nodes and plugins
+
+- Stable node API for external crates: custom generators, filters and adjustments registered at runtime.
+- Plugin discovery/loading with a declared ABI/version check; no dynamic code from untrusted sources by default.
+- Declarative shader-style node graph for simple pixel expressions, compiled to the CPU evaluator, with tiling guarantees.
+- Sandboxed limits (resolution, iteration count, memory) for third-party nodes; MCP/CLI list plugin nodes.
+
+## v0.7.0 - Library browser and batch farm
+
+- Material library browser with tags, search, thumbnails, favourites and import/export of library packs.
+- Thumbnail cache and preview grid in the editor.
+- Batch farm: job queues with parallel workers, resumable batches, progress reporting, per-job logs, watch folders.
+- Remote/headless render mode using the same job format as `glaze batch`.
+
+## v1.0.0 - Parity with the big tools
+
+- Stable `.glaze` format v2 with a published migration from v1 and a compatibility guarantee.
+- Editor builds shipped in release archives for Linux, macOS and Windows, with installers/packages where practical.
+- Curated built-in material library and templates covering common game/film surfaces.
+- Performance work: multi-threaded evaluation, optional GPU compute paths, 4K maps within interactive edit budgets on mid-range hardware.
+- Public benchmark suite with reproducible hardware results (labelled hardware vs software), regression tracking in CI.
+- Complete documentation: user guide, node reference, format spec, API docs, migration guide and tutorials.
+- Parity targets with established material authoring tools for a documented feature matrix: node coverage, masks, layers, export presets, editor workflow and performance.

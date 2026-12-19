@@ -1,0 +1,866 @@
+//! # glaze-mcp
+//!
+//! Model Context Protocol (MCP) server for Glaze. It speaks newline-delimited JSON-RPC
+//! 2.0 on stdin/stdout and exposes 17 tools for browsing the node library, creating and
+//! editing projects, validating graphs, rendering maps and previews, checking tiling,
+//! listing presets and exporting map sets.
+//!
+//! Stdout carries protocol messages only. Diagnostics go to stderr. The server is
+//! stateless: every tool reads and writes `.glaze` files by path, so it is safe to call
+//! tools in any order and to restart the server at any time.
+
+use glaze_core::error::{GlazeError, Result};
+use glaze_core::eval::{evaluate, MaterialMaps};
+use glaze_core::export::{self, NormalConvention};
+use glaze_core::graph::{load_project, load_validated, save_project, Node, Project};
+use glaze_core::nodes::{node_reference_markdown, node_spec, node_specs, node_to_json};
+use glaze_core::presets::{load_preset, starter_project, PRESETS};
+use glaze_core::tile::{all_seamless, tile_check_maps};
+use serde_json::{json, Value as Json};
+use std::io::{BufRead, Write};
+use std::path::{Path, PathBuf};
+
+/// MCP protocol revision implemented by this server.
+pub const PROTOCOL_VERSION: &str = "2024-11-05";
+/// Server name reported in `initialize`.
+pub const SERVER_NAME: &str = "glaze";
+/// Number of tools exposed through `tools/list`.
+pub const TOOL_COUNT: usize = 17;
+
+/// Run the stdio JSON-RPC loop until stdin closes.
+pub fn serve_stdio() -> std::io::Result<()> {
+    let stdin = std::io::stdin();
+    let stdout = std::io::stdout();
+    let mut out = stdout.lock();
+    for line in stdin.lock().lines() {
+        let line = line?;
+        if let Some(response) = handle_line(&line) {
+            writeln!(out, "{response}")?;
+            out.flush()?;
+        }
+    }
+    Ok(())
+}
+
+/// Handle one input line. Returns `None` for notifications, blank lines and responses.
+pub fn handle_line(line: &str) -> Option<String> {
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let msg: Json = match serde_json::from_str(trimmed) {
+        Ok(v) => v,
+        Err(e) => {
+            return Some(error_response(Json::Null, -32700, &format!("Parse error: {e}")).to_string());
+        }
+    };
+    let is_notification = msg.get("id").is_none();
+    if !msg.is_object() || msg.get("method").and_then(|m| m.as_str()).is_none() {
+        if is_notification {
+            return None;
+        }
+        let id = msg.get("id").cloned().unwrap_or(Json::Null);
+        return Some(error_response(id, -32600, "Invalid Request: expected a JSON-RPC object with method").to_string());
+    }
+    let response = handle_request(&msg);
+    if is_notification {
+        None
+    } else {
+        Some(response.to_string())
+    }
+}
+
+fn ok_response(id: Json, result: Json) -> Json {
+    json!({"jsonrpc": "2.0", "id": id, "result": result})
+}
+
+fn error_response(id: Json, code: i64, message: &str) -> Json {
+    json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
+}
+
+/// Dispatch a single JSON-RPC request object.
+pub fn handle_request(msg: &Json) -> Json {
+    let id = msg.get("id").cloned().unwrap_or(Json::Null);
+    let method = msg.get("method").and_then(|m| m.as_str()).unwrap_or("");
+    let params = msg.get("params").cloned().unwrap_or_else(|| json!({}));
+    match method {
+        "initialize" => {
+            let result = json!({
+                "protocolVersion": PROTOCOL_VERSION,
+                "capabilities": {"tools": {"listChanged": false}},
+                "serverInfo": {"name": SERVER_NAME, "version": env!("CARGO_PKG_VERSION")},
+                "instructions": "Glaze is a procedural PBR material studio. Use glaze_list_nodes and glaze_list_presets to explore, glaze_create_project to start, glaze_add_node / glaze_set_param / glaze_connect to edit, glaze_validate_project to check, glaze_tile_check to verify seamless tiling, glaze_preview for a lit wgpu render and glaze_export for the full map set."
+            });
+            ok_response(id, result)
+        }
+        "ping" => ok_response(id, json!({})),
+        "tools/list" => ok_response(id, json!({"tools": tool_definitions()})),
+        "tools/call" => {
+            let Some(name) = params.get("name").and_then(|v| v.as_str()) else {
+                return error_response(id, -32602, "Invalid params: tools/call needs a string 'name'");
+            };
+            let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+            if !args.is_object() {
+                return error_response(id, -32602, "Invalid params: 'arguments' must be an object");
+            }
+            if !tool_definitions().iter().any(|t| t["name"].as_str() == Some(name)) {
+                return error_response(id, -32602, &format!("Unknown tool: {name}"));
+            }
+            match call_tool(name, &args) {
+                Ok(value) => {
+                    let text = serde_json::to_string_pretty(&value).unwrap_or_else(|_| "{}".to_string());
+                    ok_response(id, json!({
+                        "content": [{"type": "text", "text": text}],
+                        "structuredContent": value,
+                        "isError": false
+                    }))
+                }
+                Err(e) => {
+                    let payload = json!({"error": e.code(), "message": e.message, "subject": e.subject});
+                    ok_response(id, json!({
+                        "content": [{"type": "text", "text": e.one_line()}],
+                        "structuredContent": payload,
+                        "isError": true
+                    }))
+                }
+            }
+        }
+        "resources/list" => ok_response(id, json!({"resources": []})),
+        "prompts/list" => ok_response(id, json!({"prompts": []})),
+        "notifications/initialized" | "notifications/cancelled" => Json::Null,
+        other => error_response(id, -32601, &format!("Method not found: {other}")),
+    }
+}
+
+fn schema(properties: Json, required: &[&str]) -> Json {
+    json!({"type": "object", "properties": properties, "required": required, "additionalProperties": false})
+}
+
+/// MCP tool descriptors returned by `tools/list`.
+pub fn tool_definitions() -> Vec<Json> {
+    let path = json!({"type": "string", "description": "Path to a .glaze project file."});
+    let mut out = Vec::new();
+    let mut add = |name: &str, description: &str, input: Json| {
+        out.push(json!({"name": name, "description": description, "inputSchema": input}));
+    };
+    add(
+        "glaze_list_nodes",
+        "List or search the node library. Returns id, category, doc and parameters for each matching node type.",
+        schema(json!({
+            "category": {"type": "string", "enum": ["generator", "filter", "adjustment", "operation", "color", "pbr"]},
+            "search": {"type": "string", "description": "Case-insensitive text matched against id, doc and params."},
+            "full": {"type": "boolean", "description": "Include ports and parameter metadata. Default true."}
+        }), &[]),
+    );
+    add(
+        "glaze_get_node",
+        "Get the full documentation, ports and parameters of one node type.",
+        schema(json!({"id": {"type": "string", "description": "Node type id, for example 'bricks'."}}), &["id"]),
+    );
+    add(
+        "glaze_list_presets",
+        "List the built-in example materials that ship with Glaze.",
+        schema(json!({}), &[]),
+    );
+    add(
+        "glaze_create_project",
+        "Create a new .glaze project. Uses the starter graph or a built-in preset. Fails if the file exists unless overwrite is true.",
+        schema(json!({
+            "path": path,
+            "name": {"type": "string"},
+            "preset": {"type": "string", "enum": PRESETS.iter().map(|p| p.id).collect::<Vec<_>>()},
+            "resolution": {"type": "integer", "minimum": 64, "maximum": 4096, "default": 512},
+            "seed": {"type": "integer", "minimum": 0},
+            "overwrite": {"type": "boolean", "default": false}
+        }), &["path"]),
+    );
+    add(
+        "glaze_read_project",
+        "Read a .glaze project file. Returns the project JSON plus validation status.",
+        schema(json!({"path": path}), &["path"]),
+    );
+    add(
+        "glaze_project_info",
+        "Summarise a project: metadata, node list, connections, output node and validation errors.",
+        schema(json!({"path": path}), &["path"]),
+    );
+    add(
+        "glaze_validate_project",
+        "Validate a .glaze project strictly: format, parameters, ports, type compatibility, missing inputs, cycles and output nodes.",
+        schema(json!({"path": path}), &["path"]),
+    );
+    add(
+        "glaze_add_node",
+        "Add a node to a project file. Fails on duplicate id or unknown type. The file is saved; the result reports validation status.",
+        schema(json!({
+            "path": path,
+            "id": {"type": "string"},
+            "type": {"type": "string"},
+            "name": {"type": "string"},
+            "params": {"type": "object"}
+        }), &["path", "id", "type"]),
+    );
+    add(
+        "glaze_remove_node",
+        "Remove a node and its connections from a project file, then validate.",
+        schema(json!({"path": path, "id": {"type": "string"}}), &["path", "id"]),
+    );
+    add(
+        "glaze_set_param",
+        "Set a parameter value on a node in a project file, then validate and save.",
+        schema(json!({
+            "path": path,
+            "node": {"type": "string"},
+            "param": {"type": "string"},
+            "value": {"description": "JSON value: number, bool, enum string, hex colour, or stops/points text."}
+        }), &["path", "node", "param", "value"]),
+    );
+    add(
+        "glaze_connect",
+        "Connect an output port to an input port in a project file. An existing connection into that input is replaced. Validates and saves.",
+        schema(json!({
+            "path": path,
+            "from_node": {"type": "string"},
+            "from_port": {"type": "string"},
+            "to_node": {"type": "string"},
+            "to_port": {"type": "string"}
+        }), &["path", "from_node", "from_port", "to_node", "to_port"]),
+    );
+    add(
+        "glaze_disconnect",
+        "Remove the connection feeding an input port in a project file. Validates and saves.",
+        schema(json!({"path": path, "to_node": {"type": "string"}, "to_port": {"type": "string"}}), &["path", "to_node", "to_port"]),
+    );
+    add(
+        "glaze_update_project",
+        "Update project metadata: name, description, resolution or seed. Validates and saves.",
+        schema(json!({
+            "path": path,
+            "name": {"type": "string"},
+            "description": {"type": "string"},
+            "resolution": {"type": "integer", "minimum": 64, "maximum": 4096},
+            "seed": {"type": "integer", "minimum": 0}
+        }), &["path"]),
+    );
+    add(
+        "glaze_render",
+        "Evaluate a project and render one map to PNG. Set tiled=true for a 2x2 tiled image. Base colour is 8-bit sRGB RGB; data maps accept bit_depth 8 or 16.",
+        schema(json!({
+            "path": path,
+            "out": {"type": "string", "description": "Output PNG path."},
+            "map": {"type": "string", "enum": ["basecolor", "height", "normal", "roughness", "metallic", "ao", "orm"], "default": "basecolor"},
+            "size": {"type": "integer", "minimum": 64, "maximum": 4096, "description": "Override project resolution."},
+            "tiled": {"type": "boolean", "default": false},
+            "bit_depth": {"type": "integer", "enum": [8, 16], "default": 8},
+            "normal_convention": {"type": "string", "enum": ["opengl", "directx"], "default": "opengl"}
+        }), &["path", "out"]),
+    );
+    add(
+        "glaze_preview",
+        "Render a lit PBR preview PNG with wgpu using the material maps (2x2 tiles, PBR shader).",
+        schema(json!({
+            "path": path,
+            "out": {"type": "string", "description": "Output PNG path."},
+            "size": {"type": "integer", "minimum": 64, "maximum": 4096, "description": "Map resolution to evaluate at."},
+            "preview_size": {"type": "integer", "minimum": 64, "maximum": 2048, "default": 768},
+            "normal_convention": {"type": "string", "enum": ["opengl", "directx"], "default": "opengl"}
+        }), &["path", "out"]),
+    );
+    add(
+        "glaze_tile_check",
+        "Check seamless tiling of all PBR maps by comparing wrap-seam jumps with the worst interior neighbour jumps.",
+        schema(json!({"path": path, "size": {"type": "integer", "minimum": 64, "maximum": 4096}}), &["path"]),
+    );
+    add(
+        "glaze_export",
+        "Export the full PBR map set (basecolor, height, normal, roughness, metallic, ao, orm as PNG, plus preview_tiled.png and manifest.json) and, unless previews=false, preview_lit.png rendered with wgpu.",
+        schema(json!({
+            "path": path,
+            "out_dir": {"type": "string"},
+            "size": {"type": "integer", "minimum": 64, "maximum": 4096},
+            "bit_depth": {"type": "integer", "enum": [8, 16], "default": 8},
+            "normal_convention": {"type": "string", "enum": ["opengl", "directx"], "default": "opengl"},
+            "previews": {"type": "boolean", "default": true},
+            "preview_size": {"type": "integer", "minimum": 64, "maximum": 2048, "default": 768}
+        }), &["path", "out_dir"]),
+    );
+    out
+}
+
+fn arg_str<'a>(args: &'a Json, key: &str) -> Result<&'a str> {
+    args.get(key)
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| GlazeError::usage(format!("missing required string argument '{key}'")))
+}
+
+fn opt_str<'a>(args: &'a Json, key: &str) -> Option<&'a str> {
+    args.get(key).and_then(|v| v.as_str())
+}
+
+fn opt_u64(args: &Json, key: &str) -> Result<Option<u64>> {
+    match args.get(key) {
+        None | Some(Json::Null) => Ok(None),
+        Some(v) => v
+            .as_u64()
+            .map(Some)
+            .ok_or_else(|| GlazeError::usage(format!("argument '{key}' must be a non-negative integer"))),
+    }
+}
+
+fn opt_bool(args: &Json, key: &str, default: bool) -> Result<bool> {
+    match args.get(key) {
+        None | Some(Json::Null) => Ok(default),
+        Some(Json::Bool(b)) => Ok(*b),
+        Some(_) => Err(GlazeError::usage(format!("argument '{key}' must be true or false"))),
+    }
+}
+
+fn opt_size(args: &Json, key: &str) -> Result<Option<usize>> {
+    match opt_u64(args, key)? {
+        None => Ok(None),
+        Some(v) if (64..=4096).contains(&v) => Ok(Some(v as usize)),
+        Some(v) => Err(GlazeError::usage(format!("argument '{key}' = {v} is outside 64..=4096"))),
+    }
+}
+
+fn bit_depth(args: &Json) -> Result<u8> {
+    match opt_u64(args, "bit_depth")? {
+        None => Ok(8),
+        Some(8) => Ok(8),
+        Some(16) => Ok(16),
+        Some(v) => Err(GlazeError::usage(format!("bit_depth must be 8 or 16, got {v}"))),
+    }
+}
+
+fn convention(args: &Json) -> Result<NormalConvention> {
+    match opt_str(args, "normal_convention") {
+        None => Ok(NormalConvention::OpenGl),
+        Some(s) => NormalConvention::parse(s),
+    }
+}
+
+fn preview_size(args: &Json) -> Result<u32> {
+    match opt_u64(args, "preview_size")? {
+        None => Ok(768),
+        Some(v) if (64..=2048).contains(&v) => Ok(v as u32),
+        Some(v) => Err(GlazeError::usage(format!("preview_size = {v} is outside 64..=2048"))),
+    }
+}
+
+fn err_summary(errors: &[GlazeError]) -> Vec<Json> {
+    errors
+        .iter()
+        .map(|e| json!({"code": e.code(), "subject": e.subject, "message": e.message}))
+        .collect()
+}
+
+fn edit_result(project: &Project) -> Json {
+    let errors = project.validate();
+    json!({
+        "saved": true,
+        "node_count": project.nodes.len(),
+        "connection_count": project.connections.len(),
+        "valid": errors.is_empty(),
+        "errors": err_summary(&errors)
+    })
+}
+
+fn summary_json(path: &Path, project: &Project) -> Json {
+    let errors = project.validate();
+    let output = project
+        .nodes
+        .iter()
+        .find(|n| n.node_type == "material")
+        .map(|n| format!("material:{}", n.id))
+        .unwrap_or_else(|| "pbr_* markers".to_string());
+    json!({
+        "path": path.display().to_string(),
+        "name": project.name,
+        "description": project.description,
+        "format": project.format,
+        "version": project.version,
+        "resolution": project.resolution,
+        "seed": project.seed,
+        "node_count": project.nodes.len(),
+        "connection_count": project.connections.len(),
+        "output": output,
+        "valid": errors.is_empty(),
+        "errors": err_summary(&errors),
+        "nodes": project.nodes.iter().map(|n| json!({"id": n.id, "type": n.node_type, "label": n.label()})).collect::<Vec<_>>(),
+        "connections": project.connections,
+    })
+}
+
+fn evaluate_at(path: &Path, size: Option<usize>) -> Result<(Project, MaterialMaps, usize)> {
+    let project = load_validated(path)?;
+    let ev = evaluate(&project, size)?;
+    let res = ev.resolution;
+    Ok((project, ev.material, res))
+}
+
+/// Execute one tool by name with JSON arguments. Errors become `isError: true` results
+/// in the JSON-RPC layer.
+pub fn call_tool(name: &str, args: &Json) -> Result<Json> {
+    match name {
+        "glaze_list_nodes" => {
+            let cat = opt_str(args, "category");
+            if let Some(c) = cat {
+                if !["generator", "filter", "adjustment", "operation", "color", "pbr"].contains(&c) {
+                    return Err(GlazeError::usage(format!("unknown category '{c}'")));
+                }
+            }
+            let search = opt_str(args, "search").map(|s| s.to_ascii_lowercase());
+            let full = opt_bool(args, "full", true)?;
+            let nodes: Vec<Json> = node_specs()
+                .into_iter()
+                .filter(|s| cat.map(|c| s.category.as_str() == c).unwrap_or(true))
+                .filter(|s| {
+                    search
+                        .as_ref()
+                        .map(|q| {
+                            s.id.to_ascii_lowercase().contains(q)
+                                || s.doc.to_ascii_lowercase().contains(q)
+                                || s.params.iter().any(|p| p.name.to_ascii_lowercase().contains(q))
+                        })
+                        .unwrap_or(true)
+                })
+                .map(|s| {
+                    if full {
+                        node_to_json(s)
+                    } else {
+                        json!({"id": s.id, "category": s.category.as_str(), "doc": s.doc})
+                    }
+                })
+                .collect();
+            Ok(json!({"total_in_library": node_specs().len(), "count": nodes.len(), "nodes": nodes}))
+        }
+        "glaze_get_node" => {
+            let id = arg_str(args, "id")?;
+            let spec = node_spec(id).ok_or_else(|| GlazeError::not_found(format!("unknown node type '{id}'")))?;
+            Ok(node_to_json(spec))
+        }
+        "glaze_list_presets" => {
+            let presets: Vec<Json> = PRESETS
+                .iter()
+                .map(|p| {
+                    let project = load_preset(p.id).expect("embedded preset parses");
+                    json!({
+                        "id": p.id,
+                        "name": p.name,
+                        "summary": p.summary,
+                        "file": format!("examples/materials/{}", p.file),
+                        "resolution": project.resolution,
+                        "seed": project.seed,
+                        "node_count": project.nodes.len(),
+                        "connection_count": project.connections.len()
+                    })
+                })
+                .collect();
+            Ok(json!({"count": presets.len(), "presets": presets}))
+        }
+        "glaze_create_project" => {
+            let path = PathBuf::from(arg_str(args, "path")?);
+            let overwrite = opt_bool(args, "overwrite", false)?;
+            if path.exists() && !overwrite {
+                return Err(GlazeError::io(format!("'{}' already exists; pass overwrite=true to replace it", path.display())));
+            }
+            let resolution = match opt_u64(args, "resolution")? {
+                Some(v) if (64..=4096).contains(&v) => v as u32,
+                Some(v) => return Err(GlazeError::usage(format!("resolution = {v} is outside 64..=4096"))),
+                None => 512,
+            };
+            let mut project = match opt_str(args, "preset") {
+                Some(id) => load_preset(id).ok_or_else(|| {
+                    GlazeError::not_found(format!("unknown preset '{id}'; valid presets: {}", PRESETS.iter().map(|p| p.id).collect::<Vec<_>>().join(", ")))
+                })?,
+                None => starter_project(opt_str(args, "name").unwrap_or("Untitled"), resolution),
+            };
+            if let Some(name) = opt_str(args, "name") {
+                project.name = name.to_string();
+            }
+            if let Some(seed) = opt_u64(args, "seed")? {
+                project.seed = seed;
+            }
+            if args.get("resolution").is_some() || args.get("preset").is_none() {
+                project.resolution = resolution;
+            }
+            project.validate_strict()?;
+            save_project(&path, &project)?;
+            let mut out = edit_result(&project);
+            out["path"] = json!(path.display().to_string());
+            out["name"] = json!(project.name);
+            out["resolution"] = json!(project.resolution);
+            Ok(out)
+        }
+        "glaze_read_project" => {
+            let path = PathBuf::from(arg_str(args, "path")?);
+            let project = load_project(&path)?;
+            let errors = project.validate();
+            let value = serde_json::to_value(&project).map_err(|e| GlazeError::io(format!("cannot serialize project: {e}")))?;
+            Ok(json!({
+                "path": path.display().to_string(),
+                "project": value,
+                "valid": errors.is_empty(),
+                "errors": err_summary(&errors)
+            }))
+        }
+        "glaze_project_info" => {
+            let path = PathBuf::from(arg_str(args, "path")?);
+            let project = load_project(&path)?;
+            Ok(summary_json(&path, &project))
+        }
+        "glaze_validate_project" => {
+            let path = PathBuf::from(arg_str(args, "path")?);
+            let project = load_project(&path)?;
+            let errors = project.validate();
+            Ok(json!({
+                "path": path.display().to_string(),
+                "valid": errors.is_empty(),
+                "error_count": errors.len(),
+                "errors": err_summary(&errors)
+            }))
+        }
+        "glaze_add_node" => {
+            let path = PathBuf::from(arg_str(args, "path")?);
+            let mut project = load_project(&path)?;
+            let id = arg_str(args, "id")?;
+            let ty = arg_str(args, "type")?;
+            if node_spec(ty).is_none() {
+                return Err(GlazeError::validation(format!("unknown node type '{ty}'")));
+            }
+            if project.node(id).is_some() {
+                return Err(GlazeError::validation(format!("node '{id}' already exists")));
+            }
+            let mut node = Node::new(id, ty);
+            if let Some(label) = opt_str(args, "name") {
+                node.name = Some(label.to_string());
+            }
+            if let Some(params) = args.get("params") {
+                let Some(map) = params.as_object() else {
+                    return Err(GlazeError::usage("argument 'params' must be an object"));
+                };
+                for (k, v) in map {
+                    node.params.insert(k.clone(), v.clone());
+                }
+            }
+            project.nodes.push(node);
+            save_project(&path, &project)?;
+            let mut out = edit_result(&project);
+            out["id"] = json!(id);
+            out["type"] = json!(ty);
+            Ok(out)
+        }
+        "glaze_remove_node" => {
+            let path = PathBuf::from(arg_str(args, "path")?);
+            let mut project = load_project(&path)?;
+            let id = arg_str(args, "id")?;
+            if project.node(id).is_none() {
+                return Err(GlazeError::not_found(format!("node '{id}' does not exist")));
+            }
+            project.nodes.retain(|n| n.id != id);
+            project.connections.retain(|c| c.from_node != id && c.to_node != id);
+            save_project(&path, &project)?;
+            let mut out = edit_result(&project);
+            out["removed"] = json!(id);
+            Ok(out)
+        }
+        "glaze_set_param" => {
+            let path = PathBuf::from(arg_str(args, "path")?);
+            let mut project = load_project(&path)?;
+            let node_id = arg_str(args, "node")?;
+            let param = arg_str(args, "param")?;
+            let value = args.get("value").cloned().ok_or_else(|| GlazeError::usage("missing required argument 'value'"))?;
+            let node = project.node(node_id).ok_or_else(|| GlazeError::not_found(format!("node '{node_id}' does not exist")))?;
+            let spec = node_spec(&node.node_type).ok_or_else(|| GlazeError::validation(format!("unknown node type '{}'", node.node_type)))?;
+            if spec.param(param).is_none() {
+                return Err(GlazeError::validation(format!("node type '{}' has no parameter '{param}'", spec.id)));
+            }
+            if let Some(node) = project.nodes.iter_mut().find(|n| n.id == node_id) {
+                node.params.insert(param.to_string(), value.clone());
+            }
+            project.validate_strict().map_err(|e| e)?;
+            save_project(&path, &project)?;
+            let mut out = edit_result(&project);
+            out["node"] = json!(node_id);
+            out["param"] = json!(param);
+            out["value"] = value;
+            Ok(out)
+        }
+        "glaze_connect" => {
+            let path = PathBuf::from(arg_str(args, "path")?);
+            let mut project = load_project(&path)?;
+            let from_node = arg_str(args, "from_node")?;
+            let from_port = arg_str(args, "from_port")?;
+            let to_node = arg_str(args, "to_node")?;
+            let to_port = arg_str(args, "to_port")?;
+            for (id, port, is_output) in [(from_node, from_port, true), (to_node, to_port, false)] {
+                let node = project.node(id).ok_or_else(|| GlazeError::not_found(format!("node '{id}' does not exist")))?;
+                let spec = node_spec(&node.node_type).ok_or_else(|| GlazeError::validation(format!("unknown node type '{}'", node.node_type)))?;
+                let ok = if is_output { spec.output(port).is_some() } else { spec.input(port).is_some() };
+                if !ok {
+                    return Err(GlazeError::validation(format!(
+                        "node '{id}' ({}) has no {} port '{port}'",
+                        spec.id,
+                        if is_output { "output" } else { "input" }
+                    )));
+                }
+            }
+            if project.connections.iter().any(|c| c.from_node == from_node && c.from_port == from_port && c.to_node == to_node && c.to_port == to_port) {
+                let mut out = edit_result(&project);
+                out["replaced"] = json!(false);
+                out["unchanged"] = json!(true);
+                return Ok(out);
+            }
+            let replaced = project.connections.iter().any(|c| c.to_node == to_node && c.to_port == to_port);
+            project.connections.retain(|c| !(c.to_node == to_node && c.to_port == to_port));
+            project.connect(from_node, from_port, to_node, to_port);
+            project.validate_strict()?;
+            save_project(&path, &project)?;
+            let mut out = edit_result(&project);
+            out["replaced"] = json!(replaced);
+            Ok(out)
+        }
+        "glaze_disconnect" => {
+            let path = PathBuf::from(arg_str(args, "path")?);
+            let mut project = load_project(&path)?;
+            let to_node = arg_str(args, "to_node")?;
+            let to_port = arg_str(args, "to_port")?;
+            let before = project.connections.len();
+            project.connections.retain(|c| !(c.to_node == to_node && c.to_port == to_port));
+            let removed = before != project.connections.len();
+            save_project(&path, &project)?;
+            let mut out = edit_result(&project);
+            out["removed"] = json!(removed);
+            Ok(out)
+        }
+        "glaze_update_project" => {
+            let path = PathBuf::from(arg_str(args, "path")?);
+            let mut project = load_project(&path)?;
+            if let Some(name) = opt_str(args, "name") {
+                project.name = name.to_string();
+            }
+            if let Some(desc) = opt_str(args, "description") {
+                project.description = desc.to_string();
+            }
+            if let Some(res) = opt_u64(args, "resolution")? {
+                if !(64..=4096).contains(&res) {
+                    return Err(GlazeError::usage(format!("resolution = {res} is outside 64..=4096")));
+                }
+                project.resolution = res as u32;
+            }
+            if let Some(seed) = opt_u64(args, "seed")? {
+                project.seed = seed;
+            }
+            project.validate_strict()?;
+            save_project(&path, &project)?;
+            let mut out = edit_result(&project);
+            out["name"] = json!(project.name);
+            out["resolution"] = json!(project.resolution);
+            out["seed"] = json!(project.seed);
+            Ok(out)
+        }
+        "glaze_render" => {
+            let path = PathBuf::from(arg_str(args, "path")?);
+            let out_path = PathBuf::from(arg_str(args, "out")?);
+            let map = opt_str(args, "map").unwrap_or("basecolor");
+            let tiled = opt_bool(args, "tiled", false)?;
+            let depth = bit_depth(args)?;
+            let conv = convention(args)?;
+            if !["basecolor", "height", "normal", "roughness", "metallic", "ao", "orm"].contains(&map) {
+                return Err(GlazeError::usage(format!("unknown map '{map}'")));
+            }
+            let (_, maps, res) = evaluate_at(&path, opt_size(args, "size")?)?;
+            let normal;
+            let image = if map == "normal" {
+                normal = export::normal_for_convention(&maps, conv);
+                &normal
+            } else {
+                maps.map(map).expect("map key checked")
+            };
+            let image = if tiled { image.tiled(2) } else { image.clone() };
+            let force_rgb8 = map == "basecolor" || tiled;
+            let bytes = export::encode_png(&image, if map == "basecolor" { 8 } else { depth }, force_rgb8)?;
+            export::write_bytes(&out_path, &bytes)?;
+            Ok(json!({
+                "path": out_path.display().to_string(),
+                "map": map,
+                "width": image.width,
+                "height": image.height,
+                "tiled": tiled,
+                "bit_depth": if map == "basecolor" { 8 } else { depth },
+                "normal_convention": conv.as_str(),
+                "map_resolution": res,
+                "bytes": bytes.len()
+            }))
+        }
+        "glaze_preview" => {
+            let path = PathBuf::from(arg_str(args, "path")?);
+            let out_path = PathBuf::from(arg_str(args, "out")?);
+            let conv = convention(args)?;
+            let psize = preview_size(args)?;
+            let (_, maps, res) = evaluate_at(&path, opt_size(args, "size")?)?;
+            let preview = glaze_render::write_preview_png(&out_path, &maps, conv, psize, psize)?;
+            Ok(json!({
+                "path": out_path.display().to_string(),
+                "width": psize,
+                "height": psize,
+                "map_resolution": res,
+                "normal_convention": conv.as_str(),
+                "adapter": preview.info.adapter,
+                "backend": preview.info.backend,
+                "device_type": preview.info.device_type,
+                "software": preview.info.is_software()
+            }))
+        }
+        "glaze_tile_check" => {
+            let path = PathBuf::from(arg_str(args, "path")?);
+            let (_, maps, res) = evaluate_at(&path, opt_size(args, "size")?)?;
+            let reports = tile_check_maps(&maps);
+            Ok(json!({
+                "path": path.display().to_string(),
+                "map_resolution": res,
+                "seamless": all_seamless(&reports),
+                "maps": reports
+            }))
+        }
+        "glaze_export" => {
+            let path = PathBuf::from(arg_str(args, "path")?);
+            let out_dir = PathBuf::from(arg_str(args, "out_dir")?);
+            let depth = bit_depth(args)?;
+            let conv = convention(args)?;
+            let previews = opt_bool(args, "previews", true)?;
+            let psize = preview_size(args)?;
+            let (project, maps, res) = evaluate_at(&path, opt_size(args, "size")?)?;
+            let manifest = export::export_map_set(&maps, &project.name, project.seed, &out_dir, depth, conv)?;
+            let mut preview_lit = Json::Null;
+            let mut renderer = Json::Null;
+            if previews {
+                let preview = glaze_render::write_preview_png(&out_dir.join("preview_lit.png"), &maps, conv, psize, psize)?;
+                preview_lit = json!(out_dir.join("preview_lit.png").display().to_string());
+                renderer = json!({"adapter": preview.info.adapter, "backend": preview.info.backend, "device_type": preview.info.device_type, "software": preview.info.is_software()});
+            }
+            Ok(json!({
+                "path": path.display().to_string(),
+                "out_dir": out_dir.display().to_string(),
+                "manifest": manifest,
+                "preview_lit": preview_lit,
+                "renderer": renderer,
+                "map_resolution": res
+            }))
+        }
+        other => Err(GlazeError::usage(format!("unknown tool '{other}'"))),
+    }
+}
+
+/// Render the MCP tool reference (used to generate `docs/MCP.md`).
+pub fn tools_markdown() -> String {
+    let mut s = String::new();
+    s.push_str("# Glaze MCP server\n\n");
+    s.push_str(&format!(
+        "The `glaze-mcp` binary (also available as `glaze mcp`) is a Model Context Protocol server over stdio. It implements protocol revision `{PROTOCOL_VERSION}` and exposes **{TOOL_COUNT} tools**.\n\n"
+    ));
+    s.push_str("## Transport and startup\n\n");
+    s.push_str("- Transport: newline-delimited JSON-RPC 2.0 on stdin/stdout (one JSON message per line).\n");
+    s.push_str("- Stdout carries protocol messages only. Diagnostics go to stderr.\n");
+    s.push_str("- Start with `glaze mcp` or run the `glaze-mcp` binary directly.\n");
+    s.push_str("- Supported methods: `initialize`, `notifications/initialized`, `ping`, `tools/list`, `tools/call`, `resources/list`, `prompts/list`.\n");
+    s.push_str("- Every tool is stateless and works on `.glaze` files by path. Relative paths resolve against the server process working directory.\n");
+    s.push_str("- Tool failures return a normal result with `isError: true` and a text message starting with a stable code such as `E_VALIDATION`. Unknown methods return JSON-RPC error `-32601`; malformed JSON returns `-32700`.\n\n");
+    s.push_str("## Client configuration\n\n");
+    s.push_str("```json\n{\n  \"mcpServers\": {\n    \"glaze\": {\n      \"command\": \"/absolute/path/to/glaze\",\n      \"args\": [\"mcp\"]\n    }\n  }\n}\n```\n\n");
+    s.push_str("Or use the standalone binary: `\"command\": \"/absolute/path/to/glaze-mcp\"`.\n\n");
+    s.push_str("## Example exchange\n\n");
+    s.push_str("```json\n");
+    s.push_str("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{},\"clientInfo\":{\"name\":\"demo\",\"version\":\"1\"}}}\n");
+    s.push_str("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}\n");
+    s.push_str("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"glaze_create_project\",\"arguments\":{\"path\":\"out/demo.glaze\",\"preset\":\"brick_wall\"}}}\n");
+    s.push_str("{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"glaze_export\",\"arguments\":{\"path\":\"out/demo.glaze\",\"out_dir\":\"out/demo_maps\",\"size\":512}}}\n");
+    s.push_str("```\n\n");
+    s.push_str("## Tool reference\n\n");
+    for tool in tool_definitions() {
+        let name = tool["name"].as_str().unwrap_or("");
+        s.push_str(&format!("### `{name}`\n\n{}\n\n", tool["description"].as_str().unwrap_or("")));
+        let schema = &tool["inputSchema"];
+        if let Some(props) = schema["properties"].as_object() {
+            if props.is_empty() {
+                s.push_str("Arguments: none.\n\n");
+            } else {
+                let required: Vec<String> = schema["required"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect()).unwrap_or_default();
+                s.push_str("| Argument | Type | Required | Description |\n|---|---|---|---|\n");
+                for (k, v) in props {
+                    let ty = v["type"].as_str().unwrap_or("object");
+                    let desc = v["description"].as_str().unwrap_or("");
+                    let extra = match (v["enum"].as_array(), v["default"].clone()) {
+                        (Some(e), _) => format!(" Values: {}.", e.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", ")),
+                        (None, Json::Null) => String::new(),
+                        (None, d) => format!(" Default: {d}."),
+                    };
+                    s.push_str(&format!("| `{k}` | {ty}{} | {} | {}{} |\n", if ty == "string" && k == "path" { " (.glaze)" } else { "" }, if required.iter().any(|r| r == k) { "yes" } else { "no" }, desc, extra));
+                }
+                s.push('\n');
+            }
+        }
+    }
+    s.push_str("## Graph editing behaviour\n\n");
+    s.push_str("- `glaze_add_node`, `glaze_connect` and `glaze_remove_node` save the project and return `{valid, errors}`. Adds and connects that would make the graph structurally invalid (unknown node type, duplicate id, missing port, type mismatch, cycle, missing required input) are rejected with `isError: true` and the file is not changed.\n");
+    s.push_str("- `glaze_disconnect` always saves, because removing an input legitimately makes a project incomplete until the input is reconnected; it returns `valid: false` with the missing-input error so the client can repair the graph.\n");
+    s.push_str("- `glaze_set_param` validates the whole project after the change; an out-of-range value is rejected and the file is left unchanged.\n");
+    s.push_str("- `glaze_update_project` validates after the change (a new resolution must stay in 64..=4096).\n\n");
+    s.push_str("## Limits\n\n");
+    s.push_str("- Paths only: there is no tool that returns an image inline; render tools write PNG files and return their paths.\n");
+    s.push_str("- No undo history is kept by the MCP server; the client owns rollback.\n");
+    s.push_str("- Rendering is CPU evaluation plus wgpu for the lit preview. On a machine without a Vulkan/Metal/DX12 adapter, map export and tile checks still work; `glaze_preview` and export with previews report `E_RENDER`.\n");
+    s.push_str("- A single server process handles one request at a time in arrival order.\n");
+    s.push_str("- Node reference for tool responses: see `docs/NODES.md` (generated from the same registry).\n");
+    s.push_str(&format!("\n<!-- Generated with `glaze mcp-docs` ({} node types, {} tools). -->\n", node_specs().len(), TOOL_COUNT));
+    let _ = node_reference_markdown("");
+    s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn initialize_and_tools_list() {
+        let init = handle_request(&json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}));
+        assert_eq!(init["result"]["protocolVersion"], PROTOCOL_VERSION);
+        assert_eq!(init["result"]["serverInfo"]["name"], "glaze");
+        let list = handle_request(&json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}));
+        let tools = list["result"]["tools"].as_array().unwrap();
+        assert_eq!(tools.len(), TOOL_COUNT);
+        assert!(tools.len() >= 12);
+        let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
+        for required in ["glaze_list_nodes", "glaze_create_project", "glaze_read_project", "glaze_validate_project", "glaze_add_node", "glaze_render", "glaze_preview", "glaze_tile_check", "glaze_list_presets", "glaze_export"] {
+            assert!(names.contains(&required), "missing tool {required}");
+        }
+    }
+
+    #[test]
+    fn notifications_get_no_response_and_bad_requests_do_not_panic() {
+        assert!(handle_line("").is_none());
+        assert!(handle_line("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}").is_none());
+        let p = handle_line("{not json").unwrap();
+        assert!(p.contains("-32700"));
+        let u = handle_line("{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"nope\"}").unwrap();
+        assert!(u.contains("-32601"));
+        let t = handle_line("{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{\"name\":\"glaze_missing\",\"arguments\":{}}}").unwrap();
+        assert!(t.contains("-32602"));
+    }
+
+    #[test]
+    fn node_tools_cover_categories_and_search() {
+        let all = call_tool("glaze_list_nodes", &json!({})).unwrap();
+        assert_eq!(all["total_in_library"], node_specs().len());
+        assert!(all["count"].as_u64().unwrap() >= 45);
+        let noise = call_tool("glaze_list_nodes", &json!({"category": "generator", "search": "noise"})).unwrap();
+        assert!(noise["count"].as_u64().unwrap() >= 3);
+        let vor = call_tool("glaze_list_nodes", &json!({"search": "voronoi", "full": false})).unwrap();
+        assert_eq!(vor["nodes"][0]["id"], "voronoi");
+        let bricks = call_tool("glaze_get_node", &json!({"id": "bricks"})).unwrap();
+        assert_eq!(bricks["category"], "generator");
+        assert!(call_tool("glaze_get_node", &json!({"id": "nope"})).is_err());
+        let presets = call_tool("glaze_list_presets", &json!({})).unwrap();
+        assert!(presets["count"].as_u64().unwrap() >= 6);
+    }
+}

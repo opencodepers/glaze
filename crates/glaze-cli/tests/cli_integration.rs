@@ -1,0 +1,214 @@
+//! End-to-end CLI tests. Everything here runs without a GPU: lit previews are only
+//! exercised through the wgpu unit tests in `glaze-render` and the manual showcase.
+
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn bin() -> &'static str {
+    env!("CARGO_BIN_EXE_glaze")
+}
+
+fn preset(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/materials").join(format!("{name}.glaze"))
+}
+
+fn temp_dir(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("glaze-cli-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn run(args: &[&str]) -> (bool, String, String) {
+    let out = Command::new(bin()).args(args).output().expect("spawn glaze");
+    let code = out.status.success();
+    (code, String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
+}
+
+fn png_header(bytes: &[u8]) -> (u8, u8) {
+    (bytes[24], bytes[25])
+}
+
+#[test]
+fn version_and_help_cover_the_cli() {
+    let (ok, out, _) = run(&["--version"]);
+    assert!(ok);
+    assert!(out.contains("glaze 0.1.0"), "version output: {out}");
+    let (ok, out, _) = run(&["--help"]);
+    assert!(ok);
+    for cmd in ["new", "info", "validate", "graph", "nodes", "render", "preview", "tile-check", "batch", "mcp", "mcp-docs", "presets", "bench"] {
+        assert!(out.contains(cmd), "help must list {cmd}");
+    }
+}
+
+#[test]
+fn node_library_is_complete_and_documented() {
+    let (ok, out, _) = run(&["nodes", "--json"]);
+    assert!(ok, "nodes --json failed");
+    let doc: Value = serde_json::from_str(&out).expect("valid node JSON");
+    assert_eq!(doc["count"], 47, "node type count");
+    let nodes = doc["nodes"].as_array().expect("nodes array");
+    assert_eq!(nodes.len(), 47);
+    for n in nodes {
+        assert!(!n["id"].as_str().unwrap_or("").is_empty());
+        assert!(!n["doc"].as_str().unwrap_or("").is_empty(), "node {} needs a doc string", n["id"]);
+        assert!(n["params"].is_array(), "node {} needs param metadata", n["id"]);
+    }
+    let (ok, out, _) = run(&["nodes", "voronoi", "--full"]);
+    assert!(ok);
+    assert!(out.contains("voronoi"));
+    let (ok, out, _) = run(&["nodes", "--category", "pbr"]);
+    assert!(ok);
+    assert!(out.contains("material"));
+    let (ok, out, _) = run(&["nodes", "--markdown"]);
+    assert!(ok);
+    assert!(out.contains("| `bricks`") || out.contains("### `bricks`") || out.contains("## "));
+    let (ok, out, _) = run(&["mcp-docs"]);
+    assert!(ok);
+    assert_eq!(out.matches("### `glaze_").count(), 17, "17 documented MCP tools");
+}
+
+#[test]
+fn project_lifecycle_and_validation_errors() {
+    let dir = temp_dir("lifecycle");
+    let path = dir.join("demo.glaze");
+    let path_s = path.to_str().unwrap();
+    let (ok, out, _) = run(&["new", path_s, "--preset", "wood_planks", "--resolution", "128"]);
+    assert!(ok, "new failed: {out}");
+    assert!(path.exists());
+    let (ok, out, _) = run(&["validate", path_s]);
+    assert!(ok);
+    assert!(out.to_lowercase().contains("valid"));
+    let (ok, out, _) = run(&["info", path_s, "--json"]);
+    assert!(ok);
+    let info: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(info["node_count"], 20);
+    assert_eq!(info["resolution"], 128);
+
+    // Break the graph by removing the material node's required input connection.
+    let mut doc: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let conns = doc["connections"].as_array_mut().unwrap();
+    let before = conns.len();
+    conns.retain(|c| !(c["to_node"] == "material" && c["to_port"] == "base_color"));
+    assert_eq!(conns.len(), before - 1);
+    let broken = dir.join("broken.glaze");
+    std::fs::write(&broken, serde_json::to_string_pretty(&doc).unwrap()).unwrap();
+    let (ok, out, err) = run(&["validate", broken.to_str().unwrap()]);
+    assert!(!ok, "broken graph must fail validation");
+    let text = format!("{out}{err}");
+    assert!(text.contains("E_VALIDATION"), "error must carry a stable code: {text}");
+    assert!(text.contains("base_color"), "error must name the missing input: {text}");
+
+    // A future format version gets an upgrade message, not a field error.
+    let mut future = doc.clone();
+    future["version"] = Value::from(99);
+    let future_path = dir.join("future.glaze");
+    std::fs::write(&future_path, serde_json::to_string_pretty(&future).unwrap()).unwrap();
+    let (ok, out, err) = run(&["validate", future_path.to_str().unwrap()]);
+    assert!(!ok);
+    let text = format!("{out}{err}");
+    assert!(text.contains("upgrade"), "newer version message: {text}");
+
+    // Malformed JSON is reported cleanly.
+    let bad = dir.join("bad.glaze");
+    std::fs::write(&bad, "{ not json").unwrap();
+    let (ok, out, err) = run(&["info", bad.to_str().unwrap()]);
+    assert!(!ok);
+    assert!(format!("{out}{err}").contains("E_PARSE"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn presets_list_and_write_all_six() {
+    let (ok, out, _) = run(&["presets", "--json"]);
+    assert!(ok);
+    let list: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(list["count"], 6);
+    let arr = list["presets"].as_array().expect("preset array");
+    assert_eq!(arr.len(), 6);
+    let ids: Vec<&str> = arr.iter().filter_map(|p| p["id"].as_str()).collect();
+    for id in ["brick_wall", "wood_planks", "rusted_metal", "concrete", "fabric_weave", "cobblestone"] {
+        assert!(ids.contains(&id), "missing preset {id}");
+    }
+    let dir = temp_dir("presets");
+    let (ok, _, _) = run(&["presets", "--write", dir.to_str().unwrap()]);
+    assert!(ok);
+    for id in ids {
+        assert!(dir.join(format!("{id}.glaze")).exists(), "written preset {id}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn render_tilecheck_graph_and_tiled_preview() {
+    let dir = temp_dir("render");
+    let brick = preset("brick_wall");
+    let brick_s = brick.to_str().unwrap();
+    let maps = dir.join("maps");
+    let (ok, out, err) = run(&["render", brick_s, "--out", maps.to_str().unwrap(), "--size", "64", "--bit-depth", "16", "--normal", "directx", "--no-previews"]);
+    assert!(ok, "render failed: {out}{err}");
+    for f in ["basecolor.png", "height.png", "normal.png", "roughness.png", "metallic.png", "ao.png", "orm.png", "preview_tiled.png", "manifest.json"] {
+        assert!(maps.join(f).exists(), "missing export file {f}");
+    }
+    assert_eq!(png_header(&std::fs::read(maps.join("basecolor.png")).unwrap()), (8, 2));
+    assert_eq!(png_header(&std::fs::read(maps.join("height.png")).unwrap()), (16, 0));
+    assert_eq!(png_header(&std::fs::read(maps.join("normal.png")).unwrap()), (16, 2));
+    let manifest: Value = serde_json::from_str(&std::fs::read_to_string(maps.join("manifest.json")).unwrap()).unwrap();
+    assert_eq!(manifest["normal_convention"], "directx");
+    assert_eq!(manifest["data_bit_depth"], 16);
+
+    let (ok, out, err) = run(&["tile-check", brick_s, "--size", "128", "--json"]);
+    assert!(ok, "tile-check failed: {err}");
+    let report: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(report["seamless"], true);
+    assert_eq!(report["maps"].as_array().unwrap().len(), 7);
+
+    let graph_png = dir.join("graph.png");
+    let (ok, out, err) = run(&["graph", brick_s, "--format", "png", "--output", graph_png.to_str().unwrap()]);
+    assert!(ok, "graph png failed: {out}{err}");
+    assert_eq!(&std::fs::read(&graph_png).unwrap()[..8], b"\x89PNG\r\n\x1a\n");
+    let (ok, out, _) = run(&["graph", brick_s, "--format", "svg"]);
+    assert!(ok);
+    assert!(out.contains("<svg"));
+    let (ok, out, _) = run(&["graph", brick_s, "--format", "dot"]);
+    assert!(ok);
+    assert!(out.contains("digraph"));
+    let (ok, out, _) = run(&["graph", brick_s, "--format", "mermaid"]);
+    assert!(ok);
+    assert!(out.contains("flowchart"));
+
+    let tiled = dir.join("height_tiled.png");
+    let (ok, out, err) = run(&["preview", brick_s, "--out", tiled.to_str().unwrap(), "--mode", "tiled", "--map", "height", "--size", "64"]);
+    assert!(ok, "tiled preview failed: {out}{err}");
+    let bytes = std::fs::read(&tiled).unwrap();
+    // 2x2 of 64px = 128px, written as 8-bit RGB. Width lives big-endian at bytes 16..20.
+    assert_eq!(u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]), 128);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn batch_runs_jobs_and_reports_failures() {
+    let dir = temp_dir("batch");
+    let jobs = dir.join("jobs.json");
+    let doc = serde_json::json!({
+        "jobs": [
+            {"op": "tile-check", "project": preset("concrete").to_str().unwrap(), "size": 96},
+            {"op": "render", "project": preset("fabric_weave").to_str().unwrap(), "out": "out/fabric", "size": 64, "previews": false},
+            {"op": "graph", "project": preset("cobblestone").to_str().unwrap(), "out": "out/cobble_graph.png"}
+        ]
+    });
+    std::fs::write(&jobs, serde_json::to_string_pretty(&doc).unwrap()).unwrap();
+    let (ok, out, err) = run(&["batch", jobs.to_str().unwrap()]);
+    assert!(ok, "batch failed: {out}{err}");
+    assert!(out.contains("3 ok, 0 failed"), "batch summary: {out}");
+    assert!(dir.join("out/fabric/manifest.json").exists());
+    assert!(dir.join("out/cobble_graph.png").exists());
+
+    let bad = dir.join("bad_jobs.json");
+    std::fs::write(&bad, r#"{"jobs":[{"op":"nope"}]}"#).unwrap();
+    let (ok, out, err) = run(&["batch", bad.to_str().unwrap()]);
+    assert!(!ok);
+    assert!(format!("{out}{err}").contains("0 ok, 1 failed"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

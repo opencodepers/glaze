@@ -1,0 +1,203 @@
+# Glaze CLI reference
+
+Binary: `glaze` (crate `glaze-cli`). Run `glaze --help` or `glaze <command> --help` for the built-in help. `glaze --version` prints `glaze 0.1.0`.
+
+All commands exit `0` on success and non-zero on failure. Errors go to stderr as one line starting with a stable code, for example `error: E_VALIDATION: node 'material' (material): missing input 'base_color' (color): ...`. Codes: `E_IO`, `E_PARSE`, `E_VERSION`, `E_FORMAT`, `E_VALIDATION`, `E_EVALUATION`, `E_RENDER`, `E_USAGE`, `E_NOT_FOUND`.
+
+Commands that render lit previews (`render` without `--no-previews`, `preview --mode lit`, `batch` preview jobs, `bench`) need a wgpu adapter (Vulkan, Metal or DX12). On a machine with only Mesa llvmpipe, Glaze works but prints a note that the adapter is a software rasteriser.
+
+## `glaze new`
+
+```
+glaze new [OPTIONS] <PATH>
+  --preset <ID>       Start from a built-in preset instead of the starter graph
+  --name <NAME>       Project name (defaults to the file stem)
+  --resolution <N>    Square resolution, 64..=4096 [default: 512]
+  --seed <N>          Master seed
+  --force             Overwrite an existing file
+```
+
+Creates a validated `.glaze` project. Preset ids: `brick_wall`, `wood_planks`, `rusted_metal`, `concrete`, `fabric_weave`, `cobblestone`.
+
+```bash
+glaze new wall.glaze --preset brick_wall --resolution 1024
+glaze new scratch.glaze --name "Scratch" --seed 7
+```
+
+## `glaze info`
+
+```
+glaze info [--json] <FILE>
+```
+
+Shows project name, description, resolution, seed, node and connection counts, output node, validation status and, for `--json`, the full summary object.
+
+## `glaze validate`
+
+```
+glaze validate <FILE>
+```
+
+Validates strictly: JSON shape, format name, format version, node ids and types, duplicate ids, parameter names, types and ranges, connections to existing nodes and ports, type compatibility, required inputs, cycles, and the presence of a `material` node or the `pbr_*` marker set. Prints every error it finds, not only the first. Newer format versions report `E_VERSION` with an "upgrade Glaze" message.
+
+## `glaze nodes`
+
+```
+glaze nodes [QUERY] [OPTIONS]
+  --category <CAT>   generator | filter | adjustment | operation | color | pbr
+  --full             Print full port and parameter details
+  --json             Machine-readable JSON ({"count", "nodes": [...]})
+  --markdown         Print the full node reference (this is docs/NODES.md)
+```
+
+With no query and no `--full`, prints one line per node type. A query matches id, documentation and parameter names, case-insensitive.
+
+```bash
+glaze nodes
+glaze nodes voronoi --full
+glaze nodes --category operation --json
+glaze nodes --markdown > docs/NODES.md
+```
+
+## `glaze graph`
+
+```
+glaze graph [OPTIONS] <FILE>
+  --format <FORMAT>  text (default) | dot | mermaid | svg | png
+  --output <FILE>    Output file (required for png, optional for svg; other formats print to stdout)
+```
+
+`text` prints nodes in evaluation order with parameters and connections. `dot` and `mermaid` are deterministic text formats. `svg` and `png` are drawn by Glaze itself with a deterministic layered layout (no Graphviz binary needed).
+
+```bash
+glaze graph wall.glaze
+glaze graph wall.glaze --format png --output wall_graph.png
+glaze graph wall.glaze --format mermaid
+```
+
+## `glaze render`
+
+```
+glaze render [OPTIONS] --out <OUT> <FILE>
+  --out <DIR>                    Output folder for the map set
+  --size <N>                     Square map size in pixels (default: project resolution)
+  --bit-depth <8|16>             Bit depth for linear data maps [default: 8]
+  --normal <opengl|directx>      Normal map convention [default: opengl]
+  --no-previews                  Skip preview_lit.png (wgpu); maps and preview_tiled.png are still written
+  --preview-size <N>             Lit preview size [default: 768]
+```
+
+Exports:
+
+| File | Content | Format |
+|---|---|---|
+| `basecolor.png` | base colour | always 8-bit sRGB RGB |
+| `height.png` | height field | linear grayscale, 8 or 16 bit |
+| `normal.png` | tangent-space normal from height | linear RGB, 8 or 16 bit, chosen convention |
+| `roughness.png` | roughness | linear grayscale, 8 or 16 bit |
+| `metallic.png` | metallic | linear grayscale, 8 or 16 bit |
+| `ao.png` | ambient occlusion | linear grayscale, 8 or 16 bit |
+| `orm.png` | packed channels R=AO, G=roughness, B=metallic | linear RGB, 8 or 16 bit |
+| `preview_tiled.png` | 2×2 tiled base colour | 8-bit sRGB RGB |
+| `preview_lit.png` | lit PBR preview | 8-bit sRGB RGB, present unless `--no-previews` |
+| `manifest.json` | material name, resolution, seed, conventions, file list with FNV-1a 64 fingerprints | JSON |
+
+`preview_lit.png` always lights with the OpenGL convention: when `--normal directx` is given, the shader flips green back internally, so the lit preview matches the exported DirectX normal map.
+
+## `glaze preview`
+
+```
+glaze preview [OPTIONS] --out <FILE> <FILE>
+  --out <FILE>                   Output PNG path
+  --mode <lit|tiled>             lit: wgpu PBR preview; tiled: 2x2 wrapped repetition [default: lit]
+  --map <MAP>                    Map for --mode tiled: basecolor, height, normal, roughness, metallic, ao, orm [default: basecolor]
+  --size <N>                     Square map size evaluated before previewing (default: project resolution)
+  --preview-size <N>             Output size for lit preview [default: 768]
+  --normal <opengl|directx>      Normal convention
+```
+
+`--mode tiled` is CPU only and writes an 8-bit RGB PNG of the map repeated 2×2. `--mode lit` renders the offscreen wgpu shader; on a software adapter it prints `note: the wgpu adapter is a software rasteriser; no hardware GPU acceleration was used.`
+
+```bash
+glaze preview wall.glaze --out wall_lit.png --size 512 --preview-size 768
+glaze preview wall.glaze --out wall_height_2x2.png --mode tiled --map height --size 512
+```
+
+## `glaze tile-check`
+
+```
+glaze tile-check [OPTIONS] <FILE>
+  --size <N>   Square map size (default: project resolution)
+  --json       Print JSON reports
+```
+
+Evaluates the project and checks all seven material maps. For each map and axis it compares the worst pixel jump across the wrap seam with the worst jump between ordinary neighbours inside the image. A map passes when `seam <= interior * 1.35 + 0.01` on both axes. This catches hard cuts without false alarms on legitimately hard patterns such as brick gaps or checkerboards. Exit code is non-zero if any map fails.
+
+## `glaze batch`
+
+```
+glaze batch <JOBS.json>
+```
+
+Runs a list of jobs sequentially. The file is an object with a `jobs` array. Relative paths in jobs resolve against the directory of the job file. Each job has an `op`:
+
+| `op` | Fields | Action |
+|---|---|---|
+| `render` or `export` | `project`, `out`, optional `size`, `bit_depth`, `normal`, `previews` (bool), `preview_size` | Full map set export |
+| `preview` | `project`, `out`, optional `size`, `preview_size`, `normal` | Lit preview PNG |
+| `tile-check` | `project`, optional `size` | Tiling check; a failed check fails the job |
+| `graph` | `project`, `out` | Graph PNG |
+
+All jobs run even if one fails. The summary prints `[ok]`/`[fail]` per job and `Batch finished: N ok, M failed, T total.` Exit code is non-zero if any job failed.
+
+```json
+{
+  "jobs": [
+    {"op": "tile-check", "project": "examples/materials/brick_wall.glaze", "size": 512},
+    {"op": "render", "project": "examples/materials/brick_wall.glaze", "out": "out/brick", "size": 512, "bit_depth": 16, "previews": false},
+    {"op": "graph", "project": "examples/materials/brick_wall.glaze", "out": "out/brick_graph.png"}
+  ]
+}
+```
+
+## `glaze presets`
+
+```
+glaze presets [--write <DIR>] [--json]
+```
+
+Lists the six built-in materials. `--write DIR` writes every preset `.glaze` file into `DIR`. `--json` prints `{"count": 6, "presets": [...]}` with node and connection counts.
+
+## `glaze mcp`
+
+```
+glaze mcp
+```
+
+Runs the MCP server on stdin/stdout (newline-delimited JSON-RPC 2.0). Diagnostics go to stderr only. The standalone binary `glaze-mcp` does the same. See [MCP.md](MCP.md).
+
+## `glaze mcp-docs`
+
+```
+glaze mcp-docs [--output <FILE>]
+```
+
+Prints the generated MCP reference (the content of `docs/MCP.md`).
+
+## `glaze bench`
+
+```
+glaze bench [OPTIONS]
+  --size <LIST>          Comma separated map sizes [default: 512,1024]
+  --presets <LIST>       Comma separated preset ids [default: all six]
+  --preview-size <N>     Lit preview size [default: 768]
+  --json                 Machine-readable output
+```
+
+Measures single-run wall time for evaluation and for a wgpu lit preview for each preset/size, and reports the wgpu adapter name, backend, device type and whether it is a software rasteriser. Numbers are single runs on the current machine, not statistically robust benchmarks. See [PERFORMANCE.md](PERFORMANCE.md).
+
+## Environment and headless notes
+
+- `glaze render --no-previews`, `glaze preview --mode tiled`, `glaze tile-check`, `glaze graph`, `glaze batch` jobs with `"previews": false`: no GPU or display needed.
+- On a headless Linux box with Mesa llvmpipe, point Vulkan at the lavapipe ICD (`VK_ICD_FILENAMES` / `VK_DRIVER_FILES`) as described in [PERFORMANCE.md](PERFORMANCE.md). Glaze does not create a window; offscreen wgpu rendering works under llvmpipe without X11 or Wayland.
+- No command modifies a file unless you point it at an output path; `new` refuses to overwrite unless `--force` is given.

@@ -1,0 +1,130 @@
+//! Built-in example materials and the starter graph.
+//!
+//! The six presets are complete `.glaze` projects shipped in `examples/materials/`.
+//! They are embedded at compile time so installed binaries can list and write them
+//! without needing the source tree.
+
+use crate::error::Result;
+use crate::graph::{parse_project_str, Node, Project};
+use crate::nodes::node_count;
+
+/// One built-in example material.
+#[derive(Debug, Clone, Copy)]
+pub struct Preset {
+    /// Short identifier used on the CLI and in MCP tools.
+    pub id: &'static str,
+    /// Human readable material name stored in the project.
+    pub name: &'static str,
+    /// One-line summary for listings and the gallery.
+    pub summary: &'static str,
+    /// File name under `examples/materials/`.
+    pub file: &'static str,
+    /// Embedded project JSON.
+    pub source: &'static str,
+}
+
+/// All built-in material presets in gallery order.
+pub const PRESETS: &[Preset] = &[
+    Preset {
+        id: "brick_wall",
+        name: "Brick Wall",
+        summary: "Running-bond clay bricks with worn mortar, per-brick colour variation and grime.",
+        file: "brick_wall.glaze",
+        source: include_str!("../../../examples/materials/brick_wall.glaze"),
+    },
+    Preset {
+        id: "wood_planks",
+        name: "Wood Planks",
+        summary: "Six weathered timber planks with wavy ring grain and per-plank tone variation.",
+        file: "wood_planks.glaze",
+        source: include_str!("../../../examples/materials/wood_planks.glaze"),
+    },
+    Preset {
+        id: "rusted_metal",
+        name: "Rusted Metal",
+        summary: "Riveted steel plates with brushed scratches and spreading matte orange corrosion.",
+        file: "rusted_metal.glaze",
+        source: include_str!("../../../examples/materials/rusted_metal.glaze"),
+    },
+    Preset {
+        id: "concrete",
+        name: "Concrete",
+        summary: "Cast concrete with multi-scale mottling, pores, hairline cracks and soft stains.",
+        file: "concrete.glaze",
+        source: include_str!("../../../examples/materials/concrete.glaze"),
+    },
+    Preset {
+        id: "fabric_weave",
+        name: "Fabric Weave",
+        summary: "Indigo cloth with alternating warp and weft threads, fibre fuzz and slubs.",
+        file: "fabric_weave.glaze",
+        source: include_str!("../../../examples/materials/fabric_weave.glaze"),
+    },
+    Preset {
+        id: "cobblestone",
+        name: "Cobblestone",
+        summary: "Worn round cobbles from jittered Voronoi cells with mossy joints and deep AO.",
+        file: "cobblestone.glaze",
+        source: include_str!("../../../examples/materials/cobblestone.glaze"),
+    },
+];
+
+/// Look up a preset by id.
+pub fn preset(id: &str) -> Option<&'static Preset> {
+    PRESETS.iter().find(|p| p.id == id)
+}
+
+/// Parse a built-in preset into a project.
+pub fn load_preset(id: &str) -> Option<Project> {
+    let p = preset(id)?;
+    parse_project_str(p.source).ok()
+}
+
+/// Parse every built-in preset. Panics only if an embedded file is broken.
+pub fn all_presets() -> Vec<Project> {
+    PRESETS
+        .iter()
+        .map(|p| parse_project_str(p.source).expect("embedded preset must parse"))
+        .collect()
+}
+
+/// A small valid starter graph used by `glaze new` and `glaze_create_project` when no
+/// preset is selected. It builds a neutral rocky material from fBm, a colour ramp,
+/// generated AO and a generated normal map.
+pub fn starter_project(name: &str, resolution: u32) -> Project {
+    let mut p = Project::empty(name);
+    p.resolution = resolution;
+    p.seed = 1;
+    p.description = format!(
+        "Starter material created by Glaze {}. Edit the fBm, colour ramp and uniform nodes, or add nodes from the {} in the library.",
+        env!("CARGO_PKG_VERSION"),
+        node_count()
+    );
+    p.add_node(Node::new("height_noise", "fbm").with_param("scale", 4).with_param("octaves", 5).with_param("seed", 7));
+    p.add_node(Node::new("base_color", "color_ramp").with_param(
+        "stops",
+        "0:#222019;0.45:#6b5c47;0.75:#a08d70;1:#d6c7ab",
+    ).with_param("mode", "smooth"));
+    p.add_node(Node::new("roughness_value", "uniform").with_param("value", 0.7));
+    p.add_node(Node::new("metallic_value", "uniform").with_param("value", 0.0));
+    p.add_node(Node::new("ao", "ambient_occlusion").with_param("radius", 8).with_param("intensity", 3.0));
+    p.add_node(Node::new("material", "material").with_param("normal_strength", 4.0));
+    p.connect("height_noise", "out", "base_color", "in");
+    p.connect("base_color", "out", "material", "base_color");
+    p.connect("height_noise", "out", "material", "height");
+    p.connect("roughness_value", "out", "material", "roughness");
+    p.connect("metallic_value", "out", "material", "metallic");
+    p.connect("height_noise", "out", "ao", "height");
+    p.connect("ao", "out", "material", "ao");
+    p
+}
+
+/// Validate every embedded preset; used by tests and `glaze presets --check`.
+pub fn validate_builtin_presets() -> Result<()> {
+    for p in PRESETS {
+        let project = parse_project_str(p.source)?;
+        project.validate_strict()?;
+    }
+    starter_project("Starter", 512).validate_strict()?;
+    Ok(())
+}

@@ -1,0 +1,19 @@
+[package]
+name = "glaze-mcp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Model Context Protocol server for Glaze: graph editing, rendering and validation tools over stdio."
+
+[[bin]]
+name = "glaze-mcp"
+path = "src/main.rs"
+
+[dependencies]
+glaze-core.workspace = true
+glaze-render.workspace = true
+serde.workspace = true
+serde_json.workspace = true

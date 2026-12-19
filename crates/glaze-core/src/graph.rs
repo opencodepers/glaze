@@ -1,0 +1,720 @@
+//! `.glaze` project format, loading/saving, strict validation and deterministic
+//! topological ordering.
+
+use crate::error::{ErrorKind, GlazeError, Result};
+use crate::nodes::{node_spec, DataType, NodeSpec, Params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map as JsonMap, Value as Json};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+/// Format identifier stored in every project file.
+pub const FORMAT_NAME: &str = "glaze";
+/// Highest project format version understood by this build.
+pub const CURRENT_VERSION: u32 = 1;
+/// Lowest allowed project resolution.
+pub const MIN_RESOLUTION: u32 = 64;
+/// Highest allowed project resolution.
+pub const MAX_RESOLUTION: u32 = 4096;
+
+/// A node instance in a project graph.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Node {
+    /// Unique identifier inside the project. Used in connections and error messages.
+    pub id: String,
+    /// Node type identifier from the node library, for example `fbm` or `material`.
+    #[serde(rename = "type")]
+    pub node_type: String,
+    /// Optional display label for editors and graph illustrations.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Raw parameter values. Missing parameters use their defaults.
+    #[serde(default)]
+    pub params: BTreeMap<String, Json>,
+    /// Optional editor canvas position. Has no effect on evaluation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<[f32; 2]>,
+}
+
+impl Node {
+    /// Construct a node with the given id, type and parameters.
+    pub fn new(id: impl Into<String>, node_type: impl Into<String>) -> Self {
+        Self { id: id.into(), node_type: node_type.into(), name: None, params: BTreeMap::new(), position: None }
+    }
+
+    /// Set one parameter value.
+    pub fn with_param(mut self, name: &str, value: impl Into<Json>) -> Self {
+        self.params.insert(name.to_string(), value.into());
+        self
+    }
+
+    /// Set the display label.
+    pub fn with_name(mut self, name: impl Into<String>) -> Self {
+        self.name = Some(name.into());
+        self
+    }
+
+    /// Set an editor canvas position.
+    pub fn with_position(mut self, x: f32, y: f32) -> Self {
+        self.position = Some([x, y]);
+        self
+    }
+
+    /// Display label, falling back to the node id.
+    pub fn label(&self) -> &str {
+        self.name.as_deref().unwrap_or(&self.id)
+    }
+}
+
+/// A directed connection from one node output to one node input.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Connection {
+    pub from_node: String,
+    pub from_port: String,
+    pub to_node: String,
+    pub to_port: String,
+}
+
+impl Connection {
+    pub fn new(
+        from_node: impl Into<String>,
+        from_port: impl Into<String>,
+        to_node: impl Into<String>,
+        to_port: impl Into<String>,
+    ) -> Self {
+        Self {
+            from_node: from_node.into(),
+            from_port: from_port.into(),
+            to_node: to_node.into(),
+            to_port: to_port.into(),
+        }
+    }
+}
+
+/// A complete Glaze material project. This is the in-memory form of a `.glaze` file.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Project {
+    /// Always `glaze`.
+    pub format: String,
+    /// Project format version. Newer versions produce a clear "upgrade Glaze" error.
+    pub version: u32,
+    /// Human readable material name.
+    pub name: String,
+    /// Optional notes about the material.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    /// Preferred render resolution in pixels (square).
+    pub resolution: u32,
+    /// Master random seed for all noise nodes.
+    #[serde(default)]
+    pub seed: u64,
+    /// Nodes in the graph. File order is preserved for editing, but evaluation order is deterministic.
+    #[serde(default)]
+    pub nodes: Vec<Node>,
+    /// Connections between node ports.
+    #[serde(default)]
+    pub connections: Vec<Connection>,
+}
+
+impl Project {
+    /// Create an empty project with the current format version and no nodes.
+    pub fn empty(name: impl Into<String>) -> Self {
+        Self {
+            format: FORMAT_NAME.to_string(),
+            version: CURRENT_VERSION,
+            name: name.into(),
+            description: String::new(),
+            resolution: 512,
+            seed: 0,
+            nodes: Vec::new(),
+            connections: Vec::new(),
+        }
+    }
+
+    /// Add a node and return a mutable reference to it.
+    pub fn add_node(&mut self, node: Node) -> &mut Node {
+        self.nodes.push(node);
+        self.nodes.last_mut().expect("node was just pushed")
+    }
+
+    /// Add a connection.
+    pub fn connect(
+        &mut self,
+        from_node: &str,
+        from_port: &str,
+        to_node: &str,
+        to_port: &str,
+    ) -> &mut Self {
+        self.connections.push(Connection::new(from_node, from_port, to_node, to_port));
+        self
+    }
+
+    /// Find a node by id.
+    pub fn node(&self, id: &str) -> Option<&Node> {
+        self.nodes.iter().find(|n| n.id == id)
+    }
+
+    /// Find the connection feeding a given input port, if any.
+    pub fn input_connection(&self, node: &str, port: &str) -> Option<&Connection> {
+        self.connections.iter().find(|c| c.to_node == node && c.to_port == port)
+    }
+
+    /// Validate the project and return every problem found, in a stable order.
+    pub fn validate(&self) -> Vec<GlazeError> {
+        let mut errors: Vec<GlazeError> = Vec::new();
+
+        if self.format != FORMAT_NAME {
+            errors.push(
+                GlazeError::new(
+                    ErrorKind::Format,
+                    format!("format must be \"{FORMAT_NAME}\", got \"{}\"", self.format),
+                )
+                .with_subject("project"),
+            );
+        }
+        if self.version == 0 || self.version > CURRENT_VERSION {
+            errors.push(
+                GlazeError::new(
+                    ErrorKind::Version,
+                    format!(
+                        "project format version {} is not supported by this build (supported: 1..={CURRENT_VERSION}); upgrade Glaze",
+                        self.version
+                    ),
+                )
+                .with_subject("project"),
+            );
+        }
+        if self.name.trim().is_empty() {
+            errors.push(GlazeError::validation("name must not be empty").with_subject("project"));
+        } else if self.name.chars().count() > 128 {
+            errors.push(
+                GlazeError::validation("name must be 128 characters or fewer").with_subject("project"),
+            );
+        }
+        if self.description.chars().count() > 4096 {
+            errors.push(
+                GlazeError::validation("description must be 4096 characters or fewer").with_subject("project"),
+            );
+        }
+        if !(MIN_RESOLUTION..=MAX_RESOLUTION).contains(&self.resolution) {
+            errors.push(
+                GlazeError::validation(format!(
+                    "resolution {} is outside the allowed range {MIN_RESOLUTION}..={MAX_RESOLUTION}",
+                    self.resolution
+                ))
+                .with_subject("project"),
+            );
+        }
+
+        // Node ids and types.
+        let mut seen_ids: BTreeSet<&str> = BTreeSet::new();
+        for node in &self.nodes {
+            let subject = format!("node '{}'", node.id);
+            if node.id.is_empty() {
+                errors.push(GlazeError::validation("node id must not be empty").with_subject("node"));
+            } else if node.id.len() > 64
+                || !node.id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.')
+            {
+                errors.push(
+                    GlazeError::validation(
+                        "node id may only contain letters, digits, '_', '-' and '.' (max 64 characters)",
+                    )
+                    .with_subject(subject.clone()),
+                );
+            }
+            if !seen_ids.insert(node.id.as_str()) && !node.id.is_empty() {
+                errors.push(
+                    GlazeError::validation("duplicate node id; every node needs a unique id")
+                        .with_subject(subject.clone()),
+                );
+            }
+            match node_spec(&node.node_type) {
+                None => {
+                    let hint = if node.node_type.is_empty() {
+                        "node type must not be empty".to_string()
+                    } else {
+                        format!(
+                            "unknown node type '{}'; run `glaze nodes` to list the {} available types",
+                            node.node_type,
+                            crate::nodes::node_count()
+                        )
+                    };
+                    errors.push(GlazeError::validation(hint).with_subject(subject.clone()));
+                }
+                Some(spec) => {
+                    if let Err(e) = Params::compile(spec, &node.id, &node.params) {
+                        errors.push(e);
+                    }
+                }
+            }
+            if let Some([x, y]) = node.position {
+                if !x.is_finite() || !y.is_finite() {
+                    errors.push(
+                        GlazeError::validation("position must contain finite numbers")
+                            .with_subject(subject.clone()),
+                    );
+                }
+            }
+        }
+
+        // Connections.
+        let mut occupied_inputs: BTreeSet<(String, String)> = BTreeSet::new();
+        let mut edges: Vec<(String, String)> = Vec::new();
+        for (idx, c) in self.connections.iter().enumerate() {
+            let subject = format!("connection {}", idx + 1);
+            let mut ok = true;
+            let from_node = self.node(&c.from_node);
+            let to_node = self.node(&c.to_node);
+            if from_node.is_none() {
+                errors.push(
+                    GlazeError::validation(format!(
+                        "source node '{}' does not exist",
+                        c.from_node
+                    ))
+                    .with_subject(subject.clone()),
+                );
+                ok = false;
+            }
+            if to_node.is_none() {
+                errors.push(
+                    GlazeError::validation(format!("target node '{}' does not exist", c.to_node))
+                        .with_subject(subject.clone()),
+                );
+                ok = false;
+            }
+            if !ok {
+                continue;
+            }
+            let from_node = from_node.unwrap();
+            let to_node = to_node.unwrap();
+            let from_port = node_spec(&from_node.node_type).and_then(|s| s.output(&c.from_port));
+            let to_spec = node_spec(&to_node.node_type);
+            let to_port = to_spec.and_then(|s| s.input(&c.to_port));
+            if from_port.is_none() {
+                if let Some(spec) = node_spec(&from_node.node_type) {
+                    let valid = spec.outputs.iter().map(|p| p.name).collect::<Vec<_>>().join(", ");
+                    errors.push(
+                        GlazeError::validation(format!(
+                            "node '{}' ({}) has no output port '{}'. Outputs: {}",
+                            from_node.id, spec.id, c.from_port, if valid.is_empty() { "(none)" } else { &valid }
+                        ))
+                        .with_subject(subject.clone()),
+                    );
+                }
+            }
+            if to_port.is_none() {
+                if let Some(spec) = to_spec {
+                    let valid = spec.inputs.iter().map(|p| p.name).collect::<Vec<_>>().join(", ");
+                    errors.push(
+                        GlazeError::validation(format!(
+                            "node '{}' ({}) has no input port '{}'. Inputs: {}",
+                            to_node.id, spec.id, c.to_port, if valid.is_empty() { "(none)" } else { &valid }
+                        ))
+                        .with_subject(subject.clone()),
+                    );
+                }
+            }
+            if let (Some(fp), Some(tp)) = (from_port, to_port) {
+                let compatible = fp.ty == tp.ty || (fp.ty == DataType::Gray && tp.ty == DataType::Color);
+                if !compatible {
+                    errors.push(
+                        GlazeError::validation(format!(
+                            "type mismatch: {} output '{}.{}' cannot connect to {} input '{}.{}'",
+                            fp.ty.as_str(),
+                            c.from_node,
+                            c.from_port,
+                            tp.ty.as_str(),
+                            c.to_node,
+                            c.to_port
+                        ))
+                        .with_subject(subject.clone()),
+                    );
+                }
+                if c.from_node == c.to_node {
+                    // Self connection is reported by cycle detection too; skip adding a duplicate edge.
+                }
+            }
+            let key = (c.to_node.clone(), c.to_port.clone());
+            if !occupied_inputs.insert(key) {
+                errors.push(
+                    GlazeError::validation(format!(
+                        "input '{}.{}' already has a connection; each input accepts one connection",
+                        c.to_node, c.to_port
+                    ))
+                    .with_subject(subject.clone()),
+                );
+            }
+            edges.push((c.from_node.clone(), c.to_node.clone()));
+        }
+
+        // Required inputs.
+        for node in &self.nodes {
+            let Some(spec) = node_spec(&node.node_type) else { continue };
+            for port in spec.inputs {
+                if port.optional {
+                    continue;
+                }
+                if !occupied_inputs.contains(&(node.id.clone(), port.name.to_string())) {
+                    errors.push(
+                        GlazeError::validation(format!(
+                            "missing input '{}' ({}): connect a {} output to '{}.{}'",
+                            port.name,
+                            port.ty.as_str(),
+                            port.ty.as_str(),
+                            node.id,
+                            port.name
+                        ))
+                        .with_subject(format!("node '{}' ({})", node.id, spec.id)),
+                    );
+                }
+            }
+        }
+
+        // Terminal nodes: one material, or output markers.
+        let materials: Vec<&Node> = self
+            .nodes
+            .iter()
+            .filter(|n| n.node_type == "material")
+            .collect();
+        if materials.len() > 1 {
+            errors.push(
+                GlazeError::validation(format!(
+                    "found {} material nodes; only one is allowed",
+                    materials.len()
+                ))
+                .with_subject("graph"),
+            );
+        }
+        if materials.is_empty() {
+            let markers = ["pbr_base_color", "pbr_height", "pbr_roughness", "pbr_metallic", "pbr_ao"];
+            let present: Vec<&str> = markers
+                .iter()
+                .copied()
+                .filter(|m| self.nodes.iter().any(|n| n.node_type == *m))
+                .collect();
+            if present.is_empty() {
+                errors.push(GlazeError::validation(
+                    "no output node found: add a material node, or pbr_base_color/pbr_height/pbr_roughness/pbr_metallic/pbr_ao markers",
+                ).with_subject("graph"));
+            } else {
+                for m in markers {
+                    if !present.contains(&m) {
+                        errors.push(
+                            GlazeError::validation(format!(
+                                "missing '{m}' output marker (or use a single material node)"
+                            ))
+                            .with_subject("graph"),
+                        );
+                    }
+                }
+            }
+        }
+
+        // Cycle detection, reported per cycle found by a deterministic DFS.
+        let mut adj: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        for n in &self.nodes {
+            adj.entry(n.id.as_str()).or_default();
+        }
+        for (from, to) in &edges {
+            if let Some(list) = adj.get_mut(from.as_str()) {
+                if !list.contains(&to.as_str()) {
+                    list.push(to.as_str());
+                }
+            }
+        }
+        for list in adj.values_mut() {
+            list.sort_unstable();
+        }
+        let mut state: BTreeMap<&str, u8> = BTreeMap::new();
+        let mut stack: Vec<&str> = Vec::new();
+        let mut cycles: BTreeSet<String> = BTreeSet::new();
+        let mut cycle_errors: Vec<GlazeError> = Vec::new();
+        for start in adj.keys().copied() {
+            if state.get(start).copied().unwrap_or(0) == 0 {
+                dfs_cycles(start, &adj, &mut state, &mut stack, &mut cycles, &mut cycle_errors);
+            }
+        }
+        errors.extend(cycle_errors);
+
+        errors
+    }
+
+    /// Validate and return `Ok(())` or one combined error containing every problem.
+    pub fn validate_strict(&self) -> Result<()> {
+        let errors = self.validate();
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(GlazeError::combine(errors))
+        }
+    }
+
+    /// Deterministic topological order of all nodes. Ready nodes are visited in
+    /// lexicographic id order, so the order depends only on graph structure and ids.
+    pub fn topological_order(&self) -> Result<Vec<String>> {
+        self.validate_strict()?;
+        let mut indegree: BTreeMap<&str, usize> = self.nodes.iter().map(|n| (n.id.as_str(), 0)).collect();
+        let mut adj: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        for c in &self.connections {
+            let from = self.node(&c.from_node).map(|n| n.id.as_str()).unwrap_or("");
+            let to = self.node(&c.to_node).map(|n| n.id.as_str()).unwrap_or("");
+            if !from.is_empty() && !to.is_empty() {
+                adj.entry(from).or_default().push(to);
+                *indegree.entry(to).or_insert(0) += 1;
+            }
+        }
+        let mut ready: BTreeSet<&str> = indegree
+            .iter()
+            .filter(|(_, d)| **d == 0)
+            .map(|(id, _)| *id)
+            .collect();
+        let mut order = Vec::with_capacity(self.nodes.len());
+        while let Some(id) = ready.iter().next().copied() {
+            ready.remove(id);
+            order.push(id.to_string());
+            if let Some(nexts) = adj.get(id) {
+                for next in nexts {
+                    if let Some(d) = indegree.get_mut(next) {
+                        *d = d.saturating_sub(1);
+                        if *d == 0 {
+                            ready.insert(next);
+                        }
+                    }
+                }
+            }
+        }
+        if order.len() != self.nodes.len() {
+            return Err(GlazeError::validation("graph contains a cycle").with_subject("graph"));
+        }
+        Ok(order)
+    }
+
+    /// Compile validated params for every node, keyed by node id.
+    pub fn compiled_params(&self) -> Result<BTreeMap<String, (NodeSpec, Params)>> {
+        let mut out = BTreeMap::new();
+        for node in &self.nodes {
+            let spec = node_spec(&node.node_type)
+                .ok_or_else(|| GlazeError::validation(format!("unknown node type '{}'", node.node_type)))?;
+            let params = Params::compile(spec, &node.id, &node.params)?;
+            out.insert(node.id.clone(), (*spec, params));
+        }
+        Ok(out)
+    }
+}
+
+fn dfs_cycles<'a>(
+    node: &'a str,
+    adj: &BTreeMap<&'a str, Vec<&'a str>>,
+    state: &mut BTreeMap<&'a str, u8>,
+    stack: &mut Vec<&'a str>,
+    seen: &mut BTreeSet<String>,
+    errors: &mut Vec<GlazeError>,
+) {
+    state.insert(node, 1);
+    stack.push(node);
+    if let Some(nexts) = adj.get(node) {
+        for &next in nexts {
+            match state.get(next).copied().unwrap_or(0) {
+                0 => dfs_cycles(next, adj, state, stack, seen, errors),
+                1 => {
+                    let pos = stack.iter().position(|n| *n == next).unwrap_or(0);
+                    let mut path: Vec<&str> = stack[pos..].to_vec();
+                    path.push(next);
+                    let key = path.join(" -> ");
+                    if seen.insert(key.clone()) {
+                        errors.push(
+                            GlazeError::validation(format!("cycle detected: {key}"))
+                                .with_subject("graph"),
+                        );
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    stack.pop();
+    state.insert(node, 2);
+}
+
+/// Parse project JSON, giving version errors before strict field deserialization so
+/// projects from newer Glaze builds report "upgrade Glaze" instead of a field error.
+pub fn parse_project_str(text: &str) -> Result<Project> {
+    let value: Json = serde_json::from_str(text).map_err(|e| {
+        GlazeError::parse(format!("invalid JSON at line {}, column {}: {}", e.line(), e.column(), e))
+    })?;
+    let obj: &JsonMap<String, Json> = value
+        .as_object()
+        .ok_or_else(|| GlazeError::new(ErrorKind::Format, "project root must be a JSON object"))?;
+    let format = obj
+        .get("format")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| GlazeError::new(ErrorKind::Format, "missing string field 'format' (expected \"glaze\")"))?;
+    if format != FORMAT_NAME {
+        return Err(GlazeError::new(
+            ErrorKind::Format,
+            format!("format must be \"{FORMAT_NAME}\", got \"{format}\""),
+        ));
+    }
+    let version = obj
+        .get("version")
+        .and_then(|v| v.as_u64())
+        .ok_or_else(|| GlazeError::new(ErrorKind::Format, "missing integer field 'version'"))?;
+    if version == 0 {
+        return Err(GlazeError::new(ErrorKind::Version, "project format version 0 is invalid"));
+    }
+    if version > CURRENT_VERSION as u64 {
+        return Err(GlazeError::new(
+            ErrorKind::Version,
+            format!(
+                "project uses format version {version}, but this build supports up to version {CURRENT_VERSION}; upgrade Glaze"
+            ),
+        ));
+    }
+    let project: Project = serde_json::from_value(value).map_err(|e| {
+        GlazeError::new(
+            ErrorKind::Format,
+            format!("project does not match the .glaze format: {e}"),
+        )
+    })?;
+    Ok(project)
+}
+
+/// Load a `.glaze` file from disk. Does not run graph validation.
+pub fn load_project(path: impl AsRef<Path>) -> Result<Project> {
+    let path = path.as_ref();
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| GlazeError::io(format!("cannot read '{}': {e}", path.display())))?;
+    parse_project_str(&text).map_err(|e| match e.subject {
+        Some(_) => e,
+        None => GlazeError { subject: Some(path.display().to_string()), ..e },
+    })
+}
+
+/// Load and fully validate a `.glaze` file.
+pub fn load_validated(path: impl AsRef<Path>) -> Result<Project> {
+    let project = load_project(path)?;
+    project.validate_strict()?;
+    Ok(project)
+}
+
+/// Serialize a project as canonical pretty-printed JSON with a trailing newline.
+pub fn project_to_json(project: &Project) -> Result<String> {
+    let mut text = serde_json::to_string_pretty(project)
+        .map_err(|e| GlazeError::io(format!("cannot serialize project: {e}")))?;
+    text.push('\n');
+    Ok(text)
+}
+
+/// Save a project as `.glaze` JSON. The format version is written as the current version.
+pub fn save_project(path: impl AsRef<Path>, project: &Project) -> Result<()> {
+    let path = path.as_ref();
+    let mut out = project.clone();
+    out.format = FORMAT_NAME.to_string();
+    out.version = CURRENT_VERSION;
+    let text = project_to_json(&out)?;
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| GlazeError::io(format!("cannot create '{}': {e}", parent.display())))?;
+        }
+    }
+    std::fs::write(path, text)
+        .map_err(|e| GlazeError::io(format!("cannot write '{}': {e}", path.display())))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn base_project() -> Project {
+        let mut p = Project::empty("test");
+        p.resolution = 64;
+        p.add_node(Node::new("height", "fbm"));
+        p.add_node(Node::new("color", "color_ramp"));
+        p.add_node(Node::new("rough", "uniform").with_param("value", 0.6));
+        p.add_node(Node::new("metal", "uniform").with_param("value", 0.0));
+        p.add_node(Node::new("ao", "uniform").with_param("value", 1.0));
+        p.add_node(Node::new("material", "material"));
+        p.connect("height", "out", "color", "in");
+        p.connect("height", "out", "material", "height");
+        p.connect("color", "out", "material", "base_color");
+        p.connect("rough", "out", "material", "roughness");
+        p.connect("metal", "out", "material", "metallic");
+        p.connect("ao", "out", "material", "ao");
+        p
+    }
+
+    #[test]
+    fn valid_project_passes_and_topo_is_deterministic() {
+        let p = base_project();
+        assert!(p.validate().is_empty(), "{:?}", p.validate());
+        let order = p.topological_order().unwrap();
+        assert_eq!(order.len(), 6);
+        let pos = |id: &str| order.iter().position(|x| x == id).unwrap();
+        assert!(pos("height") < pos("material"));
+        assert!(pos("color") < pos("material"));
+    }
+
+    #[test]
+    fn detects_cycles_with_path() {
+        let mut p = base_project();
+        p.add_node(Node::new("a", "invert"));
+        p.add_node(Node::new("b", "invert"));
+        p.connect("a", "out", "b", "in");
+        p.connect("b", "out", "a", "in");
+        let errors = p.validate();
+        let text = errors.iter().map(|e| e.one_line()).collect::<Vec<_>>().join("\n");
+        assert!(text.contains("cycle detected: a -> b -> a"), "{text}");
+    }
+
+    #[test]
+    fn detects_type_mismatch_missing_port_and_missing_input() {
+        let mut p = base_project();
+        // Color -> Gray is rejected.
+        p.add_node(Node::new("inv", "invert"));
+        p.connect("color", "out", "inv", "in");
+        // Missing port.
+        p.connect("height", "out", "material", "nope");
+        // Remove the AO connection.
+        p.connections.retain(|c| !(c.to_node == "material" && c.to_port == "ao"));
+        let text = p.validate().iter().map(|e| e.one_line()).collect::<Vec<_>>().join("\n");
+        assert!(text.contains("type mismatch: color output 'color.out' cannot connect to gray input 'inv.in'"), "{text}");
+        assert!(text.contains("has no input port 'nope'"), "{text}");
+        assert!(text.contains("missing input 'ao'"), "{text}");
+    }
+
+    #[test]
+    fn detects_duplicate_ids_unknown_type_and_bad_params() {
+        let mut p = base_project();
+        p.add_node(Node::new("height", "perlin"));
+        p.add_node(Node::new("mystery", "definitely_not_a_node"));
+        p.add_node(Node::new("bad", "blur").with_param("wat", 1));
+        p.add_node(Node::new("bad_range", "blur").with_param("radius", 9999.0));
+        let text = p.validate().iter().map(|e| e.one_line()).collect::<Vec<_>>().join("\n");
+        assert!(text.contains("duplicate node id"), "{text}");
+        assert!(text.contains("unknown node type 'definitely_not_a_node'"), "{text}");
+        assert!(text.contains("outside the allowed range"), "{text}");
+        assert!(text.contains("unknown parameter 'wat'"), "{text}");
+    }
+
+    #[test]
+    fn newer_version_reports_upgrade_not_field_error() {
+        let json = r#"{"format":"glaze","version":99,"name":"future","resolution":512,"new_field":true,"nodes":[]}"#;
+        let err = parse_project_str(json).unwrap_err();
+        assert_eq!(err.kind, ErrorKind::Version);
+        assert!(err.message.contains("upgrade Glaze"), "{}", err.message);
+    }
+
+    #[test]
+    fn strict_json_rejects_unknown_fields_and_bad_types() {
+        let json = r#"{"format":"glaze","version":1,"name":"x","resolution":512,"nodes":[],"connections":[],"extra":1}"#;
+        assert!(parse_project_str(json).is_err());
+        let p = base_project();
+        let text = project_to_json(&p).unwrap();
+        let back = parse_project_str(&text).unwrap();
+        assert_eq!(p, back);
+    }
+}

@@ -1,0 +1,231 @@
+# Glaze MCP server
+
+The `glaze-mcp` binary (also available as `glaze mcp`) is a Model Context Protocol server over stdio. It implements protocol revision `2024-11-05` and exposes **17 tools**.
+
+## Transport and startup
+
+- Transport: newline-delimited JSON-RPC 2.0 on stdin/stdout (one JSON message per line).
+- Stdout carries protocol messages only. Diagnostics go to stderr.
+- Start with `glaze mcp` or run the `glaze-mcp` binary directly.
+- Supported methods: `initialize`, `notifications/initialized`, `ping`, `tools/list`, `tools/call`, `resources/list`, `prompts/list`.
+- Every tool is stateless and works on `.glaze` files by path. Relative paths resolve against the server process working directory.
+- Tool failures return a normal result with `isError: true` and a text message starting with a stable code such as `E_VALIDATION`. Unknown methods return JSON-RPC error `-32601`; malformed JSON returns `-32700`.
+
+## Client configuration
+
+```json
+{
+  "mcpServers": {
+    "glaze": {
+      "command": "/absolute/path/to/glaze",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+Or use the standalone binary: `"command": "/absolute/path/to/glaze-mcp"`.
+
+## Example exchange
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"demo","version":"1"}}}
+{"jsonrpc":"2.0","id":2,"method":"tools/list"}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"glaze_create_project","arguments":{"path":"out/demo.glaze","preset":"brick_wall"}}}
+{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"glaze_export","arguments":{"path":"out/demo.glaze","out_dir":"out/demo_maps","size":512}}}
+```
+
+## Tool reference
+
+### `glaze_list_nodes`
+
+List or search the node library. Returns id, category, doc and parameters for each matching node type.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `category` | string | no |  Values: generator, filter, adjustment, operation, color, pbr. |
+| `full` | boolean | no | Include ports and parameter metadata. Default true. |
+| `search` | string | no | Case-insensitive text matched against id, doc and params. |
+
+### `glaze_get_node`
+
+Get the full documentation, ports and parameters of one node type.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `id` | string | yes | Node type id, for example 'bricks'. |
+
+### `glaze_list_presets`
+
+List the built-in example materials that ship with Glaze.
+
+Arguments: none.
+
+### `glaze_create_project`
+
+Create a new .glaze project. Uses the starter graph or a built-in preset. Fails if the file exists unless overwrite is true.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | no |  |
+| `overwrite` | boolean | no |  Default: false. |
+| `path` | string (.glaze) | yes | Path to a .glaze project file. |
+| `preset` | string | no |  Values: brick_wall, wood_planks, rusted_metal, concrete, fabric_weave, cobblestone. |
+| `resolution` | integer | no |  Default: 512. |
+| `seed` | integer | no |  |
+
+### `glaze_read_project`
+
+Read a .glaze project file. Returns the project JSON plus validation status.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string (.glaze) | yes | Path to a .glaze project file. |
+
+### `glaze_project_info`
+
+Summarise a project: metadata, node list, connections, output node and validation errors.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string (.glaze) | yes | Path to a .glaze project file. |
+
+### `glaze_validate_project`
+
+Validate a .glaze project strictly: format, parameters, ports, type compatibility, missing inputs, cycles and output nodes.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string (.glaze) | yes | Path to a .glaze project file. |
+
+### `glaze_add_node`
+
+Add a node to a project file. Fails on duplicate id or unknown type. The file is saved; the result reports validation status.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `id` | string | yes |  |
+| `name` | string | no |  |
+| `params` | object | no |  |
+| `path` | string (.glaze) | yes | Path to a .glaze project file. |
+| `type` | string | yes |  |
+
+### `glaze_remove_node`
+
+Remove a node and its connections from a project file, then validate.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `id` | string | yes |  |
+| `path` | string (.glaze) | yes | Path to a .glaze project file. |
+
+### `glaze_set_param`
+
+Set a parameter value on a node in a project file, then validate and save.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `node` | string | yes |  |
+| `param` | string | yes |  |
+| `path` | string (.glaze) | yes | Path to a .glaze project file. |
+| `value` | object | yes | JSON value: number, bool, enum string, hex colour, or stops/points text. |
+
+### `glaze_connect`
+
+Connect an output port to an input port in a project file. An existing connection into that input is replaced. Validates and saves.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `from_node` | string | yes |  |
+| `from_port` | string | yes |  |
+| `path` | string (.glaze) | yes | Path to a .glaze project file. |
+| `to_node` | string | yes |  |
+| `to_port` | string | yes |  |
+
+### `glaze_disconnect`
+
+Remove the connection feeding an input port in a project file. Validates and saves.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string (.glaze) | yes | Path to a .glaze project file. |
+| `to_node` | string | yes |  |
+| `to_port` | string | yes |  |
+
+### `glaze_update_project`
+
+Update project metadata: name, description, resolution or seed. Validates and saves.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `description` | string | no |  |
+| `name` | string | no |  |
+| `path` | string (.glaze) | yes | Path to a .glaze project file. |
+| `resolution` | integer | no |  |
+| `seed` | integer | no |  |
+
+### `glaze_render`
+
+Evaluate a project and render one map to PNG. Set tiled=true for a 2x2 tiled image. Base colour is 8-bit sRGB RGB; data maps accept bit_depth 8 or 16.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `bit_depth` | integer | no |  Values: . |
+| `map` | string | no |  Values: basecolor, height, normal, roughness, metallic, ao, orm. |
+| `normal_convention` | string | no |  Values: opengl, directx. |
+| `out` | string | yes | Output PNG path. |
+| `path` | string (.glaze) | yes | Path to a .glaze project file. |
+| `size` | integer | no | Override project resolution. |
+| `tiled` | boolean | no |  Default: false. |
+
+### `glaze_preview`
+
+Render a lit PBR preview PNG with wgpu using the material maps (2x2 tiles, PBR shader).
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `normal_convention` | string | no |  Values: opengl, directx. |
+| `out` | string | yes | Output PNG path. |
+| `path` | string (.glaze) | yes | Path to a .glaze project file. |
+| `preview_size` | integer | no |  Default: 768. |
+| `size` | integer | no | Map resolution to evaluate at. |
+
+### `glaze_tile_check`
+
+Check seamless tiling of all PBR maps by comparing wrap-seam jumps with the worst interior neighbour jumps.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string (.glaze) | yes | Path to a .glaze project file. |
+| `size` | integer | no |  |
+
+### `glaze_export`
+
+Export the full PBR map set (basecolor, height, normal, roughness, metallic, ao, orm as PNG, plus preview_tiled.png and manifest.json) and, unless previews=false, preview_lit.png rendered with wgpu.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `bit_depth` | integer | no |  Values: . |
+| `normal_convention` | string | no |  Values: opengl, directx. |
+| `out_dir` | string | yes |  |
+| `path` | string (.glaze) | yes | Path to a .glaze project file. |
+| `preview_size` | integer | no |  Default: 768. |
+| `previews` | boolean | no |  Default: true. |
+| `size` | integer | no |  |
+
+## Graph editing behaviour
+
+- `glaze_add_node`, `glaze_connect` and `glaze_remove_node` save the project and return `{valid, errors}`. Adds and connects that would make the graph structurally invalid (unknown node type, duplicate id, missing port, type mismatch, cycle, missing required input) are rejected with `isError: true` and the file is not changed.
+- `glaze_disconnect` always saves, because removing an input legitimately makes a project incomplete until the input is reconnected; it returns `valid: false` with the missing-input error so the client can repair the graph.
+- `glaze_set_param` validates the whole project after the change; an out-of-range value is rejected and the file is left unchanged.
+- `glaze_update_project` validates after the change (a new resolution must stay in 64..=4096).
+
+## Limits
+
+- Paths only: there is no tool that returns an image inline; render tools write PNG files and return their paths.
+- No undo history is kept by the MCP server; the client owns rollback.
+- Rendering is CPU evaluation plus wgpu for the lit preview. On a machine without a Vulkan/Metal/DX12 adapter, map export and tile checks still work; `glaze_preview` and export with previews report `E_RENDER`.
+- A single server process handles one request at a time in arrival order.
+- Node reference for tool responses: see `docs/NODES.md` (generated from the same registry).
+
+<!-- Generated with `glaze mcp-docs` (47 node types, 17 tools). -->
