@@ -1,8 +1,8 @@
 # Glaze node reference
 
-Generated from the `glaze-core` node registry for Glaze v0.3.0. Do not edit by hand; run `scripts/gen-nodes-doc.sh`.
+Generated from the `glaze-core` node registry for Glaze v0.4.0. Do not edit by hand; run `scripts/gen-nodes-doc.sh`.
 
-The library has **66 node types** in seven categories. Port types are `gray` (single channel linear data) and `color` (RGB). A `gray` output can connect to a `color` input (it is promoted by replication); a `color` output cannot connect to a `gray` input.
+The library has **74 node types** in eight categories. Port types are `gray` (single channel linear data) and `color` (RGB). A `gray` output can connect to a `color` input (it is promoted by replication); a `color` output cannot connect to a `gray` input.
 
 All generators tile on the unit square. Pixel-sized parameters (blur radii, AO radius) are specified at 512 px and scaled to the render resolution.
 
@@ -14,6 +14,7 @@ All generators tile on the unit square. Pixel-sized parameters (blur radii, AO r
 - [Adjustments](#adjustments)
 - [Operations](#operations)
 - [Color](#color)
+- [Post](#post)
 - [PBR and output](#pbr-and-output)
 
 ## Generators
@@ -1272,6 +1273,195 @@ Maps grayscale to colour through a multi-stop gradient with linear, smooth or st
 |---|---|---|---|---|
 | `stops` | text | `0:#000000;1:#ffffff` | text | Gradient stops as position:#rrggbb pairs separated by semicolons. |
 | `mode` | enum | smooth | linear, smooth, step | Interpolation between stops. |
+
+## Post
+
+### `post_levels`
+
+Finishing levels with gamma and contrast around mid-grey. Maps an input range to an output range, then applies gamma and contrast. Per-pixel, so it keeps tiling unchanged.
+
+**Inputs:**
+
+- `in` (`gray`) - Input value.
+
+**Outputs:**
+
+- `out` (`gray`) - Finished value.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `in_low` | float | 0 | 0..=1 | Input black point. |
+| `in_high` | float | 1 | 0..=1 | Input white point. |
+| `gamma` | float | 1 | 0.1..=4 | Gamma applied to the normalised value. |
+| `contrast` | float | 1 | 0..=4 | Contrast multiplier around 0.5. |
+| `out_low` | float | 0 | 0..=1 | Output black level. |
+| `out_high` | float | 1 | 0..=1 | Output white level. |
+
+**Example:** `{"id":"final_levels","type":"post_levels","params":{"in_low":0.05,"in_high":0.95,"gamma":1.0,"contrast":1.1}}`
+
+### `box_blur`
+
+Separable box blur with wrapping coordinates. The radius is rounded to whole pixels at the render resolution, so the result tiles seamlessly.
+
+**Inputs:**
+
+- `in` (`gray`) - Input value.
+
+**Outputs:**
+
+- `out` (`gray`) - Box-blurred value.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `radius` | float | 4 | 0.5..=64 | Box radius in pixels at 512 px. |
+
+**Example:** `{"id":"soft_height","type":"box_blur","params":{"radius":4}}`
+
+### `finish_sharpen`
+
+Finishing unsharp mask with an optional threshold. Sharpens detail against a wrapped Gaussian blur and ignores differences smaller than the threshold.
+
+**Inputs:**
+
+- `in` (`gray`) - Input value.
+
+**Outputs:**
+
+- `out` (`gray`) - Sharpened value.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `amount` | float | 1.5 | 0..=4 | Sharpening strength. |
+| `radius` | float | 2 | 0.1..=32 | Blur radius in pixels at 512 px. |
+| `threshold` | float | 0 | 0..=0.5 | Minimum detail difference to sharpen. |
+
+**Example:** `{"id":"crisp","type":"finish_sharpen","params":{"amount":1.4,"radius":2,"threshold":0.01}}`
+
+### `normal_from_height`
+
+Builds a tangent-space normal map from height in the OpenGL convention (+Y up). An optional detail height can be mixed in before the wrapped Sobel slope is taken.
+
+**Inputs:**
+
+- `height` (`gray`) - Base height field.
+- `detail` (`gray`, optional) - Optional detail height mixed into the base height.
+
+**Outputs:**
+
+- `normal` (`color`) - Tangent-space normal map in RGB 0..1.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `strength` | float | 3 | 0.1..=16 | Normal strength from height slope. |
+| `detail_blend` | float | 0 | 0..=1 | Mix amount of the optional detail height. |
+
+**Example:** `{"id":"normal","type":"normal_from_height","params":{"strength":3.5}}`
+
+### `ao_from_height`
+
+Finishing ambient occlusion from height: concave areas where a wrapped blur is higher than the height are darkened. Wrapping blur keeps the AO tileable.
+
+**Inputs:**
+
+- `height` (`gray`) - Height field.
+
+**Outputs:**
+
+- `out` (`gray`) - Ambient occlusion, 1 = open, darker = occluded.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `radius` | float | 8 | 1..=128 | Blur radius in pixels at 512 px. |
+| `intensity` | float | 3 | 0.1..=16 | Darkening strength in concave areas. |
+
+**Example:** `{"id":"ao","type":"ao_from_height","params":{"radius":8,"intensity":3}}`
+
+### `color_grade`
+
+Colour grading for colour inputs: temperature (warm/cool), tint (green/magenta), contrast, saturation, lift and gain. Per-pixel, so tiling is preserved.
+
+**Inputs:**
+
+- `in` (`color`) - Input colour.
+
+**Outputs:**
+
+- `out` (`color`) - Graded colour.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `temperature` | float | 0 | -1..=1 | Negative cools, positive warms. |
+| `tint` | float | 0 | -1..=1 | Negative shifts magenta, positive shifts green. |
+| `saturation` | float | 1 | 0..=2 | Saturation multiplier around luma. |
+| `contrast` | float | 1 | 0..=2 | Contrast multiplier around 0.5. |
+| `lift` | float | 0 | -0.5..=0.5 | Additive offset after saturation. |
+| `gain` | float | 1 | 0.2..=3 | Multiplicative gain. |
+
+**Example:** `{"id":"grade","type":"color_grade","params":{"temperature":0.15,"saturation":1.1,"contrast":1.05}}`
+
+### `tonemap`
+
+Tonemaps a colour input after exposure, with Reinhard, ACES or filmic curves and an optional saturation pass. Useful as the last step of a finishing chain.
+
+**Inputs:**
+
+- `in` (`color`) - Input colour.
+
+**Outputs:**
+
+- `out` (`color`) - Tonemapped colour.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `exposure` | float | 0 | -4..=4 | Exposure in stops (multiplies by 2^exposure). |
+| `mode` | enum | aces | reinhard, aces, filmic | Tone curve. |
+| `saturation` | float | 1 | 0..=2 | Saturation multiplier after tonemapping. |
+
+**Example:** `{"id":"finish","type":"tonemap","params":{"exposure":0.2,"mode":"aces","saturation":0.95}}`
+
+### `map_splitter`
+
+Final map splitter: takes base colour, height and optional roughness, metallic and AO channels and outputs the complete consistent map set (basecolor, height, normal, roughness, metallic, ao, orm) in canonical export order. The normal is generated from height with wrapped Sobel slopes; ORM packs R = AO, G = roughness, B = metallic.
+
+**Inputs:**
+
+- `base_color` (`color`) - Base colour (sRGB).
+- `height` (`gray`) - Height field.
+- `roughness` (`gray`, optional) - Optional roughness; defaults to 0.5.
+- `metallic` (`gray`, optional) - Optional metallic; defaults to 0.
+- `ao` (`gray`, optional) - Optional ambient occlusion; defaults to 1.
+
+**Outputs:**
+
+- `basecolor` (`color`) - Base colour.
+- `height` (`gray`) - Height.
+- `normal` (`color`) - Tangent-space normal (OpenGL convention).
+- `roughness` (`gray`) - Roughness.
+- `metallic` (`gray`) - Metallic.
+- `ao` (`gray`) - Ambient occlusion.
+- `orm` (`color`) - Packed map: R = AO, G = roughness, B = metallic.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `normal_strength` | float | 4 | 0.1..=16 | Strength used for the generated normal map. |
+
+**Example:** `{"id":"maps","type":"map_splitter","params":{"normal_strength":4}}`
 
 ## PBR and output
 

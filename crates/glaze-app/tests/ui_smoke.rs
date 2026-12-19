@@ -40,7 +40,8 @@ fn temp_out(name: &str) -> PathBuf {
 }
 
 fn read_png(path: &Path) -> (u32, u32, Vec<u8>) {
-    let file = std::fs::File::open(path).unwrap_or_else(|e| panic!("cannot open {}: {e}", path.display()));
+    let file =
+        std::fs::File::open(path).unwrap_or_else(|e| panic!("cannot open {}: {e}", path.display()));
     let decoder = png::Decoder::new(std::io::BufReader::new(file));
     let mut reader = decoder.read_info().expect("png header");
     let mut buf = vec![0u8; reader.output_buffer_size()];
@@ -66,8 +67,16 @@ fn assert_real_ui_screenshot(path: &Path, width: u32, height: u32) {
         }
         i += step;
     }
-    assert!(distinct.len() > 25, "screenshot looks blank: only {} distinct sampled colours", distinct.len());
-    assert!(non_uniform_blocks > 20, "screenshot looks mostly uniform: {} differing samples", non_uniform_blocks);
+    assert!(
+        distinct.len() > 25,
+        "screenshot looks blank: only {} distinct sampled colours",
+        distinct.len()
+    );
+    assert!(
+        non_uniform_blocks > 20,
+        "screenshot looks mostly uniform: {} differing samples",
+        non_uniform_blocks
+    );
 }
 
 fn run_automated(args: &[&str]) -> String {
@@ -108,10 +117,16 @@ fn smoke_line(stdout: &str) -> std::collections::BTreeMap<String, String> {
 
 #[test]
 fn version_flag_needs_no_window() {
-    let output = Command::new(app_bin()).arg("--version").output().expect("run glaze-app --version");
+    let output = Command::new(app_bin())
+        .arg("--version")
+        .output()
+        .expect("run glaze-app --version");
     assert!(output.status.success());
     let text = String::from_utf8_lossy(&output.stdout);
-    assert!(text.starts_with("glaze-app 0.3.0"), "unexpected version line: {text}");
+    assert!(
+        text.starts_with("glaze-app 0.4.0"),
+        "unexpected version line: {text}"
+    );
 }
 
 #[test]
@@ -134,7 +149,10 @@ fn window_opens_preset_and_captures_editor_open() {
     assert_eq!(fields.get("view").map(String::as_str), Some("open"));
     assert_eq!(fields.get("preview").map(String::as_str), Some("lit+tiled"));
     assert_eq!(fields.get("valid").map(String::as_str), Some("true"));
-    assert!(fields["nodes"].parse::<usize>().unwrap() >= 20, "brick_wall graph should be loaded");
+    assert!(
+        fields["nodes"].parse::<usize>().unwrap() >= 20,
+        "brick_wall graph should be loaded"
+    );
     assert_eq!(fields.get("dirty").map(String::as_str), Some("false"));
     assert_real_ui_screenshot(&shot, 1280, 800);
     let _ = std::fs::remove_file(&shot);
@@ -166,12 +184,18 @@ fn window_builds_graph_edits_parameter_and_renders_frames() {
     assert_eq!(fields.get("nodes").map(String::as_str), Some("22"));
     assert_eq!(fields.get("connections").map(String::as_str), Some("29"));
     assert_eq!(fields.get("selected").map(String::as_str), Some("uniform"));
-    assert_eq!(fields.get("edited").map(String::as_str), Some("uniform.value=0.42"));
+    assert_eq!(
+        fields.get("edited").map(String::as_str),
+        Some("uniform.value=0.42")
+    );
     assert_eq!(fields.get("dirty").map(String::as_str), Some("true"));
     // History: add + connect + edit param; undo and redo were exercised in setup.
     assert_eq!(fields.get("undo_depth").map(String::as_str), Some("3"));
     assert_eq!(fields.get("redo_depth").map(String::as_str), Some("0"));
-    assert!(fields["frames"].parse::<u32>().unwrap() >= 8, "must render several frames before the screenshot");
+    assert!(
+        fields["frames"].parse::<u32>().unwrap() >= 8,
+        "must render several frames before the screenshot"
+    );
     assert_real_ui_screenshot(&shot, 1280, 800);
     let _ = std::fs::remove_file(&shot);
 }
@@ -224,9 +248,63 @@ fn window_runs_fixed_frames_without_screenshot() {
     if !have_display() {
         return;
     }
-    let stdout = run_automated(&["--preset", "starter", "--view", "edit", "--frames", "10", "--size", "960x640"]);
+    let stdout = run_automated(&[
+        "--preset", "starter", "--view", "edit", "--frames", "10", "--size", "960x640",
+    ]);
     let fields = smoke_line(&stdout);
     assert_eq!(fields.get("screenshot").map(String::as_str), Some("-"));
     assert!(fields["frames"].parse::<u32>().unwrap() >= 10);
     assert_eq!(fields.get("preview").map(String::as_str), Some("lit+tiled"));
+}
+
+#[test]
+fn window_shows_layers_panel_and_post_node() {
+    if !have_display() {
+        return;
+    }
+    let layers_shot = temp_out("editor-layers");
+    let stdout = run_automated(&[
+        "--preset",
+        "painted_metal",
+        "--view",
+        "layers",
+        "--size",
+        "1280x800",
+        "--screenshot",
+        layers_shot.to_str().unwrap(),
+    ]);
+    let fields = smoke_line(&stdout);
+    assert_eq!(fields.get("view").map(String::as_str), Some("layers"));
+    assert_eq!(fields.get("preview").map(String::as_str), Some("lit+tiled"));
+    assert_eq!(fields.get("valid").map(String::as_str), Some("true"));
+    assert_eq!(fields.get("layers").map(String::as_str), Some("2"));
+    assert_eq!(
+        fields.get("selected_layer").map(String::as_str),
+        Some("grime")
+    );
+    assert_eq!(
+        fields.get("selected").map(String::as_str),
+        Some("grime_material")
+    );
+    assert_real_ui_screenshot(&layers_shot, 1280, 800);
+    let _ = std::fs::remove_file(&layers_shot);
+
+    let post_shot = temp_out("editor-post");
+    let stdout = run_automated(&[
+        "--preset",
+        "painted_metal",
+        "--view",
+        "post",
+        "--size",
+        "1280x800",
+        "--screenshot",
+        post_shot.to_str().unwrap(),
+    ]);
+    let fields = smoke_line(&stdout);
+    assert_eq!(fields.get("view").map(String::as_str), Some("post"));
+    assert_eq!(fields.get("preview").map(String::as_str), Some("lit+tiled"));
+    assert_eq!(fields.get("valid").map(String::as_str), Some("true"));
+    assert_eq!(fields.get("selected").map(String::as_str), Some("base_ao"));
+    assert_real_ui_screenshot(&post_shot, 1280, 800);
+    let _ = std::fs::remove_file(&post_shot);
 }

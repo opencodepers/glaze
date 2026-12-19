@@ -1,11 +1,18 @@
+#![allow(
+    clippy::print_literal,
+    clippy::if_same_then_else,
+    clippy::useless_format
+)]
+#![allow(clippy::result_large_err)]
 //! `glaze`: command line interface for the Glaze procedural material studio.
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use glaze_core::error::{GlazeError, Result};
 use glaze_core::eval::evaluate;
 use glaze_core::export::{self, NormalConvention};
-use glaze_core::graph::{load_project, load_validated, save_project, Project};
+use glaze_core::graph::{load_project, load_validated, save_project, Layer, Project};
 use glaze_core::graphviz::{graph_svg, write_graph_png};
+use glaze_core::layers::{self, LayerPatch};
 use glaze_core::nodes::{node_reference_markdown, node_specs, node_to_json, ParamKind};
 use glaze_core::presets::{load_preset, starter_project, PRESETS};
 use glaze_core::tile::{all_seamless, tile_check_maps};
@@ -48,6 +55,8 @@ enum Command {
     Graph(GraphArgs),
     /// Browse or search the node library, or print the node reference
     Nodes(NodesArgs),
+    /// Inspect or edit the material layer stack (add, remove, reorder, blend mode, opacity, mask)
+    Layer(LayerArgs),
     /// Render a full PBR map set (PNG + manifest + previews)
     Render(RenderArgs),
     /// Render a preview PNG: lit PBR preview (wgpu) or 2x2 tiled map
@@ -151,6 +160,88 @@ struct NodesArgs {
 }
 
 #[derive(Args)]
+struct LayerArgs {
+    #[command(subcommand)]
+    command: LayerCommand,
+}
+
+#[derive(Subcommand)]
+#[command(rename_all = "kebab-case")]
+enum LayerCommand {
+    /// List the layer stack of a project
+    List {
+        /// Project file (.glaze)
+        file: PathBuf,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Add a layer (creates a starter layer graph unless --material names an existing material node)
+    Add {
+        /// Project file (.glaze)
+        file: PathBuf,
+        /// New layer id
+        id: String,
+        /// Display name (defaults to the id)
+        #[arg(long)]
+        name: Option<String>,
+        /// Existing material node to use for the layer
+        #[arg(long)]
+        material: Option<String>,
+        /// Blend mode: normal, add, multiply, overlay, screen, max, min or height
+        #[arg(long, default_value = "normal")]
+        mode: String,
+        /// Opacity 0..=1
+        #[arg(long, default_value_t = 1.0)]
+        opacity: f32,
+        /// Blend mask as node.port (must be a gray output)
+        #[arg(long)]
+        mask: Option<String>,
+    },
+    /// Remove a layer and prune nodes used only by that layer
+    Remove {
+        /// Project file (.glaze)
+        file: PathBuf,
+        /// Layer id
+        id: String,
+    },
+    /// Move a layer to a new stack index (0 = first layer over the base)
+    Reorder {
+        /// Project file (.glaze)
+        file: PathBuf,
+        /// Layer id
+        id: String,
+        /// New index in the stack
+        index: usize,
+    },
+    /// Change layer blend mode, opacity, mask, name, mute or solo
+    Set {
+        /// Project file (.glaze)
+        file: PathBuf,
+        /// Layer id
+        id: String,
+        /// Display name
+        #[arg(long)]
+        name: Option<String>,
+        /// Blend mode: normal, add, multiply, overlay, screen, max, min or height
+        #[arg(long)]
+        mode: Option<String>,
+        /// Opacity 0..=1
+        #[arg(long)]
+        opacity: Option<f32>,
+        /// Blend mask as node.port, or "none" to clear
+        #[arg(long)]
+        mask: Option<String>,
+        /// Mute or unmute the layer
+        #[arg(long)]
+        muted: Option<bool>,
+        /// Solo or unsolo the layer
+        #[arg(long)]
+        solo: Option<bool>,
+    },
+}
+
+#[derive(Args)]
 struct RenderArgs {
     /// Project file (.glaze)
     file: PathBuf,
@@ -240,12 +331,14 @@ fn run(command: Command) -> Result<i32> {
         Command::Validate { file } => cmd_validate(&file),
         Command::Graph(args) => cmd_graph(args),
         Command::Nodes(args) => cmd_nodes(args),
+        Command::Layer(args) => cmd_layer(args),
         Command::Render(args) => cmd_render(args),
         Command::Preview(args) => cmd_preview(args),
         Command::TileCheck(args) => cmd_tile_check(args),
         Command::Batch { jobs } => cmd_batch(&jobs),
         Command::Mcp => {
-            glaze_mcp::serve_stdio().map_err(|e| GlazeError::io(format!("MCP stdio failed: {e}")))?;
+            glaze_mcp::serve_stdio()
+                .map_err(|e| GlazeError::io(format!("MCP stdio failed: {e}")))?;
             Ok(0)
         }
         Command::McpDocs { output } => {
@@ -260,7 +353,12 @@ fn run(command: Command) -> Result<i32> {
             Ok(0)
         }
         Command::Presets { write, json } => cmd_presets(write, json),
-        Command::Bench { size, presets, preview_size, json } => cmd_bench(&size, presets.as_deref(), preview_size, json),
+        Command::Bench {
+            size,
+            presets,
+            preview_size,
+            json,
+        } => cmd_bench(&size, presets.as_deref(), preview_size, json),
     }
 }
 
@@ -268,7 +366,9 @@ fn check_bit_depth(depth: u8) -> Result<u8> {
     if depth == 8 || depth == 16 {
         Ok(depth)
     } else {
-        Err(GlazeError::usage(format!("--bit-depth must be 8 or 16, got {depth}")))
+        Err(GlazeError::usage(format!(
+            "--bit-depth must be 8 or 16, got {depth}"
+        )))
     }
 }
 
@@ -280,7 +380,10 @@ fn cmd_new(args: NewArgs) -> Result<i32> {
             .clone()
             .or_else(|| args.preset.clone())
             .unwrap_or_else(|| "material".to_string());
-        path = path.join(format!("{}.glaze", stem.to_ascii_lowercase().replace(' ', "_")));
+        path = path.join(format!(
+            "{}.glaze",
+            stem.to_ascii_lowercase().replace(' ', "_")
+        ));
     }
     if path.exists() && !args.force {
         return Err(GlazeError::io(format!(
@@ -297,7 +400,10 @@ fn cmd_new(args: NewArgs) -> Result<i32> {
         })?,
         None => {
             let name = args.name.clone().unwrap_or_else(|| {
-                path.file_stem().and_then(|s| s.to_str()).unwrap_or("Untitled").replace('_', " ")
+                path.file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("Untitled")
+                    .replace('_', " ")
             });
             starter_project(&name, 512)
         }
@@ -310,10 +416,15 @@ fn cmd_new(args: NewArgs) -> Result<i32> {
     }
     project.validate_strict()?;
     save_project(&path, &project)?;
-    println!("Created {} (\"{}\", {} nodes, resolution {}).", path.display(), project.name, project.nodes.len(), project.resolution);
+    println!(
+        "Created {} (\"{}\", {} nodes, resolution {}).",
+        path.display(),
+        project.name,
+        project.nodes.len(),
+        project.resolution
+    );
     Ok(0)
 }
-
 
 fn cmd_info(file: &Path, json: bool) -> Result<i32> {
     let project = load_project(file)?;
@@ -328,13 +439,19 @@ fn cmd_info(file: &Path, json: bool) -> Result<i32> {
         obj.insert("resolution".into(), serde_json::json!(project.resolution));
         obj.insert("seed".into(), serde_json::json!(project.seed));
         obj.insert("node_count".into(), serde_json::json!(project.nodes.len()));
-        obj.insert("connection_count".into(), serde_json::json!(project.connections.len()));
+        obj.insert(
+            "connection_count".into(),
+            serde_json::json!(project.connections.len()),
+        );
         obj.insert("valid".into(), serde_json::json!(errors.is_empty()));
         obj.insert(
             "errors".into(),
             serde_json::json!(errors.iter().map(|e| serde_json::json!({"code": e.code(), "subject": e.subject, "message": e.message})).collect::<Vec<_>>()),
         );
-        println!("{}", serde_json::to_string_pretty(&serde_json::Value::Object(obj)).unwrap());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::Value::Object(obj)).unwrap()
+        );
         return Ok(0);
     }
     println!("Name:        {}", project.name);
@@ -342,8 +459,16 @@ fn cmd_info(file: &Path, json: bool) -> Result<i32> {
         println!("Description: {}", project.description);
     }
     println!("File:        {}", file.display());
-    println!("Format:      {} v{} (this build supports up to v{})", project.format, project.version, glaze_core::graph::CURRENT_VERSION);
-    println!("Resolution:  {} x {}", project.resolution, project.resolution);
+    println!(
+        "Format:      {} v{} (this build supports up to v{})",
+        project.format,
+        project.version,
+        glaze_core::graph::CURRENT_VERSION
+    );
+    println!(
+        "Resolution:  {} x {}",
+        project.resolution, project.resolution
+    );
     println!("Seed:        {}", project.seed);
     println!("Nodes:       {}", project.nodes.len());
     println!("Connections: {}", project.connections.len());
@@ -351,6 +476,18 @@ fn cmd_info(file: &Path, json: bool) -> Result<i32> {
     match material {
         Some(m) => println!("Output:      material node '{}'", m.id),
         None => println!("Output:      pbr_* marker nodes"),
+    }
+    if !project.layers.is_empty() {
+        println!(
+            "Layers:      {} ({})",
+            project.layers.len(),
+            project
+                .layers
+                .iter()
+                .map(|l| l.id.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
     }
     if errors.is_empty() {
         println!("Status:      valid");
@@ -367,7 +504,13 @@ fn cmd_validate(file: &Path) -> Result<i32> {
     let project = load_project(file)?;
     let errors = project.validate();
     if errors.is_empty() {
-        println!("OK: {} is valid ({} nodes, {} connections, resolution {}).", file.display(), project.nodes.len(), project.connections.len(), project.resolution);
+        println!(
+            "OK: {} is valid ({} nodes, {} connections, resolution {}).",
+            file.display(),
+            project.nodes.len(),
+            project.connections.len(),
+            project.resolution
+        );
         Ok(0)
     } else {
         eprintln!("INVALID: {} has {} problems:", file.display(), errors.len());
@@ -382,25 +525,47 @@ fn cmd_graph(args: GraphArgs) -> Result<i32> {
     let project = load_validated(&args.file)?;
     match args.format {
         GraphFormat::Text => {
-            println!("{}: {} nodes, {} connections", project.name, project.nodes.len(), project.connections.len());
+            println!(
+                "{}: {} nodes, {} connections",
+                project.name,
+                project.nodes.len(),
+                project.connections.len()
+            );
             let order = project.topological_order()?;
             println!("\nEvaluation order (deterministic):");
             for (i, id) in order.iter().enumerate() {
                 let n = project.node(id).unwrap();
-                println!("  {:>2}. {:<20} {:<22} {}", i + 1, n.id, n.node_type, n.label());
+                println!(
+                    "  {:>2}. {:<20} {:<22} {}",
+                    i + 1,
+                    n.id,
+                    n.node_type,
+                    n.label()
+                );
             }
             println!("\nConnections:");
             for c in &project.connections {
-                println!("  {}.{} -> {}.{}", c.from_node, c.from_port, c.to_node, c.to_port);
+                println!(
+                    "  {}.{} -> {}.{}",
+                    c.from_node, c.from_port, c.to_node, c.to_port
+                );
             }
         }
         GraphFormat::Dot => {
             let mut s = String::from("digraph glaze {\n  rankdir=LR;\n  graph [fontname=\"monospace\", bgcolor=\"#11141b\"];\n  node [shape=box, style=\"rounded,filled\", fillcolor=\"#1a2130\", color=\"#3c4a62\", fontcolor=\"#e8edf5\", fontname=\"monospace\"];\n  edge [color=\"#8fa0bb\", fontname=\"monospace\", fontsize=9, fontcolor=\"#9aa8bf\"];\n");
             for n in &project.nodes {
-                s.push_str(&format!("  \"{}\" [label=\"{}\\n{}\"];\n", n.id, n.label().replace('"', "'"), n.node_type));
+                s.push_str(&format!(
+                    "  \"{}\" [label=\"{}\\n{}\"];\n",
+                    n.id,
+                    n.label().replace('"', "'"),
+                    n.node_type
+                ));
             }
             for c in &project.connections {
-                s.push_str(&format!("  \"{}\" -> \"{}\" [label=\"{} > {}\"];\n", c.from_node, c.to_node, c.from_port, c.to_port));
+                s.push_str(&format!(
+                    "  \"{}\" -> \"{}\" [label=\"{} > {}\"];\n",
+                    c.from_node, c.to_node, c.from_port, c.to_port
+                ));
             }
             s.push_str("}\n");
             write_text_or_stdout(args.output.as_deref(), &s)?;
@@ -414,7 +579,9 @@ fn cmd_graph(args: GraphArgs) -> Result<i32> {
             write_text_or_stdout(args.output.as_deref(), &s)?;
         }
         GraphFormat::Png => {
-            let out = args.output.ok_or_else(|| GlazeError::usage("`glaze graph --format png` needs --output <file.png>"))?;
+            let out = args.output.ok_or_else(|| {
+                GlazeError::usage("`glaze graph --format png` needs --output <file.png>")
+            })?;
             let (w, h) = write_graph_png(&project, &out)?;
             println!("wrote {} ({w}x{h})", out.display());
         }
@@ -443,32 +610,59 @@ fn cmd_nodes(args: NodesArgs) -> Result<i32> {
     }
     let all = node_specs();
     if let Some(c) = &args.category {
-        if !["generator", "mask", "filter", "adjustment", "operation", "color", "pbr"].contains(&c.as_str()) {
-            return Err(GlazeError::usage(format!("unknown category '{c}'; use generator, filter, adjustment, operation, color or pbr")));
+        if ![
+            "generator",
+            "mask",
+            "filter",
+            "adjustment",
+            "operation",
+            "color",
+            "post",
+            "pbr",
+        ]
+        .contains(&c.as_str())
+        {
+            return Err(GlazeError::usage(format!("unknown category '{c}'; use generator, mask, filter, adjustment, operation, color, post or pbr")));
         }
     }
     let q = args.query.as_ref().map(|s| s.to_ascii_lowercase());
     let matched: Vec<_> = all
         .iter()
         .copied()
-        .filter(|s| args.category.as_deref().map(|c| s.category.as_str() == c).unwrap_or(true))
+        .filter(|s| {
+            args.category
+                .as_deref()
+                .map(|c| s.category.as_str() == c)
+                .unwrap_or(true)
+        })
         .filter(|s| match &q {
             None => true,
             Some(q) => {
                 s.id.to_ascii_lowercase().contains(q)
                     || s.category.as_str().contains(q)
                     || s.doc.to_ascii_lowercase().contains(q)
-                    || s.params.iter().any(|p| p.name.to_ascii_lowercase().contains(q))
+                    || s.params
+                        .iter()
+                        .any(|p| p.name.to_ascii_lowercase().contains(q))
             }
         })
         .collect();
     if args.json {
         let arr = matched.iter().map(|s| node_to_json(s)).collect::<Vec<_>>();
-        println!("{}", serde_json::to_string_pretty(&serde_json::json!({"total": all.len(), "count": arr.len(), "nodes": arr})).unwrap());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(
+                &serde_json::json!({"total": all.len(), "count": arr.len(), "nodes": arr})
+            )
+            .unwrap()
+        );
         return Ok(0);
     }
     if matched.is_empty() {
-        println!("No nodes match. The library has {} node types; run `glaze nodes` to list them.", all.len());
+        println!(
+            "No nodes match. The library has {} node types; run `glaze nodes` to list them.",
+            all.len()
+        );
         return Ok(0);
     }
     if args.full || q.is_some() || args.category.is_some() {
@@ -479,22 +673,43 @@ fn cmd_nodes(args: NodesArgs) -> Result<i32> {
             println!("{}  [{}]", spec.id, spec.category.as_str());
             println!("  {}", spec.doc);
             if !spec.inputs.is_empty() {
-                let ins: Vec<String> = spec.inputs.iter().map(|p| format!("{}:{}{}", p.name, p.ty.as_str(), if p.optional { "?" } else { "" })).collect();
+                let ins: Vec<String> = spec
+                    .inputs
+                    .iter()
+                    .map(|p| {
+                        format!(
+                            "{}:{}{}",
+                            p.name,
+                            p.ty.as_str(),
+                            if p.optional { "?" } else { "" }
+                        )
+                    })
+                    .collect();
                 println!("  inputs:  {}", ins.join(", "));
             }
             if !spec.outputs.is_empty() {
-                let outs: Vec<String> = spec.outputs.iter().map(|p| format!("{}:{}", p.name, p.ty.as_str())).collect();
+                let outs: Vec<String> = spec
+                    .outputs
+                    .iter()
+                    .map(|p| format!("{}:{}", p.name, p.ty.as_str()))
+                    .collect();
                 println!("  outputs: {}", outs.join(", "));
             }
             if !spec.params.is_empty() {
                 println!("  params:");
                 for p in spec.params {
                     let range = match p.kind {
-                        ParamKind::Float { min, max, default } => format!("float {min}..={max}, default {default}"),
-                        ParamKind::Int { min, max, default } => format!("int {min}..={max}, default {default}"),
+                        ParamKind::Float { min, max, default } => {
+                            format!("float {min}..={max}, default {default}")
+                        }
+                        ParamKind::Int { min, max, default } => {
+                            format!("int {min}..={max}, default {default}")
+                        }
                         ParamKind::Bool { default } => format!("bool, default {default}"),
                         ParamKind::Color { default } => format!("color #rrggbb, default {default}"),
-                        ParamKind::Enum { variants, default } => format!("enum [{}], default {default}", variants.join("|")),
+                        ParamKind::Enum { variants, default } => {
+                            format!("enum [{}], default {default}", variants.join("|"))
+                        }
                         ParamKind::Text { default } => format!("text, default \"{default}\""),
                     };
                     println!("    {:<14} {:<48} {}", p.name, range, p.doc);
@@ -505,7 +720,11 @@ fn cmd_nodes(args: NodesArgs) -> Result<i32> {
             }
         }
         if matched.len() > 1 {
-            println!("\n{} of {} node types shown. Use --json for machine readable output.", matched.len(), all.len());
+            println!(
+                "\n{} of {} node types shown. Use --json for machine readable output.",
+                matched.len(),
+                all.len()
+            );
         }
     } else {
         println!("{:<16} {:<11} {}", "ID", "CATEGORY", "DESCRIPTION");
@@ -521,6 +740,172 @@ fn cmd_nodes(args: NodesArgs) -> Result<i32> {
     Ok(0)
 }
 
+fn layer_mask_arg(text: Option<&str>) -> Result<Option<Option<glaze_core::graph::PortRef>>> {
+    match text {
+        None => Ok(None),
+        Some(t) if t.trim().eq_ignore_ascii_case("none") => Ok(Some(None)),
+        Some(t) => Ok(Some(Some(layers::parse_mask(t)?))),
+    }
+}
+
+fn cmd_layer(args: LayerArgs) -> Result<i32> {
+    match args.command {
+        LayerCommand::List { file, json } => {
+            let project = load_project(&file)?;
+            if json {
+                let value = serde_json::to_value(&project.layers)
+                    .map_err(|e| GlazeError::io(format!("cannot serialize layers: {e}")))?;
+                println!("{}", serde_json::to_string_pretty(&serde_json::json!({"path": file.display().to_string(), "count": project.layers.len(), "layers": value})).unwrap());
+                return Ok(0);
+            }
+            if project.layers.is_empty() {
+                println!("{}: no layers (base material only).", file.display());
+                return Ok(0);
+            }
+            println!(
+                "{}: {} layer(s), base material '{}'",
+                file.display(),
+                project.layers.len(),
+                project
+                    .base_material_node()
+                    .map(|n| n.id.as_str())
+                    .unwrap_or("-")
+            );
+            for (i, l) in project.layers.iter().enumerate() {
+                let flags = [
+                    if l.muted { "muted" } else { "" },
+                    if l.solo { "solo" } else { "" },
+                ]
+                .into_iter()
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join(",");
+                let mask = l
+                    .mask
+                    .as_ref()
+                    .map(|m| format!("{}.{}", m.from_node, m.from_port))
+                    .unwrap_or_else(|| "-".to_string());
+                println!(
+                    "{:>2}. {:<14} {:<16} material={} mode={} opacity={:.2} mask={}{}",
+                    i,
+                    l.id,
+                    l.label(),
+                    l.material,
+                    l.mode,
+                    l.opacity,
+                    mask,
+                    if flags.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" [{flags}]")
+                    }
+                );
+            }
+            Ok(0)
+        }
+        LayerCommand::Add {
+            file,
+            id,
+            name,
+            material,
+            mode,
+            opacity,
+            mask,
+        } => {
+            let mut project = load_project(&file)?;
+            let mask = layer_mask_arg(mask.as_deref())?.flatten();
+            let name = name.unwrap_or_else(|| id.clone());
+            let layer: Layer = match &material {
+                Some(mat) => {
+                    layers::add_layer(&mut project, &id, &name, mat, &mode, opacity, mask)?
+                }
+                None => layers::add_starter_layer(&mut project, &id, &name, &mode, opacity, mask)?,
+            };
+            project.validate_strict()?;
+            save_project(&file, &project)?;
+            let json = serde_json::to_value(&layer)
+                .map_err(|e| GlazeError::io(format!("cannot serialize layer: {e}")))?;
+            println!(
+                "Added layer '{}' (material '{}', mode {}, opacity {:.2}) to {}; saved {}",
+                layer.id,
+                layer.material,
+                layer.mode,
+                layer.opacity,
+                file.display(),
+                json
+            );
+            Ok(0)
+        }
+        LayerCommand::Remove { file, id } => {
+            let mut project = load_project(&file)?;
+            let removed = layers::remove_layer(&mut project, &id)?;
+            project.validate_strict()?;
+            save_project(&file, &project)?;
+            println!(
+                "Removed layer '{}' (material '{}') from {}; {} layer(s) remain.",
+                removed.id,
+                removed.material,
+                file.display(),
+                project.layers.len()
+            );
+            Ok(0)
+        }
+        LayerCommand::Reorder { file, id, index } => {
+            let mut project = load_project(&file)?;
+            layers::reorder_layer(&mut project, &id, index)?;
+            project.validate_strict()?;
+            save_project(&file, &project)?;
+            println!(
+                "Moved layer '{}' to index {} in {} (stack: {}).",
+                id,
+                index,
+                file.display(),
+                project
+                    .layers
+                    .iter()
+                    .map(|l| l.id.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+            Ok(0)
+        }
+        LayerCommand::Set {
+            file,
+            id,
+            name,
+            mode,
+            opacity,
+            mask,
+            muted,
+            solo,
+        } => {
+            let mut project = load_project(&file)?;
+            let mask = layer_mask_arg(mask.as_deref())?;
+            let patch = LayerPatch {
+                name,
+                mode,
+                opacity,
+                mask,
+                muted,
+                solo,
+            };
+            let layer = layers::set_layer(&mut project, &id, patch)?;
+            project.validate_strict()?;
+            save_project(&file, &project)?;
+            println!(
+                "Updated layer '{}' (mode {}, opacity {:.2}, muted {}, solo {}) in {}.",
+                layer.id,
+                layer.mode,
+                layer.opacity,
+                layer.muted,
+                layer.solo,
+                file.display()
+            );
+            Ok(0)
+        }
+    }
+}
+
 fn cmd_render(args: RenderArgs) -> Result<i32> {
     let depth = check_bit_depth(args.bit_depth)?;
     let conv = NormalConvention::parse(&args.normal)?;
@@ -528,22 +913,58 @@ fn cmd_render(args: RenderArgs) -> Result<i32> {
     let t0 = Instant::now();
     let ev = evaluate(&project, args.size)?;
     let t_eval = t0.elapsed();
-    let manifest = export::export_map_set(&ev.material, &project.name, project.seed, &args.out, depth, conv)?;
+    let manifest = export::export_map_set(
+        &ev.material,
+        &project.name,
+        project.seed,
+        &args.out,
+        depth,
+        conv,
+    )?;
     let mut lit_info = None;
     if !args.no_previews {
         let t1 = Instant::now();
-        let preview = glaze_render::write_preview_png(&args.out.join("preview_lit.png"), &ev.material, conv, args.preview_size, args.preview_size)?;
+        let preview = glaze_render::write_preview_png(
+            &args.out.join("preview_lit.png"),
+            &ev.material,
+            conv,
+            args.preview_size,
+            args.preview_size,
+        )?;
         lit_info = Some((preview.info, t1.elapsed()));
     }
-    println!("Rendered \"{}\" at {}x{} in {:.2}s (eval).", project.name, ev.resolution, ev.resolution, t_eval.as_secs_f32());
+    println!(
+        "Rendered \"{}\" at {}x{} in {:.2}s (eval).",
+        project.name,
+        ev.resolution,
+        ev.resolution,
+        t_eval.as_secs_f32()
+    );
     println!("Output: {}", args.out.display());
-    println!("Normal convention: {}   data bit depth: {}", conv.as_str(), depth);
+    println!(
+        "Normal convention: {}   data bit depth: {}",
+        conv.as_str(),
+        depth
+    );
     for m in &manifest.files {
-        println!("  {:<12} {:<10} {}-bit {:<6} {}x{}", m.file, m.color_space, m.bit_depth, m.channels, m.width, m.height);
+        println!(
+            "  {:<12} {:<10} {}-bit {:<6} {}x{}",
+            m.file, m.color_space, m.bit_depth, m.channels, m.width, m.height
+        );
     }
-    println!("  preview_tiled.png  2x2 tiled base colour ({}x{})", ev.resolution * 2, ev.resolution * 2);
+    println!(
+        "  preview_tiled.png  2x2 tiled base colour ({}x{})",
+        ev.resolution * 2,
+        ev.resolution * 2
+    );
     if let Some((info, dt)) = lit_info {
-        println!("  preview_lit.png    {}x{} lit PBR preview via wgpu in {:.2}s ({})", args.preview_size, args.preview_size, dt.as_secs_f32(), info.summary());
+        println!(
+            "  preview_lit.png    {}x{} lit PBR preview via wgpu in {:.2}s ({})",
+            args.preview_size,
+            args.preview_size,
+            dt.as_secs_f32(),
+            info.summary()
+        );
         if info.is_software() {
             println!("  note: the wgpu adapter is a software rasteriser; no hardware GPU acceleration was used.");
         }
@@ -558,15 +979,37 @@ fn cmd_preview(args: PreviewArgs) -> Result<i32> {
     match args.mode {
         PreviewMode::Lit => {
             let ev = evaluate(&project, args.size)?;
-            let preview = glaze_render::write_preview_png(&args.out, &ev.material, conv, args.preview_size, args.preview_size)?;
-            println!("wrote {} ({}x{}, lit PBR preview, {})", args.out.display(), args.preview_size, args.preview_size, preview.info.summary());
+            let preview = glaze_render::write_preview_png(
+                &args.out,
+                &ev.material,
+                conv,
+                args.preview_size,
+                args.preview_size,
+            )?;
+            println!(
+                "wrote {} ({}x{}, lit PBR preview, {})",
+                args.out.display(),
+                args.preview_size,
+                args.preview_size,
+                preview.info.summary()
+            );
             if preview.info.is_software() {
                 println!("note: the wgpu adapter is a software rasteriser; no hardware GPU acceleration was used.");
             }
         }
         PreviewMode::Tiled => {
             let map = args.map.as_str();
-            if !["basecolor", "height", "normal", "roughness", "metallic", "ao", "orm"].contains(&map) {
+            if ![
+                "basecolor",
+                "height",
+                "normal",
+                "roughness",
+                "metallic",
+                "ao",
+                "orm",
+            ]
+            .contains(&map)
+            {
                 return Err(GlazeError::usage(format!("unknown map '{map}'; choose basecolor, height, normal, roughness, metallic, ao or orm")));
             }
             let ev = evaluate(&project, args.size)?;
@@ -581,7 +1024,13 @@ fn cmd_preview(args: PreviewArgs) -> Result<i32> {
             let force_rgb8 = map == "basecolor";
             let bytes = export::encode_png(&tiled, if force_rgb8 { 8 } else { 8 }, force_rgb8)?;
             export::write_bytes(&args.out, &bytes)?;
-            println!("wrote {} ({}x{}, 2x2 tiled {}, 8-bit)", args.out.display(), tiled.width, tiled.height, map);
+            println!(
+                "wrote {} ({}x{}, 2x2 tiled {}, 8-bit)",
+                args.out.display(),
+                tiled.width,
+                tiled.height,
+                map
+            );
         }
     }
     Ok(0)
@@ -595,23 +1044,43 @@ fn cmd_tile_check(args: TileCheckArgs) -> Result<i32> {
     if args.json {
         println!("{}", serde_json::to_string_pretty(&serde_json::json!({"path": args.file.display().to_string(), "map_resolution": ev.resolution, "seamless": seamless, "maps": reports})).unwrap());
     } else {
-        println!("Tile check: \"{}\" at {}x{}", project.name, ev.resolution, ev.resolution);
-        println!("{:<10} {:>9} {:>9} {:>9} {:>9} {:>7} {:>7}  {}", "map", "seam_x", "seam_y", "inner_x", "inner_y", "ratio_x", "ratio_y", "result");
+        println!(
+            "Tile check: \"{}\" at {}x{}",
+            project.name, ev.resolution, ev.resolution
+        );
+        println!(
+            "{:<10} {:>9} {:>9} {:>9} {:>9} {:>7} {:>7}  {}",
+            "map", "seam_x", "seam_y", "inner_x", "inner_y", "ratio_x", "ratio_y", "result"
+        );
         for r in &reports {
             println!(
                 "{:<10} {:>9.5} {:>9.5} {:>9.5} {:>9.5} {:>7.2} {:>7.2}  {}",
-                r.name, r.seam_x, r.seam_y, r.interior_x, r.interior_y, r.ratio_x, r.ratio_y,
+                r.name,
+                r.seam_x,
+                r.seam_y,
+                r.interior_x,
+                r.interior_y,
+                r.ratio_x,
+                r.ratio_y,
                 if r.seamless { "PASS" } else { "SEAM" }
             );
         }
-        println!("{}", if seamless { "PASS: all maps tile seamlessly." } else { "FAIL: at least one map has a seam." });
+        println!(
+            "{}",
+            if seamless {
+                "PASS: all maps tile seamlessly."
+            } else {
+                "FAIL: at least one map has a seam."
+            }
+        );
     }
     Ok(if seamless { 0 } else { 1 })
 }
 
 fn cmd_presets(write: Option<PathBuf>, json: bool) -> Result<i32> {
     if let Some(dir) = write {
-        std::fs::create_dir_all(&dir).map_err(|e| GlazeError::io(format!("cannot create '{}': {e}", dir.display())))?;
+        std::fs::create_dir_all(&dir)
+            .map_err(|e| GlazeError::io(format!("cannot create '{}': {e}", dir.display())))?;
         for p in PRESETS {
             let project = load_preset(p.id).expect("embedded preset parses");
             let path = dir.join(p.file);
@@ -628,13 +1097,27 @@ fn cmd_presets(write: Option<PathBuf>, json: bool) -> Result<i32> {
                 serde_json::json!({"id": p.id, "name": p.name, "summary": p.summary, "file": p.file, "resolution": project.resolution, "seed": project.seed, "nodes": project.nodes.len(), "connections": project.connections.len()})
             })
             .collect();
-        println!("{}", serde_json::to_string_pretty(&serde_json::json!({"count": arr.len(), "presets": arr})).unwrap());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({"count": arr.len(), "presets": arr}))
+                .unwrap()
+        );
         return Ok(0);
     }
-    println!("{:<14} {:<15} {:>5} {:>5}  {}", "ID", "NAME", "NODES", "CONNS", "SUMMARY");
+    println!(
+        "{:<14} {:<15} {:>5} {:>5}  {}",
+        "ID", "NAME", "NODES", "CONNS", "SUMMARY"
+    );
     for p in PRESETS {
         let project = load_preset(p.id).expect("embedded preset parses");
-        println!("{:<14} {:<15} {:>5} {:>5}  {}", p.id, p.name, project.nodes.len(), project.connections.len(), p.summary);
+        println!(
+            "{:<14} {:<15} {:>5} {:>5}  {}",
+            p.id,
+            p.name,
+            project.nodes.len(),
+            project.connections.len(),
+            p.summary
+        );
     }
     println!("\n{} built-in presets. `glaze presets --write DIR` exports the .glaze files; `glaze new out.glaze --preset ID` starts from one.", PRESETS.len());
     Ok(0)
@@ -651,17 +1134,23 @@ fn cmd_batch(jobs_path: &Path) -> Result<i32> {
         .map_err(|e| GlazeError::io(format!("cannot read '{}': {e}", jobs_path.display())))?;
     let doc: serde_json::Value = serde_json::from_str(&text)
         .map_err(|e| GlazeError::parse(format!("batch job file is not valid JSON: {e}")))?;
-    let jobs = doc
-        .get("jobs")
-        .and_then(|v| v.as_array())
-        .ok_or_else(|| GlazeError::validation("batch job file must be an object with a 'jobs' array"))?;
+    let jobs = doc.get("jobs").and_then(|v| v.as_array()).ok_or_else(|| {
+        GlazeError::validation("batch job file must be an object with a 'jobs' array")
+    })?;
     if jobs.is_empty() {
         return Err(GlazeError::validation("batch job file has no jobs"));
     }
-    let base = jobs_path.parent().unwrap_or_else(|| Path::new(".")).to_path_buf();
+    let base = jobs_path
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .to_path_buf();
     let resolve = |p: &str| -> PathBuf {
         let pb = PathBuf::from(p);
-        if pb.is_absolute() { pb } else { base.join(pb) }
+        if pb.is_absolute() {
+            pb
+        } else {
+            base.join(pb)
+        }
     };
     let mut summary = BatchSummary::default();
     for (i, job) in jobs.iter().enumerate() {
@@ -679,7 +1168,12 @@ fn cmd_batch(jobs_path: &Path) -> Result<i32> {
             }
         }
     }
-    println!("Batch finished: {} ok, {} failed, {} total.", summary.ok, summary.failed, summary.ok + summary.failed);
+    println!(
+        "Batch finished: {} ok, {} failed, {} total.",
+        summary.ok,
+        summary.failed,
+        summary.ok + summary.failed
+    );
     Ok(if summary.failed == 0 { 0 } else { 1 })
 }
 
@@ -692,28 +1186,63 @@ fn job_str<'a>(job: &'a serde_json::Value, key: &str) -> Result<&'a str> {
 fn job_opt_usize(job: &serde_json::Value, key: &str) -> Result<Option<usize>> {
     match job.get(key) {
         None | Some(serde_json::Value::Null) => Ok(None),
-        Some(v) => v
-            .as_u64()
-            .map(|n| Some(n as usize))
-            .ok_or_else(|| GlazeError::usage(format!("field '{key}' must be a non-negative integer"))),
+        Some(v) => v.as_u64().map(|n| Some(n as usize)).ok_or_else(|| {
+            GlazeError::usage(format!("field '{key}' must be a non-negative integer"))
+        }),
     }
 }
 
-fn run_batch_job(job: &serde_json::Value, op: &str, resolve: &dyn Fn(&str) -> PathBuf) -> Result<String> {
+fn run_batch_job(
+    job: &serde_json::Value,
+    op: &str,
+    resolve: &dyn Fn(&str) -> PathBuf,
+) -> Result<String> {
     match op {
         "render" | "export" => {
             let project_path = resolve(job_str(job, "project")?);
             let out = resolve(job_str(job, "out")?);
-            let depth = check_bit_depth(job.get("bit_depth").and_then(|v| v.as_u64()).unwrap_or(8) as u8)?;
-            let conv = NormalConvention::parse(job.get("normal").and_then(|v| v.as_str()).unwrap_or("opengl"))?;
-            let no_previews = job.get("previews").and_then(|v| v.as_bool()).map(|b| !b).unwrap_or(false);
-            let preview_size = job.get("preview_size").and_then(|v| v.as_u64()).unwrap_or(768) as u32;
+            let depth =
+                check_bit_depth(job.get("bit_depth").and_then(|v| v.as_u64()).unwrap_or(8) as u8)?;
+            let conv = NormalConvention::parse(
+                job.get("normal")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("opengl"),
+            )?;
+            let no_previews = job
+                .get("previews")
+                .and_then(|v| v.as_bool())
+                .map(|b| !b)
+                .unwrap_or(false);
+            let preview_size = job
+                .get("preview_size")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(768) as u32;
             let project = load_validated(&project_path)?;
             let ev = evaluate(&project, job_opt_usize(job, "size")?)?;
-            let manifest = export::export_map_set(&ev.material, &project.name, project.seed, &out, depth, conv)?;
-            let mut msg = format!("{} maps -> {} ({}x{}, {} normal)", manifest.files.len(), out.display(), ev.resolution, ev.resolution, conv.as_str());
+            let manifest = export::export_map_set(
+                &ev.material,
+                &project.name,
+                project.seed,
+                &out,
+                depth,
+                conv,
+            )?;
+            let mut msg = format!(
+                "{} maps -> {} ({}x{}, {} normal)",
+                manifest.files.len(),
+                out.display(),
+                ev.resolution,
+                ev.resolution,
+                conv.as_str()
+            );
             if !no_previews {
-                let preview = glaze_render::write_preview_png(&out.join("preview_lit.png"), &ev.material, conv, preview_size, preview_size)?;
+                let preview = glaze_render::write_preview_png(
+                    &out.join("preview_lit.png"),
+                    &ev.material,
+                    conv,
+                    preview_size,
+                    preview_size,
+                )?;
                 msg.push_str(&format!(", lit preview {}", preview.info.summary()));
             }
             Ok(msg)
@@ -721,12 +1250,25 @@ fn run_batch_job(job: &serde_json::Value, op: &str, resolve: &dyn Fn(&str) -> Pa
         "preview" => {
             let project_path = resolve(job_str(job, "project")?);
             let out = resolve(job_str(job, "out")?);
-            let conv = NormalConvention::parse(job.get("normal").and_then(|v| v.as_str()).unwrap_or("opengl"))?;
-            let psize = job.get("preview_size").and_then(|v| v.as_u64()).unwrap_or(768) as u32;
+            let conv = NormalConvention::parse(
+                job.get("normal")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("opengl"),
+            )?;
+            let psize = job
+                .get("preview_size")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(768) as u32;
             let project = load_validated(&project_path)?;
             let ev = evaluate(&project, job_opt_usize(job, "size")?)?;
             let preview = glaze_render::write_preview_png(&out, &ev.material, conv, psize, psize)?;
-            Ok(format!("{}x{} lit preview -> {} ({})", psize, psize, out.display(), preview.info.summary()))
+            Ok(format!(
+                "{}x{} lit preview -> {} ({})",
+                psize,
+                psize,
+                out.display(),
+                preview.info.summary()
+            ))
         }
         "tile-check" => {
             let project_path = resolve(job_str(job, "project")?);
@@ -734,10 +1276,22 @@ fn run_batch_job(job: &serde_json::Value, op: &str, resolve: &dyn Fn(&str) -> Pa
             let ev = evaluate(&project, job_opt_usize(job, "size")?)?;
             let reports = tile_check_maps(&ev.material);
             if all_seamless(&reports) {
-                Ok(format!("all {} maps seamless at {}x{}", reports.len(), ev.resolution, ev.resolution))
+                Ok(format!(
+                    "all {} maps seamless at {}x{}",
+                    reports.len(),
+                    ev.resolution,
+                    ev.resolution
+                ))
             } else {
-                let bad: Vec<&str> = reports.iter().filter(|r| !r.seamless).map(|r| r.name.as_str()).collect();
-                Err(GlazeError::validation(format!("seam detected in maps: {}", bad.join(", "))))
+                let bad: Vec<&str> = reports
+                    .iter()
+                    .filter(|r| !r.seamless)
+                    .map(|r| r.name.as_str())
+                    .collect();
+                Err(GlazeError::validation(format!(
+                    "seam detected in maps: {}",
+                    bad.join(", ")
+                )))
             }
         }
         "graph" => {
@@ -756,21 +1310,31 @@ fn run_batch_job(job: &serde_json::Value, op: &str, resolve: &dyn Fn(&str) -> Pa
 fn cmd_bench(sizes: &str, presets: Option<&str>, preview_size: u32, json: bool) -> Result<i32> {
     let sizes: Vec<usize> = sizes
         .split(',')
-        .map(|s| s.trim().parse::<usize>().map_err(|_| GlazeError::usage(format!("invalid size '{s}'"))))
+        .map(|s| {
+            s.trim()
+                .parse::<usize>()
+                .map_err(|_| GlazeError::usage(format!("invalid size '{s}'")))
+        })
         .collect::<Result<Vec<_>>>()?;
     let projects: Vec<(String, Project)> = match presets {
         Some(list) => list
             .split(',')
             .map(|id| {
                 let id = id.trim();
-                load_preset(id).map(|p| (id.to_string(), p)).ok_or_else(|| GlazeError::not_found(format!("unknown preset '{id}'")))
+                load_preset(id)
+                    .map(|p| (id.to_string(), p))
+                    .ok_or_else(|| GlazeError::not_found(format!("unknown preset '{id}'")))
             })
             .collect::<Result<Vec<_>>>()?,
-        None => PRESETS.iter().map(|p| (p.id.to_string(), load_preset(p.id).unwrap())).collect(),
+        None => PRESETS
+            .iter()
+            .map(|p| (p.id.to_string(), load_preset(p.id).unwrap()))
+            .collect(),
     };
     // Warm up wgpu once so shader/pipeline setup is not charged to the first preview.
     let warm = evaluate(&projects[0].1, Some(64))?;
-    let warm_info = glaze_render::render_lit_preview(&warm.material, NormalConvention::OpenGl, 64, 64)?.info;
+    let warm_info =
+        glaze_render::render_lit_preview(&warm.material, NormalConvention::OpenGl, 64, 64)?.info;
 
     let mut rows = Vec::new();
     for (id, project) in &projects {
@@ -779,7 +1343,12 @@ fn cmd_bench(sizes: &str, presets: Option<&str>, preview_size: u32, json: bool) 
             let ev = evaluate(project, Some(size))?;
             let eval_s = t0.elapsed().as_secs_f64();
             let t1 = Instant::now();
-            let _ = glaze_render::render_lit_preview(&ev.material, NormalConvention::OpenGl, preview_size, preview_size)?;
+            let _ = glaze_render::render_lit_preview(
+                &ev.material,
+                NormalConvention::OpenGl,
+                preview_size,
+                preview_size,
+            )?;
             let preview_s = t1.elapsed().as_secs_f64();
             rows.push(serde_json::json!({
                 "preset": id,
@@ -798,16 +1367,28 @@ fn cmd_bench(sizes: &str, presets: Option<&str>, preview_size: u32, json: bool) 
             "rows": rows
         })).unwrap());
     } else {
-        println!("Glaze {} benchmark (single-threaded CPU evaluation + wgpu lit preview)", glaze_core::VERSION);
-        println!("wgpu adapter: {} (backend {}, device type {})", warm_info.adapter, warm_info.backend, warm_info.device_type);
+        println!(
+            "Glaze {} benchmark (single-threaded CPU evaluation + wgpu lit preview)",
+            glaze_core::VERSION
+        );
+        println!(
+            "wgpu adapter: {} (backend {}, device type {})",
+            warm_info.adapter, warm_info.backend, warm_info.device_type
+        );
         if warm_info.is_software() {
             println!("NOTE: this is a software rasteriser, not hardware GPU acceleration.");
         }
         println!();
-        println!("{:<14} {:>6} {:>12} {:>16}  {}", "preset", "size", "eval (ms)", "lit preview (ms)", "nodes/conns");
+        println!(
+            "{:<14} {:>6} {:>12} {:>16}  {}",
+            "preset", "size", "eval (ms)", "lit preview (ms)", "nodes/conns"
+        );
         for (id, project) in &projects {
             for &size in &sizes {
-                let row = rows.iter().find(|r| r["preset"] == *id && r["resolution"] == size as u64).unwrap();
+                let row = rows
+                    .iter()
+                    .find(|r| r["preset"] == *id && r["resolution"] == size as u64)
+                    .unwrap();
                 println!(
                     "{:<14} {:>6} {:>12.1} {:>16.1}  {} / {}",
                     id,

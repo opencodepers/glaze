@@ -3,7 +3,7 @@
 //! Every node in Glaze is declared once in this file. The same declarations drive
 //! editor help, parameter validation, `glaze nodes`, `docs/NODES.md` and the MCP tools.
 
-use crate::color::{parse_hex, parse_stops, parse_curve};
+use crate::color::{parse_curve, parse_hex, parse_stops};
 use crate::error::{GlazeError, Result};
 use serde_json::Value as Json;
 use std::collections::BTreeMap;
@@ -35,6 +35,7 @@ pub enum NodeCategory {
     Adjustment,
     Operation,
     Color,
+    Post,
     Pbr,
 }
 
@@ -47,6 +48,7 @@ impl NodeCategory {
             NodeCategory::Adjustment => "adjustment",
             NodeCategory::Operation => "operation",
             NodeCategory::Color => "color",
+            NodeCategory::Post => "post",
             NodeCategory::Pbr => "pbr",
         }
     }
@@ -63,21 +65,48 @@ pub struct PortSpec {
 }
 
 const fn input(name: &'static str, ty: DataType, optional: bool, doc: &'static str) -> PortSpec {
-    PortSpec { name, ty, optional, doc }
+    PortSpec {
+        name,
+        ty,
+        optional,
+        doc,
+    }
 }
 const fn output(name: &'static str, ty: DataType, doc: &'static str) -> PortSpec {
-    PortSpec { name, ty, optional: false, doc }
+    PortSpec {
+        name,
+        ty,
+        optional: false,
+        doc,
+    }
 }
 
 /// Parameter type and constraints.
 #[derive(Debug, Clone, Copy)]
 pub enum ParamKind {
-    Float { min: f32, max: f32, default: f32 },
-    Int { min: i64, max: i64, default: i64 },
-    Bool { default: bool },
-    Color { default: &'static str },
-    Enum { variants: &'static [&'static str], default: &'static str },
-    Text { default: &'static str },
+    Float {
+        min: f32,
+        max: f32,
+        default: f32,
+    },
+    Int {
+        min: i64,
+        max: i64,
+        default: i64,
+    },
+    Bool {
+        default: bool,
+    },
+    Color {
+        default: &'static str,
+    },
+    Enum {
+        variants: &'static [&'static str],
+        default: &'static str,
+    },
+    Text {
+        default: &'static str,
+    },
 }
 
 impl ParamKind {
@@ -114,13 +143,25 @@ pub struct ParamSpec {
 }
 
 const fn pf(name: &'static str, min: f32, max: f32, default: f32, doc: &'static str) -> ParamSpec {
-    ParamSpec { name, kind: ParamKind::Float { min, max, default }, doc }
+    ParamSpec {
+        name,
+        kind: ParamKind::Float { min, max, default },
+        doc,
+    }
 }
 const fn pi(name: &'static str, min: i64, max: i64, default: i64, doc: &'static str) -> ParamSpec {
-    ParamSpec { name, kind: ParamKind::Int { min, max, default }, doc }
+    ParamSpec {
+        name,
+        kind: ParamKind::Int { min, max, default },
+        doc,
+    }
 }
 const fn pb(name: &'static str, default: bool, doc: &'static str) -> ParamSpec {
-    ParamSpec { name, kind: ParamKind::Bool { default }, doc }
+    ParamSpec {
+        name,
+        kind: ParamKind::Bool { default },
+        doc,
+    }
 }
 const fn pe(
     name: &'static str,
@@ -128,10 +169,18 @@ const fn pe(
     default: &'static str,
     doc: &'static str,
 ) -> ParamSpec {
-    ParamSpec { name, kind: ParamKind::Enum { variants, default }, doc }
+    ParamSpec {
+        name,
+        kind: ParamKind::Enum { variants, default },
+        doc,
+    }
 }
 const fn pt(name: &'static str, default: &'static str, doc: &'static str) -> ParamSpec {
-    ParamSpec { name, kind: ParamKind::Text { default }, doc }
+    ParamSpec {
+        name,
+        kind: ParamKind::Text { default },
+        doc,
+    }
 }
 
 /// Complete declaration of one node type.
@@ -159,8 +208,19 @@ impl NodeSpec {
 }
 
 const BLEND_MODES: &[&str] = &[
-    "mix", "add", "multiply", "screen", "overlay", "subtract", "difference", "min", "max",
-    "darken", "lighten", "soft_light", "hard_light",
+    "mix",
+    "add",
+    "multiply",
+    "screen",
+    "overlay",
+    "subtract",
+    "difference",
+    "min",
+    "max",
+    "darken",
+    "lighten",
+    "soft_light",
+    "hard_light",
 ];
 
 const GENERATORS: &[NodeSpec] = &[
@@ -616,7 +676,6 @@ const GENERATORS: &[NodeSpec] = &[
     },
 ];
 
-
 const MASKS: &[NodeSpec] = &[
     NodeSpec {
         id: "curve_remap",
@@ -1006,6 +1065,118 @@ const COLOR_NODES: &[NodeSpec] = &[
     },
 ];
 
+const POST: &[NodeSpec] = &[
+    NodeSpec {
+        id: "post_levels",
+        category: NodeCategory::Post,
+        doc: "Finishing levels with gamma and contrast around mid-grey. Maps an input range to an output range, then applies gamma and contrast. Per-pixel, so it keeps tiling unchanged.",
+        inputs: &[input("in", DataType::Gray, false, "Input value.")],
+        outputs: &[output("out", DataType::Gray, "Finished value.")],
+        params: &[
+            pf("in_low", 0.0, 1.0, 0.0, "Input black point."),
+            pf("in_high", 0.0, 1.0, 1.0, "Input white point."),
+            pf("gamma", 0.1, 4.0, 1.0, "Gamma applied to the normalised value."),
+            pf("contrast", 0.0, 4.0, 1.0, "Contrast multiplier around 0.5."),
+            pf("out_low", 0.0, 1.0, 0.0, "Output black level."),
+            pf("out_high", 0.0, 1.0, 1.0, "Output white level."),
+        ],
+    },
+    NodeSpec {
+        id: "box_blur",
+        category: NodeCategory::Post,
+        doc: "Separable box blur with wrapping coordinates. The radius is rounded to whole pixels at the render resolution, so the result tiles seamlessly.",
+        inputs: &[input("in", DataType::Gray, false, "Input value.")],
+        outputs: &[output("out", DataType::Gray, "Box-blurred value.")],
+        params: &[pf("radius", 0.5, 64.0, 4.0, "Box radius in pixels at 512 px.")],
+    },
+    NodeSpec {
+        id: "finish_sharpen",
+        category: NodeCategory::Post,
+        doc: "Finishing unsharp mask with an optional threshold. Sharpens detail against a wrapped Gaussian blur and ignores differences smaller than the threshold.",
+        inputs: &[input("in", DataType::Gray, false, "Input value.")],
+        outputs: &[output("out", DataType::Gray, "Sharpened value.")],
+        params: &[
+            pf("amount", 0.0, 4.0, 1.5, "Sharpening strength."),
+            pf("radius", 0.1, 32.0, 2.0, "Blur radius in pixels at 512 px."),
+            pf("threshold", 0.0, 0.5, 0.0, "Minimum detail difference to sharpen."),
+        ],
+    },
+    NodeSpec {
+        id: "normal_from_height",
+        category: NodeCategory::Post,
+        doc: "Builds a tangent-space normal map from height in the OpenGL convention (+Y up). An optional detail height can be mixed in before the wrapped Sobel slope is taken.",
+        inputs: &[
+            input("height", DataType::Gray, false, "Base height field."),
+            input("detail", DataType::Gray, true, "Optional detail height mixed into the base height."),
+        ],
+        outputs: &[output("normal", DataType::Color, "Tangent-space normal map in RGB 0..1.")],
+        params: &[
+            pf("strength", 0.1, 16.0, 3.0, "Normal strength from height slope."),
+            pf("detail_blend", 0.0, 1.0, 0.0, "Mix amount of the optional detail height."),
+        ],
+    },
+    NodeSpec {
+        id: "ao_from_height",
+        category: NodeCategory::Post,
+        doc: "Finishing ambient occlusion from height: concave areas where a wrapped blur is higher than the height are darkened. Wrapping blur keeps the AO tileable.",
+        inputs: &[input("height", DataType::Gray, false, "Height field.")],
+        outputs: &[output("out", DataType::Gray, "Ambient occlusion, 1 = open, darker = occluded.")],
+        params: &[
+            pf("radius", 1.0, 128.0, 8.0, "Blur radius in pixels at 512 px."),
+            pf("intensity", 0.1, 16.0, 3.0, "Darkening strength in concave areas."),
+        ],
+    },
+    NodeSpec {
+        id: "color_grade",
+        category: NodeCategory::Post,
+        doc: "Colour grading for colour inputs: temperature (warm/cool), tint (green/magenta), contrast, saturation, lift and gain. Per-pixel, so tiling is preserved.",
+        inputs: &[input("in", DataType::Color, false, "Input colour.")],
+        outputs: &[output("out", DataType::Color, "Graded colour.")],
+        params: &[
+            pf("temperature", -1.0, 1.0, 0.0, "Negative cools, positive warms."),
+            pf("tint", -1.0, 1.0, 0.0, "Negative shifts magenta, positive shifts green."),
+            pf("saturation", 0.0, 2.0, 1.0, "Saturation multiplier around luma."),
+            pf("contrast", 0.0, 2.0, 1.0, "Contrast multiplier around 0.5."),
+            pf("lift", -0.5, 0.5, 0.0, "Additive offset after saturation."),
+            pf("gain", 0.2, 3.0, 1.0, "Multiplicative gain."),
+        ],
+    },
+    NodeSpec {
+        id: "tonemap",
+        category: NodeCategory::Post,
+        doc: "Tonemaps a colour input after exposure, with Reinhard, ACES or filmic curves and an optional saturation pass. Useful as the last step of a finishing chain.",
+        inputs: &[input("in", DataType::Color, false, "Input colour.")],
+        outputs: &[output("out", DataType::Color, "Tonemapped colour.")],
+        params: &[
+            pf("exposure", -4.0, 4.0, 0.0, "Exposure in stops (multiplies by 2^exposure)."),
+            pe("mode", &["reinhard", "aces", "filmic"], "aces", "Tone curve."),
+            pf("saturation", 0.0, 2.0, 1.0, "Saturation multiplier after tonemapping."),
+        ],
+    },
+    NodeSpec {
+        id: "map_splitter",
+        category: NodeCategory::Post,
+        doc: "Final map splitter: takes base colour, height and optional roughness, metallic and AO channels and outputs the complete consistent map set (basecolor, height, normal, roughness, metallic, ao, orm) in canonical export order. The normal is generated from height with wrapped Sobel slopes; ORM packs R = AO, G = roughness, B = metallic.",
+        inputs: &[
+            input("base_color", DataType::Color, false, "Base colour (sRGB)."),
+            input("height", DataType::Gray, false, "Height field."),
+            input("roughness", DataType::Gray, true, "Optional roughness; defaults to 0.5."),
+            input("metallic", DataType::Gray, true, "Optional metallic; defaults to 0."),
+            input("ao", DataType::Gray, true, "Optional ambient occlusion; defaults to 1."),
+        ],
+        outputs: &[
+            output("basecolor", DataType::Color, "Base colour."),
+            output("height", DataType::Gray, "Height."),
+            output("normal", DataType::Color, "Tangent-space normal (OpenGL convention)."),
+            output("roughness", DataType::Gray, "Roughness."),
+            output("metallic", DataType::Gray, "Metallic."),
+            output("ao", DataType::Gray, "Ambient occlusion."),
+            output("orm", DataType::Color, "Packed map: R = AO, G = roughness, B = metallic."),
+        ],
+        params: &[pf("normal_strength", 0.1, 16.0, 4.0, "Strength used for the generated normal map.")],
+    },
+];
+
 const PBR: &[NodeSpec] = &[
     NodeSpec {
         id: "pbr_base_color",
@@ -1092,8 +1263,17 @@ const PBR: &[NodeSpec] = &[
 ];
 
 /// All node families in documentation order.
-pub fn node_groups() -> [&'static [NodeSpec]; 7] {
-    [GENERATORS, MASKS, FILTERS, ADJUSTMENTS, OPERATIONS, COLOR_NODES, PBR]
+pub fn node_groups() -> [&'static [NodeSpec]; 8] {
+    [
+        GENERATORS,
+        MASKS,
+        FILTERS,
+        ADJUSTMENTS,
+        OPERATIONS,
+        COLOR_NODES,
+        POST,
+        PBR,
+    ]
 }
 
 /// All node specs in documentation order.
@@ -1103,7 +1283,10 @@ pub fn node_specs() -> Vec<&'static NodeSpec> {
 
 /// Look up a node specification by its stable identifier.
 pub fn node_spec(id: &str) -> Option<&'static NodeSpec> {
-    node_groups().iter().flat_map(|g| g.iter()).find(|s| s.id == id)
+    node_groups()
+        .iter()
+        .flat_map(|g| g.iter())
+        .find(|s| s.id == id)
 }
 
 /// Number of node types in the library.
@@ -1146,7 +1329,12 @@ impl Params {
         let subject = format!("node '{node_id}' ({})", spec.id);
         for key in raw.keys() {
             if spec.param(key).is_none() {
-                let valid = spec.params.iter().map(|p| p.name).collect::<Vec<_>>().join(", ");
+                let valid = spec
+                    .params
+                    .iter()
+                    .map(|p| p.name)
+                    .collect::<Vec<_>>()
+                    .join(", ");
                 return Err(GlazeError::validation(format!(
                     "unknown parameter '{key}'. Valid parameters: {}",
                     if valid.is_empty() { "(none)" } else { &valid }
@@ -1253,7 +1441,8 @@ impl Params {
                 }
                 (ParamKind::Text { default }, None) => Value::Text(default.to_string()),
                 (ParamKind::Text { .. }, Some(Json::String(s))) => {
-                    validate_text_param(p, s).map_err(|m| GlazeError::validation(m).with_subject(subject.clone()))?;
+                    validate_text_param(p, s)
+                        .map_err(|m| GlazeError::validation(m).with_subject(subject.clone()))?;
                     Value::Text(s.clone())
                 }
                 (ParamKind::Text { .. }, Some(_)) => {
@@ -1265,7 +1454,7 @@ impl Params {
                 }
             };
             if matches!(p.kind, ParamKind::Text { .. } | ParamKind::Enum { .. }) {
-                let _ = variants_used(p);
+                variants_used(p);
             }
             values.insert(p.name.to_string(), value);
         }
@@ -1326,11 +1515,18 @@ fn variants_used(_p: &ParamSpec) {}
 
 fn validate_text_param(p: &ParamSpec, s: &str) -> std::result::Result<(), String> {
     if s.len() > 4096 {
-        return Err(format!("parameter '{}' is too long (limit 4096 characters)", p.name));
+        return Err(format!(
+            "parameter '{}' is too long (limit 4096 characters)",
+            p.name
+        ));
     }
     match p.name {
-        "stops" => parse_stops(s).map(|_| ()).map_err(|e| format!("parameter '{}': {}", p.name, e.message)),
-        "points" => parse_curve(s).map(|_| ()).map_err(|e| format!("parameter '{}': {}", p.name, e.message)),
+        "stops" => parse_stops(s)
+            .map(|_| ())
+            .map_err(|e| format!("parameter '{}': {}", p.name, e.message)),
+        "points" => parse_curve(s)
+            .map(|_| ())
+            .map_err(|e| format!("parameter '{}': {}", p.name, e.message)),
         _ => Ok(()),
     }
 }
@@ -1355,7 +1551,10 @@ pub fn node_to_json(spec: &NodeSpec) -> Json {
                     obj.insert("max".into(), Json::from(max));
                 }
                 ParamKind::Enum { variants, .. } => {
-                    obj.insert("variants".into(), Json::from(variants.iter().map(|s| s.to_string()).collect::<Vec<_>>()));
+                    obj.insert(
+                        "variants".into(),
+                        Json::from(variants.iter().map(|s| s.to_string()).collect::<Vec<_>>()),
+                    );
                 }
                 _ => {}
             }
@@ -1375,8 +1574,14 @@ pub fn node_to_json(spec: &NodeSpec) -> Json {
     out.insert("id".into(), Json::from(spec.id));
     out.insert("category".into(), Json::from(spec.category.as_str()));
     out.insert("doc".into(), Json::from(spec.doc));
-    out.insert("inputs".into(), Json::Array(spec.inputs.iter().map(port).collect()));
-    out.insert("outputs".into(), Json::Array(spec.outputs.iter().map(port).collect()));
+    out.insert(
+        "inputs".into(),
+        Json::Array(spec.inputs.iter().map(port).collect()),
+    );
+    out.insert(
+        "outputs".into(),
+        Json::Array(spec.outputs.iter().map(port).collect()),
+    );
     out.insert("params".into(), Json::Array(params));
     if let Some(example) = node_example(spec.id) {
         out.insert("example".into(), Json::from(example));
@@ -1384,29 +1589,82 @@ pub fn node_to_json(spec: &NodeSpec) -> Json {
     Json::Object(out)
 }
 
-
 /// A short `.glaze` node snippet for the nodes added in v0.3.0 (masks, generators and shapes).
 pub fn node_example(id: &str) -> Option<&'static str> {
     Some(match id {
-        "tile_generator" => r##"{"id":"tiles","type":"tile_generator","params":{"rows":6,"cols":6,"rotation":25,"color_a":"#d8c6a4","color_b":"#5f7f86"}}"##,
-        "scatter_points" => r##"{"id":"dots","type":"scatter_points","params":{"scale":8,"radius":0.12,"shape":"circle","seed":3}}"##,
-        "scatter_splines" => r##"{"id":"drops","type":"scatter_splines","params":{"lines":3,"amplitude":0.14,"spacing":0.14,"density":0.75}}"##,
-        "splatter" => r##"{"id":"mud","type":"splatter","params":{"scale":5,"radius":0.28,"stretch":0.3,"seed":7}}"##,
-        "starburst" => r##"{"id":"stars","type":"starburst","params":{"repeat_x":4,"repeat_y":4,"points":8,"size":0.8}}"##,
-        "pavement" => r##"{"id":"slabs","type":"pavement","params":{"scale":6,"squareness":0.6,"gap":0.05,"seed":2}}"##,
-        "brick_variants" => r##"{"id":"bricks_irregular","type":"brick_variants","params":{"rows":8,"cols":4,"row_variation":0.25,"col_variation":0.35}}"##,
-        "rounded_polygon" => r##"{"id":"hexes","type":"rounded_polygon","params":{"sides":6,"repeat_x":3,"repeat_y":3,"roundness":0.2}}"##,
-        "arcs" => r##"{"id":"arcs","type":"arcs","params":{"repeat_x":4,"repeat_y":4,"sweep":240,"thickness":0.22}}"##,
-        "rings" => r##"{"id":"rings","type":"rings","params":{"repeat_x":3,"repeat_y":3,"rings":3,"thickness":0.42}}"##,
-        "curve_remap" => r##"{"id":"wear_mask","type":"curve_remap","params":{"in":"...","points":"0,0;0.3,0.12;0.7,0.88;1,1"}}"##,
-        "histogram_scan" => r##"{"id":"even_mask","type":"histogram_scan","params":{"position":0.5,"contrast":0.3}}"##,
-        "distance" => r##"{"id":"edge_fade","type":"distance","params":{"threshold":0.5,"radius":0.1,"mode":"inside"}}"##,
+        "tile_generator" => {
+            r##"{"id":"tiles","type":"tile_generator","params":{"rows":6,"cols":6,"rotation":25,"color_a":"#d8c6a4","color_b":"#5f7f86"}}"##
+        }
+        "scatter_points" => {
+            r##"{"id":"dots","type":"scatter_points","params":{"scale":8,"radius":0.12,"shape":"circle","seed":3}}"##
+        }
+        "scatter_splines" => {
+            r##"{"id":"drops","type":"scatter_splines","params":{"lines":3,"amplitude":0.14,"spacing":0.14,"density":0.75}}"##
+        }
+        "splatter" => {
+            r##"{"id":"mud","type":"splatter","params":{"scale":5,"radius":0.28,"stretch":0.3,"seed":7}}"##
+        }
+        "starburst" => {
+            r##"{"id":"stars","type":"starburst","params":{"repeat_x":4,"repeat_y":4,"points":8,"size":0.8}}"##
+        }
+        "pavement" => {
+            r##"{"id":"slabs","type":"pavement","params":{"scale":6,"squareness":0.6,"gap":0.05,"seed":2}}"##
+        }
+        "brick_variants" => {
+            r##"{"id":"bricks_irregular","type":"brick_variants","params":{"rows":8,"cols":4,"row_variation":0.25,"col_variation":0.35}}"##
+        }
+        "rounded_polygon" => {
+            r##"{"id":"hexes","type":"rounded_polygon","params":{"sides":6,"repeat_x":3,"repeat_y":3,"roundness":0.2}}"##
+        }
+        "arcs" => {
+            r##"{"id":"arcs","type":"arcs","params":{"repeat_x":4,"repeat_y":4,"sweep":240,"thickness":0.22}}"##
+        }
+        "rings" => {
+            r##"{"id":"rings","type":"rings","params":{"repeat_x":3,"repeat_y":3,"rings":3,"thickness":0.42}}"##
+        }
+        "curve_remap" => {
+            r##"{"id":"wear_mask","type":"curve_remap","params":{"in":"...","points":"0,0;0.3,0.12;0.7,0.88;1,1"}}"##
+        }
+        "histogram_scan" => {
+            r##"{"id":"even_mask","type":"histogram_scan","params":{"position":0.5,"contrast":0.3}}"##
+        }
+        "distance" => {
+            r##"{"id":"edge_fade","type":"distance","params":{"threshold":0.5,"radius":0.1,"mode":"inside"}}"##
+        }
         "slope" => r##"{"id":"steep","type":"slope","params":{"low":0.03,"high":0.25}}"##,
         "cavity" => r##"{"id":"dirt_mask","type":"cavity","params":{"radius":6,"intensity":3.0}}"##,
-        "curvature" => r##"{"id":"peaks","type":"curvature","params":{"radius":4,"intensity":3.0,"mode":"convex"}}"##,
-        "edge_wear" => r##"{"id":"worn_edges","type":"edge_wear","params":{"radius":5,"wear":0.5,"noise_amount":0.35}}"##,
-        "position_mask" => r##"{"id":"centre_fade","type":"position_mask","params":{"axis":"radial","scale":1,"invert":false}}"##,
-        "gradient_mask" => r##"{"id":"left_to_right","type":"gradient_mask","params":{"angle":0,"repeat":1,"profile":"smooth"}}"##,
+        "curvature" => {
+            r##"{"id":"peaks","type":"curvature","params":{"radius":4,"intensity":3.0,"mode":"convex"}}"##
+        }
+        "edge_wear" => {
+            r##"{"id":"worn_edges","type":"edge_wear","params":{"radius":5,"wear":0.5,"noise_amount":0.35}}"##
+        }
+        "position_mask" => {
+            r##"{"id":"centre_fade","type":"position_mask","params":{"axis":"radial","scale":1,"invert":false}}"##
+        }
+        "gradient_mask" => {
+            r##"{"id":"left_to_right","type":"gradient_mask","params":{"angle":0,"repeat":1,"profile":"smooth"}}"##
+        }
+        "post_levels" => {
+            r##"{"id":"final_levels","type":"post_levels","params":{"in_low":0.05,"in_high":0.95,"gamma":1.0,"contrast":1.1}}"##
+        }
+        "box_blur" => r##"{"id":"soft_height","type":"box_blur","params":{"radius":4}}"##,
+        "finish_sharpen" => {
+            r##"{"id":"crisp","type":"finish_sharpen","params":{"amount":1.4,"radius":2,"threshold":0.01}}"##
+        }
+        "normal_from_height" => {
+            r##"{"id":"normal","type":"normal_from_height","params":{"strength":3.5}}"##
+        }
+        "ao_from_height" => {
+            r##"{"id":"ao","type":"ao_from_height","params":{"radius":8,"intensity":3}}"##
+        }
+        "color_grade" => {
+            r##"{"id":"grade","type":"color_grade","params":{"temperature":0.15,"saturation":1.1,"contrast":1.05}}"##
+        }
+        "tonemap" => {
+            r##"{"id":"finish","type":"tonemap","params":{"exposure":0.2,"mode":"aces","saturation":0.95}}"##
+        }
+        "map_splitter" => r##"{"id":"maps","type":"map_splitter","params":{"normal_strength":4}}"##,
         _ => return None,
     })
 }
@@ -1419,7 +1677,7 @@ pub fn node_reference_markdown(version: &str) -> String {
         "Generated from the `glaze-core` node registry for Glaze v{version}. Do not edit by hand; run `scripts/gen-nodes-doc.sh`.\n\n"
     ));
     out.push_str(&format!(
-        "The library has **{} node types** in seven categories. Port types are `gray` (single channel linear data) and `color` (RGB). A `gray` output can connect to a `color` input (it is promoted by replication); a `color` output cannot connect to a `gray` input.\n\n",
+        "The library has **{} node types** in eight categories. Port types are `gray` (single channel linear data) and `color` (RGB). A `gray` output can connect to a `color` input (it is promoted by replication); a `color` output cannot connect to a `gray` input.\n\n",
         node_count()
     ));
     out.push_str("All generators tile on the unit square. Pixel-sized parameters (blur radii, AO radius) are specified at 512 px and scaled to the render resolution.\n\n");
@@ -1431,9 +1689,13 @@ pub fn node_reference_markdown(version: &str) -> String {
         ("Adjustments", ADJUSTMENTS),
         ("Operations", OPERATIONS),
         ("Color", COLOR_NODES),
+        ("Post", POST),
         ("PBR and output", PBR),
     ] {
-        out.push_str(&format!("- [{title}](#{})\n", title.to_lowercase().replace(' ', "-")));
+        out.push_str(&format!(
+            "- [{title}](#{})\n",
+            title.to_lowercase().replace(' ', "-")
+        ));
     }
     for (title, group) in [
         ("Generators", GENERATORS),
@@ -1442,6 +1704,7 @@ pub fn node_reference_markdown(version: &str) -> String {
         ("Adjustments", ADJUSTMENTS),
         ("Operations", OPERATIONS),
         ("Color", COLOR_NODES),
+        ("Post", POST),
         ("PBR and output", PBR),
     ] {
         out.push_str(&format!("\n## {title}\n"));
@@ -1467,7 +1730,12 @@ pub fn node_reference_markdown(version: &str) -> String {
             } else {
                 out.push_str("**Outputs:**\n\n");
                 for p in spec.outputs {
-                    out.push_str(&format!("- `{}` (`{}`) - {}\n", p.name, p.ty.as_str(), p.doc));
+                    out.push_str(&format!(
+                        "- `{}` (`{}`) - {}\n",
+                        p.name,
+                        p.ty.as_str(),
+                        p.doc
+                    ));
                 }
                 out.push('\n');
             }
@@ -1477,11 +1745,21 @@ pub fn node_reference_markdown(version: &str) -> String {
                 out.push_str("**Parameters:**\n\n| Name | Type | Default | Range / values | Description |\n|---|---|---|---|---|\n");
                 for p in spec.params {
                     let (range, default) = match p.kind {
-                        ParamKind::Float { min, max, default } => (format!("{min}..={max}"), format!("{default}")),
-                        ParamKind::Int { min, max, default } => (format!("{min}..={max}"), format!("{default}")),
-                        ParamKind::Bool { default } => ("true or false".to_string(), format!("{default}")),
-                        ParamKind::Color { default } => ("#rrggbb".to_string(), default.to_string()),
-                        ParamKind::Enum { variants, default } => (variants.join(", "), default.to_string()),
+                        ParamKind::Float { min, max, default } => {
+                            (format!("{min}..={max}"), format!("{default}"))
+                        }
+                        ParamKind::Int { min, max, default } => {
+                            (format!("{min}..={max}"), format!("{default}"))
+                        }
+                        ParamKind::Bool { default } => {
+                            ("true or false".to_string(), format!("{default}"))
+                        }
+                        ParamKind::Color { default } => {
+                            ("#rrggbb".to_string(), default.to_string())
+                        }
+                        ParamKind::Enum { variants, default } => {
+                            (variants.join(", "), default.to_string())
+                        }
                         ParamKind::Text { default } => ("text".to_string(), format!("`{default}`")),
                     };
                     out.push_str(&format!(
@@ -1518,29 +1796,128 @@ mod tests {
                 assert!(p.doc.len() > 5, "param {} of {} needs a doc", p.name, s.id);
             }
             for port in s.inputs.iter().chain(s.outputs.iter()) {
-                assert!(port.doc.len() > 5, "port {} of {} needs a doc", port.name, s.id);
+                assert!(
+                    port.doc.len() > 5,
+                    "port {} of {} needs a doc",
+                    port.name,
+                    s.id
+                );
             }
-            if ["tile_generator", "scatter_points", "scatter_splines", "splatter", "starburst", "pavement", "brick_variants", "rounded_polygon", "arcs", "rings", "curve_remap", "histogram_scan", "distance", "slope", "cavity", "curvature", "edge_wear", "position_mask", "gradient_mask"].contains(&s.id) {
-                assert!(node_example(s.id).is_some(), "node {} needs an example", s.id);
+            if [
+                "tile_generator",
+                "scatter_points",
+                "scatter_splines",
+                "splatter",
+                "starburst",
+                "pavement",
+                "brick_variants",
+                "rounded_polygon",
+                "arcs",
+                "rings",
+                "curve_remap",
+                "histogram_scan",
+                "distance",
+                "slope",
+                "cavity",
+                "curvature",
+                "edge_wear",
+                "position_mask",
+                "gradient_mask",
+                "post_levels",
+                "box_blur",
+                "finish_sharpen",
+                "normal_from_height",
+                "ao_from_height",
+                "color_grade",
+                "tonemap",
+                "map_splitter",
+            ]
+            .contains(&s.id)
+            {
+                assert!(
+                    node_example(s.id).is_some(),
+                    "node {} needs an example",
+                    s.id
+                );
             }
         }
-        assert_eq!(specs.len(), 66, "node count");
+        assert_eq!(specs.len(), 74, "node count");
     }
 
     #[test]
     fn required_categories_and_names_exist() {
         for id in [
-            "uniform", "gradient", "radial", "shape", "bricks", "tiles", "hex", "perlin",
-            "simplex", "value_noise", "voronoi", "fbm", "ridged", "turbulence", "wave", "clouds",
-            "blur", "directional_blur", "sharpen", "high_pass", "emboss", "edge_detect", "levels",
-            "brightness_contrast", "invert", "threshold", "curve", "gradient_map", "posterize",
-            "blend", "blend_gray", "warp", "directional_warp", "tile_sampler", "transform", "hsv",
-            "color_ramp", "pbr_base_color", "pbr_height", "pbr_normal", "pbr_roughness",
-            "pbr_metallic", "pbr_ao", "material",
-            "tile_generator", "scatter_points", "scatter_splines", "splatter", "starburst",
-            "pavement", "brick_variants", "rounded_polygon", "arcs", "rings",
-            "curve_remap", "histogram_scan", "distance", "slope", "cavity", "curvature",
-            "edge_wear", "position_mask", "gradient_mask",
+            "uniform",
+            "gradient",
+            "radial",
+            "shape",
+            "bricks",
+            "tiles",
+            "hex",
+            "perlin",
+            "simplex",
+            "value_noise",
+            "voronoi",
+            "fbm",
+            "ridged",
+            "turbulence",
+            "wave",
+            "clouds",
+            "blur",
+            "directional_blur",
+            "sharpen",
+            "high_pass",
+            "emboss",
+            "edge_detect",
+            "levels",
+            "brightness_contrast",
+            "invert",
+            "threshold",
+            "curve",
+            "gradient_map",
+            "posterize",
+            "blend",
+            "blend_gray",
+            "warp",
+            "directional_warp",
+            "tile_sampler",
+            "transform",
+            "hsv",
+            "color_ramp",
+            "pbr_base_color",
+            "pbr_height",
+            "pbr_normal",
+            "pbr_roughness",
+            "pbr_metallic",
+            "pbr_ao",
+            "material",
+            "tile_generator",
+            "scatter_points",
+            "scatter_splines",
+            "splatter",
+            "starburst",
+            "pavement",
+            "brick_variants",
+            "rounded_polygon",
+            "arcs",
+            "rings",
+            "curve_remap",
+            "histogram_scan",
+            "distance",
+            "slope",
+            "cavity",
+            "curvature",
+            "edge_wear",
+            "position_mask",
+            "gradient_mask",
+            "post_levels",
+            "box_blur",
+            "finish_sharpen",
+            "normal_from_height",
+            "ao_from_height",
+            "color_grade",
+            "tonemap",
+            "map_splitter",
         ] {
             assert!(node_spec(id).is_some(), "missing node type {id}");
         }
@@ -1553,15 +1930,27 @@ mod tests {
         raw.insert("rows".to_string(), Json::from(6));
         raw.insert("bogus".to_string(), Json::from(1));
         let err = Params::compile(spec, "bricks1", &raw).unwrap_err();
-        assert!(err.message.contains("unknown parameter 'bogus'"), "{}", err.message);
+        assert!(
+            err.message.contains("unknown parameter 'bogus'"),
+            "{}",
+            err.message
+        );
         raw.remove("bogus");
         raw.insert("rows".to_string(), Json::from(4.5));
         let err = Params::compile(spec, "bricks1", &raw).unwrap_err();
-        assert!(err.message.contains("must be an integer"), "{}", err.message);
+        assert!(
+            err.message.contains("must be an integer"),
+            "{}",
+            err.message
+        );
         raw.insert("rows".to_string(), Json::from(6));
         raw.insert("gap".to_string(), Json::from(0.9));
         let err = Params::compile(spec, "bricks1", &raw).unwrap_err();
-        assert!(err.message.contains("outside the allowed range"), "{}", err.message);
+        assert!(
+            err.message.contains("outside the allowed range"),
+            "{}",
+            err.message
+        );
         raw.remove("gap");
         let params = Params::compile(spec, "bricks1", &raw).unwrap();
         assert_eq!(params.int("rows"), 6);

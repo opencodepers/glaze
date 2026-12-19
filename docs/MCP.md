@@ -1,6 +1,6 @@
 # Glaze MCP server
 
-The `glaze-mcp` binary (also available as `glaze mcp`) is a Model Context Protocol server over stdio. It implements protocol revision `2024-11-05` and exposes **17 tools**.
+The `glaze-mcp` binary (also available as `glaze mcp`) is a Model Context Protocol server over stdio. It implements protocol revision `2024-11-05` and exposes **22 tools**.
 
 ## Transport and startup
 
@@ -43,7 +43,7 @@ List or search the node library. Returns id, category, doc and parameters for ea
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
-| `category` | string | no |  Values: generator, mask, filter, adjustment, operation, color, pbr. |
+| `category` | string | no |  Values: generator, mask, filter, adjustment, operation, color, post, pbr. |
 | `full` | boolean | no | Include ports and parameter metadata. Default true. |
 | `search` | string | no | Case-insensitive text matched against id, doc and params. |
 
@@ -70,7 +70,7 @@ Create a new .glaze project. Uses the starter graph or a built-in preset. Fails 
 | `name` | string | no |  |
 | `overwrite` | boolean | no |  Default: false. |
 | `path` | string (.glaze) | yes | Path to a .glaze project file. |
-| `preset` | string | no |  Values: brick_wall, wood_planks, rusted_metal, concrete, fabric_weave, cobblestone, worn_pavement, terrazzo_tiles, deco_starburst. |
+| `preset` | string | no |  Values: brick_wall, wood_planks, rusted_metal, concrete, fabric_weave, cobblestone, worn_pavement, terrazzo_tiles, deco_starburst, painted_metal, layered_stone_wall, laminated_floor. |
 | `resolution` | integer | no |  Default: 512. |
 | `seed` | integer | no |  |
 
@@ -164,6 +164,62 @@ Update project metadata: name, description, resolution or seed. Validates and sa
 | `resolution` | integer | no |  |
 | `seed` | integer | no |  |
 
+### `glaze_list_layers`
+
+List the material layer stack of a project, including blend mode, opacity, mask, mute and solo flags.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string (.glaze) | yes | Path to a .glaze project file. |
+
+### `glaze_add_layer`
+
+Add a layer to a project. Without material, a starter layer graph is created with a new material node; with material, an existing material node is used. Validates and saves.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `id` | string | yes |  |
+| `mask` | string | no | Gray output as node.port. |
+| `material` | string | no |  |
+| `mode` | string | no |  Values: normal, add, multiply, overlay, screen, max, min, height. |
+| `name` | string | no |  |
+| `opacity` | number | no |  Default: 1. |
+| `path` | string (.glaze) | yes | Path to a .glaze project file. |
+
+### `glaze_remove_layer`
+
+Remove a layer and prune the nodes used only by that layer graph. Validates and saves.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `id` | string | yes |  |
+| `path` | string (.glaze) | yes | Path to a .glaze project file. |
+
+### `glaze_reorder_layer`
+
+Move a layer to a new stack index (0 = first layer over the base). Validates and saves.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `id` | string | yes |  |
+| `index` | integer | yes |  |
+| `path` | string (.glaze) | yes | Path to a .glaze project file. |
+
+### `glaze_set_layer`
+
+Change layer properties: name, blend mode, opacity, mask (node.port, or 'none' to clear), muted or solo. Validates and saves.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `id` | string | yes |  |
+| `mask` | string | no | Gray output as node.port, or 'none' to clear. |
+| `mode` | string | no |  Values: normal, add, multiply, overlay, screen, max, min, height. |
+| `muted` | boolean | no |  |
+| `name` | string | no |  |
+| `opacity` | number | no |  |
+| `path` | string (.glaze) | yes | Path to a .glaze project file. |
+| `solo` | boolean | no |  |
+
 ### `glaze_render`
 
 Evaluate a project and render one map to PNG. Set tiled=true for a 2x2 tiled image. Base colour is 8-bit sRGB RGB; data maps accept bit_depth 8 or 16.
@@ -219,6 +275,7 @@ Export the full PBR map set (basecolor, height, normal, roughness, metallic, ao,
 - `glaze_disconnect` always saves, because removing an input legitimately makes a project incomplete until the input is reconnected; it returns `valid: false` with the missing-input error so the client can repair the graph.
 - `glaze_set_param` validates the whole project after the change; an out-of-range value is rejected and the file is left unchanged.
 - `glaze_update_project` validates after the change (a new resolution must stay in 64..=4096).
+- `glaze_add_layer`, `glaze_remove_layer`, `glaze_reorder_layer` and `glaze_set_layer` edit the layer stack, validate the whole project and save; invalid changes are rejected and the file is left unchanged. Layers require format version 2; older version 1 files load with an empty stack and are upgraded on the next save.
 
 ## Limits
 
@@ -228,4 +285,4 @@ Export the full PBR map set (basecolor, height, normal, roughness, metallic, ao,
 - A single server process handles one request at a time in arrival order.
 - Node reference for tool responses: see `docs/NODES.md` (generated from the same registry).
 
-<!-- Generated with `glaze mcp-docs` (66 node types, 17 tools). -->
+<!-- Generated with `glaze mcp-docs` (74 node types, 22 tools). -->

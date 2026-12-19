@@ -1,6 +1,6 @@
 # Glaze CLI reference
 
-Binary: `glaze` (crate `glaze-cli`). Run `glaze --help` or `glaze <command> --help` for the built-in help. `glaze --version` prints `glaze 0.3.0`.
+Binary: `glaze` (crate `glaze-cli`). Run `glaze --help` or `glaze <command> --help` for the built-in help. `glaze --version` prints `glaze 0.4.0`.
 
 The native editor binary `glaze-app` is documented in the [glaze-app section](#glaze-app-editor-binary) at the end of this file.
 
@@ -19,7 +19,7 @@ glaze new [OPTIONS] <PATH>
   --force             Overwrite an existing file
 ```
 
-Creates a validated `.glaze` project. Preset ids: `brick_wall`, `wood_planks`, `rusted_metal`, `concrete`, `fabric_weave`, `cobblestone`, `worn_pavement`, `terrazzo_tiles`, `deco_starburst`.
+Creates a validated `.glaze` project (format version 2). Preset ids: `brick_wall`, `wood_planks`, `rusted_metal`, `concrete`, `fabric_weave`, `cobblestone`, `worn_pavement`, `terrazzo_tiles`, `deco_starburst`, `painted_metal`, `layered_stone_wall`, `laminated_floor`.
 
 ```bash
 glaze new wall.glaze --preset brick_wall --resolution 1024
@@ -32,7 +32,7 @@ glaze new scratch.glaze --name "Scratch" --seed 7
 glaze info [--json] <FILE>
 ```
 
-Shows project name, description, resolution, seed, node and connection counts, output node, validation status and, for `--json`, the full summary object.
+Shows project name, description, format version, resolution, seed, node and connection counts, output node, base material, layer count and layer summaries, validation status and, for `--json`, the full summary object (`layers` is included and `base_material` names the unreferenced base material node).
 
 ## `glaze validate`
 
@@ -40,24 +40,25 @@ Shows project name, description, resolution, seed, node and connection counts, o
 glaze validate <FILE>
 ```
 
-Validates strictly: JSON shape, format name, format version, node ids and types, duplicate ids, parameter names, types and ranges, connections to existing nodes and ports, type compatibility, required inputs, cycles, and the presence of a `material` node or the `pbr_*` marker set. Prints every error it finds, not only the first. Newer format versions report `E_VERSION` with an "upgrade Glaze" message.
+Validates strictly: JSON shape, format name, format version, node ids and types, duplicate ids, parameter names, types and ranges, connections to existing nodes and ports, type compatibility, required inputs, cycles, the presence of a `material` node or the `pbr_*` marker set, and (for format v2) the layer rules: unique valid layer ids and names, known blend modes, opacity 0..=1, one unique `material` node per layer, one unreferenced base material, and gray-only mask outputs. Prints every error it finds, not only the first. Newer format versions report `E_VERSION` with an "upgrade Glaze" message.
 
 ## `glaze nodes`
 
 ```
 glaze nodes [QUERY] [OPTIONS]
-  --category <CAT>   generator | mask | filter | adjustment | operation | color | pbr
+  --category <CAT>   generator | mask | filter | adjustment | operation | color | post | pbr
   --full             Print full port and parameter details
   --json             Machine-readable JSON ({"count", "nodes": [...]})
   --markdown         Print the full node reference (this is docs/NODES.md)
 ```
 
-With no query and no `--full`, prints one line per node type. A query matches id, documentation and parameter names, case-insensitive.
+With no query and no `--full`, prints one line per node type (74 in eight categories). A query matches id, documentation and parameter names, case-insensitive. `post` lists the eight v0.4.0 finishing nodes.
 
 ```bash
 glaze nodes
 glaze nodes voronoi --full
-glaze nodes --category operation --json
+glaze nodes --category post --json
+glaze nodes tonemap --full
 glaze nodes --markdown > docs/NODES.md
 ```
 
@@ -75,6 +76,37 @@ glaze graph [OPTIONS] <FILE>
 glaze graph wall.glaze
 glaze graph wall.glaze --format png --output wall_graph.png
 glaze graph wall.glaze --format mermaid
+```
+
+## `glaze layer`
+
+```
+glaze layer list <FILE> [--json]
+glaze layer add [OPTIONS] <FILE> <ID>
+  --name <NAME>          Display name (defaults to the id)
+  --material <MATERIAL>  Existing material node to use for the layer
+  --mode <MODE>          normal | add | multiply | overlay | screen | max | min | height [default: normal]
+  --opacity <OPACITY>    Opacity 0..=1 [default: 1]
+  --mask <MASK>          Blend mask as node.port (must be a gray output)
+glaze layer remove <FILE> <ID>
+glaze layer reorder <FILE> <ID> <INDEX>
+glaze layer set [OPTIONS] <FILE> <ID>
+  --name <NAME>          Display name
+  --mode <MODE>          Blend mode
+  --opacity <OPACITY>    Opacity 0..=1
+  --mask <MASK>          Blend mask as node.port, or "none" to clear
+  --muted <true|false>   Mute or unmute the layer
+  --solo <true|false>    Solo or unsolo the layer
+```
+
+`list` prints the layer stack bottom to top with material node, mode, opacity, mask, mute/solo flags, and the base material node id. `--json` prints `{file, version, base_material, layers: [...]}`. `add` creates a starter layer graph (fBm height, colour ramp, uniform roughness/metallic/AO and a `material` node with ids `<id>_height`, `<id>_base`, `<id>_rough`, `<id>_metal`, `<id>_ao`, `<id>_material`) unless `--material` names an existing unreferenced `material` node. `remove` deletes the layer and prunes its material node and any nodes used only by that layer graph. `reorder` moves a layer to a zero-based index (`0` is the first layer over the base). `set` changes any combination of name, mode, opacity, mask, mute and solo; `--mask none` clears the mask. All commands validate the project after editing, save it as format v2 and keep layer ids unique. Errors use the stable codes above (`E_NOT_FOUND` for an unknown layer or node, `E_USAGE` for bad ids/modes/opacity and `E_VALIDATION` for mask/validation failures).
+
+```bash
+glaze layer list examples/materials/painted_metal.glaze
+glaze layer add wall.glaze dust --name "Dust" --mode overlay --opacity 0.4 --mask wear.out
+glaze layer set wall.glaze dust --mask none --muted true --opacity 0.25
+glaze layer reorder wall.glaze dust 0
+glaze layer remove wall.glaze dust
 ```
 
 ## `glaze render`
@@ -168,7 +200,7 @@ All jobs run even if one fails. The summary prints `[ok]`/`[fail]` per job and `
 glaze presets [--write <DIR>] [--json]
 ```
 
-Lists the nine built-in materials. `--write DIR` writes every preset `.glaze` file into `DIR`. `--json` prints `{"count": 9, "presets": [...]}` with node and connection counts.
+Lists the twelve built-in materials. `--write DIR` writes every preset `.glaze` file into `DIR`. `--json` prints `{"count": 12, "presets": [...]}` with node, connection and layer counts. The v0.4.0 layered presets are `painted_metal` (2 layers), `layered_stone_wall` (1 lapped layer in `height` mode) and `laminated_floor` (2 layers).
 
 ## `glaze mcp`
 
@@ -191,7 +223,7 @@ Prints the generated MCP reference (the content of `docs/MCP.md`).
 ```
 glaze bench [OPTIONS]
   --size <LIST>          Comma separated map sizes [default: 512,1024]
-  --presets <LIST>       Comma separated preset ids [default: all nine]
+  --presets <LIST>       Comma separated preset ids [default: all twelve]
   --preview-size <N>     Lit preview size [default: 768]
   --json                 Machine-readable output
 ```
@@ -206,7 +238,7 @@ The interactive editor is a separate binary, `glaze-app`, bundled in the release
 glaze-app [OPTIONS]
   --open <FILE>        Open a .glaze project
   --preset <ID>        Start from a built-in preset (or 'starter')
-  --view <NAME>        Initial state: open, edit, export, errors (default: open)
+  --view <NAME>        Initial state: open, edit, export, errors, layers, post (default: open)
   --screenshot <PNG>   Save a real window frame to PNG and exit
   --size <WxH>         Window size in pixels [default: 1280x800]
   --frames <N>         Close automatically after N frames (smoke tests)
@@ -235,6 +267,14 @@ xvfb-run -a -s "-screen 0 1280x800x24" \
 xvfb-run -a -s "-screen 0 1280x800x24" \
   ./target/release/glaze-app --preset brick_wall --view export \
   --size 1280x800 --screenshot editor-export.png
+
+# Open the layers panel (Painted Metal, last layer selected) and a post node
+xvfb-run -a -s "-screen 0 1280x800x24" \
+  ./target/release/glaze-app --preset painted_metal --view layers \
+  --size 1280x800 --screenshot editor-layers.png
+xvfb-run -a -s "-screen 0 1280x800x24" \
+  ./target/release/glaze-app --preset painted_metal --view post \
+  --size 1280x800 --screenshot editor-post.png
 ```
 
 ## Environment and headless notes
@@ -243,4 +283,4 @@ xvfb-run -a -s "-screen 0 1280x800x24" \
 - On a headless Linux box with Mesa llvmpipe, point Vulkan at the lavapipe ICD (`VK_ICD_FILENAMES` / `VK_DRIVER_FILES`) as described in [PERFORMANCE.md](PERFORMANCE.md). Glaze does not create a window; offscreen wgpu rendering works under llvmpipe without X11 or Wayland.
 - No command modifies a file unless you point it at an output path; `new` refuses to overwrite unless `--force` is given.
 - `glaze-app` needs an X display (or Wayland) and a wgpu adapter. On Linux CI install `xvfb`, `x11-xkb-utils` (xkbcomp is required by Xvfb), `xkb-data`, Mesa (`mesa-vulkan-drivers`, `libvulkan1`) and the usual X11 client libraries, then run it through `xvfb-run -a -s "-screen 0 1280x800x24"`. `glaze-app --screenshot` captures the real window frame through eframe/egui.
-- The Linux `glaze` and `glaze-mcp` release binaries need glibc 2.35 or newer (highest symbol version `GLIBC_2.35` in the v0.1.0 `glaze` binary and in the published v0.2.0 `glaze`/`glaze-mcp` binaries, checked with `readelf --version-info` / `objdump -T`; the v0.1.0 `glaze` binary ran on Debian 12 with glibc 2.36). They are built on Ubuntu 24.04 but do not require its glibc 2.39. The published v0.2.0 `glaze-app` binary, however, links glibc symbols up to `GLIBC_2.39`, so `glaze-app` needs glibc 2.39 as published (for example Ubuntu 24.04).
+- The Linux `glaze` and `glaze-mcp` release binaries need glibc 2.35 or newer (highest symbol version `GLIBC_2.35` in published Linux archives, checked with `objdump -T`). The published `glaze-app` Linux binary links glibc symbols up to `GLIBC_2.39`, so `glaze-app` needs glibc 2.39 as published (for example Ubuntu 24.04). Release binaries are unsigned.

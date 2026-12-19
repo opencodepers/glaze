@@ -1,0 +1,111 @@
+{
+  "format": "glaze",
+  "version": 2,
+  "name": "Node demo: color_grade",
+  "description": "Showcase project for the color_grade post node.",
+  "resolution": 512,
+  "seed": 11,
+  "nodes": [
+    {
+      "id": "src",
+      "type": "fbm",
+      "params": {
+        "scale": 4,
+        "octaves": 5,
+        "seed": 2
+      }
+    },
+    {
+      "id": "ramp",
+      "type": "color_ramp",
+      "params": {
+        "stops": "0:#25313a;0.5:#8b6a4b;1:#f4e3c4",
+        "mode": "smooth"
+      }
+    },
+    {
+      "id": "node",
+      "type": "color_grade",
+      "params": {
+        "temperature": 0.35,
+        "tint": -0.1,
+        "saturation": 1.25,
+        "contrast": 1.15,
+        "lift": 0.02,
+        "gain": 1.05
+      }
+    },
+    {
+      "id": "rough",
+      "type": "uniform",
+      "params": {
+        "value": 0.6
+      }
+    },
+    {
+      "id": "metal",
+      "type": "uniform",
+      "params": {
+        "value": 0.0
+      }
+    },
+    {
+      "id": "ao_flat",
+      "type": "uniform",
+      "params": {
+        "value": 1.0
+      }
+    },
+    {
+      "id": "mat",
+      "type": "material",
+      "params": {
+        "normal_strength": 5.0
+      }
+    }
+  ],
+  "connections": [
+    {
+      "from_node": "src",
+      "from_port": "out",
+      "to_node": "ramp",
+      "to_port": "in"
+    },
+    {
+      "from_node": "ramp",
+      "from_port": "out",
+      "to_node": "node",
+      "to_port": "in"
+    },
+    {
+      "from_node": "node",
+      "from_port": "out",
+      "to_node": "mat",
+      "to_port": "base_color"
+    },
+    {
+      "from_node": "src",
+      "from_port": "out",
+      "to_node": "mat",
+      "to_port": "height"
+    },
+    {
+      "from_node": "rough",
+      "from_port": "out",
+      "to_node": "mat",
+      "to_port": "roughness"
+    },
+    {
+      "from_node": "metal",
+      "from_port": "out",
+      "to_node": "mat",
+      "to_port": "metallic"
+    },
+    {
+      "from_node": "ao_flat",
+      "from_port": "out",
+      "to_node": "mat",
+      "to_port": "ao"
+    }
+  ]
+}

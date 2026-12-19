@@ -41,7 +41,7 @@ fi
 
 mkdir -p examples/renders
 count=0
-for id in brick_wall wood_planks rusted_metal concrete fabric_weave cobblestone worn_pavement terrazzo_tiles deco_starburst; do
+for id in brick_wall wood_planks rusted_metal concrete fabric_weave cobblestone worn_pavement terrazzo_tiles deco_starburst painted_metal layered_stone_wall laminated_floor; do
   project="examples/materials/${id}.glaze"
   out="examples/renders/${id}"
   echo "== ${id} (maps ${MAP_SIZE}px, lit preview ${PREVIEW_SIZE}px)"
@@ -58,7 +58,7 @@ for id in brick_wall wood_planks rusted_metal concrete fabric_weave cobblestone 
   count=$((count + 3))
 done
 
-# Renders for every new v0.3.0 mask, generator and shape node.
+# Renders for every demo node project (v0.3.0 mask/generator/shape nodes and v0.4.0 post nodes).
 for project in examples/nodes/*.glaze; do
   id="$(basename "$project" .glaze)"
   echo "== node ${id}"
@@ -70,7 +70,7 @@ for project in examples/nodes/*.glaze; do
   count=$((count + 1))
 done
 
-echo "Showcase built: ${count} top-level PNG renders plus 9 map sets in examples/renders/."
+echo "Showcase built: ${count} top-level PNG renders plus 12 map sets in examples/renders/."
 
 # Editor screenshots from the native glaze-app window (wgpu + egui). On headless
 # Linux these run under Xvfb with the Mesa llvmpipe software Vulkan adapter.
@@ -93,11 +93,13 @@ for spec in \
   "editor-export:brick_wall:export" \
   "editor-errors:starter:errors" \
   "editor-masks:worn_pavement:open" \
-  "editor-scatter:terrazzo_tiles:open"; do
+  "editor-scatter:terrazzo_tiles:open" \
+  "editor-layers:painted_metal:layers" \
+  "editor-post:painted_metal:post"; do
   IFS=: read -r name preset view <<< "$spec"
   echo "-- ${name}.png (preset ${preset}, view ${view})"
   "${EDITOR_RUN[@]}" --preset "$preset" --view "$view" \
     --size 1280x800 --screenshot "examples/renders/${name}.png"
   test -s "examples/renders/${name}.png"
 done
-echo "Editor screenshots built: editor-open.png, editor-node-edit.png, editor-export.png, editor-errors.png, editor-masks.png, editor-scatter.png"
+echo "Editor screenshots built: editor-open.png, editor-node-edit.png, editor-export.png, editor-errors.png, editor-masks.png, editor-scatter.png, editor-layers.png, editor-post.png"

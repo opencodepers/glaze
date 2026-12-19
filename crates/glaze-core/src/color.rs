@@ -65,7 +65,11 @@ pub fn hsv_to_rgb(hsv: [f32; 3]) -> [f32; 3] {
         _ => (c, 0.0, x),
     };
     let m = v - c;
-    [(r + m).clamp(0.0, 1.0), (g + m).clamp(0.0, 1.0), (b + m).clamp(0.0, 1.0)]
+    [
+        (r + m).clamp(0.0, 1.0),
+        (g + m).clamp(0.0, 1.0),
+        (b + m).clamp(0.0, 1.0),
+    ]
 }
 
 /// One stop of a colour gradient.
@@ -90,7 +94,9 @@ pub fn parse_stops(text: &str) -> Result<Vec<Stop>> {
             ))
         })?;
         let pos: f32 = pos.trim().parse().map_err(|_| {
-            GlazeError::validation(format!("invalid gradient stop position '{pos}' in '{item}'"))
+            GlazeError::validation(format!(
+                "invalid gradient stop position '{pos}' in '{item}'"
+            ))
         })?;
         if !pos.is_finite() || !(0.0..=1.0).contains(&pos) {
             return Err(GlazeError::validation(format!(
@@ -105,7 +111,11 @@ pub fn parse_stops(text: &str) -> Result<Vec<Stop>> {
             "a gradient needs at least two stops, for example 0:#000000;1:#ffffff",
         ));
     }
-    stops.sort_by(|a, b| a.pos.partial_cmp(&b.pos).unwrap_or(std::cmp::Ordering::Equal));
+    stops.sort_by(|a, b| {
+        a.pos
+            .partial_cmp(&b.pos)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
     Ok(stops)
 }
 
@@ -189,7 +199,11 @@ pub fn parse_curve(text: &str) -> Result<Vec<[f32; 2]>> {
         let y: f32 = y.trim().parse().map_err(|_| {
             GlazeError::validation(format!("invalid curve y value '{y}' in '{item}'"))
         })?;
-        if !x.is_finite() || !y.is_finite() || !(0.0..=1.0).contains(&x) || !(0.0..=1.0).contains(&y) {
+        if !x.is_finite()
+            || !y.is_finite()
+            || !(0.0..=1.0).contains(&x)
+            || !(0.0..=1.0).contains(&y)
+        {
             return Err(GlazeError::validation(format!(
                 "curve point '{item}' is outside 0..1"
             )));
@@ -233,7 +247,13 @@ mod tests {
 
     #[test]
     fn hsv_round_trip() {
-        for rgb in [[0.2, 0.5, 0.8], [0.9, 0.1, 0.05], [0.5, 0.5, 0.5], [0.0, 0.0, 0.0], [1.0, 1.0, 1.0]] {
+        for rgb in [
+            [0.2, 0.5, 0.8],
+            [0.9, 0.1, 0.05],
+            [0.5, 0.5, 0.5],
+            [0.0, 0.0, 0.0],
+            [1.0, 1.0, 1.0],
+        ] {
             let back = hsv_to_rgb(rgb_to_hsv(rgb));
             for i in 0..3 {
                 assert!((rgb[i] - back[i]).abs() < 1e-4, "{rgb:?} -> {back:?}");

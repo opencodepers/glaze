@@ -10,7 +10,9 @@ fn bin() -> &'static str {
 }
 
 fn preset(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/materials").join(format!("{name}.glaze"))
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/materials")
+        .join(format!("{name}.glaze"))
 }
 
 fn temp_dir(tag: &str) -> PathBuf {
@@ -21,9 +23,16 @@ fn temp_dir(tag: &str) -> PathBuf {
 }
 
 fn run(args: &[&str]) -> (bool, String, String) {
-    let out = Command::new(bin()).args(args).output().expect("spawn glaze");
+    let out = Command::new(bin())
+        .args(args)
+        .output()
+        .expect("spawn glaze");
     let code = out.status.success();
-    (code, String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
+    (
+        code,
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
 }
 
 fn png_header(bytes: &[u8]) -> (u8, u8) {
@@ -34,10 +43,25 @@ fn png_header(bytes: &[u8]) -> (u8, u8) {
 fn version_and_help_cover_the_cli() {
     let (ok, out, _) = run(&["--version"]);
     assert!(ok);
-    assert!(out.contains("glaze 0.3.0"), "version output: {out}");
+    assert!(out.contains("glaze 0.4.0"), "version output: {out}");
     let (ok, out, _) = run(&["--help"]);
     assert!(ok);
-    for cmd in ["new", "info", "validate", "graph", "nodes", "render", "preview", "tile-check", "batch", "mcp", "mcp-docs", "presets", "bench"] {
+    for cmd in [
+        "new",
+        "info",
+        "validate",
+        "graph",
+        "nodes",
+        "layer",
+        "render",
+        "preview",
+        "tile-check",
+        "batch",
+        "mcp",
+        "mcp-docs",
+        "presets",
+        "bench",
+    ] {
         assert!(out.contains(cmd), "help must list {cmd}");
     }
 }
@@ -47,13 +71,21 @@ fn node_library_is_complete_and_documented() {
     let (ok, out, _) = run(&["nodes", "--json"]);
     assert!(ok, "nodes --json failed");
     let doc: Value = serde_json::from_str(&out).expect("valid node JSON");
-    assert_eq!(doc["count"], 66, "node type count");
+    assert_eq!(doc["count"], 74, "node type count");
     let nodes = doc["nodes"].as_array().expect("nodes array");
-    assert_eq!(nodes.len(), 66);
+    assert_eq!(nodes.len(), 74);
     for n in nodes {
         assert!(!n["id"].as_str().unwrap_or("").is_empty());
-        assert!(!n["doc"].as_str().unwrap_or("").is_empty(), "node {} needs a doc string", n["id"]);
-        assert!(n["params"].is_array(), "node {} needs param metadata", n["id"]);
+        assert!(
+            !n["doc"].as_str().unwrap_or("").is_empty(),
+            "node {} needs a doc string",
+            n["id"]
+        );
+        assert!(
+            n["params"].is_array(),
+            "node {} needs param metadata",
+            n["id"]
+        );
     }
     let (ok, out, _) = run(&["nodes", "voronoi", "--full"]);
     assert!(ok);
@@ -65,13 +97,53 @@ fn node_library_is_complete_and_documented() {
     assert!(ok, "mask category list failed");
     let masks: Value = serde_json::from_str(&out).unwrap();
     assert_eq!(masks["count"], 9, "nine mask nodes");
-    for id in ["curve_remap", "histogram_scan", "distance", "slope", "cavity", "curvature", "edge_wear", "position_mask", "gradient_mask"] {
+    for id in [
+        "curve_remap",
+        "histogram_scan",
+        "distance",
+        "slope",
+        "cavity",
+        "curvature",
+        "edge_wear",
+        "position_mask",
+        "gradient_mask",
+    ] {
         assert!(out.contains(id), "mask node {id} missing from CLI listing");
     }
     let (ok, out, _) = run(&["nodes", "tile_generator", "--full"]);
     assert!(ok);
-    assert!(out.contains("example:"), "node detail should show the example: {out}");
-    for id in ["tile_generator", "scatter_points", "scatter_splines", "splatter", "starburst", "pavement", "brick_variants", "rounded_polygon", "arcs", "rings"] {
+    assert!(
+        out.contains("example:"),
+        "node detail should show the example: {out}"
+    );
+    let (ok, out, _) = run(&["nodes", "--category", "post", "--json"]);
+    assert!(ok, "post category list failed");
+    let post: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(post["count"], 8, "eight post nodes");
+    for id in [
+        "post_levels",
+        "box_blur",
+        "finish_sharpen",
+        "normal_from_height",
+        "ao_from_height",
+        "color_grade",
+        "tonemap",
+        "map_splitter",
+    ] {
+        assert!(out.contains(id), "post node {id} missing from CLI listing");
+    }
+    for id in [
+        "tile_generator",
+        "scatter_points",
+        "scatter_splines",
+        "splatter",
+        "starburst",
+        "pavement",
+        "brick_variants",
+        "rounded_polygon",
+        "arcs",
+        "rings",
+    ] {
         let (ok, out, _) = run(&["nodes", id, "--full"]);
         assert!(ok, "nodes {id} failed");
         assert!(out.contains(id), "node detail for {id}: {out}");
@@ -81,7 +153,11 @@ fn node_library_is_complete_and_documented() {
     assert!(out.contains("| `bricks`") || out.contains("### `bricks`") || out.contains("## "));
     let (ok, out, _) = run(&["mcp-docs"]);
     assert!(ok);
-    assert_eq!(out.matches("### `glaze_").count(), 17, "17 documented MCP tools");
+    assert_eq!(
+        out.matches("### `glaze_").count(),
+        22,
+        "22 documented MCP tools"
+    );
 }
 
 #[test]
@@ -89,7 +165,14 @@ fn project_lifecycle_and_validation_errors() {
     let dir = temp_dir("lifecycle");
     let path = dir.join("demo.glaze");
     let path_s = path.to_str().unwrap();
-    let (ok, out, _) = run(&["new", path_s, "--preset", "wood_planks", "--resolution", "128"]);
+    let (ok, out, _) = run(&[
+        "new",
+        path_s,
+        "--preset",
+        "wood_planks",
+        "--resolution",
+        "128",
+    ]);
     assert!(ok, "new failed: {out}");
     assert!(path.exists());
     let (ok, out, _) = run(&["validate", path_s]);
@@ -112,8 +195,14 @@ fn project_lifecycle_and_validation_errors() {
     let (ok, out, err) = run(&["validate", broken.to_str().unwrap()]);
     assert!(!ok, "broken graph must fail validation");
     let text = format!("{out}{err}");
-    assert!(text.contains("E_VALIDATION"), "error must carry a stable code: {text}");
-    assert!(text.contains("base_color"), "error must name the missing input: {text}");
+    assert!(
+        text.contains("E_VALIDATION"),
+        "error must carry a stable code: {text}"
+    );
+    assert!(
+        text.contains("base_color"),
+        "error must name the missing input: {text}"
+    );
 
     // A future format version gets an upgrade message, not a field error.
     let mut future = doc.clone();
@@ -135,30 +224,151 @@ fn project_lifecycle_and_validation_errors() {
 }
 
 #[test]
-fn presets_list_and_write_all_nine() {
+fn presets_list_and_write_all_twelve() {
     let (ok, out, _) = run(&["presets", "--json"]);
     assert!(ok);
     let list: Value = serde_json::from_str(&out).unwrap();
-    assert_eq!(list["count"], 9);
+    assert_eq!(list["count"], 12);
     let arr = list["presets"].as_array().expect("preset array");
-    assert_eq!(arr.len(), 9);
+    assert_eq!(arr.len(), 12);
     let ids: Vec<&str> = arr.iter().filter_map(|p| p["id"].as_str()).collect();
-    for id in ["brick_wall", "wood_planks", "rusted_metal", "concrete", "fabric_weave", "cobblestone", "worn_pavement", "terrazzo_tiles", "deco_starburst"] {
+    for id in [
+        "brick_wall",
+        "wood_planks",
+        "rusted_metal",
+        "concrete",
+        "fabric_weave",
+        "cobblestone",
+        "worn_pavement",
+        "terrazzo_tiles",
+        "deco_starburst",
+        "painted_metal",
+        "layered_stone_wall",
+        "laminated_floor",
+    ] {
         assert!(ids.contains(&id), "missing preset {id}");
     }
     let dir = temp_dir("presets");
     let (ok, _, _) = run(&["presets", "--write", dir.to_str().unwrap()]);
     assert!(ok);
     for id in ids {
-        assert!(dir.join(format!("{id}.glaze")).exists(), "written preset {id}");
+        assert!(
+            dir.join(format!("{id}.glaze")).exists(),
+            "written preset {id}"
+        );
     }
-    // New v0.3.0 presets render from the CLI without previews.
-    for id in ["worn_pavement", "terrazzo_tiles", "deco_starburst"] {
+    // New v0.4.0 layered presets render from the CLI without previews.
+    for id in ["painted_metal", "layered_stone_wall", "laminated_floor"] {
         let out_dir = dir.join(format!("maps_{id}"));
-        let (ok, out, err) = run(&["render", dir.join(format!("{id}.glaze")).to_str().unwrap(), "--out", out_dir.to_str().unwrap(), "--size", "64", "--no-previews"]);
+        let (ok, out, err) = run(&[
+            "render",
+            dir.join(format!("{id}.glaze")).to_str().unwrap(),
+            "--out",
+            out_dir.to_str().unwrap(),
+            "--size",
+            "64",
+            "--no-previews",
+        ]);
         assert!(ok, "render preset {id} failed: {out}{err}");
         assert!(out_dir.join("manifest.json").exists());
     }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn layer_commands_edit_stack_and_post_nodes() {
+    let dir = temp_dir("layers");
+    let path = dir.join("wall.glaze");
+    let path_s = path.to_str().unwrap();
+    let (ok, out, err) = run(&[
+        "new",
+        path_s,
+        "--preset",
+        "layered_stone_wall",
+        "--resolution",
+        "96",
+    ]);
+    assert!(ok, "new layered preset failed: {out}{err}");
+
+    let (ok, out, _) = run(&["layer", "list", path_s, "--json"]);
+    assert!(ok);
+    let list: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(list["count"], 1);
+    assert_eq!(list["layers"][0]["id"], "lapped");
+
+    let (ok, out, err) = run(&[
+        "layer",
+        "add",
+        path_s,
+        "dust",
+        "--name",
+        "Dust",
+        "--mode",
+        "overlay",
+        "--opacity",
+        "0.4",
+    ]);
+    assert!(ok, "layer add failed: {out}{err}");
+    let (ok, out, err) = run(&[
+        "layer",
+        "set",
+        path_s,
+        "dust",
+        "--mask",
+        "lapped_band.out",
+        "--muted",
+        "true",
+    ]);
+    assert!(ok, "layer set failed: {out}{err}");
+    let (ok, _, _) = run(&["layer", "reorder", path_s, "dust", "0"]);
+    assert!(ok);
+    let (ok, out, _) = run(&["layer", "list", path_s, "--json"]);
+    assert!(ok);
+    let list: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(list["count"], 2);
+    assert_eq!(list["layers"][0]["id"], "dust");
+    assert_eq!(list["layers"][0]["mode"], "overlay");
+    assert_eq!(list["layers"][0]["muted"], true);
+    assert_eq!(list["layers"][0]["mask"]["from_node"], "lapped_band");
+    assert_eq!(list["layers"][1]["id"], "lapped");
+    let (ok, out, err) = run(&["validate", path_s]);
+    assert!(ok, "layered project must validate after edits: {out}{err}");
+    let (ok, out, err) = run(&["tile-check", path_s, "--size", "96"]);
+    assert!(ok, "layered project must tile: {out}{err}");
+    // Whiteout the dust layer and clear its mask, then remove it.
+    let (ok, out, err) = run(&[
+        "layer",
+        "set",
+        path_s,
+        "dust",
+        "--mode",
+        "screen",
+        "--opacity",
+        "0.6",
+        "--mask",
+        "none",
+        "--muted",
+        "false",
+    ]);
+    assert!(ok, "layer set clear failed: {out}{err}");
+    let (ok, _, _) = run(&["layer", "remove", path_s, "dust"]);
+    assert!(ok);
+    let (ok, out, _) = run(&["validate", path_s]);
+    assert!(ok, "project validates after removing layer: {out}");
+    let (ok, out, _) = run(&["layer", "list", path_s, "--json"]);
+    assert!(ok);
+    let list: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(list["count"], 1);
+
+    // Invalid blend modes are rejected with a usage error and leave the file usable.
+    let (ok, out, err) = run(&["layer", "set", path_s, "lapped", "--mode", "nope"]);
+    assert!(!ok);
+    assert!(
+        format!("{out}{err}").contains("unknown blend mode"),
+        "{out}{err}"
+    );
+    let (ok, _, _) = run(&["validate", path_s]);
+    assert!(ok);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -168,15 +378,48 @@ fn render_tilecheck_graph_and_tiled_preview() {
     let brick = preset("brick_wall");
     let brick_s = brick.to_str().unwrap();
     let maps = dir.join("maps");
-    let (ok, out, err) = run(&["render", brick_s, "--out", maps.to_str().unwrap(), "--size", "64", "--bit-depth", "16", "--normal", "directx", "--no-previews"]);
+    let (ok, out, err) = run(&[
+        "render",
+        brick_s,
+        "--out",
+        maps.to_str().unwrap(),
+        "--size",
+        "64",
+        "--bit-depth",
+        "16",
+        "--normal",
+        "directx",
+        "--no-previews",
+    ]);
     assert!(ok, "render failed: {out}{err}");
-    for f in ["basecolor.png", "height.png", "normal.png", "roughness.png", "metallic.png", "ao.png", "orm.png", "preview_tiled.png", "manifest.json"] {
+    for f in [
+        "basecolor.png",
+        "height.png",
+        "normal.png",
+        "roughness.png",
+        "metallic.png",
+        "ao.png",
+        "orm.png",
+        "preview_tiled.png",
+        "manifest.json",
+    ] {
         assert!(maps.join(f).exists(), "missing export file {f}");
     }
-    assert_eq!(png_header(&std::fs::read(maps.join("basecolor.png")).unwrap()), (8, 2));
-    assert_eq!(png_header(&std::fs::read(maps.join("height.png")).unwrap()), (16, 0));
-    assert_eq!(png_header(&std::fs::read(maps.join("normal.png")).unwrap()), (16, 2));
-    let manifest: Value = serde_json::from_str(&std::fs::read_to_string(maps.join("manifest.json")).unwrap()).unwrap();
+    assert_eq!(
+        png_header(&std::fs::read(maps.join("basecolor.png")).unwrap()),
+        (8, 2)
+    );
+    assert_eq!(
+        png_header(&std::fs::read(maps.join("height.png")).unwrap()),
+        (16, 0)
+    );
+    assert_eq!(
+        png_header(&std::fs::read(maps.join("normal.png")).unwrap()),
+        (16, 2)
+    );
+    let manifest: Value =
+        serde_json::from_str(&std::fs::read_to_string(maps.join("manifest.json")).unwrap())
+            .unwrap();
     assert_eq!(manifest["normal_convention"], "directx");
     assert_eq!(manifest["data_bit_depth"], 16);
 
@@ -187,9 +430,19 @@ fn render_tilecheck_graph_and_tiled_preview() {
     assert_eq!(report["maps"].as_array().unwrap().len(), 7);
 
     let graph_png = dir.join("graph.png");
-    let (ok, out, err) = run(&["graph", brick_s, "--format", "png", "--output", graph_png.to_str().unwrap()]);
+    let (ok, out, err) = run(&[
+        "graph",
+        brick_s,
+        "--format",
+        "png",
+        "--output",
+        graph_png.to_str().unwrap(),
+    ]);
     assert!(ok, "graph png failed: {out}{err}");
-    assert_eq!(&std::fs::read(&graph_png).unwrap()[..8], b"\x89PNG\r\n\x1a\n");
+    assert_eq!(
+        &std::fs::read(&graph_png).unwrap()[..8],
+        b"\x89PNG\r\n\x1a\n"
+    );
     let (ok, out, _) = run(&["graph", brick_s, "--format", "svg"]);
     assert!(ok);
     assert!(out.contains("<svg"));
@@ -201,11 +454,25 @@ fn render_tilecheck_graph_and_tiled_preview() {
     assert!(out.contains("flowchart"));
 
     let tiled = dir.join("height_tiled.png");
-    let (ok, out, err) = run(&["preview", brick_s, "--out", tiled.to_str().unwrap(), "--mode", "tiled", "--map", "height", "--size", "64"]);
+    let (ok, out, err) = run(&[
+        "preview",
+        brick_s,
+        "--out",
+        tiled.to_str().unwrap(),
+        "--mode",
+        "tiled",
+        "--map",
+        "height",
+        "--size",
+        "64",
+    ]);
     assert!(ok, "tiled preview failed: {out}{err}");
     let bytes = std::fs::read(&tiled).unwrap();
     // 2x2 of 64px = 128px, written as 8-bit RGB. Width lives big-endian at bytes 16..20.
-    assert_eq!(u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]), 128);
+    assert_eq!(
+        u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]),
+        128
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 

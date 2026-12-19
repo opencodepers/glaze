@@ -1,0 +1,140 @@
+{
+  "format": "glaze",
+  "version": 2,
+  "name": "Node demo: map_splitter",
+  "description": "Showcase project for the map_splitter post node.",
+  "resolution": 512,
+  "seed": 11,
+  "nodes": [
+    {
+      "id": "src",
+      "type": "pavement",
+      "params": {
+        "scale": 6,
+        "seed": 3
+      }
+    },
+    {
+      "id": "tone",
+      "type": "color_ramp",
+      "params": {
+        "stops": "0:#3a3f45;0.5:#8b8f93;1:#e8e2d6",
+        "mode": "smooth"
+      }
+    },
+    {
+      "id": "rough_src",
+      "type": "fbm",
+      "params": {
+        "scale": 6,
+        "octaves": 4,
+        "seed": 7
+      }
+    },
+    {
+      "id": "rough",
+      "type": "levels",
+      "params": {
+        "in_low": 0.1,
+        "in_high": 0.9,
+        "out_low": 0.3,
+        "out_high": 0.9
+      }
+    },
+    {
+      "id": "metal",
+      "type": "uniform",
+      "params": {
+        "value": 0.0
+      }
+    },
+    {
+      "id": "node",
+      "type": "map_splitter",
+      "params": {
+        "normal_strength": 6.0
+      }
+    },
+    {
+      "id": "mat",
+      "type": "material",
+      "params": {
+        "normal_strength": 6.0
+      }
+    }
+  ],
+  "connections": [
+    {
+      "from_node": "src",
+      "from_port": "out",
+      "to_node": "tone",
+      "to_port": "in"
+    },
+    {
+      "from_node": "rough_src",
+      "from_port": "out",
+      "to_node": "rough",
+      "to_port": "in"
+    },
+    {
+      "from_node": "tone",
+      "from_port": "out",
+      "to_node": "node",
+      "to_port": "base_color"
+    },
+    {
+      "from_node": "src",
+      "from_port": "out",
+      "to_node": "node",
+      "to_port": "height"
+    },
+    {
+      "from_node": "rough",
+      "from_port": "out",
+      "to_node": "node",
+      "to_port": "roughness"
+    },
+    {
+      "from_node": "metal",
+      "from_port": "out",
+      "to_node": "node",
+      "to_port": "metallic"
+    },
+    {
+      "from_node": "node",
+      "from_port": "basecolor",
+      "to_node": "mat",
+      "to_port": "base_color"
+    },
+    {
+      "from_node": "node",
+      "from_port": "height",
+      "to_node": "mat",
+      "to_port": "height"
+    },
+    {
+      "from_node": "node",
+      "from_port": "normal",
+      "to_node": "mat",
+      "to_port": "normal"
+    },
+    {
+      "from_node": "node",
+      "from_port": "roughness",
+      "to_node": "mat",
+      "to_port": "roughness"
+    },
+    {
+      "from_node": "node",
+      "from_port": "metallic",
+      "to_node": "mat",
+      "to_port": "metallic"
+    },
+    {
+      "from_node": "node",
+      "from_port": "ao",
+      "to_node": "mat",
+      "to_port": "ao"
+    }
+  ]
+}

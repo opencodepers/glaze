@@ -1,3 +1,4 @@
+#![allow(clippy::result_large_err)]
 //! Standalone `glaze-mcp` binary. Equivalent to `glaze mcp`.
 
 fn main() {

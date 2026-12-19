@@ -1,0 +1,507 @@
+{
+  "format": "glaze",
+  "version": 2,
+  "name": "Layered Stone Wall",
+  "description": "Two-layer stone wall: a worn flagstone base with edge-wear dust, and a lapped layer of smaller stones blended by height mode through a band mask. Post nodes sharpen, grade and tone the layers.",
+  "resolution": 1024,
+  "seed": 402,
+  "nodes": [
+    {
+      "id": "stone",
+      "type": "pavement",
+      "params": {
+        "scale": 5,
+        "jitter": 0.6,
+        "squareness": 0.55,
+        "gap": 0.05,
+        "bevel": 0.07,
+        "variation": 0.35,
+        "color_a": "#8a8172",
+        "color_b": "#655e52",
+        "color_variation": 0.45,
+        "seed": 12
+      }
+    },
+    {
+      "id": "grit",
+      "type": "fbm",
+      "params": {
+        "scale": 26,
+        "octaves": 5,
+        "gain": 0.55,
+        "contrast": 1.4,
+        "seed": 5
+      }
+    },
+    {
+      "id": "base_wear",
+      "type": "edge_wear",
+      "params": {
+        "radius": 5,
+        "wear": 0.65,
+        "noise_amount": 0.45
+      }
+    },
+    {
+      "id": "wear_color",
+      "type": "color_ramp",
+      "params": {
+        "mode": "linear",
+        "stops": "0:#3a352e;1:#d8ccb6"
+      }
+    },
+    {
+      "id": "base_core",
+      "type": "color_grade",
+      "params": {
+        "temperature": 0.04,
+        "tint": 0.0,
+        "saturation": 0.95,
+        "contrast": 1.04,
+        "lift": 0.0,
+        "gain": 1.0
+      }
+    },
+    {
+      "id": "base_color",
+      "type": "blend",
+      "params": {
+        "mode": "mix",
+        "opacity": 0.65
+      }
+    },
+    {
+      "id": "base_height_raw",
+      "type": "finish_sharpen",
+      "params": {
+        "amount": 1.0,
+        "radius": 3.0,
+        "threshold": 0.005
+      }
+    },
+    {
+      "id": "base_height",
+      "type": "post_levels",
+      "params": {
+        "in_low": 0.01,
+        "in_high": 0.99,
+        "gamma": 1.0,
+        "contrast": 1.05,
+        "out_low": 0.0,
+        "out_high": 1.0
+      }
+    },
+    {
+      "id": "base_rough0",
+      "type": "levels",
+      "params": {
+        "in_low": 0.0,
+        "in_high": 1.0,
+        "gamma": 0.9,
+        "out_low": 0.66,
+        "out_high": 0.94
+      }
+    },
+    {
+      "id": "base_rough",
+      "type": "blend_gray",
+      "params": {
+        "mode": "add",
+        "opacity": 0.12
+      }
+    },
+    {
+      "id": "base_metal",
+      "type": "uniform",
+      "params": {
+        "value": 0.0
+      }
+    },
+    {
+      "id": "base_ao",
+      "type": "ao_from_height",
+      "params": {
+        "radius": 9,
+        "intensity": 3.0
+      }
+    },
+    {
+      "id": "base_material",
+      "type": "material",
+      "params": {
+        "normal_strength": 7.0
+      }
+    },
+    {
+      "id": "lapped",
+      "type": "pavement",
+      "params": {
+        "scale": 9,
+        "jitter": 0.45,
+        "squareness": 0.72,
+        "gap": 0.045,
+        "bevel": 0.06,
+        "variation": 0.3,
+        "color_a": "#9a917e",
+        "color_b": "#746b5c",
+        "color_variation": 0.5,
+        "seed": 22
+      }
+    },
+    {
+      "id": "lapped_wear",
+      "type": "edge_wear",
+      "params": {
+        "radius": 4,
+        "wear": 0.5,
+        "noise_amount": 0.35
+      }
+    },
+    {
+      "id": "lapped_wear_color",
+      "type": "color_ramp",
+      "params": {
+        "mode": "linear",
+        "stops": "0:#453f36;1:#e2d7c1"
+      }
+    },
+    {
+      "id": "lapped_core",
+      "type": "color_grade",
+      "params": {
+        "temperature": 0.08,
+        "tint": 0.0,
+        "saturation": 0.92,
+        "contrast": 1.05,
+        "lift": 0.0,
+        "gain": 1.0
+      }
+    },
+    {
+      "id": "lapped_grade",
+      "type": "tonemap",
+      "params": {
+        "exposure": -0.05,
+        "mode": "aces",
+        "saturation": 1.0
+      }
+    },
+    {
+      "id": "lapped_color",
+      "type": "blend",
+      "params": {
+        "mode": "mix",
+        "opacity": 0.55
+      }
+    },
+    {
+      "id": "lapped_height0",
+      "type": "post_levels",
+      "params": {
+        "in_low": 0.0,
+        "in_high": 1.0,
+        "gamma": 1.0,
+        "contrast": 1.05,
+        "out_low": 0.08,
+        "out_high": 1.0
+      }
+    },
+    {
+      "id": "lapped_height",
+      "type": "finish_sharpen",
+      "params": {
+        "amount": 1.1,
+        "radius": 2.0,
+        "threshold": 0.003
+      }
+    },
+    {
+      "id": "lapped_rough",
+      "type": "levels",
+      "params": {
+        "in_low": 0.0,
+        "in_high": 1.0,
+        "gamma": 0.95,
+        "out_low": 0.55,
+        "out_high": 0.88
+      }
+    },
+    {
+      "id": "lapped_metal",
+      "type": "uniform",
+      "params": {
+        "value": 0.0
+      }
+    },
+    {
+      "id": "lapped_ao",
+      "type": "ao_from_height",
+      "params": {
+        "radius": 7,
+        "intensity": 2.6
+      }
+    },
+    {
+      "id": "lapped_material",
+      "type": "material",
+      "params": {
+        "normal_strength": 8.0
+      }
+    },
+    {
+      "id": "lapped_band",
+      "type": "gradient_mask",
+      "params": {
+        "angle": 90,
+        "repeat": 2,
+        "offset": 0.05,
+        "profile": "smooth"
+      }
+    },
+    {
+      "id": "lapped_mask",
+      "type": "blend_gray",
+      "params": {
+        "mode": "multiply",
+        "opacity": 0.85
+      }
+    }
+  ],
+  "connections": [
+    {
+      "from_node": "stone",
+      "from_port": "out",
+      "to_node": "base_wear",
+      "to_port": "in"
+    },
+    {
+      "from_node": "grit",
+      "from_port": "out",
+      "to_node": "base_wear",
+      "to_port": "noise"
+    },
+    {
+      "from_node": "base_wear",
+      "from_port": "out",
+      "to_node": "wear_color",
+      "to_port": "in"
+    },
+    {
+      "from_node": "stone",
+      "from_port": "color",
+      "to_node": "base_core",
+      "to_port": "in"
+    },
+    {
+      "from_node": "base_core",
+      "from_port": "out",
+      "to_node": "base_color",
+      "to_port": "a"
+    },
+    {
+      "from_node": "wear_color",
+      "from_port": "out",
+      "to_node": "base_color",
+      "to_port": "b"
+    },
+    {
+      "from_node": "base_wear",
+      "from_port": "out",
+      "to_node": "base_color",
+      "to_port": "mask"
+    },
+    {
+      "from_node": "stone",
+      "from_port": "out",
+      "to_node": "base_height_raw",
+      "to_port": "in"
+    },
+    {
+      "from_node": "base_height_raw",
+      "from_port": "out",
+      "to_node": "base_height",
+      "to_port": "in"
+    },
+    {
+      "from_node": "stone",
+      "from_port": "out",
+      "to_node": "base_rough0",
+      "to_port": "in"
+    },
+    {
+      "from_node": "base_rough0",
+      "from_port": "out",
+      "to_node": "base_rough",
+      "to_port": "a"
+    },
+    {
+      "from_node": "grit",
+      "from_port": "out",
+      "to_node": "base_rough",
+      "to_port": "b"
+    },
+    {
+      "from_node": "base_height",
+      "from_port": "out",
+      "to_node": "base_ao",
+      "to_port": "height"
+    },
+    {
+      "from_node": "base_color",
+      "from_port": "out",
+      "to_node": "base_material",
+      "to_port": "base_color"
+    },
+    {
+      "from_node": "base_height",
+      "from_port": "out",
+      "to_node": "base_material",
+      "to_port": "height"
+    },
+    {
+      "from_node": "base_rough",
+      "from_port": "out",
+      "to_node": "base_material",
+      "to_port": "roughness"
+    },
+    {
+      "from_node": "base_metal",
+      "from_port": "out",
+      "to_node": "base_material",
+      "to_port": "metallic"
+    },
+    {
+      "from_node": "base_ao",
+      "from_port": "out",
+      "to_node": "base_material",
+      "to_port": "ao"
+    },
+    {
+      "from_node": "lapped",
+      "from_port": "out",
+      "to_node": "lapped_wear",
+      "to_port": "in"
+    },
+    {
+      "from_node": "grit",
+      "from_port": "out",
+      "to_node": "lapped_wear",
+      "to_port": "noise"
+    },
+    {
+      "from_node": "lapped_wear",
+      "from_port": "out",
+      "to_node": "lapped_wear_color",
+      "to_port": "in"
+    },
+    {
+      "from_node": "lapped",
+      "from_port": "color",
+      "to_node": "lapped_core",
+      "to_port": "in"
+    },
+    {
+      "from_node": "lapped_core",
+      "from_port": "out",
+      "to_node": "lapped_grade",
+      "to_port": "in"
+    },
+    {
+      "from_node": "lapped_grade",
+      "from_port": "out",
+      "to_node": "lapped_color",
+      "to_port": "a"
+    },
+    {
+      "from_node": "lapped_wear_color",
+      "from_port": "out",
+      "to_node": "lapped_color",
+      "to_port": "b"
+    },
+    {
+      "from_node": "lapped_wear",
+      "from_port": "out",
+      "to_node": "lapped_color",
+      "to_port": "mask"
+    },
+    {
+      "from_node": "lapped",
+      "from_port": "out",
+      "to_node": "lapped_height0",
+      "to_port": "in"
+    },
+    {
+      "from_node": "lapped_height0",
+      "from_port": "out",
+      "to_node": "lapped_height",
+      "to_port": "in"
+    },
+    {
+      "from_node": "lapped",
+      "from_port": "out",
+      "to_node": "lapped_rough",
+      "to_port": "in"
+    },
+    {
+      "from_node": "lapped_height",
+      "from_port": "out",
+      "to_node": "lapped_ao",
+      "to_port": "height"
+    },
+    {
+      "from_node": "lapped_color",
+      "from_port": "out",
+      "to_node": "lapped_material",
+      "to_port": "base_color"
+    },
+    {
+      "from_node": "lapped_height",
+      "from_port": "out",
+      "to_node": "lapped_material",
+      "to_port": "height"
+    },
+    {
+      "from_node": "lapped_rough",
+      "from_port": "out",
+      "to_node": "lapped_material",
+      "to_port": "roughness"
+    },
+    {
+      "from_node": "lapped_metal",
+      "from_port": "out",
+      "to_node": "lapped_material",
+      "to_port": "metallic"
+    },
+    {
+      "from_node": "lapped_ao",
+      "from_port": "out",
+      "to_node": "lapped_material",
+      "to_port": "ao"
+    },
+    {
+      "from_node": "lapped_band",
+      "from_port": "out",
+      "to_node": "lapped_mask",
+      "to_port": "a"
+    },
+    {
+      "from_node": "base_wear",
+      "from_port": "out",
+      "to_node": "lapped_mask",
+      "to_port": "b"
+    }
+  ],
+  "layers": [
+    {
+      "id": "lapped",
+      "name": "Lapped stones",
+      "material": "lapped_material",
+      "mode": "height",
+      "opacity": 0.95,
+      "mask": {
+        "from_node": "lapped_mask",
+        "from_port": "out"
+      }
+    }
+  ]
+}

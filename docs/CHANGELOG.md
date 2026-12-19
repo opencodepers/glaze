@@ -2,6 +2,43 @@
 
 All notable changes to Glaze are documented here. The format follows Keep a Changelog and the project uses semantic versioning. The release workflow publishes the section for the tagged version as the GitHub release body.
 
+## [0.4.0] - 2026-12-19
+
+Post-processing and material layers.
+
+### Added
+
+- Material layers as first-class `.glaze` data in a new format version 2. `layers` holds an ordered stack of layers; each layer has an `id`, optional `name`, a `material` reference to its own `material` node (whose upstream nodes are the layer graph), blend `mode`, `opacity` 0..1, `muted`, `solo` and an optional gray-output `mask` (`{from_node, from_port}`). The base material is the `material` node no layer references. Layers blend bottom to top across base colour, height, normal, roughness, metallic and AO; normals are mixed as decoded vectors and renormalised, ORM is repacked from the blended maps. Blend modes: `normal`, `add`, `multiply`, `overlay`, `screen`, `max`, `min` and `height` (per-pixel height difference weight, then normal mix). A separate normal-based blend mode was omitted because normals are blended as vectors in every mode (documented in `docs/DECISIONS.md` D22, `docs/FORMAT.md` and README).
+- Format v1 to v2 migration: v1 files load unchanged with an empty layer stack, evaluate the same and are saved as v2 on the next save; v1 files declaring layers fail validation; newer versions still return `E_VERSION`. Layer validation checks ids, names, modes, opacity, unique layer material nodes, exactly one base material and gray-only masks.
+- Eight new finishing nodes in a new `post` category (`NodeCategory::Post`): `post_levels` (levels, gamma, contrast), `box_blur` (wrapping separable box blur), `finish_sharpen` (thresholded unsharp mask), `normal_from_height` (OpenGL normal with optional detail height), `ao_from_height` (wrapped-blur cavity AO), `color_grade` (temperature, tint, saturation, contrast, lift, gain), `tonemap` (exposure plus Reinhard, ACES or filmic) and `map_splitter` (base colour, height and optional roughness/metallic/AO to the canonical `basecolor`, `height`, `normal`, `roughness`, `metallic`, `ao` and `orm` outputs). Node count is now 74 in eight categories. Every new output is tested for determinism and seamless tiling and has an example and a demo project in `examples/nodes/`.
+- Editor layers panel: add, select (selects the layer's material node), rename, reorder (`^`/`v`), mute (`M`), solo (`S`) and delete; blend mode, opacity and mask controls; a blend preview scope (composite, base only, base plus first N layers); post nodes in the node palette and inspector. New automation views `--view layers` and `--view post`, plus UI smoke test coverage and real editor screenshots `editor-layers.png` and `editor-post.png`.
+- Three new layered presets: `painted_metal` (41 nodes, 52 connections, 2 layers, post nodes), `layered_stone_wall` (27 nodes, 37 connections, a lapped second stone layer blended in `height` mode with edge wear) and `laminated_floor` (38 nodes, 46 connections, 2 lacquer/sheen layers with box blur and post nodes). Twelve presets in total.
+- CLI `glaze layer list|add|remove|reorder|set` (mask as `node.port` or `none`; mute/solo/name/mode/opacity; starter layer graph creation; exclusive-node pruning on remove), `glaze nodes --category post` and layer details in `glaze info` and `info --json`.
+- MCP layer tools `glaze_list_layers`, `glaze_add_layer`, `glaze_remove_layer`, `glaze_reorder_layer` and `glaze_set_layer` (22 tools total), layer fields in `info`/`edit_result`, regenerated `docs/MCP.md` and stdio tests.
+- Tests for layer evaluation and ordering, opacity, masks, mute/solo, all eight blend modes including height weight, format v1 to v2 migration and validation, layer helpers, post node existence and every post output's determinism and tiling, and the three layered presets. Workspace test count is now 90.
+- Documentation: regenerated `docs/NODES.md` (74 nodes) and `docs/MCP.md` (22 tools); updated README, `docs/CLI.md`, `docs/FORMAT.md` (v2 and migration), `docs/DECISIONS.md` (D21–D27), `docs/PERFORMANCE.md` (measured v0.4.0 software Vulkan/CPU timings on the same VM), ROADMAP (v0.4.0 shipped, v0.5.0 Export interchange next) and CHANGELOG.
+- Showcase: 12 preset map sets and lit/tiled/graph renders, 27 node demo renders and 8 editor screenshots (71 top-level PNGs), rebuilt by `scripts/build-showcase.sh` and the showcase workflow.
+
+### Changed
+
+- Workspace version bumped to 0.4.0. `.glaze` files are written as format version 2; v1 files remain readable.
+- `glaze nodes`, MCP tool schemas and the graph legend know the `post` category; `glaze presets`, docs and tests reflect twelve presets and 74 nodes.
+- Showcase workflow inventory checks 71 top-level PNGs, 12 presets, 27 node demos and 8 editor screenshots, commits under "Build showcase renders for v0.4.0" and uploads `glaze-showcase-v0.4.0`.
+- CI docs checks expect the v0.4.0 roadmap heading and changelog section (and the v0.5.0 Export interchange heading); the editor smoke job also captures the layers and post screenshots. `release.yml` defaults to `v0.4.0`.
+- `cargo fmt --all` was applied workspace-wide and clippy passes with `-D warnings`; a few legacy lints are allowed at crate/test scope. This reformatted several pre-existing files.
+
+### Known limits
+
+- The editor was verified only under Xvfb on Linux with Mesa llvmpipe (software Vulkan, CPU). No hardware GPU was available, and there was no real macOS or Windows run; macOS and Windows binaries are built by the release workflow but were not launched on those operating systems.
+- Release binaries are unsigned (no code signing or notarisation).
+- Linux glibc: in the published v0.4.0 Linux archive, `glaze` and `glaze-mcp` have `GLIBC_2.35` as their highest symbol version and need glibc 2.35 or newer, while `glaze-app` links glibc symbols up to `GLIBC_2.39` and needs glibc 2.39 as published (for example Ubuntu 24.04).
+- Evaluation and layer blending are single-threaded. Layer stacks evaluate the base and every active layer graph and blend at render time; there is no merge-down/flatten, no embedded per-layer subgraph and no separate normal-based blend mode. Layer reorder in the editor uses buttons, not drag and drop.
+- Not shipped from the original v0.4 roadmap sketch: graph groups, comments, frames and reusable subgraphs; preview environment presets; thumbnail sprite export. These move to later milestones.
+- New preset renders and node demo renders are showcase output, not golden fixtures; lit previews on llvmpipe may differ in the last bit between runs.
+- No hardware GPU frame time, no macOS or Windows timing and no 4096 px benchmark were measured; `docs/PERFORMANCE.md` records single warmed-up runs on the software Vulkan VM for the three new presets and editor views.
+- Other v0.3.0 limits still apply: editor previews at up to 256 px (lit 320 px), synchronous UI-thread preview refresh, no EXR/GLB export, sequential batch mode.
+- The demo/preset files for v0.3.0 and v0.4.0 are shipped `.glaze` JSON; the `make_presets` example still regenerates only the original six presets.
+
 ## [0.3.0] - 2026-12-19
 
 Masks, generators and scattering.
@@ -109,5 +146,7 @@ Masks, generators and scattering.
 - Evaluation and batch jobs are single-threaded and sequential; 2048 px maps are slow.
 - Node library is 47 nodes; masks/scatter, material layers, post-processing, interchange formats (USD/glTF/EXR), plugins and a library/farm are later milestones.
 
+[0.4.0]: https://github.com/opencodepers/glaze/releases/tag/v0.4.0
+[0.3.0]: https://github.com/opencodepers/glaze/releases/tag/v0.3.0
 [0.2.0]: https://github.com/opencodepers/glaze/releases/tag/v0.2.0
 [0.1.0]: https://github.com/opencodepers/glaze/releases/tag/v0.1.0

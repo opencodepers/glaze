@@ -47,6 +47,7 @@ fn lerp(a: f32, b: f32, t: f32) -> f32 {
 }
 
 #[inline]
+#[allow(clippy::approx_constant)]
 fn grad_dot(hash: u32, x: f32, y: f32) -> f32 {
     // 8 evenly spaced gradient directions, no trig needed.
     match hash & 7 {
@@ -104,17 +105,32 @@ pub fn simplex_signed(u: f32, v: f32, period: i32, seed: u32) -> f32 {
         let wa = 1.0 - xf;
         let wb = xf - yf;
         let wc = yf;
-        ((xi, yi, xf, yf), (xi + 1, yi, xf - 1.0, yf), (xi + 1, yi + 1, xf - 1.0, yf - 1.0), wa, wb, wc)
+        (
+            (xi, yi, xf, yf),
+            (xi + 1, yi, xf - 1.0, yf),
+            (xi + 1, yi + 1, xf - 1.0, yf - 1.0),
+            wa,
+            wb,
+            wc,
+        )
     } else {
         // Upper triangle: corners (0,0), (0,1), (1,1).
         let wa = 1.0 - yf;
         let wb = yf - xf;
         let wc = xf;
-        ((xi, yi, xf, yf), (xi, yi + 1, xf, yf - 1.0), (xi + 1, yi + 1, xf - 1.0, yf - 1.0), wa, wb, wc)
+        (
+            (xi, yi, xf, yf),
+            (xi, yi + 1, xf, yf - 1.0),
+            (xi + 1, yi + 1, xf - 1.0, yf - 1.0),
+            wa,
+            wb,
+            wc,
+        )
     };
     let _ = (c.2, c.3);
     let g = |cell: (i32, i32, f32, f32)| -> f32 {
-        grad_dot(hash_cell(cell.0, cell.1, p, seed), cell.2, cell.3) * (wb_or_hash(cell, wa, wb, wc))
+        grad_dot(hash_cell(cell.0, cell.1, p, seed), cell.2, cell.3)
+            * (wb_or_hash(cell, wa, wb, wc))
     };
     // Attenuation uses the barycentric weight squared, so gradients vanish at corners.
     let n = grad_dot(hash_cell(a.0, a.1, p, seed), a.2, a.3) * wa * wa
@@ -200,7 +216,11 @@ pub fn worley(u: f32, v: f32, period: i32, jitter: f32, seed: u32) -> Worley {
             }
         }
     }
-    Worley { d1, d2, cell: (nearest_hash >> 8) as f32 / 16_777_216.0 }
+    Worley {
+        d1,
+        d2,
+        cell: (nearest_hash >> 8) as f32 / 16_777_216.0,
+    }
 }
 
 /// Periodic fractal Brownian motion built from Perlin octaves.
@@ -227,7 +247,9 @@ pub fn billow(u: f32, v: f32, period: i32, octaves: i32, gain: f32, seed: u32) -
     let mut norm = 0.0;
     let mut p = period.max(1);
     for o in 0..octaves.max(1) {
-        let n = (perlin_signed(u, v, p, seed.wrapping_add(o as u32 * 7919)) * 1.6).abs().min(1.0);
+        let n = (perlin_signed(u, v, p, seed.wrapping_add(o as u32 * 7919)) * 1.6)
+            .abs()
+            .min(1.0);
         sum += n * amp;
         norm += amp;
         amp *= gain;

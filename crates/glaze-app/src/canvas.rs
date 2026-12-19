@@ -5,8 +5,8 @@
 //! so they can be unit tested headless; [`show`] draws the canvas with egui and maps
 //! pointer input onto [`crate::Editor`] edits with undo support.
 
-use crate::Problem;
 use crate::Editor;
+use crate::Problem;
 use eframe::egui;
 use egui::{Align2, Color32, FontId, Pos2, Rect, Response, Sense, Stroke, Ui, Vec2};
 use glaze_core::graph::{Node, Project};
@@ -133,7 +133,10 @@ pub fn auto_positions(project: &Project) -> Vec<(String, [f32; 2])> {
 
 /// Effective position of a node (stored position, or its auto-layout fallback).
 pub fn node_position(project: &Project, id: &str) -> Option<[f32; 2]> {
-    auto_positions(project).into_iter().find(|(nid, _)| nid == id).map(|(_, p)| p)
+    auto_positions(project)
+        .into_iter()
+        .find(|(nid, _)| nid == id)
+        .map(|(_, p)| p)
 }
 
 /// Category accent colour for a node header.
@@ -145,6 +148,7 @@ pub fn category_color(cat: NodeCategory) -> Color32 {
         NodeCategory::Adjustment => Color32::from_rgb(150, 112, 52),
         NodeCategory::Operation => Color32::from_rgb(112, 82, 150),
         NodeCategory::Color => Color32::from_rgb(150, 70, 104),
+        NodeCategory::Post => Color32::from_rgb(126, 86, 164),
         NodeCategory::Pbr => Color32::from_rgb(62, 122, 80),
     }
 }
@@ -193,7 +197,11 @@ fn build_layouts(project: &Project) -> Vec<Layout> {
                     .iter()
                     .map(|p| (p.name.to_string(), p.ty, p.optional))
                     .collect(),
-                output_types: spec.outputs.iter().map(|p| (p.name.to_string(), p.ty)).collect(),
+                output_types: spec
+                    .outputs
+                    .iter()
+                    .map(|p| (p.name.to_string(), p.ty))
+                    .collect(),
             })
         })
         .collect()
@@ -227,7 +235,13 @@ fn hit_port(
     None
 }
 
-fn hit_node(layouts: &[Layout], origin: Pos2, pan: Vec2, zoom: f32, pointer: Pos2) -> Option<String> {
+fn hit_node(
+    layouts: &[Layout],
+    origin: Pos2,
+    pan: Vec2,
+    zoom: f32,
+    pointer: Pos2,
+) -> Option<String> {
     for layout in layouts.iter().rev() {
         let min = world_to_screen(layout.pos, origin, pan, zoom);
         let rect = Rect::from_min_size(min, layout.size * zoom);
@@ -264,10 +278,20 @@ fn port_screen_pos(
     let _ = project;
     if is_output {
         let i = layout.output_types.iter().position(|(n, _)| n == port)?;
-        Some(world_to_screen(layout.pos + output_port_offset(i), origin, pan, zoom))
+        Some(world_to_screen(
+            layout.pos + output_port_offset(i),
+            origin,
+            pan,
+            zoom,
+        ))
     } else {
         let i = layout.input_types.iter().position(|(n, _, _)| n == port)?;
-        Some(world_to_screen(layout.pos + input_port_offset(i), origin, pan, zoom))
+        Some(world_to_screen(
+            layout.pos + input_port_offset(i),
+            origin,
+            pan,
+            zoom,
+        ))
     }
 }
 
@@ -300,7 +324,12 @@ fn fit_view(layouts: &[Layout], state: &mut CanvasState, rect: Rect) {
 
 /// Draw the node canvas and handle pan, zoom, node dragging, selection and connection
 /// editing. Returns the canvas response.
-pub fn show(ui: &mut Ui, editor: &mut Editor, state: &mut CanvasState, problems: &[Problem]) -> Response {
+pub fn show(
+    ui: &mut Ui,
+    editor: &mut Editor,
+    state: &mut CanvasState,
+    problems: &[Problem],
+) -> Response {
     let project = editor.project().clone();
     let layouts = build_layouts(&project);
 
@@ -331,7 +360,8 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, state: &mut CanvasState, problems:
 
     let pointer = ui.input(|i| i.pointer.latest_pos());
     let pointer_in_canvas = pointer.filter(|p| rect.contains(*p));
-    let hovered_port = pointer_in_canvas.and_then(|p| hit_port(&layouts, origin, state.pan, state.zoom, p));
+    let hovered_port =
+        pointer_in_canvas.and_then(|p| hit_port(&layouts, origin, state.pan, state.zoom, p));
 
     // ---- Input: press -----------------------------------------------------------
     let primary_pressed = ui.input(|i| i.pointer.primary_pressed());
@@ -343,7 +373,11 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, state: &mut CanvasState, problems:
                 if is_output {
                     state.dragging = None;
                     state.panning = false;
-                    state.pending = Some(PendingLink { node: node_id, port, is_output: true });
+                    state.pending = Some(PendingLink {
+                        node: node_id,
+                        port,
+                        is_output: true,
+                    });
                 } else if let Some(conn) = project.input_connection(&node_id, &port).cloned() {
                     // Detach the existing connection and pick it up from its source output.
                     let _ = editor.disconnect(&node_id, &port);
@@ -357,7 +391,11 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, state: &mut CanvasState, problems:
                 } else {
                     state.dragging = None;
                     state.panning = false;
-                    state.pending = Some(PendingLink { node: node_id, port, is_output: false });
+                    state.pending = Some(PendingLink {
+                        node: node_id,
+                        port,
+                        is_output: false,
+                    });
                 }
             } else if let Some(node_id) = hit_node(&layouts, origin, state.pan, state.zoom, p) {
                 let _ = editor.select(Some(&node_id));
@@ -410,7 +448,12 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, state: &mut CanvasState, problems:
     }
 
     let middle_drag = response.dragged_by(egui::PointerButton::Middle);
-    if middle_drag || (state.panning && response.dragged() && state.dragging.is_none() && state.pending.is_none()) {
+    if middle_drag
+        || (state.panning
+            && response.dragged()
+            && state.dragging.is_none()
+            && state.pending.is_none())
+    {
         state.pan += response.drag_delta();
         state.fit_requested = false;
         state.fit_done = true;
@@ -421,11 +464,29 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, state: &mut CanvasState, problems:
     if primary_released {
         state.panning = false;
         if let Some(pending) = state.pending.take() {
-            if let Some((target_node, target_port, target_is_output, target_ty)) = hovered_port.clone() {
+            if let Some((target_node, target_port, target_is_output, target_ty)) =
+                hovered_port.clone()
+            {
                 let result = if pending.is_output && !target_is_output {
-                    connect_checked(editor, &project, &pending.node, &pending.port, &target_node, &target_port, target_ty)
+                    connect_checked(
+                        editor,
+                        &project,
+                        &pending.node,
+                        &pending.port,
+                        &target_node,
+                        &target_port,
+                        target_ty,
+                    )
                 } else if !pending.is_output && target_is_output {
-                    connect_checked(editor, &project, &target_node, &target_port, &pending.node, &pending.port, target_ty)
+                    connect_checked(
+                        editor,
+                        &project,
+                        &target_node,
+                        &target_port,
+                        &pending.node,
+                        &pending.port,
+                        target_ty,
+                    )
                 } else {
                     Ok(())
                 };
@@ -467,7 +528,10 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, state: &mut CanvasState, problems:
     let mut guard = 0;
     while gx <= world_max.x && guard < 300 {
         let x = world_to_screen(Vec2::new(gx, 0.0), origin, state.pan, zoom).x;
-        painter.line_segment([Pos2::new(x, rect.top()), Pos2::new(x, rect.bottom())], Stroke::new(1.0_f32, grid_color));
+        painter.line_segment(
+            [Pos2::new(x, rect.top()), Pos2::new(x, rect.bottom())],
+            Stroke::new(1.0_f32, grid_color),
+        );
         gx += grid_step;
         guard += 1;
     }
@@ -475,7 +539,10 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, state: &mut CanvasState, problems:
     guard = 0;
     while gy <= world_max.y && guard < 300 {
         let y = world_to_screen(Vec2::new(0.0, gy), origin, state.pan, zoom).y;
-        painter.line_segment([Pos2::new(rect.left(), y), Pos2::new(rect.right(), y)], Stroke::new(1.0_f32, grid_color));
+        painter.line_segment(
+            [Pos2::new(rect.left(), y), Pos2::new(rect.right(), y)],
+            Stroke::new(1.0_f32, grid_color),
+        );
         gy += grid_step;
         guard += 1;
     }
@@ -493,34 +560,65 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, state: &mut CanvasState, problems:
     let wire = Color32::from_rgb(143, 160, 187);
     for c in &project.connections {
         let (Some(p0), Some(p3)) = (
-            port_screen_pos(&project, &layouts, &c.from_node, &c.from_port, true, origin, state.pan, zoom),
-            port_screen_pos(&project, &layouts, &c.to_node, &c.to_port, false, origin, state.pan, zoom),
+            port_screen_pos(
+                &project,
+                &layouts,
+                &c.from_node,
+                &c.from_port,
+                true,
+                origin,
+                state.pan,
+                zoom,
+            ),
+            port_screen_pos(
+                &project, &layouts, &c.to_node, &c.to_port, false, origin, state.pan, zoom,
+            ),
         ) else {
             continue;
         };
         let stroke = Stroke::new((1.9 * zoom).clamp(1.3, 3.0), wire);
-        painter.add(egui::Shape::CubicBezier(egui::epaint::CubicBezierShape::from_points_stroke(
-            bezier_points(p0, p3, zoom),
-            false,
-            Color32::TRANSPARENT,
-            stroke,
-        )));
+        painter.add(egui::Shape::CubicBezier(
+            egui::epaint::CubicBezierShape::from_points_stroke(
+                bezier_points(p0, p3, zoom),
+                false,
+                Color32::TRANSPARENT,
+                stroke,
+            ),
+        ));
     }
 
     // Pending connection.
     if let Some(pending) = &state.pending {
         if let (Some(p0), Some(p1)) = (
-            port_screen_pos(&project, &layouts, &pending.node, &pending.port, pending.is_output, origin, state.pan, zoom),
+            port_screen_pos(
+                &project,
+                &layouts,
+                &pending.node,
+                &pending.port,
+                pending.is_output,
+                origin,
+                state.pan,
+                zoom,
+            ),
             pointer,
         ) {
-            let (a, b) = if pending.is_output { (p0, p1) } else { (p1, p0) };
-            let stroke = Stroke::new((2.2 * zoom).clamp(1.5, 3.2), Color32::from_rgb(127, 179, 255));
-            painter.add(egui::Shape::CubicBezier(egui::epaint::CubicBezierShape::from_points_stroke(
-                bezier_points(a, b, zoom),
-                false,
-                Color32::TRANSPARENT,
-                stroke,
-            )));
+            let (a, b) = if pending.is_output {
+                (p0, p1)
+            } else {
+                (p1, p0)
+            };
+            let stroke = Stroke::new(
+                (2.2 * zoom).clamp(1.5, 3.2),
+                Color32::from_rgb(127, 179, 255),
+            );
+            painter.add(egui::Shape::CubicBezier(
+                egui::epaint::CubicBezierShape::from_points_stroke(
+                    bezier_points(a, b, zoom),
+                    false,
+                    Color32::TRANSPARENT,
+                    stroke,
+                ),
+            ));
         }
     }
 
@@ -538,7 +636,10 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, state: &mut CanvasState, problems:
         let header_color = category_color(layout.category);
         painter.rect_filled(header_rect, rounding, header_color);
         painter.rect_filled(
-            Rect::from_min_size(Pos2::new(r.left(), r.top() + header_h * 0.5), Vec2::new(r.width(), header_h * 0.5)),
+            Rect::from_min_size(
+                Pos2::new(r.left(), r.top() + header_h * 0.5),
+                Vec2::new(r.width(), header_h * 0.5),
+            ),
             0.0,
             header_color,
         );
@@ -556,21 +657,25 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, state: &mut CanvasState, problems:
             let title_size = (11.5 * zoom).clamp(8.0, 15.0);
             let sub_size = (9.0 * zoom).clamp(7.0, 12.0);
             let title_pos = Pos2::new(r.left() + 8.0 * zoom, r.top() + header_h * 0.5);
-            painter.with_clip_rect(header_rect.intersect(painter.clip_rect())).text(
-                title_pos,
-                Align2::LEFT_CENTER,
-                &layout.label,
-                FontId::proportional(title_size),
-                Color32::from_rgb(245, 248, 252),
-            );
+            painter
+                .with_clip_rect(header_rect.intersect(painter.clip_rect()))
+                .text(
+                    title_pos,
+                    Align2::LEFT_CENTER,
+                    &layout.label,
+                    FontId::proportional(title_size),
+                    Color32::from_rgb(245, 248, 252),
+                );
             let sub_pos = Pos2::new(r.left() + 8.0 * zoom, r.top() + header_h + 5.0 * zoom);
-            painter.with_clip_rect(r.intersect(painter.clip_rect())).text(
-                sub_pos,
-                Align2::LEFT_TOP,
-                &layout.node_type,
-                FontId::monospace(sub_size),
-                Color32::from_rgb(140, 154, 178),
-            );
+            painter
+                .with_clip_rect(r.intersect(painter.clip_rect()))
+                .text(
+                    sub_pos,
+                    Align2::LEFT_TOP,
+                    &layout.node_type,
+                    FontId::monospace(sub_size),
+                    Color32::from_rgb(140, 154, 178),
+                );
         }
 
         // Ports.
@@ -591,19 +696,27 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, state: &mut CanvasState, problems:
                 .as_ref()
                 .map(|(n, port)| n == &layout.id && port == name)
                 .unwrap_or(false)
-                || error_ports.iter().any(|(n, port)| n == &layout.id && port == name);
+                || error_ports
+                    .iter()
+                    .any(|(n, port)| n == &layout.id && port == name);
             if focused {
-                painter.circle_stroke(p, radius + 3.0, Stroke::new(2.0_f32, Color32::from_rgb(240, 92, 92)));
+                painter.circle_stroke(
+                    p,
+                    radius + 3.0,
+                    Stroke::new(2.0_f32, Color32::from_rgb(240, 92, 92)),
+                );
             }
             if zoom > 0.55 {
                 let label_size = (8.6 * zoom).clamp(7.0, 11.5);
-                painter.with_clip_rect(r.intersect(painter.clip_rect())).text(
-                    Pos2::new(p.x + 9.0 * zoom, p.y),
-                    Align2::LEFT_CENTER,
-                    name,
-                    FontId::proportional(label_size),
-                    Color32::from_rgb(178, 190, 210),
-                );
+                painter
+                    .with_clip_rect(r.intersect(painter.clip_rect()))
+                    .text(
+                        Pos2::new(p.x + 9.0 * zoom, p.y),
+                        Align2::LEFT_CENTER,
+                        name,
+                        FontId::proportional(label_size),
+                        Color32::from_rgb(178, 190, 210),
+                    );
             }
         }
         for (i, (name, ty)) in layout.output_types.iter().enumerate() {
@@ -616,26 +729,36 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, state: &mut CanvasState, problems:
                 .as_ref()
                 .map(|(n, port)| n == &layout.id && port == name)
                 .unwrap_or(false)
-                || error_ports.iter().any(|(n, port)| n == &layout.id && port == name);
+                || error_ports
+                    .iter()
+                    .any(|(n, port)| n == &layout.id && port == name);
             if focused {
-                painter.circle_stroke(p, radius + 3.0, Stroke::new(2.0_f32, Color32::from_rgb(240, 92, 92)));
+                painter.circle_stroke(
+                    p,
+                    radius + 3.0,
+                    Stroke::new(2.0_f32, Color32::from_rgb(240, 92, 92)),
+                );
             }
             if zoom > 0.55 {
                 let label_size = (8.6 * zoom).clamp(7.0, 11.5);
-                painter.with_clip_rect(r.intersect(painter.clip_rect())).text(
-                    Pos2::new(p.x - 9.0 * zoom, p.y),
-                    Align2::RIGHT_CENTER,
-                    name,
-                    FontId::proportional(label_size),
-                    Color32::from_rgb(178, 190, 210),
-                );
+                painter
+                    .with_clip_rect(r.intersect(painter.clip_rect()))
+                    .text(
+                        Pos2::new(p.x - 9.0 * zoom, p.y),
+                        Align2::RIGHT_CENTER,
+                        name,
+                        FontId::proportional(label_size),
+                        Color32::from_rgb(178, 190, 210),
+                    );
             }
         }
     }
 
     // Hovered port halo.
     if let Some((node_id, port, is_output, _)) = &hovered_port {
-        if let Some(p) = port_screen_pos(&project, &layouts, node_id, port, *is_output, origin, state.pan, zoom) {
+        if let Some(p) = port_screen_pos(
+            &project, &layouts, node_id, port, *is_output, origin, state.pan, zoom,
+        ) {
             painter.circle_stroke(
                 p,
                 PORT_HIT_RADIUS,
@@ -716,7 +839,11 @@ mod tests {
     #[test]
     fn auto_layout_is_deterministic_and_respects_stored_positions() {
         let mut p = starter_project("Starter", 64);
-        p.nodes.iter_mut().find(|n| n.id == "material").unwrap().position = Some([500.0, 300.0]);
+        p.nodes
+            .iter_mut()
+            .find(|n| n.id == "material")
+            .unwrap()
+            .position = Some([500.0, 300.0]);
         let a = auto_positions(&p);
         let b = auto_positions(&p);
         assert_eq!(a, b);
@@ -737,9 +864,21 @@ mod tests {
         let hit = hit_port(&layouts, origin, pan, zoom, out_pos).expect("port hit");
         assert_eq!(hit.0, "material");
         assert!(hit.2, "output port");
-        assert_eq!(hit_node(&layouts, origin, pan, zoom, out_pos + Vec2::new(-20.0, 20.0)), Some("material".into()));
+        assert_eq!(
+            hit_node(
+                &layouts,
+                origin,
+                pan,
+                zoom,
+                out_pos + Vec2::new(-20.0, 20.0)
+            ),
+            Some("material".into())
+        );
         // Empty space hits nothing.
-        assert_eq!(hit_node(&layouts, origin, pan, zoom, Pos2::new(-500.0, -500.0)), None);
+        assert_eq!(
+            hit_node(&layouts, origin, pan, zoom, Pos2::new(-500.0, -500.0)),
+            None
+        );
     }
 
     #[test]
@@ -755,7 +894,12 @@ mod tests {
         let target = layouts.iter().find(|l| l.id == "material").unwrap();
         state.center_on([target.pos.x, target.pos.y], target.size);
         // After centring, the node's centre must sit at the canvas centre.
-        let screen = world_to_screen(target.pos + target.size * 0.5, rect.min, state.pan, state.zoom);
+        let screen = world_to_screen(
+            target.pos + target.size * 0.5,
+            rect.min,
+            state.pan,
+            state.zoom,
+        );
         assert!(screen.distance(rect.center()) < 0.5);
     }
 

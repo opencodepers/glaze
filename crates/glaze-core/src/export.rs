@@ -51,9 +51,15 @@ pub fn encode_png(image: &Image, bit_depth: u8, force_rgb8: bool) -> Result<Vec<
         let mut encoder = png::Encoder::new(&mut out, image.width as u32, image.height as u32);
         if image.color || force_rgb8 {
             encoder.set_color(png::ColorType::Rgb);
-            encoder.set_depth(if depth == 16 { png::BitDepth::Sixteen } else { png::BitDepth::Eight });
+            encoder.set_depth(if depth == 16 {
+                png::BitDepth::Sixteen
+            } else {
+                png::BitDepth::Eight
+            });
             let rgba = image.to_rgba();
-            let mut bytes = Vec::with_capacity(image.width * image.height * 3 * if depth == 16 { 2 } else { 1 });
+            let mut bytes = Vec::with_capacity(
+                image.width * image.height * 3 * if depth == 16 { 2 } else { 1 },
+            );
             if depth == 16 {
                 for px in rgba.rgba_data() {
                     for c in 0..3 {
@@ -73,7 +79,11 @@ pub fn encode_png(image: &Image, bit_depth: u8, force_rgb8: bool) -> Result<Vec<
                 .map_err(|e| GlazeError::io(format!("PNG encoding failed: {e}")))?;
         } else {
             encoder.set_color(png::ColorType::Grayscale);
-            encoder.set_depth(if depth == 16 { png::BitDepth::Sixteen } else { png::BitDepth::Eight });
+            encoder.set_depth(if depth == 16 {
+                png::BitDepth::Sixteen
+            } else {
+                png::BitDepth::Eight
+            });
             let gray = image.gray_data();
             let mut bytes = Vec::with_capacity(gray.len() * if depth == 16 { 2 } else { 1 });
             if depth == 16 {
@@ -100,8 +110,9 @@ pub fn encode_png(image: &Image, bit_depth: u8, force_rgb8: bool) -> Result<Vec<
 pub fn write_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
-            std::fs::create_dir_all(parent)
-                .map_err(|e| GlazeError::io(format!("cannot create '{}': {e}", parent.display())))?;
+            std::fs::create_dir_all(parent).map_err(|e| {
+                GlazeError::io(format!("cannot create '{}': {e}", parent.display()))
+            })?;
         }
     }
     std::fs::write(path, bytes)
@@ -169,9 +180,15 @@ pub fn material_fingerprint(maps: &MaterialMaps) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     for (_, img) in maps.maps() {
         let bytes: Vec<u8> = if img.color {
-            img.rgba_data().iter().flat_map(|p| p.iter().flat_map(|v| v.to_le_bytes())).collect()
+            img.rgba_data()
+                .iter()
+                .flat_map(|p| p.iter().flat_map(|v| v.to_le_bytes()))
+                .collect()
         } else {
-            img.gray_data().iter().flat_map(|v| v.to_le_bytes()).collect()
+            img.gray_data()
+                .iter()
+                .flat_map(|v| v.to_le_bytes())
+                .collect()
         };
         for b in bytes {
             h ^= b as u64;
@@ -191,7 +208,9 @@ pub fn export_map_set(
     bit_depth: u8,
     convention: NormalConvention,
 ) -> Result<ExportManifest> {
-    export_map_set_selected(maps, name, seed, out_dir, bit_depth, convention, &MAP_KEYS, true)
+    export_map_set_selected(
+        maps, name, seed, out_dir, bit_depth, convention, &MAP_KEYS, true,
+    )
 }
 
 /// Write a selected subset of the PBR maps (PNG), an optional 2x2 tiled base colour
@@ -208,7 +227,9 @@ pub fn export_map_set_selected(
     write_tiled_preview: bool,
 ) -> Result<ExportManifest> {
     if bit_depth != 8 && bit_depth != 16 {
-        return Err(GlazeError::usage(format!("bit depth must be 8 or 16, got {bit_depth}")));
+        return Err(GlazeError::usage(format!(
+            "bit depth must be 8 or 16, got {bit_depth}"
+        )));
     }
     if selected.is_empty() {
         return Err(GlazeError::usage("select at least one map to export"));
@@ -231,15 +252,16 @@ pub fn export_map_set_selected(
     let normal = normal_for_convention(maps, convention);
     let mut files = Vec::new();
     for key in keys {
-        let (image, color_space, channels, depth, force_rgb8): (&Image, &str, &str, u8, bool) = match key {
-            "basecolor" => (&maps.base_color, "srgb", "rgb", 8, true),
-            "height" => (&maps.height, "linear", "gray", bit_depth, false),
-            "normal" => (&normal, "linear", "rgb", bit_depth, false),
-            "roughness" => (&maps.roughness, "linear", "gray", bit_depth, false),
-            "metallic" => (&maps.metallic, "linear", "gray", bit_depth, false),
-            "ao" => (&maps.ao, "linear", "gray", bit_depth, false),
-            _ => (&maps.orm, "linear", "rgb", bit_depth, false),
-        };
+        let (image, color_space, channels, depth, force_rgb8): (&Image, &str, &str, u8, bool) =
+            match key {
+                "basecolor" => (&maps.base_color, "srgb", "rgb", 8, true),
+                "height" => (&maps.height, "linear", "gray", bit_depth, false),
+                "normal" => (&normal, "linear", "rgb", bit_depth, false),
+                "roughness" => (&maps.roughness, "linear", "gray", bit_depth, false),
+                "metallic" => (&maps.metallic, "linear", "gray", bit_depth, false),
+                "ao" => (&maps.ao, "linear", "gray", bit_depth, false),
+                _ => (&maps.orm, "linear", "rgb", bit_depth, false),
+            };
         let bytes = encode_png(image, depth, force_rgb8)?;
         let file = format!("{key}.png");
         write_bytes(&out_dir.join(&file), &bytes)?;
@@ -280,7 +302,10 @@ pub fn export_map_set_selected(
     };
     let json = serde_json::to_string_pretty(&manifest)
         .map_err(|e| GlazeError::io(format!("cannot serialize manifest: {e}")))?;
-    write_bytes(&out_dir.join("manifest.json"), format!("{json}\n").as_bytes())?;
+    write_bytes(
+        &out_dir.join("manifest.json"),
+        format!("{json}\n").as_bytes(),
+    )?;
     Ok(manifest)
 }
 

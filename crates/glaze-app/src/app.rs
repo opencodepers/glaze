@@ -16,11 +16,12 @@ use eframe::egui;
 use egui::{Color32, RichText, Ui};
 use glaze_core::color::{parse_hex, to_hex};
 use glaze_core::export::{normal_for_convention, NormalConvention};
-use glaze_core::MAP_KEYS;
-use glaze_core::graph::{load_project, save_project, Node, Project};
+use glaze_core::graph::{load_project, save_project, Node, PortRef, Project};
 use glaze_core::image::Image;
+use glaze_core::layers::LAYER_BLEND_MODES;
 use glaze_core::nodes::{node_spec, node_specs, NodeCategory, NodeSpec, ParamKind, ParamSpec};
 use glaze_core::presets::{load_preset, starter_project, PRESETS};
+use glaze_core::MAP_KEYS;
 use serde_json::{json, Value as Json};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -33,6 +34,8 @@ pub enum AppView {
     Edit,
     Export,
     Errors,
+    Layers,
+    Post,
 }
 
 impl AppView {
@@ -42,6 +45,8 @@ impl AppView {
             "edit" | "node-edit" => Some(AppView::Edit),
             "export" => Some(AppView::Export),
             "errors" | "error" => Some(AppView::Errors),
+            "layers" | "layer" => Some(AppView::Layers),
+            "post" => Some(AppView::Post),
             _ => None,
         }
     }
@@ -52,6 +57,8 @@ impl AppView {
             AppView::Edit => "edit",
             AppView::Export => "export",
             AppView::Errors => "errors",
+            AppView::Layers => "layers",
+            AppView::Post => "post",
         }
     }
 }
@@ -106,7 +113,7 @@ pub struct RunStatus {
 struct PreviewState {
     lit: Option<egui::TextureHandle>,
     tiled: Option<egui::TextureHandle>,
-    key: Option<(Project, String)>,
+    key: Option<(Project, String, Option<usize>)>,
     eval_error: Option<Problem>,
     lit_error: Option<String>,
     info: Option<String>,
@@ -123,6 +130,9 @@ struct GlazeApp {
     file_error: Option<Problem>,
     preview: PreviewState,
     preview_map: usize,
+    /// Layer blend preview scope: None = all active layers, Some(k) = base plus the
+    /// first k layers in the stack.
+    preview_layers: Option<usize>,
     preview_convention: NormalConvention,
     export_dialog: ExportDialog,
     show_export: bool,
@@ -142,7 +152,11 @@ struct GlazeApp {
 }
 
 impl GlazeApp {
-    fn new(cc: &eframe::CreationContext<'_>, options: AppOptions, report: Arc<Mutex<RunStatus>>) -> Self {
+    fn new(
+        cc: &eframe::CreationContext<'_>,
+        options: AppOptions,
+        report: Arc<Mutex<RunStatus>>,
+    ) -> Self {
         cc.egui_ctx.set_visuals(egui::Visuals::dark());
         let mut style = (*cc.egui_ctx.style()).clone();
         style.spacing.item_spacing = egui::vec2(8.0, 5.0);
@@ -157,6 +171,7 @@ impl GlazeApp {
             file_error: None,
             preview: PreviewState::default(),
             preview_map: 0,
+            preview_layers: None,
             preview_convention: NormalConvention::OpenGl,
             export_dialog: ExportDialog::default(),
             show_export: false,
@@ -185,7 +200,12 @@ impl GlazeApp {
         } else if let Some(preset) = self.options.preset.clone() {
             self.new_from_preset(&preset);
         } else if self.options.view != AppView::Open {
-            self.new_from_preset("brick_wall");
+            let preset = if matches!(self.options.view, AppView::Layers | AppView::Post) {
+                "painted_metal"
+            } else {
+                "brick_wall"
+            };
+            self.new_from_preset(preset);
         }
 
         // 2. Apply the view-specific setup (also used by smoke tests and screenshots).
@@ -198,7 +218,9 @@ impl GlazeApp {
                 // Build a graph: add a node and wire it into the material.
                 let id = self.editor.unique_node_id("uniform");
                 let pos = [1090.0, 420.0];
-                let node = Node::new(&id, "uniform").with_param("value", 0.55).with_position(pos[0], pos[1]);
+                let node = Node::new(&id, "uniform")
+                    .with_param("value", 0.55)
+                    .with_position(pos[0], pos[1]);
                 if let Err(e) = self.editor.add_node(node) {
                     self.status = e.one_line();
                 }
@@ -249,6 +271,45 @@ impl GlazeApp {
                     self.locate_problem(&first);
                 }
             }
+            AppView::Layers => {
+                if self.editor.project().layers.is_empty() {
+                    match self.editor.add_layer() {
+                        Ok(_) => {}
+                        Err(e) => self.status = e.one_line(),
+                    }
+                }
+                if let Some(id) = self.editor.project().layers.last().map(|l| l.id.clone()) {
+                    if let Err(e) = self.editor.select_layer(Some(&id)) {
+                        self.status = e.one_line();
+                    } else {
+                        self.status = format!("Layers view: selected layer '{id}' ({} layer(s)); the blend preview shows the layer stack", self.editor.project().layers.len());
+                    }
+                }
+            }
+            AppView::Post => {
+                let project = self.editor.project();
+                let is_post = |n: &&glaze_core::graph::Node| {
+                    node_spec(&n.node_type)
+                        .map(|s| s.category == NodeCategory::Post)
+                        .unwrap_or(false)
+                };
+                let post_node = project
+                    .nodes
+                    .iter()
+                    .find(|n| n.node_type == "ao_from_height" && is_post(n))
+                    .or_else(|| project.nodes.iter().find(is_post))
+                    .map(|n| n.id.clone());
+                match post_node {
+                    Some(id) => {
+                        if let Err(e) = self.editor.select(Some(&id)) {
+                            self.status = e.one_line();
+                        } else {
+                            self.status = format!("Post view: selected post node '{id}'",);
+                        }
+                    }
+                    None => self.status = "Post view: this project has no post node".to_string(),
+                }
+            }
         }
         self.canvas.request_fit();
     }
@@ -283,9 +344,17 @@ impl GlazeApp {
                 self.param_text_before.clear();
                 self.param_text_buffers.clear();
                 self.label_edit = None;
+                self.preview_layers = None;
                 self.export_dialog.reset();
                 self.canvas.request_fit();
-                self.status = format!("New project from {}: \"{name}\"", if id == "starter" { "starter graph".to_string() } else { format!("preset '{id}'") });
+                self.status = format!(
+                    "New project from {}: \"{name}\"",
+                    if id == "starter" {
+                        "starter graph".to_string()
+                    } else {
+                        format!("preset '{id}'")
+                    }
+                );
             }
             None => {
                 self.status = format!("Unknown preset '{id}'");
@@ -309,6 +378,7 @@ impl GlazeApp {
                 self.param_text_before.clear();
                 self.param_text_buffers.clear();
                 self.label_edit = None;
+                self.preview_layers = None;
                 self.export_dialog.reset();
                 self.canvas.request_fit();
                 self.status = format!("Opened {} (\"{name}\")", path.display());
@@ -402,7 +472,11 @@ impl GlazeApp {
         };
     }
 
-    fn preview_texture_from_image(ctx: &egui::Context, name: &str, img: &Image) -> egui::TextureHandle {
+    fn preview_texture_from_image(
+        ctx: &egui::Context,
+        name: &str,
+        img: &Image,
+    ) -> egui::TextureHandle {
         let rgba: Vec<u8> = img
             .to_rgba()
             .rgba_data()
@@ -421,9 +495,12 @@ impl GlazeApp {
     }
 
     fn refresh_preview(&mut self, ctx: &egui::Context) {
-        let project = self.editor.project().clone();
+        let mut project = self.editor.project().clone();
+        if let Some(k) = self.preview_layers {
+            project.layers.truncate(k);
+        }
         let map_key = MAP_KEYS[self.preview_map].to_string();
-        let key = (project.clone(), map_key.clone());
+        let key = (project.clone(), map_key.clone(), self.preview_layers);
         if self.preview.key.as_ref() == Some(&key) {
             return;
         }
@@ -433,13 +510,29 @@ impl GlazeApp {
                 let img = if map_key == "normal" {
                     normal_for_convention(&ev.material, self.preview_convention)
                 } else {
-                    ev.material.map(&map_key).cloned().unwrap_or_else(|| ev.material.base_color.clone())
+                    ev.material
+                        .map(&map_key)
+                        .cloned()
+                        .unwrap_or_else(|| ev.material.base_color.clone())
                 };
                 let tiled = img.tiled(2);
-                self.preview.tiled = Some(Self::preview_texture_from_image(ctx, "glaze-tiled-preview", &tiled));
-                match glaze_render::render_lit_preview(&ev.material, self.preview_convention, 320, 320) {
+                self.preview.tiled = Some(Self::preview_texture_from_image(
+                    ctx,
+                    "glaze-tiled-preview",
+                    &tiled,
+                ));
+                match glaze_render::render_lit_preview(
+                    &ev.material,
+                    self.preview_convention,
+                    320,
+                    320,
+                ) {
                     Ok(preview) => {
-                        self.preview.lit = Some(Self::preview_texture_from_image(ctx, "glaze-lit-preview", &preview.image));
+                        self.preview.lit = Some(Self::preview_texture_from_image(
+                            ctx,
+                            "glaze-lit-preview",
+                            &preview.image,
+                        ));
                         self.preview.info = Some(preview.info.summary());
                         self.preview.software = preview.info.is_software();
                         self.preview.lit_error = None;
@@ -470,7 +563,11 @@ impl GlazeApp {
         ui.horizontal(|ui| {
             ui.label(RichText::new("Glaze").strong().size(16.0));
             ui.separator();
-            if ui.button("New").on_hover_text("New project from the starter graph").clicked() {
+            if ui
+                .button("New")
+                .on_hover_text("New project from the starter graph")
+                .clicked()
+            {
                 self.new_starter();
             }
             egui::ComboBox::from_id_salt("preset-combo")
@@ -487,10 +584,18 @@ impl GlazeApp {
                         }
                     }
                 });
-            if ui.button("Open").on_hover_text("Open a .glaze project (Ctrl+O)").clicked() {
+            if ui
+                .button("Open")
+                .on_hover_text("Open a .glaze project (Ctrl+O)")
+                .clicked()
+            {
                 self.open_dialog();
             }
-            if ui.button("Save").on_hover_text("Save the project (Ctrl+S)").clicked() {
+            if ui
+                .button("Save")
+                .on_hover_text("Save the project (Ctrl+S)")
+                .clicked()
+            {
                 self.save();
             }
             if ui.button("Save As").clicked() {
@@ -498,21 +603,33 @@ impl GlazeApp {
             }
             ui.separator();
             let can_undo = self.editor.undo_depth() > 0;
-            if ui.add_enabled(can_undo, egui::Button::new("Undo")).on_hover_text("Undo (Ctrl+Z)").clicked() {
+            if ui
+                .add_enabled(can_undo, egui::Button::new("Undo"))
+                .on_hover_text("Undo (Ctrl+Z)")
+                .clicked()
+            {
                 if self.editor.undo() {
                     self.status = "Undo".to_string();
                     self.refresh_buffers();
                 }
             }
             let can_redo = self.editor.redo_depth() > 0;
-            if ui.add_enabled(can_redo, egui::Button::new("Redo")).on_hover_text("Redo (Ctrl+Shift+Z / Ctrl+Y)").clicked() {
+            if ui
+                .add_enabled(can_redo, egui::Button::new("Redo"))
+                .on_hover_text("Redo (Ctrl+Shift+Z / Ctrl+Y)")
+                .clicked()
+            {
                 if self.editor.redo() {
                     self.status = "Redo".to_string();
                     self.refresh_buffers();
                 }
             }
             ui.separator();
-            if ui.button("Export...").on_hover_text("Export maps with size, bit depth, normal convention and previews").clicked() {
+            if ui
+                .button("Export...")
+                .on_hover_text("Export maps with size, bit depth, normal convention and previews")
+                .clicked()
+            {
                 self.export_dialog.open_for(self.editor.project());
                 self.show_export = true;
             }
@@ -523,10 +640,19 @@ impl GlazeApp {
                 let name = &self.editor.project().name;
                 let dirty = if self.editor.is_dirty() { " *" } else { "" };
                 let label = match &self.path {
-                    Some(p) => format!("{} ({}){}", name, p.file_name().unwrap_or_default().to_string_lossy(), dirty),
+                    Some(p) => format!(
+                        "{} ({}){}",
+                        name,
+                        p.file_name().unwrap_or_default().to_string_lossy(),
+                        dirty
+                    ),
                     None => format!("{name}{dirty}"),
                 };
-                ui.label(RichText::new(label).color(if self.editor.is_dirty() { Color32::from_rgb(240, 200, 120) } else { Color32::from_gray(190) }));
+                ui.label(RichText::new(label).color(if self.editor.is_dirty() {
+                    Color32::from_rgb(240, 200, 120)
+                } else {
+                    Color32::from_gray(190)
+                }));
             });
         });
     }
@@ -537,44 +663,375 @@ impl GlazeApp {
         self.label_edit = None;
     }
 
+    // ---- UI: layers ------------------------------------------------------------
+    fn layers_ui(&mut self, ui: &mut Ui) {
+        #[derive(Clone)]
+        enum Act {
+            Add,
+            Select(String),
+            Remove(String),
+            Move(String, usize),
+            Mute(String, bool),
+            Solo(String, bool),
+            Rename(String, String),
+            Mode(String, String),
+            Opacity(String, f32),
+            Mask(String, Option<PortRef>),
+        }
+        let project = self.editor.project().clone();
+        let selected_layer = self.editor.selected_layer().map(|s| s.to_string());
+        let mut action: Option<Act> = None;
+        ui.horizontal(|ui| {
+            ui.heading("Layers");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .small_button("+ Add layer")
+                    .on_hover_text("Add a starter layer graph above the base material")
+                    .clicked()
+                {
+                    action = Some(Act::Add);
+                }
+            });
+        });
+        let outputs: Vec<(String, String)> = project
+            .nodes
+            .iter()
+            .filter_map(|n| {
+                let spec = node_spec(&n.node_type)?;
+                Some(
+                    spec.outputs
+                        .iter()
+                        .filter(|p| p.ty == glaze_core::nodes::DataType::Gray)
+                        .map(move |p| (n.id.clone(), p.name.to_string()))
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .flatten()
+            .collect();
+        egui::ScrollArea::vertical()
+            .id_salt("layers-scroll")
+            .max_height(176.0)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                if project.layers.is_empty() {
+                    ui.label(
+                        RichText::new("No layers. The base material is shown.")
+                            .small()
+                            .color(Color32::from_gray(150)),
+                    );
+                }
+                for (idx, layer) in project.layers.iter().enumerate() {
+                    ui.horizontal(|ui| {
+                        let selected = selected_layer.as_deref() == Some(layer.id.as_str());
+                        let label = format!(
+                            "{}. {}{}{}",
+                            idx + 1,
+                            layer.label(),
+                            if layer.muted { " (muted)" } else { "" },
+                            if layer.solo { " (solo)" } else { "" }
+                        );
+                        if ui
+                            .selectable_label(selected, RichText::new(label).small())
+                            .on_hover_text(format!(
+                                "material: {}\nmode: {}  opacity: {:.2}",
+                                layer.material, layer.mode, layer.opacity
+                            ))
+                            .clicked()
+                        {
+                            action = Some(Act::Select(layer.id.clone()));
+                        }
+                        if ui
+                            .small_button("M")
+                            .on_hover_text(if layer.muted {
+                                "Unmute layer"
+                            } else {
+                                "Mute layer"
+                            })
+                            .clicked()
+                        {
+                            action = Some(Act::Mute(layer.id.clone(), !layer.muted));
+                        }
+                        if ui
+                            .small_button("S")
+                            .on_hover_text(if layer.solo {
+                                "Unsolo layer"
+                            } else {
+                                "Solo layer"
+                            })
+                            .clicked()
+                        {
+                            action = Some(Act::Solo(layer.id.clone(), !layer.solo));
+                        }
+                        if ui
+                            .add_enabled(idx > 0, egui::Button::new("^").small())
+                            .on_hover_text("Move layer down the stack")
+                            .clicked()
+                        {
+                            action = Some(Act::Move(layer.id.clone(), idx - 1));
+                        }
+                        if ui
+                            .add_enabled(
+                                idx + 1 < project.layers.len(),
+                                egui::Button::new("v").small(),
+                            )
+                            .on_hover_text("Move layer up the stack")
+                            .clicked()
+                        {
+                            action = Some(Act::Move(layer.id.clone(), idx + 1));
+                        }
+                        if ui
+                            .small_button("x")
+                            .on_hover_text("Delete layer and prune its exclusive nodes")
+                            .clicked()
+                        {
+                            action = Some(Act::Remove(layer.id.clone()));
+                        }
+                    });
+                }
+            });
+        if let Some(id) = selected_layer.as_deref() {
+            if let Some(layer) = project.layer(id) {
+                ui.add_space(2.0);
+                ui.label(
+                    RichText::new(format!("Selected layer: {}", layer.label()))
+                        .small()
+                        .strong(),
+                );
+                let key = format!("layer-name:{id}");
+                self.param_text_buffers
+                    .entry(key.clone())
+                    .or_insert_with(|| layer.name.clone());
+                let mut buf = self
+                    .param_text_buffers
+                    .get(&key)
+                    .cloned()
+                    .unwrap_or_default();
+                let mut rename_to: Option<String> = None;
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Name").small());
+                    let resp = ui.add(
+                        egui::TextEdit::singleline(&mut buf)
+                            .hint_text(&layer.id)
+                            .desired_width(150.0),
+                    );
+                    if resp.lost_focus() && resp.changed() {
+                        rename_to = Some(buf.clone());
+                    }
+                });
+                if let Some(name) = rename_to {
+                    self.param_text_buffers.insert(key, name.clone());
+                    action = Some(Act::Rename(id.to_string(), name));
+                }
+                let mut mode = layer.mode.clone();
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Blend mode").small());
+                    egui::ComboBox::from_id_salt("layer-mode-combo")
+                        .selected_text(mode.clone())
+                        .width(116.0)
+                        .show_ui(ui, |ui| {
+                            for m in LAYER_BLEND_MODES {
+                                ui.selectable_value(&mut mode, m.to_string(), m);
+                            }
+                        });
+                });
+                if mode != layer.mode {
+                    action = Some(Act::Mode(id.to_string(), mode));
+                }
+                let mut opacity = layer.opacity;
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Opacity").small());
+                    ui.add(egui::Slider::new(&mut opacity, 0.0..=1.0).max_decimals(2));
+                });
+                if (opacity - layer.opacity).abs() > 1e-4 {
+                    action = Some(Act::Opacity(id.to_string(), opacity));
+                }
+                let current_mask = layer
+                    .mask
+                    .as_ref()
+                    .map(|m| format!("{}.{}", m.from_node, m.from_port));
+                let mut chosen = current_mask.clone().unwrap_or_else(|| "none".to_string());
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Mask").small());
+                    egui::ComboBox::from_id_salt("layer-mask-combo")
+                        .selected_text(chosen.clone())
+                        .width(150.0)
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut chosen, "none".to_string(), "none");
+                            for (n, p) in &outputs {
+                                let text = format!("{n}.{p}");
+                                ui.selectable_value(&mut chosen, text.clone(), text);
+                            }
+                        });
+                });
+                let chosen_opt = if chosen == "none" { None } else { Some(chosen) };
+                if chosen_opt != current_mask {
+                    let mask = chosen_opt
+                        .as_deref()
+                        .and_then(|t| t.rsplit_once('.').map(|(n, p)| PortRef::new(n, p)));
+                    action = Some(Act::Mask(id.to_string(), mask));
+                }
+                let mut muted = layer.muted;
+                let mut solo = layer.solo;
+                ui.horizontal(|ui| {
+                    if ui.checkbox(&mut muted, "Mute").changed() {
+                        action = Some(Act::Mute(id.to_string(), muted));
+                    }
+                    if ui.checkbox(&mut solo, "Solo").changed() {
+                        action = Some(Act::Solo(id.to_string(), solo));
+                    }
+                });
+            }
+        }
+        ui.add_space(4.0);
+        let preview_text = match self.preview_layers {
+            None => "Blend preview: composite".to_string(),
+            Some(0) => "Blend preview: base only".to_string(),
+            Some(k) => format!("Blend preview: base + {k} layer(s)"),
+        };
+        ui.horizontal(|ui| {
+            egui::ComboBox::from_id_salt("layer-preview-combo")
+                .selected_text(preview_text)
+                .width(220.0)
+                .show_ui(ui, |ui| {
+                    if ui
+                        .selectable_value(
+                            &mut self.preview_layers,
+                            None,
+                            "Composite (all active layers)",
+                        )
+                        .changed()
+                    {
+                        self.preview.key = None;
+                    }
+                    if ui
+                        .selectable_value(&mut self.preview_layers, Some(0), "Base only")
+                        .changed()
+                    {
+                        self.preview.key = None;
+                    }
+                    for k in 1..=project.layers.len() {
+                        if ui
+                            .selectable_value(
+                                &mut self.preview_layers,
+                                Some(k),
+                                format!("Base + first {k} layer(s)"),
+                            )
+                            .changed()
+                        {
+                            self.preview.key = None;
+                        }
+                    }
+                });
+        });
+
+        match action {
+            Some(Act::Add) => match self.editor.add_layer() {
+                Ok(id) => {
+                    self.preview_layers = None;
+                    self.canvas.request_fit();
+                    self.status = format!(
+                        "Added layer '{id}' ({} layer(s) total)",
+                        self.editor.project().layers.len()
+                    );
+                }
+                Err(e) => self.status = e.one_line(),
+            },
+            Some(Act::Select(id)) => match self.editor.select_layer(Some(&id)) {
+                Ok(()) => {
+                    self.canvas.request_fit();
+                    self.status = format!("Selected layer '{id}'");
+                }
+                Err(e) => self.status = e.one_line(),
+            },
+            Some(Act::Remove(id)) => match self.editor.remove_layer(&id) {
+                Ok(()) => {
+                    self.preview_layers = None;
+                    self.refresh_buffers();
+                    self.canvas.request_fit();
+                    self.status = format!("Removed layer '{id}'");
+                }
+                Err(e) => self.status = e.one_line(),
+            },
+            Some(Act::Move(id, index)) => match self.editor.reorder_layer(&id, index) {
+                Ok(()) => self.status = format!("Moved layer '{id}' to index {index}"),
+                Err(e) => self.status = e.one_line(),
+            },
+            Some(Act::Mute(id, muted)) => match self.editor.set_layer_muted(&id, muted) {
+                Ok(()) => self.status = format!("Layer '{id}' muted={muted}"),
+                Err(e) => self.status = e.one_line(),
+            },
+            Some(Act::Solo(id, solo)) => match self.editor.set_layer_solo(&id, solo) {
+                Ok(()) => self.status = format!("Layer '{id}' solo={solo}"),
+                Err(e) => self.status = e.one_line(),
+            },
+            Some(Act::Rename(id, name)) => match self.editor.rename_layer(&id, &name) {
+                Ok(()) => self.status = format!("Renamed layer '{id}'"),
+                Err(e) => self.status = e.one_line(),
+            },
+            Some(Act::Mode(id, mode)) => match self.editor.set_layer_mode(&id, &mode) {
+                Ok(()) => self.status = format!("Layer '{id}' blend mode = {mode}"),
+                Err(e) => self.status = e.one_line(),
+            },
+            Some(Act::Opacity(id, opacity)) => match self.editor.set_layer_opacity(&id, opacity) {
+                Ok(()) => self.status = format!("Layer '{id}' opacity = {opacity:.2}"),
+                Err(e) => self.status = e.one_line(),
+            },
+            Some(Act::Mask(id, mask)) => match self.editor.set_layer_mask(&id, mask) {
+                Ok(()) => self.status = format!("Updated layer '{id}' mask"),
+                Err(e) => self.status = e.one_line(),
+            },
+            None => {}
+        }
+    }
+
     // ---- UI: palette -----------------------------------------------------------
     fn palette_ui(&mut self, ui: &mut Ui) {
         ui.heading("Nodes");
-        ui.add(egui::TextEdit::singleline(&mut self.palette_search).hint_text("Search nodes...").desired_width(f32::INFINITY));
+        ui.add(
+            egui::TextEdit::singleline(&mut self.palette_search)
+                .hint_text("Search nodes...")
+                .desired_width(f32::INFINITY),
+        );
         ui.add_space(2.0);
         let query = self.palette_search.trim().to_ascii_lowercase();
         let specs = node_specs();
         let mut to_add: Option<&'static str> = None;
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            let mut last_cat: Option<NodeCategory> = None;
-            for spec in specs {
-                if !query.is_empty()
-                    && !spec.id.to_ascii_lowercase().contains(&query)
-                    && !spec.category.as_str().contains(&query)
-                    && !spec.doc.to_ascii_lowercase().contains(&query)
-                {
-                    continue;
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                let mut last_cat: Option<NodeCategory> = None;
+                for spec in specs {
+                    if !query.is_empty()
+                        && !spec.id.to_ascii_lowercase().contains(&query)
+                        && !spec.category.as_str().contains(&query)
+                        && !spec.doc.to_ascii_lowercase().contains(&query)
+                    {
+                        continue;
+                    }
+                    if last_cat != Some(spec.category) {
+                        last_cat = Some(spec.category);
+                        ui.add_space(6.0);
+                        ui.label(
+                            RichText::new(spec.category.as_str().to_ascii_uppercase())
+                                .small()
+                                .color(canvas::category_color(spec.category)),
+                        );
+                    }
+                    let resp = ui
+                        .add(
+                            egui::Button::new(RichText::new(spec.id).monospace())
+                                .small()
+                                .min_size(egui::vec2(ui.available_width(), 20.0)),
+                        )
+                        .on_hover_text(format!("{}\n\nClick to add to the canvas.", spec.doc));
+                    if resp.clicked() {
+                        to_add = Some(spec.id);
+                    }
                 }
-                if last_cat != Some(spec.category) {
-                    last_cat = Some(spec.category);
-                    ui.add_space(6.0);
-                    ui.label(
-                        RichText::new(spec.category.as_str().to_ascii_uppercase())
-                            .small()
-                            .color(canvas::category_color(spec.category)),
-                    );
+                if last_cat.is_none() {
+                    ui.label("No nodes match the search.");
                 }
-                let resp = ui
-                    .add(egui::Button::new(RichText::new(spec.id).monospace()).small().min_size(egui::vec2(ui.available_width(), 20.0)))
-                    .on_hover_text(format!("{}\n\nClick to add to the canvas.", spec.doc));
-                if resp.clicked() {
-                    to_add = Some(spec.id);
-                }
-            }
-            if last_cat.is_none() {
-                ui.label("No nodes match the search.");
-            }
-        });
+            });
         if let Some(spec_id) = to_add {
             if let Some(node) = canvas::new_node_at_center(&self.editor, &self.canvas, spec_id) {
                 let id = node.id.clone();
@@ -595,15 +1052,25 @@ impl GlazeApp {
         ui.horizontal(|ui| {
             ui.label(RichText::new("Live preview").strong());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(RichText::new(format!("eval {} px", self.preview.eval_res)).small().color(Color32::from_gray(140)));
+                ui.label(
+                    RichText::new(format!("eval {} px", self.preview.eval_res))
+                        .small()
+                        .color(Color32::from_gray(140)),
+                );
             });
         });
         if let Some(tex) = &self.preview.lit {
             ui.add(egui::Image::new((tex.id(), egui::vec2(296.0, 296.0))));
         } else if let Some(err) = &self.preview.eval_error {
-            ui.colored_label(Color32::from_rgb(240, 130, 130), format!("Cannot evaluate the graph:\n{}", err.error.message));
+            ui.colored_label(
+                Color32::from_rgb(240, 130, 130),
+                format!("Cannot evaluate the graph:\n{}", err.error.message),
+            );
         } else if let Some(err) = &self.preview.lit_error {
-            ui.colored_label(Color32::from_rgb(240, 130, 130), format!("Lit preview unavailable:\n{err}"));
+            ui.colored_label(
+                Color32::from_rgb(240, 130, 130),
+                format!("Lit preview unavailable:\n{err}"),
+            );
         } else {
             ui.allocate_space(egui::vec2(296.0, 60.0));
             ui.label("No lit preview yet.");
@@ -614,7 +1081,11 @@ impl GlazeApp {
             } else {
                 info.clone()
             };
-            ui.label(RichText::new(text).small().color(if self.preview.software { Color32::from_rgb(220, 190, 120) } else { Color32::from_gray(160) }));
+            ui.label(RichText::new(text).small().color(if self.preview.software {
+                Color32::from_rgb(220, 190, 120)
+            } else {
+                Color32::from_gray(160)
+            }));
         }
 
         ui.add_space(6.0);
@@ -626,7 +1097,10 @@ impl GlazeApp {
                 .width(96.0)
                 .show_ui(ui, |ui| {
                     for (i, key) in MAP_KEYS.iter().enumerate() {
-                        if ui.selectable_value(&mut self.preview_map, i, *key).changed() {
+                        if ui
+                            .selectable_value(&mut self.preview_map, i, *key)
+                            .changed()
+                        {
                             self.preview.key = None;
                         }
                     }
@@ -635,10 +1109,24 @@ impl GlazeApp {
                 .selected_text(self.preview_convention.as_str())
                 .width(76.0)
                 .show_ui(ui, |ui| {
-                    if ui.selectable_value(&mut self.preview_convention, NormalConvention::OpenGl, "opengl").changed() {
+                    if ui
+                        .selectable_value(
+                            &mut self.preview_convention,
+                            NormalConvention::OpenGl,
+                            "opengl",
+                        )
+                        .changed()
+                    {
                         self.preview.key = None;
                     }
-                    if ui.selectable_value(&mut self.preview_convention, NormalConvention::DirectX, "directx").changed() {
+                    if ui
+                        .selectable_value(
+                            &mut self.preview_convention,
+                            NormalConvention::DirectX,
+                            "directx",
+                        )
+                        .changed()
+                    {
                         self.preview.key = None;
                     }
                 });
@@ -668,7 +1156,11 @@ impl GlazeApp {
         ui.horizontal(|ui| {
             ui.label(RichText::new("Inspector").strong());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Delete node").on_hover_text("Remove this node and its connections").clicked() {
+                if ui
+                    .button("Delete node")
+                    .on_hover_text("Remove this node and its connections")
+                    .clicked()
+                {
                     match self.editor.remove_node(&node_id) {
                         Ok(()) => {
                             self.status = format!("Removed node '{node_id}'");
@@ -681,22 +1173,42 @@ impl GlazeApp {
         });
         ui.horizontal(|ui| {
             ui.label(RichText::new(&node.id).monospace().strong());
-            ui.label(RichText::new(format!("({})", spec.id)).color(canvas::category_color(spec.category)));
+            ui.label(
+                RichText::new(format!("({})", spec.id))
+                    .color(canvas::category_color(spec.category)),
+            );
         });
-        ui.label(RichText::new(spec.doc).small().color(Color32::from_gray(165)));
+        ui.label(
+            RichText::new(spec.doc)
+                .small()
+                .color(Color32::from_gray(165)),
+        );
         ui.add_space(4.0);
 
         // Display label.
         let key = format!("label:{node_id}");
-        if self.label_edit.as_ref().map(|(id, _)| id != &key).unwrap_or(true) {
+        if self
+            .label_edit
+            .as_ref()
+            .map(|(id, _)| id != &key)
+            .unwrap_or(true)
+        {
             self.label_edit = Some((key.clone(), node.name.clone().unwrap_or_default()));
         }
         ui.horizontal(|ui| {
             ui.label("Label");
             let buf = &mut self.label_edit.as_mut().unwrap().1;
-            let resp = ui.add(egui::TextEdit::singleline(buf).hint_text(&node.id).desired_width(150.0));
+            let resp = ui.add(
+                egui::TextEdit::singleline(buf)
+                    .hint_text(&node.id)
+                    .desired_width(150.0),
+            );
             if resp.lost_focus() {
-                let new_label = if buf.trim().is_empty() { None } else { Some(buf.trim().to_string()) };
+                let new_label = if buf.trim().is_empty() {
+                    None
+                } else {
+                    Some(buf.trim().to_string())
+                };
                 if new_label.as_deref() != node.name.as_deref() {
                     if let Err(e) = self.editor.set_label(&node_id, new_label) {
                         self.status = e.one_line();
@@ -709,7 +1221,11 @@ impl GlazeApp {
         ui.add_space(4.0);
         ui.label(RichText::new("Parameters").strong());
         if spec.params.is_empty() {
-            ui.label(RichText::new("This node has no parameters.").italics().small());
+            ui.label(
+                RichText::new("This node has no parameters.")
+                    .italics()
+                    .small(),
+            );
         }
         for param in spec.params {
             self.param_row(ui, &node_id, &spec, param, &node.params);
@@ -735,25 +1251,47 @@ impl GlazeApp {
                         }
                     }
                     None => {
-                        ui.label(RichText::new(if port.optional { "optional" } else { "missing" }).small().color(if port.optional { Color32::from_gray(130) } else { Color32::from_rgb(230, 120, 120) }));
+                        ui.label(
+                            RichText::new(if port.optional { "optional" } else { "missing" })
+                                .small()
+                                .color(if port.optional {
+                                    Color32::from_gray(130)
+                                } else {
+                                    Color32::from_rgb(230, 120, 120)
+                                }),
+                        );
                     }
                 }
             });
         }
         if !spec.outputs.is_empty() {
-            let outs: Vec<String> = spec.outputs.iter().map(|p| format!("{}:{}", p.name, p.ty.as_str())).collect();
-            ui.label(RichText::new(format!("Outputs: {}", outs.join(", "))).small().color(Color32::from_gray(150)));
+            let outs: Vec<String> = spec
+                .outputs
+                .iter()
+                .map(|p| format!("{}:{}", p.name, p.ty.as_str()))
+                .collect();
+            ui.label(
+                RichText::new(format!("Outputs: {}", outs.join(", ")))
+                    .small()
+                    .color(Color32::from_gray(150)),
+            );
         }
     }
 
     fn project_settings_ui(&mut self, ui: &mut Ui, project: &Project) {
         ui.label(RichText::new("Project").strong());
-        ui.label(RichText::new("Select a node on the canvas to edit its parameters.").small().color(Color32::from_gray(150)));
+        ui.label(
+            RichText::new("Select a node on the canvas to edit its parameters.")
+                .small()
+                .color(Color32::from_gray(150)),
+        );
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             ui.label("Name");
             let key = "project-name".to_string();
-            self.param_text_buffers.entry(key.clone()).or_insert_with(|| project.name.clone());
+            self.param_text_buffers
+                .entry(key.clone())
+                .or_insert_with(|| project.name.clone());
             let buf = self.param_text_buffers.get_mut(&key).unwrap();
             let resp = ui.add(egui::TextEdit::singleline(buf).desired_width(160.0));
             if resp.lost_focus() && resp.changed() {
@@ -784,21 +1322,49 @@ impl GlazeApp {
             }
         });
         ui.add_space(4.0);
-        ui.label(format!("Nodes: {}   Connections: {}", project.nodes.len(), project.connections.len()));
-        ui.label(RichText::new(format!("File: {}", self.path.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "(not saved yet)".to_string()))).small().color(Color32::from_gray(150)));
+        ui.label(format!(
+            "Nodes: {}   Connections: {}",
+            project.nodes.len(),
+            project.connections.len()
+        ));
+        ui.label(
+            RichText::new(format!(
+                "File: {}",
+                self.path
+                    .as_ref()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_else(|| "(not saved yet)".to_string())
+            ))
+            .small()
+            .color(Color32::from_gray(150)),
+        );
         let problems = self.problems();
         if problems.is_empty() {
             ui.colored_label(Color32::from_rgb(130, 210, 150), "Graph is valid.");
         } else {
-            ui.colored_label(Color32::from_rgb(240, 110, 110), format!("{} problem(s) - see the error list below.", problems.len()));
+            ui.colored_label(
+                Color32::from_rgb(240, 110, 110),
+                format!("{} problem(s) - see the error list below.", problems.len()),
+            );
         }
     }
 
-    fn param_row(&mut self, ui: &mut Ui, node_id: &str, _spec: &NodeSpec, param: &ParamSpec, raw: &BTreeMap<String, Json>) {
+    fn param_row(
+        &mut self,
+        ui: &mut Ui,
+        node_id: &str,
+        _spec: &NodeSpec,
+        param: &ParamSpec,
+        raw: &BTreeMap<String, Json>,
+    ) {
         let name = param.name;
         ui.horizontal(|ui| {
-            ui.label(RichText::new(name).monospace().small()).on_hover_text(param.doc);
-            let current = raw.get(name).cloned().unwrap_or_else(|| param.kind.default_json());
+            ui.label(RichText::new(name).monospace().small())
+                .on_hover_text(param.doc);
+            let current = raw
+                .get(name)
+                .cloned()
+                .unwrap_or_else(|| param.kind.default_json());
             let mut changed_value: Option<Json> = None;
             match &param.kind {
                 ParamKind::Float { min, max, default } => {
@@ -807,7 +1373,8 @@ impl GlazeApp {
                     if resp.changed() {
                         let key = (node_id.to_string(), name.to_string());
                         if self.param_drag_before.is_none() {
-                            self.param_drag_before = Some((key.clone(), self.editor.project().clone()));
+                            self.param_drag_before =
+                                Some((key.clone(), self.editor.project().clone()));
                         }
                         let rounded = ((v as f64) * 1000.0).round() / 1000.0;
                         let _ = self.editor.set_param_live(node_id, name, json!(rounded));
@@ -859,7 +1426,12 @@ impl GlazeApp {
                     let hex = current.as_str().unwrap_or(default);
                     let mut rgb = parse_hex(hex).unwrap_or([0.5, 0.5, 0.5]);
                     let resp = ui.color_edit_button_rgb(&mut rgb);
-                    ui.label(RichText::new(to_hex(rgb)).monospace().small().color(Color32::from_gray(160)));
+                    ui.label(
+                        RichText::new(to_hex(rgb))
+                            .monospace()
+                            .small()
+                            .color(Color32::from_gray(160)),
+                    );
                     if resp.changed() {
                         changed_value = Some(json!(to_hex(rgb)));
                     }
@@ -874,7 +1446,9 @@ impl GlazeApp {
                         self.param_text_before
                             .entry(key.clone())
                             .or_insert_with(|| self.editor.project().clone());
-                        let _ = self.editor.set_param_live(node_id, name, json!(buf.clone()));
+                        let _ = self
+                            .editor
+                            .set_param_live(node_id, name, json!(buf.clone()));
                     }
                     if resp.lost_focus() {
                         if let Some(before) = self.param_text_before.remove(&key) {
@@ -889,11 +1463,17 @@ impl GlazeApp {
                 }
             }
             let is_modified = raw.contains_key(name);
-            if is_modified && ui.small_button("reset").on_hover_text("Reset to the default value").clicked() {
+            if is_modified
+                && ui
+                    .small_button("reset")
+                    .on_hover_text("Reset to the default value")
+                    .clicked()
+            {
                 if let Err(e) = self.editor.reset_param(node_id, name) {
                     self.status = e.one_line();
                 }
-                self.param_text_buffers.remove(&format!("text:{node_id}:{name}"));
+                self.param_text_buffers
+                    .remove(&format!("text:{node_id}:{name}"));
             }
         });
     }
@@ -901,59 +1481,123 @@ impl GlazeApp {
     // ---- UI: error list --------------------------------------------------------
     fn errors_ui(&mut self, ui: &mut Ui, problems: &[Problem]) {
         ui.horizontal(|ui| {
-            ui.label(RichText::new(format!("Errors ({})", problems.len())).strong().color(Color32::from_rgb(245, 120, 120)));
-            ui.label(RichText::new("Click Locate to select the node and highlight the port that causes the error.").small().color(Color32::from_gray(150)));
+            ui.label(
+                RichText::new(format!("Errors ({})", problems.len()))
+                    .strong()
+                    .color(Color32::from_rgb(245, 120, 120)),
+            );
+            ui.label(
+                RichText::new(
+                    "Click Locate to select the node and highlight the port that causes the error.",
+                )
+                .small()
+                .color(Color32::from_gray(150)),
+            );
         });
-        egui::ScrollArea::vertical().max_height(96.0).auto_shrink([false, false]).show(ui, |ui| {
-            for (i, problem) in problems.iter().enumerate() {
-                ui.horizontal_wrapped(|ui| {
-                    if problem.has_location() {
-                        if ui.small_button("Locate").clicked() {
-                            self.status = format!("locate:{i}");
+        egui::ScrollArea::vertical()
+            .max_height(96.0)
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                for (i, problem) in problems.iter().enumerate() {
+                    ui.horizontal_wrapped(|ui| {
+                        if problem.has_location() {
+                            if ui.small_button("Locate").clicked() {
+                                self.status = format!("locate:{i}");
+                            }
                         }
-                    }
-                    ui.label(
-                        RichText::new(format!("{}  {}", problem.error.code(), problem.error.message))
+                        ui.label(
+                            RichText::new(format!(
+                                "{}  {}",
+                                problem.error.code(),
+                                problem.error.message
+                            ))
                             .monospace()
                             .small()
                             .color(Color32::from_rgb(255, 160, 160)),
-                    );
-                    if let Some(node) = &problem.node {
-                        let target = match (&problem.port, &problem.param) {
-                            (Some(port), _) => format!("{node}.{port}"),
-                            (None, Some(param)) => format!("{node}.{param}"),
-                            _ => node.clone(),
-                        };
-                        ui.label(RichText::new(format!("-> {target}")).monospace().small().color(Color32::from_rgb(150, 190, 240)));
-                    }
-                });
-            }
-        });
+                        );
+                        if let Some(node) = &problem.node {
+                            let target = match (&problem.port, &problem.param) {
+                                (Some(port), _) => format!("{node}.{port}"),
+                                (None, Some(param)) => format!("{node}.{param}"),
+                                _ => node.clone(),
+                            };
+                            ui.label(
+                                RichText::new(format!("-> {target}"))
+                                    .monospace()
+                                    .small()
+                                    .color(Color32::from_rgb(150, 190, 240)),
+                            );
+                        }
+                    });
+                }
+            });
     }
 
     // ---- UI: status bar --------------------------------------------------------
     fn status_ui(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
-            ui.label(RichText::new(&self.status).small().color(Color32::from_gray(185)));
+            ui.label(
+                RichText::new(&self.status)
+                    .small()
+                    .color(Color32::from_gray(185)),
+            );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(RichText::new(format!("zoom {:.0}%  pan {:.0},{:.0}", self.canvas.zoom * 100.0, self.canvas.pan.x, self.canvas.pan.y)).small().color(Color32::from_gray(130)));
+                ui.label(
+                    RichText::new(format!(
+                        "zoom {:.0}%  pan {:.0},{:.0}",
+                        self.canvas.zoom * 100.0,
+                        self.canvas.pan.x,
+                        self.canvas.pan.y
+                    ))
+                    .small()
+                    .color(Color32::from_gray(130)),
+                );
             });
         });
     }
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
-        let undo = ctx.input_mut(|i| i.consume_shortcut(&egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::Z)));
-        let redo_shift = ctx.input_mut(|i| {
+        let undo = ctx.input_mut(|i| {
             i.consume_shortcut(&egui::KeyboardShortcut::new(
-                egui::Modifiers { shift: true, ..egui::Modifiers::COMMAND },
+                egui::Modifiers::COMMAND,
                 egui::Key::Z,
             ))
         });
-        let redo_y = ctx.input_mut(|i| i.consume_shortcut(&egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::Y)));
-        let save = ctx.input_mut(|i| i.consume_shortcut(&egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::S)));
-        let open = ctx.input_mut(|i| i.consume_shortcut(&egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::O)));
-        let export = ctx.input_mut(|i| i.consume_shortcut(&egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::E)));
-        let delete = ctx.input(|i| i.key_pressed(egui::Key::Delete)) && ctx.memory(|m| m.focused().is_none());
+        let redo_shift = ctx.input_mut(|i| {
+            i.consume_shortcut(&egui::KeyboardShortcut::new(
+                egui::Modifiers {
+                    shift: true,
+                    ..egui::Modifiers::COMMAND
+                },
+                egui::Key::Z,
+            ))
+        });
+        let redo_y = ctx.input_mut(|i| {
+            i.consume_shortcut(&egui::KeyboardShortcut::new(
+                egui::Modifiers::COMMAND,
+                egui::Key::Y,
+            ))
+        });
+        let save = ctx.input_mut(|i| {
+            i.consume_shortcut(&egui::KeyboardShortcut::new(
+                egui::Modifiers::COMMAND,
+                egui::Key::S,
+            ))
+        });
+        let open = ctx.input_mut(|i| {
+            i.consume_shortcut(&egui::KeyboardShortcut::new(
+                egui::Modifiers::COMMAND,
+                egui::Key::O,
+            ))
+        });
+        let export = ctx.input_mut(|i| {
+            i.consume_shortcut(&egui::KeyboardShortcut::new(
+                egui::Modifiers::COMMAND,
+                egui::Key::E,
+            ))
+        });
+        let delete = ctx.input(|i| i.key_pressed(egui::Key::Delete))
+            && ctx.memory(|m| m.focused().is_none());
         if undo && self.editor.undo() {
             self.status = "Undo".to_string();
             self.refresh_buffers();
@@ -998,14 +1642,16 @@ impl GlazeApp {
             "pending"
         };
         let line = format!(
-            "glaze-app smoke: view={} frames={} avg_update_ms={:.2} project=\"{}\" nodes={} connections={} selected={} edited={} dirty={} undo_depth={} redo_depth={} valid={} errors={} preview={} screenshot={}",
+            "glaze-app smoke: view={} frames={} avg_update_ms={:.2} project=\"{}\" nodes={} connections={} layers={} selected={} selected_layer={} edited={} dirty={} undo_depth={} redo_depth={} valid={} errors={} preview={} screenshot={}",
             self.options.view.as_str(),
             self.frame,
             if self.update_count == 0 { 0.0 } else { self.update_ms_total / self.update_count as f64 },
             project.name,
             project.nodes.len(),
             project.connections.len(),
+            project.layers.len(),
             self.editor.selected().unwrap_or("-"),
+            self.editor.selected_layer().unwrap_or("-"),
             if self.smoke_edited.is_empty() { "-" } else { &self.smoke_edited },
             self.editor.is_dirty(),
             self.editor.undo_depth(),
@@ -1025,7 +1671,11 @@ impl GlazeApp {
         }
         ctx.request_repaint();
         self.frame += 1;
-        let max_frames = if self.options.frames == 0 { 60 } else { self.options.frames };
+        let max_frames = if self.options.frames == 0 {
+            60
+        } else {
+            self.options.frames
+        };
 
         if let Some(path) = self.options.screenshot.clone() {
             if !self.screenshot_requested && self.frame >= 8 && self.preview.key.is_some() {
@@ -1055,10 +1705,14 @@ impl GlazeApp {
         }
 
         if self.frame >= max_frames {
-            if self.options.screenshot.is_some() && self.report.lock().unwrap().screenshot_saved.is_none() {
+            if self.options.screenshot.is_some()
+                && self.report.lock().unwrap().screenshot_saved.is_none()
+            {
                 let mut r = self.report.lock().unwrap();
                 if r.error.is_none() {
-                    r.error = Some(format!("screenshot was not captured within {max_frames} frames"));
+                    r.error = Some(format!(
+                        "screenshot was not captured within {max_frames} frames"
+                    ));
                 }
             }
             self.print_smoke();
@@ -1128,8 +1782,10 @@ impl eframe::App for GlazeApp {
 
         egui::SidePanel::left("palette")
             .resizable(false)
-            .exact_width(184.0)
+            .exact_width(236.0)
             .show(ctx, |ui| {
+                self.layers_ui(ui);
+                ui.separator();
                 self.palette_ui(ui);
             });
 
@@ -1137,18 +1793,22 @@ impl eframe::App for GlazeApp {
             .resizable(false)
             .exact_width(324.0)
             .show(ctx, |ui| {
-                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                    self.preview_ui(ui);
-                    ui.separator();
-                    self.inspector_ui(ui);
-                });
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        self.preview_ui(ui);
+                        ui.separator();
+                        self.inspector_ui(ui);
+                    });
             });
 
-        egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| {
-            let response = canvas::show(ui, &mut self.editor, &mut self.canvas, &problems);
-            // Keyboard shortcuts that only make sense over the canvas are handled above.
-            let _ = response;
-        });
+        egui::CentralPanel::default()
+            .frame(egui::Frame::none())
+            .show(ctx, |ui| {
+                let response = canvas::show(ui, &mut self.editor, &mut self.canvas, &problems);
+                // Keyboard shortcuts that only make sense over the canvas are handled above.
+                let _ = response;
+            });
 
         if self.export_dialog.ui(ctx, self.editor.project()) {
             self.export_dialog.show = true;
@@ -1189,7 +1849,12 @@ fn save_screenshot(path: &Path, image: &egui::ColorImage) -> Result<(), String> 
     let mut img = Image::new_rgba(image.size[0], image.size[1], [0.0, 0.0, 0.0, 1.0]);
     for (dst, src) in img.rgba_data_mut().iter_mut().zip(image.pixels.iter()) {
         let [r, g, b, a] = src.to_array();
-        *dst = [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, a as f32 / 255.0];
+        *dst = [
+            r as f32 / 255.0,
+            g as f32 / 255.0,
+            b as f32 / 255.0,
+            a as f32 / 255.0,
+        ];
     }
     let bytes = glaze_core::export::encode_png(&img, 8, true).map_err(|e| e.one_line())?;
     glaze_core::export::write_bytes(path, &bytes).map_err(|e| e.one_line())?;
@@ -1249,6 +1914,8 @@ mod tests {
         assert_eq!(AppView::parse("node-edit"), Some(AppView::Edit));
         assert_eq!(AppView::parse("export"), Some(AppView::Export));
         assert_eq!(AppView::parse("errors"), Some(AppView::Errors));
+        assert_eq!(AppView::parse("layers"), Some(AppView::Layers));
+        assert_eq!(AppView::parse("post"), Some(AppView::Post));
         assert_eq!(AppView::parse("nope"), None);
     }
 

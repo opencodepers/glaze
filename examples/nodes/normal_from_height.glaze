@@ -1,0 +1,129 @@
+{
+  "format": "glaze",
+  "version": 2,
+  "name": "Node demo: normal_from_height",
+  "description": "Showcase project for the normal_from_height post node.",
+  "resolution": 512,
+  "seed": 11,
+  "nodes": [
+    {
+      "id": "src",
+      "type": "fbm",
+      "params": {
+        "scale": 7,
+        "octaves": 5,
+        "seed": 9
+      }
+    },
+    {
+      "id": "detail",
+      "type": "turbulence",
+      "params": {
+        "scale": 22,
+        "octaves": 3,
+        "gain": 0.5,
+        "seed": 5
+      }
+    },
+    {
+      "id": "node",
+      "type": "normal_from_height",
+      "params": {
+        "strength": 4.5,
+        "detail_blend": 0.35
+      }
+    },
+    {
+      "id": "rough",
+      "type": "uniform",
+      "params": {
+        "value": 0.4
+      }
+    },
+    {
+      "id": "metal",
+      "type": "uniform",
+      "params": {
+        "value": 0.0
+      }
+    },
+    {
+      "id": "ao_flat",
+      "type": "uniform",
+      "params": {
+        "value": 1.0
+      }
+    },
+    {
+      "id": "mat",
+      "type": "material",
+      "params": {
+        "normal_strength": 4.0
+      }
+    },
+    {
+      "id": "ramp",
+      "type": "color_ramp",
+      "params": {
+        "stops": "0:#18222c;0.5:#7890a8;1:#f5efe0",
+        "mode": "smooth"
+      }
+    }
+  ],
+  "connections": [
+    {
+      "from_node": "src",
+      "from_port": "out",
+      "to_node": "node",
+      "to_port": "height"
+    },
+    {
+      "from_node": "detail",
+      "from_port": "out",
+      "to_node": "node",
+      "to_port": "detail"
+    },
+    {
+      "from_node": "src",
+      "from_port": "out",
+      "to_node": "ramp",
+      "to_port": "in"
+    },
+    {
+      "from_node": "ramp",
+      "from_port": "out",
+      "to_node": "mat",
+      "to_port": "base_color"
+    },
+    {
+      "from_node": "src",
+      "from_port": "out",
+      "to_node": "mat",
+      "to_port": "height"
+    },
+    {
+      "from_node": "node",
+      "from_port": "normal",
+      "to_node": "mat",
+      "to_port": "normal"
+    },
+    {
+      "from_node": "rough",
+      "from_port": "out",
+      "to_node": "mat",
+      "to_port": "roughness"
+    },
+    {
+      "from_node": "metal",
+      "from_port": "out",
+      "to_node": "mat",
+      "to_port": "metallic"
+    },
+    {
+      "from_node": "ao_flat",
+      "from_port": "out",
+      "to_node": "mat",
+      "to_port": "ao"
+    }
+  ]
+}

@@ -1,7 +1,7 @@
 {
   "format": "glaze-maps",
   "version": 1,
-  "generator": "glaze 0.3.0",
+  "generator": "glaze 0.4.0",
   "material": "Deco Starburst",
   "resolution": 512,
   "seed": 204,
@@ -26,7 +26,7 @@
       "color_space": "linear",
       "width": 512,
       "height": 512,
-      "fnv1a64": "04050303b1d3c879"
+      "fnv1a64": "8401d693e006d14a"
     },
     {
       "name": "normal",
@@ -36,7 +36,7 @@
       "color_space": "linear",
       "width": 512,
       "height": 512,
-      "fnv1a64": "069ef3fad48dd34f"
+      "fnv1a64": "0220a9650bf30b94"
     },
     {
       "name": "roughness",
@@ -56,7 +56,7 @@
       "color_space": "linear",
       "width": 512,
       "height": 512,
-      "fnv1a64": "10f9d5e6df523faf"
+      "fnv1a64": "8078f0526a749dc3"
     },
     {
       "name": "ao",
@@ -66,7 +66,7 @@
       "color_space": "linear",
       "width": 512,
       "height": 512,
-      "fnv1a64": "308d307b482052b1"
+      "fnv1a64": "1d91de36ad478800"
     },
     {
       "name": "orm",
@@ -76,7 +76,7 @@
       "color_space": "linear",
       "width": 512,
       "height": 512,
-      "fnv1a64": "ab2d119e76e0417f"
+      "fnv1a64": "9cc7901c225fb776"
     }
   ],
   "preview_tiled": "preview_tiled.png",

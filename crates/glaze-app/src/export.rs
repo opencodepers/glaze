@@ -9,8 +9,8 @@ use egui::{Color32, RichText};
 use glaze_core::error::{GlazeError, Result};
 use glaze_core::eval::evaluate;
 use glaze_core::export::{self, NormalConvention};
-use glaze_core::MAP_KEYS;
 use glaze_core::graph::Project;
+use glaze_core::MAP_KEYS;
 use std::path::PathBuf;
 
 /// Editor export options. Defaults match the CLI defaults.
@@ -101,7 +101,9 @@ impl ExportSummary {
 /// Run an export: validate, evaluate at the chosen size, write the selected maps and
 /// manifest, and render previews when requested.
 pub fn run_export(project: &Project, settings: &ExportSettings) -> Result<ExportSummary> {
-    if settings.size < glaze_core::graph::MIN_RESOLUTION || settings.size > glaze_core::graph::MAX_RESOLUTION {
+    if settings.size < glaze_core::graph::MIN_RESOLUTION
+        || settings.size > glaze_core::graph::MAX_RESOLUTION
+    {
         return Err(GlazeError::usage(format!(
             "size {} is outside the allowed range {}..={}",
             settings.size,
@@ -372,18 +374,30 @@ mod tests {
         for name in ["basecolor.png", "height.png", "normal.png", "manifest.json"] {
             assert!(dir.join(name).is_file(), "missing {name}");
         }
-        for name in ["roughness.png", "metallic.png", "ao.png", "orm.png", "preview_tiled.png", "preview_lit.png"] {
+        for name in [
+            "roughness.png",
+            "metallic.png",
+            "ao.png",
+            "orm.png",
+            "preview_tiled.png",
+            "preview_lit.png",
+        ] {
             assert!(!dir.join(name).exists(), "{name} should not be written");
         }
         let manifest: export::ExportManifest =
-            serde_json::from_str(&std::fs::read_to_string(dir.join("manifest.json")).unwrap()).unwrap();
+            serde_json::from_str(&std::fs::read_to_string(dir.join("manifest.json")).unwrap())
+                .unwrap();
         assert_eq!(manifest.normal_convention, NormalConvention::DirectX);
         assert_eq!(manifest.data_bit_depth, 16);
         assert_eq!(manifest.files.len(), 3);
         assert_eq!(manifest.resolution, 64);
         let normal = manifest.files.iter().find(|f| f.name == "normal").unwrap();
         assert_eq!(normal.bit_depth, 16);
-        let base = manifest.files.iter().find(|f| f.name == "basecolor").unwrap();
+        let base = manifest
+            .files
+            .iter()
+            .find(|f| f.name == "basecolor")
+            .unwrap();
         assert_eq!(base.bit_depth, 8);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -395,18 +409,32 @@ mod tests {
         let mut settings = ExportSettings::for_project(&project);
         settings.out_dir = dir.clone();
         settings.maps = vec![];
-        assert!(run_export(&project, &settings).unwrap_err().message.contains("at least one map"));
+        assert!(run_export(&project, &settings)
+            .unwrap_err()
+            .message
+            .contains("at least one map"));
         settings.maps = vec!["nope".into()];
-        assert!(run_export(&project, &settings).unwrap_err().message.contains("unknown map"));
+        assert!(run_export(&project, &settings)
+            .unwrap_err()
+            .message
+            .contains("unknown map"));
         settings.maps = vec!["height".into()];
         settings.size = 32;
-        assert!(run_export(&project, &settings).unwrap_err().message.contains("outside"));
+        assert!(run_export(&project, &settings)
+            .unwrap_err()
+            .message
+            .contains("outside"));
         settings.size = 64;
         settings.bit_depth = 12;
-        assert!(run_export(&project, &settings).unwrap_err().message.contains("bit depth"));
+        assert!(run_export(&project, &settings)
+            .unwrap_err()
+            .message
+            .contains("bit depth"));
         settings.bit_depth = 8;
         let mut invalid = project.clone();
-        invalid.connections.retain(|c| !(c.to_node == "material" && c.to_port == "roughness"));
+        invalid
+            .connections
+            .retain(|c| !(c.to_node == "material" && c.to_port == "roughness"));
         let err = run_export(&invalid, &settings).unwrap_err();
         assert!(err.message.contains("missing input 'roughness'"));
         assert_eq!(err.node.as_deref(), Some("material"));

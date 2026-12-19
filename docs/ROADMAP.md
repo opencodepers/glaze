@@ -35,12 +35,18 @@ Shipped. This release.
 
 ## v0.4.0 - Post-processing and material layers
 
-- Material blend layers: stack several material graphs with mask-driven blending of all PBR maps, including normal blending and height/paint-through.
-- Post-processing stack per material: sharpen, blur, levels on each map, colour correction, normal intensity, AO contrast.
-- Graph groups, comments, frames and reusable subgraphs; format versioning plan for groups.
-- Preview environment presets (studio, overcast, warm/cool key) and optional thumbnail sprite export.
+Shipped. This release.
+
+- Material layers as first-class `.glaze` data (format version 2): each layer references a `material` node with its upstream node graph, an optional gray blend mask, a blend mode (`normal`, `add`, `multiply`, `overlay`, `screen`, `max`, `min`, `height`), opacity, mute and solo. The base material is the material node no layer references. v1 files load with an empty stack and save as v2.
+- Post-processing and finishing nodes in a new `post` category: `post_levels`, `box_blur`, `finish_sharpen`, `normal_from_height`, `ao_from_height`, `color_grade`, `tonemap` and `map_splitter` (basecolor, height, normal, roughness, metallic, ao, orm). Node count is 74 in eight categories.
+- Editor layers panel with add, select, rename, reorder, mute, solo and delete, blend mode/opacity/mask editing and a layer blend preview scope; post nodes in the palette and node editor.
+- Layered presets `painted_metal`, `layered_stone_wall` and `laminated_floor` (twelve presets total), with showcase renders and node demos for all eight new post nodes.
+- CLI `glaze layer list|add|remove|reorder|set` and five MCP layer tools (22 tools total); layer evaluation, blend mode, migration, determinism and tiling tests.
+- Not shipped from the original v0.4 sketch and moved forward: graph groups, comments, frames and reusable subgraphs; preview environment presets; thumbnail sprite export.
 
 ## v0.5.0 - Export interchange (USD, glTF, Unreal, Unity, EXR)
+
+Next.
 
 - Export presets for Unreal Engine, Unity, glTF 2.0, USD Preview Surface and generic ORM/DirectX pipelines (packing, naming, colour-space metadata).
 - EXR output for 16-bit float and 32-bit float data maps; OpenEXR-compatible writer or crate.
@@ -64,7 +70,7 @@ Shipped. This release.
 
 ## v1.0.0 - Parity with the big tools
 
-- Stable `.glaze` format v2 with a published migration from v1 and a compatibility guarantee.
+- Stable `.glaze` format v2 (introduced in v0.4.0) with a published migration from v1 and a compatibility guarantee.
 - Editor builds shipped in release archives for Linux, macOS and Windows, with installers/packages where practical.
 - Curated built-in material library and templates covering common game/film surfaces.
 - Performance work: multi-threaded evaluation, optional GPU compute paths, 4K maps within interactive edit budgets on mid-range hardware.

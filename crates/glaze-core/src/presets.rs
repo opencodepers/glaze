@@ -1,6 +1,6 @@
 //! Built-in example materials and the starter graph.
 //!
-//! The nine presets are complete `.glaze` projects shipped in `examples/materials/`.
+//! The twelve presets are complete `.glaze` projects shipped in `examples/materials/`.
 //! They are embedded at compile time so installed binaries can list and write them
 //! without needing the source tree.
 
@@ -88,6 +88,27 @@ pub const PRESETS: &[Preset] = &[
         file: "deco_starburst.glaze",
         source: include_str!("../../../examples/materials/deco_starburst.glaze"),
     },
+    Preset {
+        id: "painted_metal",
+        name: "Painted Metal",
+        summary: "Layered painted steel: brushed steel base, a chipped teal paint coat masked by edge wear, and cavity grime multiplied on top, finished with post nodes and a map splitter.",
+        file: "painted_metal.glaze",
+        source: include_str!("../../../examples/materials/painted_metal.glaze"),
+    },
+    Preset {
+        id: "layered_stone_wall",
+        name: "Layered Stone Wall",
+        summary: "Two-layer stone wall: worn flagstone base with edge-wear dust and a lapped layer of smaller stones blended by height mode through a band mask.",
+        file: "layered_stone_wall.glaze",
+        source: include_str!("../../../examples/materials/layered_stone_wall.glaze"),
+    },
+    Preset {
+        id: "laminated_floor",
+        name: "Laminated Floor",
+        summary: "Plank and grain timber base with a semi-gloss lacquer layer softened by box blur and a sheen overlay band, shaped by traffic and gradient masks.",
+        file: "laminated_floor.glaze",
+        source: include_str!("../../../examples/materials/laminated_floor.glaze"),
+    },
 ];
 
 /// Look up a preset by id.
@@ -121,14 +142,24 @@ pub fn starter_project(name: &str, resolution: u32) -> Project {
         env!("CARGO_PKG_VERSION"),
         node_count()
     );
-    p.add_node(Node::new("height_noise", "fbm").with_param("scale", 4).with_param("octaves", 5).with_param("seed", 7));
-    p.add_node(Node::new("base_color", "color_ramp").with_param(
-        "stops",
-        "0:#222019;0.45:#6b5c47;0.75:#a08d70;1:#d6c7ab",
-    ).with_param("mode", "smooth"));
+    p.add_node(
+        Node::new("height_noise", "fbm")
+            .with_param("scale", 4)
+            .with_param("octaves", 5)
+            .with_param("seed", 7),
+    );
+    p.add_node(
+        Node::new("base_color", "color_ramp")
+            .with_param("stops", "0:#222019;0.45:#6b5c47;0.75:#a08d70;1:#d6c7ab")
+            .with_param("mode", "smooth"),
+    );
     p.add_node(Node::new("roughness_value", "uniform").with_param("value", 0.7));
     p.add_node(Node::new("metallic_value", "uniform").with_param("value", 0.0));
-    p.add_node(Node::new("ao", "ambient_occlusion").with_param("radius", 8).with_param("intensity", 3.0));
+    p.add_node(
+        Node::new("ao", "ambient_occlusion")
+            .with_param("radius", 8)
+            .with_param("intensity", 3.0),
+    );
     p.add_node(Node::new("material", "material").with_param("normal_strength", 4.0));
     p.connect("height_noise", "out", "base_color", "in");
     p.connect("base_color", "out", "material", "base_color");

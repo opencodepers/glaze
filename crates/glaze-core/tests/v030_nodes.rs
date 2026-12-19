@@ -1,3 +1,4 @@
+#![allow(unused_mut, clippy::redundant_locals, clippy::bool_assert_comparison)]
 //! Focused tests for the v0.3.0 mask, generator and shape nodes.
 
 use glaze_core::eval::evaluate;
@@ -37,9 +38,11 @@ fn eval_output(p: &Project, port: &str) -> Image {
     }
     q.validate_strict().unwrap();
     let ev = evaluate(&q, Some(p.resolution as usize)).unwrap();
-    ev.outputs.get(&("n".to_string(), port.to_string())).expect("output port").clone()
+    ev.outputs
+        .get(&("n".to_string(), port.to_string()))
+        .expect("output port")
+        .clone()
 }
-
 
 fn set_param(p: &Project, id: &str, param: &str, value: serde_json::Value) -> Project {
     let mut q = p.clone();
@@ -55,15 +58,37 @@ fn mean(img: &Image) -> f32 {
 #[test]
 fn new_nodes_are_registered_in_the_mask_category() {
     let specs = node_specs();
-    let masks: Vec<&str> = specs.iter().filter(|s| s.category == NodeCategory::Mask).map(|s| s.id).collect();
+    let masks: Vec<&str> = specs
+        .iter()
+        .filter(|s| s.category == NodeCategory::Mask)
+        .map(|s| s.id)
+        .collect();
     assert_eq!(masks.len(), 9, "mask nodes: {masks:?}");
-    for id in ["curve_remap", "histogram_scan", "distance", "slope", "cavity", "curvature", "edge_wear", "position_mask", "gradient_mask"] {
+    for id in [
+        "curve_remap",
+        "histogram_scan",
+        "distance",
+        "slope",
+        "cavity",
+        "curvature",
+        "edge_wear",
+        "position_mask",
+        "gradient_mask",
+    ] {
         assert!(masks.contains(&id), "missing mask node {id}");
     }
-    let count = specs.iter().filter(|s| s.category == NodeCategory::Generator).count();
+    let count = specs
+        .iter()
+        .filter(|s| s.category == NodeCategory::Generator)
+        .count();
     assert_eq!(count, 27, "generator count (17 old + 10 new)");
     for spec in specs.iter().filter(|s| s.category == NodeCategory::Mask) {
-        assert_eq!(spec.outputs[0].ty, glaze_core::nodes::DataType::Gray, "{} should output gray", spec.id);
+        assert_eq!(
+            spec.outputs[0].ty,
+            glaze_core::nodes::DataType::Gray,
+            "{} should output gray",
+            spec.id
+        );
     }
 }
 
@@ -73,7 +98,9 @@ fn every_node_is_deterministic_across_two_evaluations() {
     let mut project = Project::empty("determinism");
     project.resolution = 64;
     project.add_node(Node::new("src_gray", "wave"));
-    project.add_node(Node::new("src_color", "color_ramp").with_param("stops", "0:#102040;0.5:#c08040;1:#f0e0c0"));
+    project.add_node(
+        Node::new("src_color", "color_ramp").with_param("stops", "0:#102040;0.5:#c08040;1:#f0e0c0"),
+    );
     project.connect("src_gray", "out", "src_color", "in");
     project.add_node(Node::new("u", "uniform").with_param("value", 0.5));
     project.add_node(Node::new("mat", "material"));
@@ -104,7 +131,11 @@ fn every_node_is_deterministic_across_two_evaluations() {
     let b = evaluate(&project, Some(64)).unwrap();
     assert_eq!(a.outputs.len(), b.outputs.len());
     for (key, img) in &a.outputs {
-        assert_eq!(img, b.outputs.get(key).unwrap(), "node output {key:?} is not deterministic");
+        assert_eq!(
+            img,
+            b.outputs.get(key).unwrap(),
+            "node output {key:?} is not deterministic"
+        );
     }
     let reports = tile_check_maps(&a.material);
     assert!(all_seamless(&reports));
@@ -124,8 +155,14 @@ fn presets_use_the_new_mask_and_scatter_nodes() {
     assert!(worn.nodes.iter().any(|n| n.node_type == "edge_wear"));
     assert!(worn.nodes.iter().any(|n| n.node_type == "cavity"));
     let terrazzo = glaze_core::presets::load_preset("terrazzo_tiles").unwrap();
-    assert!(terrazzo.nodes.iter().any(|n| n.node_type == "tile_generator"));
-    assert!(terrazzo.nodes.iter().any(|n| n.node_type == "scatter_points"));
+    assert!(terrazzo
+        .nodes
+        .iter()
+        .any(|n| n.node_type == "tile_generator"));
+    assert!(terrazzo
+        .nodes
+        .iter()
+        .any(|n| n.node_type == "scatter_points"));
     let deco = glaze_core::presets::load_preset("deco_starburst").unwrap();
     assert!(deco.nodes.iter().any(|n| n.node_type == "starburst"));
     assert!(deco.nodes.iter().any(|n| n.node_type == "gradient_mask"));
@@ -133,8 +170,16 @@ fn presets_use_the_new_mask_and_scatter_nodes() {
 
 fn gen_nodes() -> Vec<&'static str> {
     vec![
-        "tile_generator", "scatter_points", "scatter_splines", "splatter", "starburst",
-        "pavement", "brick_variants", "rounded_polygon", "arcs", "rings",
+        "tile_generator",
+        "scatter_points",
+        "scatter_splines",
+        "splatter",
+        "starburst",
+        "pavement",
+        "brick_variants",
+        "rounded_polygon",
+        "arcs",
+        "rings",
     ]
 }
 
@@ -151,7 +196,11 @@ fn new_generators_produce_non_trivial_tiling_outputs() {
             assert!(report.seamless, "{id}.{} has a seam: {report:?}", port.name);
             if port.ty == glaze_core::nodes::DataType::Gray {
                 let m = mean(&img);
-                assert!(m > 0.01 && m < 0.99, "{id}.{} looks empty or saturated (mean {m})", port.name);
+                assert!(
+                    m > 0.01 && m < 0.99,
+                    "{id}.{} looks empty or saturated (mean {m})",
+                    port.name
+                );
             }
             if !unique.contains(&img) {
                 unique.push(img);
@@ -159,8 +208,14 @@ fn new_generators_produce_non_trivial_tiling_outputs() {
         }
     }
     // Distinct nodes must not all collapse to the same image.
-    let total: usize = gen_nodes().iter().map(|id| glaze_core::nodes::node_spec(id).unwrap().outputs.len()).sum();
-    assert!(unique.len() > total / 2, "generator outputs look duplicated");
+    let total: usize = gen_nodes()
+        .iter()
+        .map(|id| glaze_core::nodes::node_spec(id).unwrap().outputs.len())
+        .sum();
+    assert!(
+        unique.len() > total / 2,
+        "generator outputs look duplicated"
+    );
 }
 
 #[test]
@@ -168,10 +223,20 @@ fn shape_nodes_have_multiple_channels_that_differ() {
     for id in ["rounded_polygon", "arcs", "rings"] {
         let p = project_with(id);
         let spec = glaze_core::nodes::node_spec(id).unwrap();
-        assert!(spec.outputs.len() >= 2, "{id} must expose multiple channels");
-        let imgs: Vec<Image> = spec.outputs.iter().map(|o| eval_output(&p, o.name)).collect();
+        assert!(
+            spec.outputs.len() >= 2,
+            "{id} must expose multiple channels"
+        );
+        let imgs: Vec<Image> = spec
+            .outputs
+            .iter()
+            .map(|o| eval_output(&p, o.name))
+            .collect();
         for img in &imgs {
-            assert!(img.gray_data().iter().any(|&v| v > 0.05), "{id} channel is empty");
+            assert!(
+                img.gray_data().iter().any(|&v| v > 0.05),
+                "{id} channel is empty"
+            );
         }
         assert_ne!(imgs[0], imgs[1], "{id} channels must differ");
         if spec.outputs.len() == 3 {
@@ -185,7 +250,10 @@ fn mask_nodes_respond_to_inputs_and_parameters() {
     // curve_remap maps 0..1 through the curve, and invert flips it.
     let p = project_with("curve_remap");
     let out = eval_output(&p, "out");
-    assert!(mean(&out) > 0.35 && mean(&out) < 0.65, "default S-curve keeps mid-grey mean");
+    assert!(
+        mean(&out) > 0.35 && mean(&out) < 0.65,
+        "default S-curve keeps mid-grey mean"
+    );
     let mut pinv = p.clone();
     let pinv = set_param(&pinv, "n", "invert", serde_json::json!(true));
     let inv = eval_output(&pinv, "out");
@@ -199,7 +267,10 @@ fn mask_nodes_respond_to_inputs_and_parameters() {
     assert!(mean(&scan) > 0.3 && mean(&scan) < 0.7);
     let ph = set_param(&ph, "n", "position", serde_json::json!(0.75));
     let scan_hi = eval_output(&ph, "out");
-    assert!(mean(&scan_hi) < mean(&scan) - 0.15, "higher scan position keeps fewer pixels bright");
+    assert!(
+        mean(&scan_hi) < mean(&scan) - 0.15,
+        "higher scan position keeps fewer pixels bright"
+    );
 
     // slope is zero on a flat input and positive on a wave.
     let mut ps = Project::empty("slope");
@@ -208,7 +279,10 @@ fn mask_nodes_respond_to_inputs_and_parameters() {
     ps.add_node(Node::new("n", "slope"));
     ps.connect("flat", "out", "n", "in");
     let flat = eval_output(&ps, "out");
-    assert!(flat.gray_data().iter().all(|&v| v < 1e-4), "flat slope must be zero");
+    assert!(
+        flat.gray_data().iter().all(|&v| v < 1e-4),
+        "flat slope must be zero"
+    );
     let mut pw = Project::empty("slope-wave");
     pw.resolution = 64;
     pw.add_node(Node::new("wave", "wave"));
@@ -220,8 +294,17 @@ fn mask_nodes_respond_to_inputs_and_parameters() {
     // distance is 1 at the boundary and fades to 0 at the radius, respects mode.
     let mut pd = Project::empty("distance");
     pd.resolution = 64;
-    pd.add_node(Node::new("shape", "shape").with_param("repeat_x", 2).with_param("repeat_y", 2).with_param("size", 0.7));
-    pd.add_node(Node::new("n", "distance").with_param("radius", 0.08).with_param("mode", "inside"));
+    pd.add_node(
+        Node::new("shape", "shape")
+            .with_param("repeat_x", 2)
+            .with_param("repeat_y", 2)
+            .with_param("size", 0.7),
+    );
+    pd.add_node(
+        Node::new("n", "distance")
+            .with_param("radius", 0.08)
+            .with_param("mode", "inside"),
+    );
     pd.connect("shape", "out", "n", "in");
     let din = eval_output(&pd, "out");
     assert!(mean(&din) > 0.01 && mean(&din) < 0.6);
@@ -236,9 +319,15 @@ fn mask_nodes_respond_to_inputs_and_parameters() {
         pf.connect("flat", "out", "n", "in");
         let o = eval_output(&pf, "out");
         if id == "cavity" {
-            assert!(o.gray_data().iter().all(|&v| v < 1e-4), "flat cavity must be zero");
+            assert!(
+                o.gray_data().iter().all(|&v| v < 1e-4),
+                "flat cavity must be zero"
+            );
         } else {
-            assert!(o.gray_data().iter().all(|&v| (v - 0.5).abs() < 1e-4), "flat curvature must be 0.5");
+            assert!(
+                o.gray_data().iter().all(|&v| (v - 0.5).abs() < 1e-4),
+                "flat curvature must be 0.5"
+            );
         }
     }
 
@@ -249,7 +338,10 @@ fn mask_nodes_respond_to_inputs_and_parameters() {
     pe.add_node(Node::new("n", "edge_wear"));
     pe.connect("shape", "out", "n", "in");
     let wear = eval_output(&pe, "out");
-    assert!(wear.gray_data().iter().any(|&v| v > 0.1), "edge wear must react to edges");
+    assert!(
+        wear.gray_data().iter().any(|&v| v > 0.1),
+        "edge wear must react to edges"
+    );
     pe.add_node(Node::new("white", "uniform").with_param("value", 1.0));
     pe.connect("white", "out", "n", "noise");
     let pe = set_param(&pe, "n", "noise_amount", serde_json::json!(1.0));
@@ -260,7 +352,11 @@ fn mask_nodes_respond_to_inputs_and_parameters() {
     assert!(mean(&worn) < mean(&wear));
 
     // position and gradient masks stay in 0..1 and invert cleanly.
-    for (id, param, value) in [("position_mask", "axis", "radial"), ("position_mask", "axis", "angle"), ("gradient_mask", "profile", "sine")] {
+    for (id, param, value) in [
+        ("position_mask", "axis", "radial"),
+        ("position_mask", "axis", "angle"),
+        ("gradient_mask", "profile", "sine"),
+    ] {
         let mut pm = project_with(id);
         let pm = set_param(&pm, "n", param, serde_json::json!(value));
         let a = eval_output(&pm, "out");
@@ -277,7 +373,15 @@ fn mask_nodes_respond_to_inputs_and_parameters() {
 
 #[test]
 fn seeded_generators_change_with_seed_but_tile() {
-    for id in ["tile_generator", "scatter_points", "scatter_splines", "splatter", "starburst", "pavement", "brick_variants"] {
+    for id in [
+        "tile_generator",
+        "scatter_points",
+        "scatter_splines",
+        "splatter",
+        "starburst",
+        "pavement",
+        "brick_variants",
+    ] {
         let p = project_with(id);
         let spec = glaze_core::nodes::node_spec(id).unwrap();
         let first = spec.outputs[0].name;
@@ -287,7 +391,14 @@ fn seeded_generators_change_with_seed_but_tile() {
         assert_ne!(a, b, "{id} should change with seed");
         // Seeded generators with a default seed of 1 already vary between seeds.
     }
-    for id in ["tile_generator", "scatter_points", "scatter_splines", "splatter", "starburst", "pavement"] {
+    for id in [
+        "tile_generator",
+        "scatter_points",
+        "scatter_splines",
+        "splatter",
+        "starburst",
+        "pavement",
+    ] {
         let p = project_with(id);
         let spec = glaze_core::nodes::node_spec(id).unwrap();
         for port in spec.outputs {
@@ -305,7 +416,10 @@ fn brick_variants_rows_and_colour_channels_work() {
     let c = eval_output(&p, "color");
     assert_eq!(h.color, false);
     assert_eq!(c.color, true);
-    assert!(h.gray_data().iter().any(|&v| v < 0.05), "mortar should reach near 0");
+    assert!(
+        h.gray_data().iter().any(|&v| v < 0.05),
+        "mortar should reach near 0"
+    );
     assert!(h.gray_data().iter().any(|&v| v > 0.6), "bricks should rise");
     let report = tile_check_image("brick_variants.out", &h);
     assert!(report.seamless);

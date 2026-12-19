@@ -1,0 +1,103 @@
+{
+  "format": "glaze",
+  "version": 2,
+  "name": "Node demo: ao_from_height",
+  "description": "Showcase project for the ao_from_height post node.",
+  "resolution": 512,
+  "seed": 11,
+  "nodes": [
+    {
+      "id": "src",
+      "type": "tiles",
+      "params": {
+        "rows": 4,
+        "cols": 4,
+        "gap": 0.03,
+        "bevel": 0.08,
+        "variation": 0.2,
+        "seed": 6
+      }
+    },
+    {
+      "id": "node",
+      "type": "ao_from_height",
+      "params": {
+        "radius": 10.0,
+        "intensity": 3.5
+      }
+    },
+    {
+      "id": "rough",
+      "type": "uniform",
+      "params": {
+        "value": 0.65
+      }
+    },
+    {
+      "id": "metal",
+      "type": "uniform",
+      "params": {
+        "value": 0.0
+      }
+    },
+    {
+      "id": "mat",
+      "type": "material",
+      "params": {
+        "normal_strength": 6.0
+      }
+    },
+    {
+      "id": "ramp",
+      "type": "color_ramp",
+      "params": {
+        "stops": "0:#2a241e;0.5:#a08c70;1:#f4e8d2",
+        "mode": "smooth"
+      }
+    }
+  ],
+  "connections": [
+    {
+      "from_node": "src",
+      "from_port": "out",
+      "to_node": "node",
+      "to_port": "height"
+    },
+    {
+      "from_node": "src",
+      "from_port": "out",
+      "to_node": "ramp",
+      "to_port": "in"
+    },
+    {
+      "from_node": "ramp",
+      "from_port": "out",
+      "to_node": "mat",
+      "to_port": "base_color"
+    },
+    {
+      "from_node": "src",
+      "from_port": "out",
+      "to_node": "mat",
+      "to_port": "height"
+    },
+    {
+      "from_node": "node",
+      "from_port": "out",
+      "to_node": "mat",
+      "to_port": "ao"
+    },
+    {
+      "from_node": "rough",
+      "from_port": "out",
+      "to_node": "mat",
+      "to_port": "roughness"
+    },
+    {
+      "from_node": "metal",
+      "from_port": "out",
+      "to_node": "mat",
+      "to_port": "metallic"
+    }
+  ]
+}

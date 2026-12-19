@@ -1,0 +1,656 @@
+{
+  "format": "glaze",
+  "version": 2,
+  "name": "Laminated Floor",
+  "description": "Laminated timber floor: a plank and grain base, a semi-gloss lacquer layer softened with box blur and finished levels, and a sheen overlay band. Edge wear and a traffic mask shape the layers.",
+  "resolution": 1024,
+  "seed": 403,
+  "nodes": [
+    {
+      "id": "plank_warp",
+      "type": "value_noise",
+      "params": {
+        "scale": 2,
+        "contrast": 1.2,
+        "seed": 39
+      }
+    },
+    {
+      "id": "planks_raw",
+      "type": "bricks",
+      "params": {
+        "rows": 4,
+        "cols": 2,
+        "offset": 0.5,
+        "gap": 0.012,
+        "bevel": 0.02,
+        "variation": 0.4,
+        "seed": 31
+      }
+    },
+    {
+      "id": "planks",
+      "type": "warp",
+      "params": {
+        "amount": 0.004
+      }
+    },
+    {
+      "id": "grain",
+      "type": "wave",
+      "params": {
+        "angle": 90,
+        "frequency": 15,
+        "phase": 0.0,
+        "wave_type": "sine",
+        "warp": 0.5,
+        "warp_scale": 3,
+        "seed": 33
+      }
+    },
+    {
+      "id": "fine",
+      "type": "fbm",
+      "params": {
+        "scale": 44,
+        "octaves": 4,
+        "gain": 0.55,
+        "contrast": 1.5,
+        "seed": 35
+      }
+    },
+    {
+      "id": "height_grain",
+      "type": "blend_gray",
+      "params": {
+        "mode": "add",
+        "opacity": 0.12
+      }
+    },
+    {
+      "id": "height_raw",
+      "type": "blend_gray",
+      "params": {
+        "mode": "overlay",
+        "opacity": 0.35
+      }
+    },
+    {
+      "id": "base_height",
+      "type": "post_levels",
+      "params": {
+        "in_low": 0.02,
+        "in_high": 0.98,
+        "gamma": 1.0,
+        "contrast": 1.04,
+        "out_low": 0.0,
+        "out_high": 1.0
+      }
+    },
+    {
+      "id": "wood_palette",
+      "type": "color_ramp",
+      "params": {
+        "mode": "smooth",
+        "stops": "0:#35231a;0.5:#76563a;1:#b68d61"
+      }
+    },
+    {
+      "id": "wood_grade",
+      "type": "color_grade",
+      "params": {
+        "temperature": 0.08,
+        "tint": 0.02,
+        "saturation": 1.05,
+        "contrast": 1.05,
+        "lift": 0.0,
+        "gain": 1.0
+      }
+    },
+    {
+      "id": "wood_tone",
+      "type": "tonemap",
+      "params": {
+        "exposure": 0.1,
+        "mode": "aces",
+        "saturation": 0.95
+      }
+    },
+    {
+      "id": "joint_shade",
+      "type": "color_ramp",
+      "params": {
+        "mode": "linear",
+        "stops": "0:#1a120c;1:#ffffff"
+      }
+    },
+    {
+      "id": "base_color",
+      "type": "blend",
+      "params": {
+        "mode": "multiply",
+        "opacity": 0.7
+      }
+    },
+    {
+      "id": "rough0",
+      "type": "levels",
+      "params": {
+        "in_low": 0.0,
+        "in_high": 1.0,
+        "gamma": 0.9,
+        "out_low": 0.58,
+        "out_high": 0.86
+      }
+    },
+    {
+      "id": "base_rough",
+      "type": "blend_gray",
+      "params": {
+        "mode": "add",
+        "opacity": 0.08
+      }
+    },
+    {
+      "id": "base_metal",
+      "type": "uniform",
+      "params": {
+        "value": 0.0
+      }
+    },
+    {
+      "id": "base_ao",
+      "type": "ao_from_height",
+      "params": {
+        "radius": 7,
+        "intensity": 2.2
+      }
+    },
+    {
+      "id": "base_material",
+      "type": "material",
+      "params": {
+        "normal_strength": 5.5
+      }
+    },
+    {
+      "id": "traffic",
+      "type": "fbm",
+      "params": {
+        "scale": 3,
+        "octaves": 5,
+        "gain": 0.55,
+        "contrast": 1.3,
+        "seed": 43
+      }
+    },
+    {
+      "id": "lacquer_raw",
+      "type": "levels",
+      "params": {
+        "in_low": 0.34,
+        "in_high": 0.6,
+        "gamma": 1.0,
+        "out_low": 0.0,
+        "out_high": 1.0
+      }
+    },
+    {
+      "id": "lacquer_mask",
+      "type": "box_blur",
+      "params": {
+        "radius": 6.0
+      }
+    },
+    {
+      "id": "lacquer_palette",
+      "type": "color_ramp",
+      "params": {
+        "mode": "smooth",
+        "stops": "0:#8f6842;0.5:#c49668;1:#e9c697"
+      }
+    },
+    {
+      "id": "lacquer_grade",
+      "type": "color_grade",
+      "params": {
+        "temperature": 0.05,
+        "tint": 0.0,
+        "saturation": 0.96,
+        "contrast": 1.03,
+        "lift": 0.0,
+        "gain": 1.0
+      }
+    },
+    {
+      "id": "lacquer_color",
+      "type": "tonemap",
+      "params": {
+        "exposure": 0.06,
+        "mode": "aces",
+        "saturation": 0.95
+      }
+    },
+    {
+      "id": "lacquer_height_blur",
+      "type": "box_blur",
+      "params": {
+        "radius": 2.5
+      }
+    },
+    {
+      "id": "lacquer_height",
+      "type": "post_levels",
+      "params": {
+        "in_low": 0.02,
+        "in_high": 0.98,
+        "gamma": 1.0,
+        "contrast": 1.02,
+        "out_low": 0.02,
+        "out_high": 0.98
+      }
+    },
+    {
+      "id": "lacquer_rough",
+      "type": "levels",
+      "params": {
+        "in_low": 0.0,
+        "in_high": 1.0,
+        "gamma": 1.0,
+        "out_low": 0.16,
+        "out_high": 0.32
+      }
+    },
+    {
+      "id": "lacquer_metal",
+      "type": "uniform",
+      "params": {
+        "value": 0.0
+      }
+    },
+    {
+      "id": "lacquer_ao",
+      "type": "ao_from_height",
+      "params": {
+        "radius": 5,
+        "intensity": 1.6
+      }
+    },
+    {
+      "id": "lacquer_material",
+      "type": "material",
+      "params": {
+        "normal_strength": 2.5
+      }
+    },
+    {
+      "id": "sheen_palette",
+      "type": "color_ramp",
+      "params": {
+        "mode": "smooth",
+        "stops": "0:#d9be94;1:#fff2d8"
+      }
+    },
+    {
+      "id": "sheen_grade",
+      "type": "color_grade",
+      "params": {
+        "temperature": 0.03,
+        "tint": 0.0,
+        "saturation": 0.8,
+        "contrast": 1.0,
+        "lift": 0.0,
+        "gain": 1.0
+      }
+    },
+    {
+      "id": "sheen_color",
+      "type": "tonemap",
+      "params": {
+        "exposure": 0.08,
+        "mode": "aces",
+        "saturation": 1.0
+      }
+    },
+    {
+      "id": "sheen_rough",
+      "type": "uniform",
+      "params": {
+        "value": 0.22
+      }
+    },
+    {
+      "id": "sheen_metal",
+      "type": "uniform",
+      "params": {
+        "value": 0.0
+      }
+    },
+    {
+      "id": "sheen_ao",
+      "type": "uniform",
+      "params": {
+        "value": 1.0
+      }
+    },
+    {
+      "id": "sheen_material",
+      "type": "material",
+      "params": {
+        "normal_strength": 2.0
+      }
+    },
+    {
+      "id": "sheen_mask",
+      "type": "gradient_mask",
+      "params": {
+        "angle": 90,
+        "repeat": 1,
+        "offset": 0.1,
+        "profile": "smooth"
+      }
+    }
+  ],
+  "connections": [
+    {
+      "from_node": "planks_raw",
+      "from_port": "out",
+      "to_node": "planks",
+      "to_port": "image"
+    },
+    {
+      "from_node": "plank_warp",
+      "from_port": "out",
+      "to_node": "planks",
+      "to_port": "warp_x"
+    },
+    {
+      "from_node": "grain",
+      "from_port": "out",
+      "to_node": "height_grain",
+      "to_port": "a"
+    },
+    {
+      "from_node": "fine",
+      "from_port": "out",
+      "to_node": "height_grain",
+      "to_port": "b"
+    },
+    {
+      "from_node": "planks",
+      "from_port": "out",
+      "to_node": "height_grain",
+      "to_port": "mask"
+    },
+    {
+      "from_node": "planks",
+      "from_port": "out",
+      "to_node": "height_raw",
+      "to_port": "a"
+    },
+    {
+      "from_node": "height_grain",
+      "from_port": "out",
+      "to_node": "height_raw",
+      "to_port": "b"
+    },
+    {
+      "from_node": "planks",
+      "from_port": "out",
+      "to_node": "height_raw",
+      "to_port": "mask"
+    },
+    {
+      "from_node": "height_raw",
+      "from_port": "out",
+      "to_node": "base_height",
+      "to_port": "in"
+    },
+    {
+      "from_node": "grain",
+      "from_port": "out",
+      "to_node": "wood_palette",
+      "to_port": "in"
+    },
+    {
+      "from_node": "wood_palette",
+      "from_port": "out",
+      "to_node": "wood_grade",
+      "to_port": "in"
+    },
+    {
+      "from_node": "wood_grade",
+      "from_port": "out",
+      "to_node": "wood_tone",
+      "to_port": "in"
+    },
+    {
+      "from_node": "planks",
+      "from_port": "out",
+      "to_node": "joint_shade",
+      "to_port": "in"
+    },
+    {
+      "from_node": "wood_tone",
+      "from_port": "out",
+      "to_node": "base_color",
+      "to_port": "a"
+    },
+    {
+      "from_node": "joint_shade",
+      "from_port": "out",
+      "to_node": "base_color",
+      "to_port": "b"
+    },
+    {
+      "from_node": "planks",
+      "from_port": "out",
+      "to_node": "rough0",
+      "to_port": "in"
+    },
+    {
+      "from_node": "rough0",
+      "from_port": "out",
+      "to_node": "base_rough",
+      "to_port": "a"
+    },
+    {
+      "from_node": "fine",
+      "from_port": "out",
+      "to_node": "base_rough",
+      "to_port": "b"
+    },
+    {
+      "from_node": "base_height",
+      "from_port": "out",
+      "to_node": "base_ao",
+      "to_port": "height"
+    },
+    {
+      "from_node": "base_color",
+      "from_port": "out",
+      "to_node": "base_material",
+      "to_port": "base_color"
+    },
+    {
+      "from_node": "base_height",
+      "from_port": "out",
+      "to_node": "base_material",
+      "to_port": "height"
+    },
+    {
+      "from_node": "base_rough",
+      "from_port": "out",
+      "to_node": "base_material",
+      "to_port": "roughness"
+    },
+    {
+      "from_node": "base_metal",
+      "from_port": "out",
+      "to_node": "base_material",
+      "to_port": "metallic"
+    },
+    {
+      "from_node": "base_ao",
+      "from_port": "out",
+      "to_node": "base_material",
+      "to_port": "ao"
+    },
+    {
+      "from_node": "traffic",
+      "from_port": "out",
+      "to_node": "lacquer_raw",
+      "to_port": "in"
+    },
+    {
+      "from_node": "lacquer_raw",
+      "from_port": "out",
+      "to_node": "lacquer_mask",
+      "to_port": "in"
+    },
+    {
+      "from_node": "traffic",
+      "from_port": "out",
+      "to_node": "lacquer_palette",
+      "to_port": "in"
+    },
+    {
+      "from_node": "lacquer_palette",
+      "from_port": "out",
+      "to_node": "lacquer_grade",
+      "to_port": "in"
+    },
+    {
+      "from_node": "lacquer_grade",
+      "from_port": "out",
+      "to_node": "lacquer_color",
+      "to_port": "in"
+    },
+    {
+      "from_node": "base_height",
+      "from_port": "out",
+      "to_node": "lacquer_height_blur",
+      "to_port": "in"
+    },
+    {
+      "from_node": "lacquer_height_blur",
+      "from_port": "out",
+      "to_node": "lacquer_height",
+      "to_port": "in"
+    },
+    {
+      "from_node": "traffic",
+      "from_port": "out",
+      "to_node": "lacquer_rough",
+      "to_port": "in"
+    },
+    {
+      "from_node": "lacquer_height",
+      "from_port": "out",
+      "to_node": "lacquer_ao",
+      "to_port": "height"
+    },
+    {
+      "from_node": "lacquer_color",
+      "from_port": "out",
+      "to_node": "lacquer_material",
+      "to_port": "base_color"
+    },
+    {
+      "from_node": "lacquer_height",
+      "from_port": "out",
+      "to_node": "lacquer_material",
+      "to_port": "height"
+    },
+    {
+      "from_node": "lacquer_rough",
+      "from_port": "out",
+      "to_node": "lacquer_material",
+      "to_port": "roughness"
+    },
+    {
+      "from_node": "lacquer_metal",
+      "from_port": "out",
+      "to_node": "lacquer_material",
+      "to_port": "metallic"
+    },
+    {
+      "from_node": "lacquer_ao",
+      "from_port": "out",
+      "to_node": "lacquer_material",
+      "to_port": "ao"
+    },
+    {
+      "from_node": "base_height",
+      "from_port": "out",
+      "to_node": "sheen_palette",
+      "to_port": "in"
+    },
+    {
+      "from_node": "sheen_palette",
+      "from_port": "out",
+      "to_node": "sheen_grade",
+      "to_port": "in"
+    },
+    {
+      "from_node": "sheen_grade",
+      "from_port": "out",
+      "to_node": "sheen_color",
+      "to_port": "in"
+    },
+    {
+      "from_node": "sheen_color",
+      "from_port": "out",
+      "to_node": "sheen_material",
+      "to_port": "base_color"
+    },
+    {
+      "from_node": "base_height",
+      "from_port": "out",
+      "to_node": "sheen_material",
+      "to_port": "height"
+    },
+    {
+      "from_node": "sheen_rough",
+      "from_port": "out",
+      "to_node": "sheen_material",
+      "to_port": "roughness"
+    },
+    {
+      "from_node": "sheen_metal",
+      "from_port": "out",
+      "to_node": "sheen_material",
+      "to_port": "metallic"
+    },
+    {
+      "from_node": "sheen_ao",
+      "from_port": "out",
+      "to_node": "sheen_material",
+      "to_port": "ao"
+    }
+  ],
+  "layers": [
+    {
+      "id": "lacquer",
+      "name": "Lacquer coat",
+      "material": "lacquer_material",
+      "mode": "normal",
+      "opacity": 0.55,
+      "mask": {
+        "from_node": "lacquer_mask",
+        "from_port": "out"
+      }
+    },
+    {
+      "id": "sheen",
+      "name": "Sheen band",
+      "material": "sheen_material",
+      "mode": "overlay",
+      "opacity": 0.22,
+      "mask": {
+        "from_node": "sheen_mask",
+        "from_port": "out"
+      }
+    }
+  ]
+}

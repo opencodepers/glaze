@@ -11,14 +11,21 @@ use crate::graph::Project;
 use crate::image::Image;
 use crate::nodes::{node_spec, DataType, NodeCategory, NodeSpec, Params};
 use crate::noise::{
-    billow, fbm, hash_cell, perlin01, perlin_signed, ridged, simplex01, turbulence, value01,
-    worley,
+    billow, fbm, hash_cell, perlin01, perlin_signed, ridged, simplex01, turbulence, value01, worley,
 };
 use std::collections::BTreeMap;
 use std::f32::consts::TAU;
 
 /// Canonical map keys of an exported material.
-pub const MAP_KEYS: [&str; 7] = ["basecolor", "height", "normal", "roughness", "metallic", "ao", "orm"];
+pub const MAP_KEYS: [&str; 7] = [
+    "basecolor",
+    "height",
+    "normal",
+    "roughness",
+    "metallic",
+    "ao",
+    "orm",
+];
 
 /// The complete PBR map set resolved from a graph.
 #[derive(Debug, Clone)]
@@ -86,7 +93,9 @@ pub struct Evaluation {
 pub fn evaluate(project: &Project, resolution: Option<usize>) -> Result<Evaluation> {
     project.validate_strict()?;
     let size = resolution.unwrap_or(project.resolution as usize);
-    if !(crate::graph::MIN_RESOLUTION as usize..=crate::graph::MAX_RESOLUTION as usize).contains(&size) {
+    if !(crate::graph::MIN_RESOLUTION as usize..=crate::graph::MAX_RESOLUTION as usize)
+        .contains(&size)
+    {
         return Err(GlazeError::usage(format!(
             "resolution {size} is outside the allowed range {}..={}",
             crate::graph::MIN_RESOLUTION,
@@ -133,14 +142,55 @@ pub fn evaluate(project: &Project, resolution: Option<usize>) -> Result<Evaluati
         }
     }
 
-    let material = resolve_material(project, &outputs)?;
-    Ok(Evaluation { resolution: size, outputs, material, order })
+    let mut material = resolve_material(project, &outputs)?;
+
+    // Blend active layers over the base material in stack order.
+    if !project.layers.is_empty() {
+        let any_solo = project.layers.iter().any(|l| l.solo);
+        for layer in &project.layers {
+            if layer.muted || (any_solo && !layer.solo) {
+                continue;
+            }
+            let top = resolve_material_node(project, &outputs, &layer.material)?;
+            let mask = match &layer.mask {
+                Some(m) => Some(
+                    outputs
+                        .get(&(m.from_node.clone(), m.from_port.clone()))
+                        .cloned()
+                        .ok_or_else(|| {
+                            GlazeError::evaluation(format!(
+                                "missing evaluated mask output '{}.{}'",
+                                m.from_node, m.from_port
+                            ))
+                            .with_node(m.from_node.clone())
+                            .with_port(m.from_port.clone())
+                        })?,
+                ),
+                None => None,
+            };
+            crate::layers::blend_layer_into(
+                &mut material,
+                &top,
+                &layer.mode,
+                layer.opacity,
+                mask.as_ref(),
+            )?;
+        }
+    }
+    Ok(Evaluation {
+        resolution: size,
+        outputs,
+        material,
+        order,
+    })
 }
 
-fn resolve_material(
+fn resolve_material_node(
     project: &Project,
     outputs: &BTreeMap<(String, String), Image>,
+    material_id: &str,
 ) -> Result<MaterialMaps> {
+    let _ = project;
     let get_output = |id: &str, port: &str| -> Result<Image> {
         outputs
             .get(&(id.to_string(), port.to_string()))
@@ -151,20 +201,40 @@ fn resolve_material(
                     .with_port(port)
             })
     };
-    let material_node = project.nodes.iter().find(|n| n.node_type == "material");
+    Ok(MaterialMaps {
+        base_color: get_output(material_id, "base_color")?,
+        height: get_output(material_id, "height")?,
+        normal: get_output(material_id, "normal")?,
+        roughness: get_output(material_id, "roughness")?,
+        metallic: get_output(material_id, "metallic")?,
+        ao: get_output(material_id, "ao")?,
+        orm: get_output(material_id, "packed_orm")?,
+    })
+}
+
+fn resolve_material(
+    project: &Project,
+    outputs: &BTreeMap<(String, String), Image>,
+) -> Result<MaterialMaps> {
+    let material_node = project
+        .base_material_node()
+        .or_else(|| project.nodes.iter().find(|n| n.node_type == "material"));
     if let Some(m) = material_node {
-        return Ok(MaterialMaps {
-            base_color: get_output(&m.id, "base_color")?,
-            height: get_output(&m.id, "height")?,
-            normal: get_output(&m.id, "normal")?,
-            roughness: get_output(&m.id, "roughness")?,
-            metallic: get_output(&m.id, "metallic")?,
-            ao: get_output(&m.id, "ao")?,
-            orm: get_output(&m.id, "packed_orm")?,
-        });
+        return resolve_material_node(project, outputs, &m.id);
     }
 
     // Fallback: output marker nodes.
+    let get_output = |id: &str, port: &str| -> Result<Image> {
+        outputs
+            .get(&(id.to_string(), port.to_string()))
+            .cloned()
+            .ok_or_else(|| {
+                GlazeError::evaluation(format!("missing evaluated output '{id}.{port}'"))
+                    .with_node(id)
+                    .with_port(port)
+            })
+    };
+    let _ = &get_output;
     let marker_input = |node_type: &str| -> Result<Image> {
         let node = project
             .nodes
@@ -192,10 +262,24 @@ fn resolve_material(
     let ao = marker_input("pbr_ao")?.to_gray();
     let normal = compute_normal(&height, 4.0);
     let orm = pack_orm(&ao, &roughness, &metallic, ao.width, ao.height);
-    Ok(MaterialMaps { base_color, height, normal, roughness, metallic, ao, orm })
+    Ok(MaterialMaps {
+        base_color,
+        height,
+        normal,
+        roughness,
+        metallic,
+        ao,
+        orm,
+    })
 }
 
-fn pack_orm(ao: &Image, roughness: &Image, metallic: &Image, w: usize, h: usize) -> Image {
+pub(crate) fn pack_orm(
+    ao: &Image,
+    roughness: &Image,
+    metallic: &Image,
+    w: usize,
+    h: usize,
+) -> Image {
     let mut out = Image::new_rgba(w, h, [0.0, 0.0, 0.0, 1.0]);
     for i in 0..w * h {
         out.rgba_data_mut()[i] = [
@@ -358,7 +442,11 @@ fn eval_node<'a>(
                     _ => x.hypot(y) / r,
                 };
                 if soft <= 1e-5 {
-                    if d <= 1.0 { 1.0 } else { 0.0 }
+                    if d <= 1.0 {
+                        1.0
+                    } else {
+                        0.0
+                    }
                 } else {
                     let e = (soft / r).max(1e-4);
                     smoothstep(1.0 + e * 0.5, 1.0 - e * 0.5, d)
@@ -469,7 +557,11 @@ fn eval_node<'a>(
             gray(&|u, v| {
                 let c = ((u * cols).floor() as i64 + (v * rows).floor() as i64).rem_euclid(2);
                 let val = if c == 1 { 1.0 } else { 0.0 };
-                if flip { 1.0 - val } else { val }
+                if flip {
+                    1.0 - val
+                } else {
+                    val
+                }
             })
         }
         "perlin" => {
@@ -663,7 +755,11 @@ fn eval_node<'a>(
             for i in 0..w * h {
                 let x = img.gray_data()[i];
                 let t = if denom.abs() < 1e-6 {
-                    if x >= in_high { 1.0 } else { 0.0 }
+                    if x >= in_high {
+                        1.0
+                    } else {
+                        0.0
+                    }
                 } else {
                     ((x - in_low) / denom).clamp(0.0, 1.0)
                 };
@@ -698,7 +794,11 @@ fn eval_node<'a>(
             for i in 0..w * h {
                 let x = img.gray_data()[i];
                 out.gray_data_mut()[i] = if soft <= 1e-6 {
-                    if x >= t { 1.0 } else { 0.0 }
+                    if x >= t {
+                        1.0
+                    } else {
+                        0.0
+                    }
                 } else {
                     smoothstep(t - soft, t + soft, x)
                 };
@@ -816,7 +916,8 @@ fn eval_node<'a>(
                 for x in 0..w {
                     let u = (x as f32 + 0.5) / w as f32;
                     let off = (map.sample_channel(u, v, 0) - 0.5) * 2.0 * strength;
-                    out.gray_data_mut()[idx] = clamp01(img.sample_channel(u + off * ca, v + off * sa, 0));
+                    out.gray_data_mut()[idx] =
+                        clamp01(img.sample_channel(u + off * ca, v + off * sa, 0));
                     idx += 1;
                 }
             }
@@ -866,7 +967,8 @@ fn eval_node<'a>(
                         hsv[2] = clamp01(hsv[2] * (1.0 + v1 * variation * 0.8));
                         rgb = hsv_to_rgb(hsv);
                     }
-                    out.rgba_data_mut()[idx] = [clamp01(rgb[0]), clamp01(rgb[1]), clamp01(rgb[2]), 1.0];
+                    out.rgba_data_mut()[idx] =
+                        [clamp01(rgb[0]), clamp01(rgb[1]), clamp01(rgb[2]), 1.0];
                     idx += 1;
                 }
             }
@@ -1020,7 +1122,11 @@ fn eval_node<'a>(
             let mut cmask = Image::new_gray(w, h, 0.0);
             let mut ccol = Image::new_rgba(w, h, [0.0, 0.0, 0.0, 1.0]);
             let mut idx = 0;
-            let bg = [(ca[0] + cb[0]) * 0.125, (ca[1] + cb[1]) * 0.125, (ca[2] + cb[2]) * 0.125];
+            let bg = [
+                (ca[0] + cb[0]) * 0.125,
+                (ca[1] + cb[1]) * 0.125,
+                (ca[2] + cb[2]) * 0.125,
+            ];
             for y in 0..h {
                 let v = (y as f32 + 0.5) / h as f32;
                 for x in 0..w {
@@ -1102,7 +1208,11 @@ fn eval_node<'a>(
             for i in 0..lines {
                 phases.push((hash_cell(i, 0, 4096, s0) & 0xffff) as f32 / 65535.0);
             }
-            let bg = [(ca[0] + cb[0]) * 0.125, (ca[1] + cb[1]) * 0.125, (ca[2] + cb[2]) * 0.125];
+            let bg = [
+                (ca[0] + cb[0]) * 0.125,
+                (ca[1] + cb[1]) * 0.125,
+                (ca[2] + cb[2]) * 0.125,
+            ];
             let mut cmask = Image::new_gray(w, h, 0.0);
             let mut ccol = Image::new_rgba(w, h, [0.0, 0.0, 0.0, 1.0]);
             let mut idx = 0;
@@ -1128,7 +1238,8 @@ fn eval_node<'a>(
                                 continue;
                             }
                             let u0 = (j as f32 + 0.5 + jitter * (r1 - 0.5)) * sp;
-                            let wave = amplitude * (TAU * (frequency * u0 + phases[li as usize])).sin();
+                            let wave =
+                                amplitude * (TAU * (frequency * u0 + phases[li as usize])).sin();
                             let v0 = base + wave;
                             let mut ddx = u - u0;
                             let mut ddy = v - v0;
@@ -1145,7 +1256,11 @@ fn eval_node<'a>(
                             }
                         }
                     }
-                    let m = if best == f32::MAX { 0.0 } else { sdf_mask(best, (width * 0.35).max(1e-5)) };
+                    let m = if best == f32::MAX {
+                        0.0
+                    } else {
+                        sdf_mask(best, (width * 0.35).max(1e-5))
+                    };
                     cmask.gray_data_mut()[idx] = m;
                     let r4 = (best_h & 0xffff) as f32 / 65535.0;
                     let bright = 1.0 + variation * (best_r - 0.5);
@@ -1171,7 +1286,11 @@ fn eval_node<'a>(
             let cb = p.color("color_b");
             let variation = p.float("variation");
             let s0 = seed(p.int("seed"));
-            let bg = [(ca[0] + cb[0]) * 0.1, (ca[1] + cb[1]) * 0.1, (ca[2] + cb[2]) * 0.1];
+            let bg = [
+                (ca[0] + cb[0]) * 0.1,
+                (ca[1] + cb[1]) * 0.1,
+                (ca[2] + cb[2]) * 0.1,
+            ];
             let mut cmask = Image::new_gray(w, h, 0.0);
             let mut ccol = Image::new_rgba(w, h, [0.0, 0.0, 0.0, 1.0]);
             let mut idx = 0;
@@ -1201,8 +1320,18 @@ fn eval_node<'a>(
                                 let sat2x = (0.2 + 0.3 * r1).sin() * ang;
                                 [
                                     (cx, cy, radius * (0.75 + 0.35 * r3), el),
-                                    (cx + sat1x * radius / n, cy + sat1x * radius / n, radius * 0.42, 1.0),
-                                    (cx - sat2x * radius / n, cy + sat2x * radius / n, radius * 0.3, 1.0),
+                                    (
+                                        cx + sat1x * radius / n,
+                                        cy + sat1x * radius / n,
+                                        radius * 0.42,
+                                        1.0,
+                                    ),
+                                    (
+                                        cx - sat2x * radius / n,
+                                        cy + sat2x * radius / n,
+                                        radius * 0.3,
+                                        1.0,
+                                    ),
                                 ]
                             };
                             for (bi, (bx, by, br, el)) in blobs.iter().enumerate() {
@@ -1254,7 +1383,11 @@ fn eval_node<'a>(
             let cb = p.color("color_b");
             let variation = p.float("variation");
             let s0 = seed(p.int("seed"));
-            let bg = [(ca[0] + cb[0]) * 0.125, (ca[1] + cb[1]) * 0.125, (ca[2] + cb[2]) * 0.125];
+            let bg = [
+                (ca[0] + cb[0]) * 0.125,
+                (ca[1] + cb[1]) * 0.125,
+                (ca[2] + cb[2]) * 0.125,
+            ];
             let mut cmask = Image::new_gray(w, h, 0.0);
             let mut ccol = Image::new_rgba(w, h, [0.0, 0.0, 0.0, 1.0]);
             let mut idx = 0;
@@ -1308,7 +1441,11 @@ fn eval_node<'a>(
             let cb = p.color("color_b");
             let color_var = p.float("color_variation");
             let s0 = seed(p.int("seed"));
-            let mortar = [(ca[0] + cb[0]) * 0.125, (ca[1] + cb[1]) * 0.125, (ca[2] + cb[2]) * 0.125];
+            let mortar = [
+                (ca[0] + cb[0]) * 0.125,
+                (ca[1] + cb[1]) * 0.125,
+                (ca[2] + cb[2]) * 0.125,
+            ];
             let mut hout = Image::new_gray(w, h, 0.0);
             let mut cmask = Image::new_gray(w, h, 0.0);
             let mut ccol = Image::new_rgba(w, h, [0.0, 0.0, 0.0, 1.0]);
@@ -1337,7 +1474,8 @@ fn eval_node<'a>(
                             ddy -= ddy.round();
                             let cx = ddx * n;
                             let cy = ddy * n;
-                            let d = (1.0 - squareness) * cx.hypot(cy) + squareness * cx.abs().max(cy.abs());
+                            let d = (1.0 - squareness) * cx.hypot(cy)
+                                + squareness * cx.abs().max(cy.abs());
                             if d < d1 {
                                 d2 = d1;
                                 d1 = d;
@@ -1359,7 +1497,9 @@ fn eval_node<'a>(
                     let bright = 1.0 + variation * (r4 - 0.5);
                     let mut c = [0.0f32; 3];
                     for k in 0..3 {
-                        let t = ((r3 * 0.6 + color_var * r4 * 0.4) * color_var + r3 * (1.0 - color_var)).clamp(0.0, 1.0);
+                        let t = ((r3 * 0.6 + color_var * r4 * 0.4) * color_var
+                            + r3 * (1.0 - color_var))
+                            .clamp(0.0, 1.0);
                         let stone = clamp01((ca[k] + (cb[k] - ca[k]) * t) * bright);
                         c[k] = clamp01(mortar[k] + (stone - mortar[k]) * m);
                     }
@@ -1421,7 +1561,11 @@ fn eval_node<'a>(
                 xs[cols] = 1.0;
                 col_x.push(xs);
             }
-            let mortar = [(ca[0] + cb[0]) * 0.125, (ca[1] + cb[1]) * 0.125, (ca[2] + cb[2]) * 0.125];
+            let mortar = [
+                (ca[0] + cb[0]) * 0.125,
+                (ca[1] + cb[1]) * 0.125,
+                (ca[2] + cb[2]) * 0.125,
+            ];
             let mut hout = Image::new_gray(w, h, 0.0);
             let mut ccol = Image::new_rgba(w, h, [0.0, 0.0, 0.0, 1.0]);
             let mut idx = 0;
@@ -1432,7 +1576,11 @@ fn eval_node<'a>(
                     r += 1;
                 }
                 let ly = ((v - row_y[r]) / (row_y[r + 1] - row_y[r]).max(1e-6)).clamp(0.0, 1.0);
-                let shift = if r % 2 == 1 { offset / cols as f32 } else { 0.0 };
+                let shift = if r % 2 == 1 {
+                    offset / cols as f32
+                } else {
+                    0.0
+                };
                 for x in 0..w {
                     let u = (x as f32 + 0.5) / w as f32;
                     let u2 = (u - shift).rem_euclid(1.0);
@@ -1451,7 +1599,10 @@ fn eval_node<'a>(
                     hout.gray_data_mut()[idx] = clamp01(hgt);
                     let bright = 1.0 + variation * (r4 - 0.5);
                     for k in 0..3 {
-                        let stone = clamp01((ca[k] + (cb[k] - ca[k]) * (r3 * color_var + r3 * (1.0 - color_var))) * bright);
+                        let stone = clamp01(
+                            (ca[k] + (cb[k] - ca[k]) * (r3 * color_var + r3 * (1.0 - color_var)))
+                                * bright,
+                        );
                         ccol.rgba_data_mut()[idx][k] = clamp01(mortar[k] + (stone - mortar[k]) * m);
                     }
                     ccol.rgba_data_mut()[idx][3] = 1.0;
@@ -1769,7 +1920,8 @@ fn eval_node<'a>(
                     let convex = clamp01(lap * rs * 8.0);
                     let i = y * w + x;
                     let nv = noise.map(|n| n.gray_data()[i]).unwrap_or(0.5);
-                    out.gray_data_mut()[i] = clamp01(convex * (0.5 + wear) * (1.0 - noise_amount * nv));
+                    out.gray_data_mut()[i] =
+                        clamp01(convex * (0.5 + wear) * (1.0 - noise_amount * nv));
                 }
             }
             out
@@ -1807,7 +1959,11 @@ fn eval_node<'a>(
                     }
                     _ => 0.5 - 0.5 * (TAU * frac(u * sc + off)).cos(),
                 };
-                if inv { 1.0 - raw } else { raw }
+                if inv {
+                    1.0 - raw
+                } else {
+                    raw
+                }
             })
         }
         "gradient_mask" => {
@@ -1822,8 +1978,172 @@ fn eval_node<'a>(
                     "sine" => 0.5 - 0.5 * (TAU * t).cos(),
                     _ => smoothstep(0.0, 1.0, 1.0 - (2.0 * t - 1.0).abs()),
                 };
-                if inv { 1.0 - raw } else { raw }
+                if inv {
+                    1.0 - raw
+                } else {
+                    raw
+                }
             })
+        }
+        "post_levels" => {
+            let img = req("in")?;
+            let in_low = p.float("in_low");
+            let in_high = p.float("in_high");
+            let gamma = p.float("gamma").max(1e-4);
+            let contrast_v = p.float("contrast");
+            let out_low = p.float("out_low");
+            let out_high = p.float("out_high");
+            let denom = in_high - in_low;
+            let mut out = Image::new_gray(w, h, 0.0);
+            for i in 0..w * h {
+                let x = img.gray_data()[i];
+                let t = if denom.abs() < 1e-6 {
+                    if x >= in_high {
+                        1.0
+                    } else {
+                        0.0
+                    }
+                } else {
+                    ((x - in_low) / denom).clamp(0.0, 1.0)
+                };
+                let t = t.powf(1.0 / gamma);
+                let t = clamp01((t - 0.5) * contrast_v + 0.5);
+                out.gray_data_mut()[i] = clamp01(out_low + (out_high - out_low) * t);
+            }
+            out
+        }
+        "box_blur" => {
+            let img = req("in")?;
+            box_blur_gray(img, p.float("radius") * scale)
+        }
+        "finish_sharpen" => {
+            let img = req("in")?;
+            let blurred = blur_gray(img, p.float("radius") * scale);
+            let amount = p.float("amount");
+            let threshold = p.float("threshold");
+            let mut out = Image::new_gray(w, h, 0.0);
+            for i in 0..w * h {
+                let x = img.gray_data()[i];
+                let d = x - blurred.gray_data()[i];
+                let gate = if threshold <= 1e-6 {
+                    1.0
+                } else {
+                    smoothstep(threshold, threshold * 2.0, d.abs())
+                };
+                out.gray_data_mut()[i] = clamp01(x + amount * d * gate);
+            }
+            out
+        }
+        "normal_from_height" => {
+            let height_img = req("height")?.clone();
+            let detail_blend = p.float("detail_blend");
+            let combined = if let Some(detail) = input("detail") {
+                let mut img = Image::new_gray(w, h, 0.0);
+                for i in 0..w * h {
+                    let a = height_img.gray_data()[i];
+                    let b = detail.gray_data()[i];
+                    img.gray_data_mut()[i] = clamp01(a + (b - a) * detail_blend);
+                }
+                img
+            } else {
+                height_img
+            };
+            compute_normal(&combined, p.float("strength"))
+        }
+        "ao_from_height" => {
+            let img = req("height")?;
+            let blurred = blur_gray(img, p.float("radius") * scale);
+            let intensity = p.float("intensity");
+            let mut out = Image::new_gray(w, h, 0.0);
+            for i in 0..w * h {
+                let occ = clamp01((blurred.gray_data()[i] - img.gray_data()[i]) * intensity);
+                out.gray_data_mut()[i] = 1.0 - occ;
+            }
+            out
+        }
+        "color_grade" => {
+            let img = req("in")?.to_rgba();
+            let temperature = p.float("temperature");
+            let tint = p.float("tint");
+            let saturation = p.float("saturation");
+            let contrast_v = p.float("contrast");
+            let lift = p.float("lift");
+            let gain = p.float("gain");
+            let mut out = Image::new_rgba(w, h, [0.0, 0.0, 0.0, 1.0]);
+            for i in 0..w * h {
+                let c = img.rgba_data()[i];
+                let mut rgb = [
+                    clamp01(c[0] * (1.0 + 0.3 * temperature)),
+                    clamp01(c[1] * (1.0 + 0.25 * tint)),
+                    clamp01(c[2] * (1.0 - 0.3 * temperature)),
+                ];
+                for v in &mut rgb {
+                    *v = clamp01((*v - 0.5) * contrast_v + 0.5);
+                }
+                let luma = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+                for v in &mut rgb {
+                    *v = clamp01((luma + (*v - luma) * saturation + lift) * gain);
+                }
+                out.rgba_data_mut()[i] = [rgb[0], rgb[1], rgb[2], 1.0];
+            }
+            out
+        }
+        "tonemap" => {
+            let img = req("in")?.to_rgba();
+            let exposure = 2.0f32.powf(p.float("exposure"));
+            let mode = p.text("mode").to_string();
+            let saturation = p.float("saturation");
+            let curve = |x: f32| -> f32 {
+                let x = x.max(0.0);
+                match mode.as_str() {
+                    "reinhard" => x / (1.0 + x),
+                    "filmic" => ((x * (x + 0.0245786) - 0.000090537)
+                        / (x * (0.983729 * x + 0.432951) + 0.238081))
+                        .clamp(0.0, 1.0),
+                    _ => {
+                        let a = 2.51f32;
+                        let b = 0.03f32;
+                        let c = 2.43f32;
+                        let d = 0.59f32;
+                        let e = 0.14f32;
+                        clamp01((x * (a * x + b)) / (x * (c * x + d) + e))
+                    }
+                }
+            };
+            let mut out = Image::new_rgba(w, h, [0.0, 0.0, 0.0, 1.0]);
+            for i in 0..w * h {
+                let c = img.rgba_data()[i];
+                let rgb = [
+                    curve(c[0] * exposure),
+                    curve(c[1] * exposure),
+                    curve(c[2] * exposure),
+                ];
+                let luma = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+                let rgb = rgb.map(|v| clamp01(luma + (v - luma) * saturation));
+                out.rgba_data_mut()[i] = [rgb[0], rgb[1], rgb[2], 1.0];
+            }
+            out
+        }
+        "map_splitter" => {
+            let base_color = req("base_color")?.to_rgba();
+            let height_img = req("height")?.clone();
+            let roughness = match input("roughness") {
+                Some(im) => im.clone(),
+                None => Image::new_gray(w, h, 0.5),
+            };
+            let metallic = match input("metallic") {
+                Some(im) => im.clone(),
+                None => Image::new_gray(w, h, 0.0),
+            };
+            let ao = match input("ao") {
+                Some(im) => im.clone(),
+                None => Image::new_gray(w, h, 1.0),
+            };
+            let normal = compute_normal(&height_img, p.float("normal_strength"));
+            let orm = pack_orm(&ao, &roughness, &metallic, w, h);
+            return Ok(vec![
+                base_color, height_img, normal, roughness, metallic, ao, orm,
+            ]);
         }
         "material" => {
             let base = req("base_color")?.to_rgba();
@@ -1852,12 +2172,15 @@ fn eval_node<'a>(
     Ok(vec![out])
 }
 
-
 /// Edge mask from a signed distance: 1 when `d <= 0` (inside), 0 outside, with an
 /// anti-aliased `soft` band centred on the boundary.
 fn sdf_mask(d: f32, soft: f32) -> f32 {
     if soft <= 1e-5 {
-        if d <= 0.0 { 1.0 } else { 0.0 }
+        if d <= 0.0 {
+            1.0
+        } else {
+            0.0
+        }
     } else {
         smoothstep(soft, -soft, d)
     }
@@ -1926,7 +2249,7 @@ fn sobel_gray(img: &Image, x: isize, y: isize) -> (f32, f32) {
 
 fn gaussian_kernel(radius_px: f32) -> Vec<f32> {
     let sigma = (radius_px * 0.5).max(0.35);
-    let k = (sigma * 3.0).ceil().max(1.0).min(256.0) as i32;
+    let k = (sigma * 3.0).ceil().clamp(1.0, 256.0) as i32;
     let mut kernel = Vec::with_capacity((2 * k + 1) as usize);
     let mut sum = 0.0f32;
     for i in -k..=k {
@@ -1969,6 +2292,47 @@ pub fn blur_gray(img: &Image, radius_px: f32) -> Image {
                 sum += tmp[yi * w + x] * weight;
             }
             dst[y * w + x] = sum.clamp(0.0, 1.0);
+        }
+    }
+    out
+}
+
+/// Separable box blur with wrapping coordinates. The integer radius is
+/// `round(radius_px)`, so a radius of 0 returns the input unchanged.
+pub fn box_blur_gray(img: &Image, radius_px: f32) -> Image {
+    let k = radius_px.max(0.0).round() as isize;
+    if k == 0 {
+        return img.clone();
+    }
+    let w = img.width;
+    let h = img.height;
+    let win = (2 * k + 1) as f32;
+    let src = img.gray_data();
+    let mut tmp = vec![0.0f32; w * h];
+    for y in 0..h {
+        let mut sum = 0.0f32;
+        for dx in -k..=k {
+            sum += src[y * w + (dx.rem_euclid(w as isize)) as usize];
+        }
+        for x in 0..w {
+            tmp[y * w + x] = sum / win;
+            let out_i = (x as isize - k).rem_euclid(w as isize) as usize;
+            let in_i = (x as isize + k + 1).rem_euclid(w as isize) as usize;
+            sum += src[y * w + in_i] - src[y * w + out_i];
+        }
+    }
+    let mut out = Image::new_gray(w, h, 0.0);
+    let dst = out.gray_data_mut();
+    for x in 0..w {
+        let mut sum = 0.0f32;
+        for dy in -k..=k {
+            sum += tmp[(dy.rem_euclid(h as isize)) as usize * w + x];
+        }
+        for y in 0..h {
+            dst[y * w + x] = (sum / win).clamp(0.0, 1.0);
+            let out_i = (y as isize - k).rem_euclid(h as isize) as usize;
+            let in_i = (y as isize + k + 1).rem_euclid(h as isize) as usize;
+            sum += tmp[in_i * w + x] - tmp[out_i * w + x];
         }
     }
     out
@@ -2029,7 +2393,11 @@ mod tests {
     fn ramp_project() -> Project {
         let mut p = Project::empty("ramp");
         p.resolution = 64;
-        p.add_node(Node::new("h", "fbm").with_param("scale", 3).with_param("seed", 7));
+        p.add_node(
+            Node::new("h", "fbm")
+                .with_param("scale", 3)
+                .with_param("seed", 7),
+        );
         p.add_node(Node::new("c", "color_ramp").with_param("stops", "0:#102030;1:#f0e0c0"));
         p.add_node(Node::new("r", "uniform").with_param("value", 0.7));
         p.add_node(Node::new("m", "uniform").with_param("value", 0.2));
@@ -2072,8 +2440,18 @@ mod tests {
         let mut p = Project::empty("math");
         p.resolution = 64;
         p.add_node(Node::new("g", "gradient").with_param("repeat", 1));
-        p.add_node(Node::new("l", "levels").with_param("in_low", 0.25).with_param("in_high", 0.75).with_param("out_low", 0.2).with_param("out_high", 0.9));
-        p.add_node(Node::new("t", "threshold").with_param("threshold", 0.5).with_param("softness", 0.0));
+        p.add_node(
+            Node::new("l", "levels")
+                .with_param("in_low", 0.25)
+                .with_param("in_high", 0.75)
+                .with_param("out_low", 0.2)
+                .with_param("out_high", 0.9),
+        );
+        p.add_node(
+            Node::new("t", "threshold")
+                .with_param("threshold", 0.5)
+                .with_param("softness", 0.0),
+        );
         p.connect("g", "out", "l", "in");
         p.connect("l", "out", "t", "in");
         p.add_node(Node::new("c", "color_ramp"));
@@ -2088,8 +2466,14 @@ mod tests {
         p.connect("m", "out", "mat", "metallic");
         p.connect("a", "out", "mat", "ao");
         let ev = evaluate(&p, Some(64)).unwrap();
-        let lv = ev.outputs.get(&("l".to_string(), "out".to_string())).unwrap();
-        let th = ev.outputs.get(&("t".to_string(), "out".to_string())).unwrap();
+        let lv = ev
+            .outputs
+            .get(&("l".to_string(), "out".to_string()))
+            .unwrap();
+        let th = ev
+            .outputs
+            .get(&("t".to_string(), "out".to_string()))
+            .unwrap();
         for (i, &x) in lv.gray_data().iter().enumerate() {
             assert!((0.2..=0.9).contains(&x), "levels out of range {x}");
             let _ = i;
@@ -2102,7 +2486,11 @@ mod tests {
         let flat = Image::new_gray(32, 32, 0.5);
         let n = compute_normal(&flat, 4.0);
         for px in n.rgba_data() {
-            assert!((px[0] - 0.5).abs() < 1e-4 && (px[1] - 0.5).abs() < 1e-4 && (px[2] - 1.0).abs() < 1e-3);
+            assert!(
+                (px[0] - 0.5).abs() < 1e-4
+                    && (px[1] - 0.5).abs() < 1e-4
+                    && (px[2] - 1.0).abs() < 1e-3
+            );
         }
     }
 
@@ -2126,7 +2514,7 @@ mod tests {
         p.connect("u", "out", "pm", "in");
         p.connect("u", "out", "pa", "in");
         let ev = evaluate(&p, Some(64)).unwrap();
-        assert_eq!(ev.material.base_color.color, true);
+        assert!(ev.material.base_color.color);
         assert_eq!(ev.material.height.width, 64);
         let _ = Connection::new("a", "out", "b", "in");
     }

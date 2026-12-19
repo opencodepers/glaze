@@ -1,0 +1,108 @@
+{
+  "format": "glaze",
+  "version": 2,
+  "name": "Node demo: tonemap",
+  "description": "Showcase project for the tonemap post node.",
+  "resolution": 512,
+  "seed": 11,
+  "nodes": [
+    {
+      "id": "src",
+      "type": "fbm",
+      "params": {
+        "scale": 5,
+        "octaves": 5,
+        "seed": 4
+      }
+    },
+    {
+      "id": "ramp",
+      "type": "color_ramp",
+      "params": {
+        "stops": "0:#1d2a3a;0.45:#b06a3c;0.8:#f0c080;1:#ffffff",
+        "mode": "smooth"
+      }
+    },
+    {
+      "id": "node",
+      "type": "tonemap",
+      "params": {
+        "exposure": 1.4,
+        "mode": "aces",
+        "saturation": 0.9
+      }
+    },
+    {
+      "id": "rough",
+      "type": "uniform",
+      "params": {
+        "value": 0.5
+      }
+    },
+    {
+      "id": "metal",
+      "type": "uniform",
+      "params": {
+        "value": 0.0
+      }
+    },
+    {
+      "id": "ao_flat",
+      "type": "uniform",
+      "params": {
+        "value": 1.0
+      }
+    },
+    {
+      "id": "mat",
+      "type": "material",
+      "params": {
+        "normal_strength": 5.0
+      }
+    }
+  ],
+  "connections": [
+    {
+      "from_node": "src",
+      "from_port": "out",
+      "to_node": "ramp",
+      "to_port": "in"
+    },
+    {
+      "from_node": "ramp",
+      "from_port": "out",
+      "to_node": "node",
+      "to_port": "in"
+    },
+    {
+      "from_node": "node",
+      "from_port": "out",
+      "to_node": "mat",
+      "to_port": "base_color"
+    },
+    {
+      "from_node": "src",
+      "from_port": "out",
+      "to_node": "mat",
+      "to_port": "height"
+    },
+    {
+      "from_node": "rough",
+      "from_port": "out",
+      "to_node": "mat",
+      "to_port": "roughness"
+    },
+    {
+      "from_node": "metal",
+      "from_port": "out",
+      "to_node": "mat",
+      "to_port": "metallic"
+    },
+    {
+      "from_node": "ao_flat",
+      "from_port": "out",
+      "to_node": "mat",
+      "to_port": "ao"
+    }
+  ]
+}

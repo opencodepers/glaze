@@ -56,7 +56,10 @@ pub fn tile_check_image(name: &str, image: &Image) -> TileReport {
 
 /// Check every PBR map in the material set.
 pub fn tile_check_maps(maps: &MaterialMaps) -> Vec<TileReport> {
-    maps.maps().iter().map(|(name, img)| tile_check_image(name, img)).collect()
+    maps.maps()
+        .iter()
+        .map(|(name, img)| tile_check_image(name, img))
+        .collect()
 }
 
 /// True when every report passed.
@@ -90,7 +93,11 @@ mod tests {
     #[test]
     fn quantised_hard_pattern_can_pass_when_aligned() {
         let img = Image::from_fn_gray(64, 64, |u, v| {
-            if ((u * 8.0).floor() as i32 + (v * 8.0).floor() as i32) % 2 == 0 { 0.0 } else { 1.0 }
+            if ((u * 8.0).floor() as i32 + (v * 8.0).floor() as i32) % 2 == 0 {
+                0.0
+            } else {
+                1.0
+            }
         });
         let r = tile_check_image("checker", &img);
         assert!(r.seamless, "{r:?}");

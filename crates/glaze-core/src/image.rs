@@ -68,7 +68,12 @@ impl Image {
             for x in 0..width {
                 let u = (x as f32 + 0.5) / width as f32;
                 let c = f(u, v);
-                image.rgba[idx] = [c[0].clamp(0.0, 1.0), c[1].clamp(0.0, 1.0), c[2].clamp(0.0, 1.0), 1.0];
+                image.rgba[idx] = [
+                    c[0].clamp(0.0, 1.0),
+                    c[1].clamp(0.0, 1.0),
+                    c[2].clamp(0.0, 1.0),
+                    1.0,
+                ];
                 idx += 1;
             }
         }
@@ -199,7 +204,13 @@ impl Image {
                     }
                 }
             }
-            Self { width, height, color: true, gray: Vec::new(), rgba }
+            Self {
+                width,
+                height,
+                color: true,
+                gray: Vec::new(),
+                rgba,
+            }
         } else {
             let mut gray = Vec::with_capacity(width * height);
             for _oy in 0..n {
@@ -210,7 +221,13 @@ impl Image {
                     }
                 }
             }
-            Self { width, height, color: false, gray, rgba: Vec::new() }
+            Self {
+                width,
+                height,
+                color: false,
+                gray,
+                rgba: Vec::new(),
+            }
         }
     }
 
@@ -248,7 +265,10 @@ impl Image {
     pub fn max_seam_dx(&self) -> f32 {
         let mut worst = 0.0f32;
         for y in 0..self.height {
-            worst = worst.max(diff_energy(self.pixel(-1, y as isize), self.pixel(0, y as isize)));
+            worst = worst.max(diff_energy(
+                self.pixel(-1, y as isize),
+                self.pixel(0, y as isize),
+            ));
         }
         worst
     }
@@ -257,7 +277,10 @@ impl Image {
     pub fn max_seam_dy(&self) -> f32 {
         let mut worst = 0.0f32;
         for x in 0..self.width {
-            worst = worst.max(diff_energy(self.pixel(x as isize, -1), self.pixel(x as isize, 0)));
+            worst = worst.max(diff_energy(
+                self.pixel(x as isize, -1),
+                self.pixel(x as isize, 0),
+            ));
         }
         worst
     }
@@ -267,7 +290,10 @@ impl Image {
         let mut worst = 0.0f32;
         for y in 0..self.height {
             for x in 0..self.width.saturating_sub(1) {
-                worst = worst.max(diff_energy(self.pixel(x as isize, y as isize), self.pixel(x as isize + 1, y as isize)));
+                worst = worst.max(diff_energy(
+                    self.pixel(x as isize, y as isize),
+                    self.pixel(x as isize + 1, y as isize),
+                ));
             }
         }
         worst
@@ -278,7 +304,10 @@ impl Image {
         let mut worst = 0.0f32;
         for y in 0..self.height.saturating_sub(1) {
             for x in 0..self.width {
-                worst = worst.max(diff_energy(self.pixel(x as isize, y as isize), self.pixel(x as isize, y as isize + 1)));
+                worst = worst.max(diff_energy(
+                    self.pixel(x as isize, y as isize),
+                    self.pixel(x as isize, y as isize + 1),
+                ));
             }
         }
         worst
@@ -353,12 +382,15 @@ mod tests {
         // The jump at the internal copy boundary equals the jump across the original seam.
         for y in 0..32 {
             let a = tiled.pixel(31, y)[0] - tiled.pixel(32, y)[0];
-            let b = img.pixel(31, y as isize)[0] - img.pixel(0, y as isize)[0];
+            let b = img.pixel(31, y)[0] - img.pixel(0, y)[0];
             assert!((a - b).abs() < 1e-6);
         }
         // Tiling repeats the same periodic differences, so mean dx is unchanged.
         let full_dx = tiled.mean_abs_dx();
         let original_dx = img.mean_abs_dx();
-        assert!((full_dx - original_dx).abs() < 1e-4, "{full_dx} vs {original_dx}");
+        assert!(
+            (full_dx - original_dx).abs() < 1e-4,
+            "{full_dx} vs {original_dx}"
+        );
     }
 }

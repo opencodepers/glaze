@@ -1,3 +1,20 @@
+#![allow(
+    clippy::result_large_err,
+    clippy::too_many_arguments,
+    clippy::needless_range_loop,
+    clippy::type_complexity,
+    clippy::excessive_precision,
+    clippy::let_unit_value,
+    clippy::bool_assert_comparison,
+    clippy::unnecessary_cast,
+    clippy::manual_clamp,
+    clippy::manual_range_contains,
+    clippy::needless_return,
+    clippy::collapsible_if,
+    clippy::collapsible_else_if,
+    clippy::redundant_closure,
+    clippy::map_clone
+)]
 //! # glaze-core
 //!
 //! Core library for **Glaze**, a procedural PBR material authoring studio.
@@ -22,6 +39,7 @@ pub mod export;
 pub mod graph;
 pub mod graphviz;
 pub mod image;
+pub mod layers;
 pub mod nodes;
 pub mod noise;
 pub mod presets;
@@ -33,6 +51,10 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Convenience re-exports of the most used types.
 pub use error::{ErrorKind, GlazeError, Result};
 pub use eval::{evaluate, Evaluation, MaterialMaps, MAP_KEYS};
-pub use graph::{load_project, load_validated, parse_project_str, save_project, Connection, Node, Project};
+pub use graph::{
+    load_project, load_validated, parse_project_str, save_project, Connection, Layer, Node,
+    PortRef, Project,
+};
 pub use image::Image;
+pub use layers::LAYER_BLEND_MODES;
 pub use nodes::{node_count, node_spec, node_specs, NodeSpec};

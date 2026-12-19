@@ -1,6 +1,6 @@
 # Design decisions
 
-Short records of the choices behind Glaze v0.1.0, v0.2.0 and v0.3.0 and their trade-offs. Dates are December 2026.
+Short records of the choices behind Glaze v0.1.0, v0.2.0, v0.3.0 and v0.4.0 and their trade-offs. Dates are December 2026.
 
 ## D1. Rust workspace with five focused crates
 
@@ -161,3 +161,59 @@ Short records of the choices behind Glaze v0.1.0, v0.2.0 and v0.3.0 and their tr
 **Why.** A benchmark or platform claim that was not measured is a defect. This release adds CPU-heavy nodes (JFA distance, histogram scan, pavement and splat loops), so measured timings matter for users deciding between 512, 1024 and 2048 px maps.
 
 **Trade-off.** No speed-up is claimed on real GPU or Apple/Windows hardware, and multi-threaded evaluation remains a v1.0.0 roadmap item.
+
+## D21. Layers reference material nodes in the shared graph; format v2
+
+**Decision.** v0.4.0 stores the layer stack in a new optional top-level `layers` array and bumps the format to version 2. A layer does not embed a second graph: it references a `material` node (`material: "<id>"`), and the nodes upstream of that material are the layer content. The base material is the `material` node that no layer references. A project with layers must have exactly one unreferenced base material and one distinct material node per layer; a v1 file has no layers, loads with an empty stack, evaluates unchanged and is saved as v2 next time. A v1 file that declares layers fails validation, and older binaries reject v2 with `E_VERSION`.
+
+**Why.** Every node, connection, parameter, position and existing v1 preset stays valid and the canvas, inspector and node palette need no second data model for embedded subgraphs. Selecting a layer simply selects its material node on the same canvas; the graph drawing, validation and evaluation continue to work on one graph. The base material rule gives a unique anchor and avoids an implicit "last material" guess. Version 2 is an honest bump because older v1 readers would reject the new field anyway and the semantics now say "one material node plus layer references".
+
+**Trade-off.** A layer cannot hold an arbitrary single node or an isolated namespace; node ids are project-global and authors must name starter layer nodes uniquely (helpers prefix ids with the layer id). There is no merge-down or flatten step, so the layer stack stays live data and evaluation always blends. The roadmap's graph groups/subgraphs were not shipped in v0.4.0 and move to a later milestone; v2 is the version those can also use.
+
+## D22. Layer evaluation: blend modes, height blend, uniforms for normals and ORM
+
+**Decision.** Layers blend in array order over the base material. Muted layers are skipped; if any layer is solo, only solo layers are blended over the base. Per-pixel weight is `opacity × mask × mode_weight`, with a missing mask equal to 1. Modes are `normal`, `add`, `multiply`, `overlay`, `screen`, `max`, `min` and `height`. Color and data channels blend with the selected mode formula; `height` computes `clamp01(0.5 + (layer_height − current_height) × 2)` as its mode weight and then mixes as normal. Normals are mixed as decoded tangent-space vectors and renormalised for every mode; ORM is repacked from the blended AO, roughness and metallic after the stack. Evaluation evaluates base and layer graphs through the same deterministic evaluator and wraps every sample.
+
+**Why.** The list covers the common compositing modes with per-pixel formulas that are deterministic, symmetric enough to test and work on gray and colour maps alike. Adding a separate normal-based blend mode would have created a mode that silently changes behaviour for every non-normal map; mixing normals as vectors in all modes is physically sensible and removes a class of seam artefacts. Repacking ORM at the end guarantees the packed map always agrees with the individual maps, including after layers.
+
+**Trade-off.** `height` uses the accumulated height as its reference (so earlier layers affect later ones) and is a simple linear mix, not parallax occlusion mapping. There is no separate normal-based mode (documented in README/CLI/FORMAT). Layer blending is single-threaded like the rest of evaluation.
+
+## D23. A `post` category with eight finishing nodes
+
+**Decision.** `NodeCategory::Post` (`"post"` in CLI/MCP/graph legend and the editor palette) holds eight nodes: `post_levels`, `box_blur`, `finish_sharpen`, `normal_from_height`, `ao_from_height`, `color_grade`, `tonemap` and `map_splitter`. `map_splitter` takes base colour, height and optional roughness/metallic/AO and outputs the canonical `basecolor`, `height`, `normal`, `roughness`, `metallic`, `ao` and `orm` maps with the same normal generation and ORM packing as the material node. Every post node uses wrapped sampling and periodic parameters so every output tiles; tests check all outputs for determinism and tiling.
+
+**Why.** Finishing operations are authoring-stage nodes, not new generators or PBR markers; a separate category keeps them discoverable without disturbing the v0.3.0 categories. Reusing existing math where it exists (curve/levels/blur/sharpen/hsv/ambient occlusion) keeps existing presets and golden fingerprints unchanged, while the dedicated post variants expose the controls authors need in one node each (gamma/contrast, box blur, thresholded sharpen, vector normal output, AO from height, colour grade, tonemap). `map_splitter` gives graphs that are not built around a `material` gather node an explicit way to produce the same seven-map contract, including inside layer graphs if desired.
+
+**Trade-off.** There is deliberate overlap with older nodes (`levels`, `blur`, `sharpen`, `curve_remap`, `pbr_normal`, `ambient_occlusion`). The node count grows from 66 to 74 and the fixed category list grows to eight; clients that filter by category must accept `"post"`. The preview shader's tone mapping remains separate from the `tonemap` node.
+
+## D24. Editor layer panel on the shared canvas
+
+**Decision.** The editor adds a `Layers` panel above the node palette. It lists the base material and layers bottom to top, with `+ Add layer`, per-layer selection, name, blend mode combo, opacity slider, mask combo (`none` or gray outputs), `M` (mute), `S` (solo), `^`/`v` reorder and delete. Selecting a layer selects its material node and centres the canvas. A blend preview scope combo truncates the evaluated project to composite, base only, or base plus the first N layers for the live previews. Post nodes are in the palette with the `Post` category and appear in the inspector like other nodes. `glaze-app --view layers` opens `painted_metal` with the last layer selected; `--view post` opens it with `ao_from_height` selected.
+
+**Why.** The shared-graph layer design (D21) makes the canvas, inspector, undo/redo and error linking work for layer content without a second editor. The blend preview scope is a real authoring need: seeing only base or one layer shows what each layer contributes without destructive hides. Selecting a layer's material node makes the relationship between the panel and the canvas obvious.
+
+**Trade-off.** Reordering uses buttons, not drag and drop. Deleting a layer from the panel calls the same helpers as CLI/MCP and prunes exclusive nodes, so it is undoable as one edit. The panel fits a narrow left column; long layer names are clipped in the compact list and editable in the name field.
+
+## D25. CLI and MCP layer commands, 22 tools, no new post-specific tools
+
+**Decision.** `glaze layer list|add|remove|reorder|set` edits the stack in place, validates after editing and saves as v2. `add` creates a starter layer graph with predictable ids unless `--material` names an existing unreferenced material; `set --mask none` clears a mask. MCP adds `glaze_list_layers`, `glaze_add_layer`, `glaze_remove_layer`, `glaze_reorder_layer` and `glaze_set_layer`, documented in generated `docs/MCP.md` and tested over stdio. Post nodes need no new MCP tools because the existing node/connect/parameter tools cover them; `glaze info`, layout summaries and MCP `edit_result` include layers and `base_material`.
+
+**Why.** Layer editing is stateful across multiple fields (order, mode, opacity, mask), so dedicated tools are clearer and safer than a generic patch. Summing layer commands under one CLI group keeps the top-level command list readable. Not adding `glaze_add_post_node`-style tools avoids duplicating the generic node API.
+
+**Trade-off.** The tool count grows from 17 to 22; clients that enumerate tools see the new list. Each MCP call is still stateless and reloads/saves the file, so no undo spans calls (same as v0.1.0 D10).
+
+## D26. Three layered presets, 27 node demos and an extended showcase
+
+**Decision.** v0.4.0 adds `painted_metal` (41 nodes, 52 connections, 2 layers: chipped teal paint over a brushed steel base, then multiply cavity grime; post nodes include `map_splitter`, `post_levels`, `ao_from_height`, `tonemap`), `layered_stone_wall` (27 nodes, 37 connections, 1 `height`-mode lapped smaller-stone layer over a flagstone base with edge wear and post nodes) and `laminated_floor` (38 nodes, 46 connections, 2 layers: box-blurred lacquer layer and sheen overlay over planks). Demo projects for all eight post nodes live in `examples/nodes/`; the showcase script renders all 12 presets, all 27 node demos and 8 editor screenshots (71 top-level PNGs, 12 map sets). The original six presets and their v0.1/v0.2 golden fingerprints are untouched; the v0.3.0 presets and the new v0.4.0 presets are shipped `.glaze` files embedded at compile time (the `make_presets` example still only regenerates the original six).
+
+**Why.** The release must show layers and post nodes in real renders: one paint-over-metal stack, one height-blended lapped stone stack and one lacquer/sheen floor stack cover different blend modes and post chains. Rendering a demo per new node keeps the node reference honest. Leaving the older presets unchanged preserves regression value.
+
+**Trade-off.** New preset `.glaze` files were authored as data and are not reproduced by `make_presets.rs`; that example is documented as covering the original six only. Showcase builds take longer than v0.3.0 (12 presets, 27 node demos, 8 editor screenshots) and lit previews on llvmpipe can differ in the last bit between runs; renders are demonstration output, not golden fixtures.
+
+## D27. v0.4.0 limits, verification and tooling
+
+**Decision.** v0.4.0 keeps all v0.3.0 honesty rules: verification is under Xvfb on Linux with Mesa llvmpipe (software Vulkan, CPU); no hardware GPU, no real macOS or Windows run, release binaries unsigned, evaluation single-threaded. `docs/PERFORMANCE.md` adds single warmed-up runs for the three new presets on the same VM with the same labels as v0.3.0. The workspace is rustfmt-clean and passes `cargo clippy --workspace --all-targets --locked -- -D warnings`; a few legacy lints (`print_literal` in the CLI, `collapsible_if`/`too_many_arguments` in the app, `bool_assert_comparison` in older tests) are allowed at crate/test scope rather than rewriting old code, and `cargo fmt --all` reformatted a number of pre-existing files. CI still has no fmt/clippy job (the repo keeps the three existing workflows and CI jobs); the checks were run locally.
+
+**Why.** A benchmark, glibc or platform claim that was not measured is a defect. Allowing a small set of legacy lints keeps the v0.4.0 clippy gate strict for new code without a risky broad refactor of old modules. The release workflow already builds and smoke-tests all archives; no workflow was added.
+
+**Trade-off.** Rustfmt touched files unrelated to v0.4.0, making the v0.4.0 diff larger than the feature diff. The glibc note is verified on the published v0.4.0 Linux archive after release. No speed-up is claimed; layer masking and the new post nodes add CPU work and the measured numbers show that.

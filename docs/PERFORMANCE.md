@@ -1,6 +1,6 @@
 # Performance on the benchmark VM
 
-All numbers in this file were measured on the Freebuff cloud VM that built Glaze v0.1.0, v0.2.0 and v0.3.0. **The VM has no hardware GPU.** wgpu ran on Mesa llvmpipe, a software rasteriser on the CPU. None of these numbers are hardware GPU numbers, and they must not be quoted as such.
+All numbers in this file were measured on the Freebuff cloud VM that built Glaze v0.1.0, v0.2.0, v0.3.0 and v0.4.0. **The VM has no hardware GPU.** wgpu ran on Mesa llvmpipe, a software rasteriser on the CPU. None of these numbers are hardware GPU numbers, and they must not be quoted as such.
 
 The numbers below are from a 2 vCPU VM with 3.8 GiB RAM and no root (the Xvfb and Mesa libraries were unpacked into a local prefix). The editor was run under Xvfb (`1280x800x24`) with llvmpipe on the same machine.
 
@@ -27,6 +27,60 @@ source /path/to/vkenv.sh   # sets VK_ICD_FILENAMES / VK_DRIVER_FILES for lavapip
 ./scripts/bench.sh         # target/release/glaze bench --size 512,1024 --preview-size 768
 ./scripts/bench.sh --json  # same measurement, JSON output
 ```
+
+## v0.4.0: post-processing and material layers (software Vulkan)
+
+Measured on the same VM on 2026-12-19 with the release profile (`cargo build --release --locked`) and the Mesa llvmpipe adapter `llvmpipe (LLVM 17.0.6, 256 bits)` (Vulkan, Cpu). All timings here are **software Vulkan (CPU)**; there is no hardware GPU in this VM. The editor was verified only under Xvfb on Linux.
+
+### New layered presets: evaluation and lit preview (`glaze bench`)
+
+`glaze bench --presets painted_metal,layered_stone_wall,laminated_floor --size 256,512,1024 --preview-size 320 --json` (single warmed-up run per cell):
+
+| Preset | Nodes / connections / layers | Map size | Eval (ms) | Lit preview 320² on llvmpipe (ms) |
+|---|---:|---:|---:|---:|
+| painted_metal | 41 / 52 / 2 | 256 | 110 | 27 |
+| painted_metal | 41 / 52 / 2 | 512 | 458 | 38 |
+| painted_metal | 41 / 52 / 2 | 1024 | 2114 | 81 |
+| layered_stone_wall | 27 / 37 / 1 | 256 | 64 | 58 |
+| layered_stone_wall | 27 / 37 / 1 | 512 | 280 | 42 |
+| layered_stone_wall | 27 / 37 / 1 | 1024 | 1397 | 82 |
+| laminated_floor | 38 / 46 / 2 | 256 | 54 | 38 |
+| laminated_floor | 38 / 46 / 2 | 512 | 220 | 36 |
+| laminated_floor | 38 / 46 / 2 | 1024 | 1048 | 83 |
+
+`painted_metal` is the heaviest of the three at every size: its 41 nodes include two layered material graphs, post levels/sharpen/AO/tonemap nodes, and a `map_splitter`. `layered_stone_wall` includes two pavement generators, edge wear and the height-blended lapped layer; `laminated_floor` includes the plank/grain base and two box-blurred lacquer/sheen layers. The 320² lit preview timings are single runs on the software rasteriser and vary by several milliseconds between runs; the 256² stone row (58 ms) ran slower than its 512² row (42 ms), which shows the single-run noise. All evaluation and layer blending is single-threaded.
+
+### Export wall time (`glaze render`, v0.4.0 presets)
+
+Wall-clock time of the whole process including startup, evaluation, layer blending, PNG encoding and disk writes (Python `time.perf_counter` around the release binary), map size 512:
+
+| Preset | Command | Maps | Previews | Wall time (ms) |
+|---|---|---|---:|---:|
+| painted_metal | `glaze render --size 512 --no-previews` | 7 PNG + tiled preview + manifest | no lit | 515 |
+| painted_metal | `glaze render --size 512` | 7 PNG + tiled preview + manifest | lit 768² | 592 |
+| layered_stone_wall | `glaze render --size 512 --no-previews` | 7 PNG + tiled preview + manifest | no lit | 376 |
+| layered_stone_wall | `glaze render --size 512` | 7 PNG + tiled preview + manifest | lit 768² | 428 |
+| laminated_floor | `glaze render --size 512 --no-previews` | 7 PNG + tiled preview + manifest | no lit | 306 |
+| laminated_floor | `glaze render --size 512` | 7 PNG + tiled preview + manifest | lit 768² | 460 |
+
+### Editor frame time under Xvfb (1280x800 window, llvmpipe)
+
+Measured with the release `glaze-app` binary, automated run (`--size 1280x800 --frames 10`, no screenshot), reading `avg_update_ms` from the smoke line. The value is the average `update()` time over the rendered frames, including the first-frame preview evaluation and 320² llvmpipe lit preview, on the software Vulkan adapter. The layers and post views use the layered `painted_metal` preset:
+
+| Run | Frames | Average update (ms) |
+|---|---:|---:|
+| `--preset painted_metal --view open` | 10 | 15.41 |
+| `--preset painted_metal --view layers` (last layer selected, layers panel) | 10 | 15.78 |
+| `--preset painted_metal --view post` (`base_ao` post node selected) | 10 | 15.26 |
+
+These are higher than the single-layer v0.3.0 presets because `painted_metal` evaluates 41 nodes and blends two layers for its preview; the editor still evaluates previews at up to 256 px and renders the lit preview at 320 px. This is a software-rasteriser measurement, not a hardware GPU frame rate.
+
+### What is not measured for v0.4.0
+
+- No hardware GPU, no macOS or Windows timing and no 4096 px run were measured. The editor was run only under Xvfb on Linux with llvmpipe.
+- Only the three new v0.4.0 presets were benchmarked. The older nine presets are unchanged; their v0.2.0/v0.3.0 numbers lower in this file were not re-run on the v0.4.0 binary.
+- Individual layer and post node costs (for example box blur at 1024 px or layer blend alone) were not tabulated separately; the preset totals include them.
+- Each cell is a single warmed-up run, not a statistical distribution.
 
 ## v0.3.0: masks, generators and scattering (software Vulkan)
 
