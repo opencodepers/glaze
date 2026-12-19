@@ -56,8 +56,10 @@ jobs:
             echo "Showcase already up to date."
           else
             git commit -m "Build showcase renders for v0.1.0"
+            git pull --rebase origin main
             git push origin HEAD:main
           fi
+          git log --oneline -3
       - name: Upload showcase artifact
         uses: actions/upload-artifact@v4
         with:
