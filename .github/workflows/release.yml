@@ -69,7 +69,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
+          - os: ubuntu-24.04
             target: linux-x86_64
             archive: tar.gz
           - os: macos-latest
@@ -192,8 +192,8 @@ jobs:
           test -f "../smoke/glaze-v${V}-source/Cargo.toml"
           "../smoke/glaze-v${V}-linux-x86_64/glaze" --version
           "../smoke/glaze-v${V}-linux-x86_64/glaze" tile-check "../smoke/glaze-v${V}-source/examples/materials/brick_wall.glaze" --size 96 --json > /dev/null
-          printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"smoke","version":"1"}}}' | ../smoke/glaze-v${V}-linux-x86_64/glaze-mcp > mcp_smoke.json
-          grep -q '"serverInfo"' mcp_smoke.json
+          printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"smoke","version":"1"}}}' | ../smoke/glaze-v${V}-linux-x86_64/glaze-mcp > ../mcp_smoke.json
+          grep -q '"serverInfo"' ../mcp_smoke.json
           echo "Smoke test passed: all archives extracted, all checksums verified."
       - name: Publish GitHub release
         shell: bash
