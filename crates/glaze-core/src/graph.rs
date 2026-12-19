@@ -974,6 +974,26 @@ pub fn parse_project_str(text: &str) -> Result<Project> {
     Ok(project)
 }
 
+/// Migrate project JSON from v1, v2 or v3 to the current stable format v3 and
+/// return the migrated project plus the source format version. The migration is
+/// lossless: existing nodes, connections, layers and groups are preserved.
+pub fn migrate_project_str(text: &str) -> Result<(Project, u32)> {
+    let value: Json = serde_json::from_str(text).map_err(|e| {
+        GlazeError::parse(format!(
+            "invalid JSON at line {}, column {}: {}",
+            e.line(),
+            e.column(),
+            e
+        ))
+    })?;
+    let from = value
+        .get("version")
+        .and_then(|v| v.as_u64())
+        .ok_or_else(|| GlazeError::new(ErrorKind::Format, "missing integer field 'version'"))?;
+    let project = parse_project_str(text)?;
+    Ok((project, from as u32))
+}
+
 /// Load a `.glaze` file from disk. Does not run graph validation.
 pub fn load_project(path: impl AsRef<Path>) -> Result<Project> {
     let path = path.as_ref();

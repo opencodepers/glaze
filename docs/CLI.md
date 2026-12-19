@@ -1,6 +1,6 @@
 # Glaze CLI reference
 
-Binary: `glaze` (crate `glaze-cli`). Run `glaze --help` or `glaze <command> --help` for the built-in help. `glaze --version` prints `glaze 0.7.0`.
+Binary: `glaze` (crate `glaze-cli`). Run `glaze --help` or `glaze <command> --help` for the built-in help. `glaze --version` prints `glaze 1.0.0`.
 
 The native editor binary `glaze-app` is documented in the [glaze-app section](#glaze-app-editor-binary) at the end of this file.
 
@@ -19,7 +19,7 @@ glaze new [OPTIONS] <PATH>
   --force             Overwrite an existing file
 ```
 
-Creates a validated `.glaze` project (format version 3). Preset ids: `brick_wall`, `wood_planks`, `rusted_metal`, `concrete`, `fabric_weave`, `cobblestone`, `worn_pavement`, `terrazzo_tiles`, `deco_starburst`, `painted_metal`, `engine_trim`, `layered_stone_wall`, `laminated_floor`, `terrain_material`.
+Creates a validated `.glaze` project (format version 3). Preset ids: `brick_wall`, `wood_planks`, `rusted_metal`, `concrete`, `fabric_weave`, `cobblestone`, `worn_pavement`, `terrazzo_tiles`, `deco_starburst`, `painted_metal`, `engine_trim`, `layered_stone_wall`, `laminated_floor`, `terrain_material`, `brushed_steel`, `cast_iron`, `copper_patina`, `sandstone`, `marble`, `oak_parquet`, `burlap`, `velvet`, `asphalt`, `mossy_ground`, `enamel_paint`, `comic_ink`.
 
 ```bash
 glaze new wall.glaze --preset brick_wall --resolution 1024
@@ -41,6 +41,14 @@ glaze validate <FILE>
 ```
 
 Validates strictly: JSON shape, format name, format version, node ids and types (including plugin-supplied types and group nodes), duplicate ids, parameter names, types and ranges, connections to existing nodes and ports, type compatibility, required inputs, cycles, the presence of a `material` node or the `pbr_*` marker set, format v3 group definitions and exposed ports, v1/v2 migration, and the layer rules: unique valid layer ids and names, known blend modes, opacity 0..=1, one unique `material` node per layer, one unreferenced base material, and gray-only mask outputs. Prints every error it finds, not only the first. Newer format versions report `E_VERSION` with an "upgrade Glaze" message.
+
+## `glaze migrate`
+
+```
+glaze migrate [--out <PATH> | --in-place] [--json] <FILE>
+```
+
+Migrates a format v1 or v2 `.glaze` file losslessly to v3 and validates the result before writing. Exactly one of `--out` or `--in-place` may be given; `--in-place` replaces the input atomically. `--json` prints `{path, out, from_version, to_version, migrated, changed}`. Migrating an already v3 file succeeds with `migrated: false`. On any error the command exits non-zero and writes nothing. See [MIGRATION.md](MIGRATION.md) and the compatibility guarantee in [FORMAT.md](FORMAT.md).
 
 ## `glaze nodes`
 
@@ -115,15 +123,20 @@ glaze groups list wall_grouped.glaze --json
 
 ```
 glaze library scan <DIR> [--library <DIR>] [--json]
-glaze library list [--library <DIR>] [--query <TEXT>] [--tag <TAG>] [--category <CATEGORY>] [--preset <ID>] [--group-source <SOURCE>] [--json]
+glaze library list [--library <DIR>] [--query <TEXT>] [--tag <TAG>] [--category <CATEGORY>] [--preset <ID>] [--group-source <SOURCE>] [--favourite] [--min-stars <N>] [--json]
+glaze library rate <ID> [--stars <N>] [--favourite] [--unfavourite] [--library <DIR>] [--json]
+glaze library pack-export <IDS>... --out <DIR> [--library <DIR>] [--json]
+glaze library pack-import <PACK> --into <DIR> [--json]
 glaze library thumbnails [--library <DIR>] [--size <N>] [--json]
 glaze library export <ID> --out <DIR> [--library <DIR>] [--json]
 ```
 
-The library indexes all 14 built-in presets, every valid `.glaze` project found recursively under `<DIR>` and every saved group in those projects. Source files are read only; scanning never changes them. The index and thumbnail cache live in the library folder: `--library` if given, else `GLAZE_LIBRARY_DIR`, else `.glaze-library` in the current folder.
+The library indexes all 26 built-in presets (tagged with their family), every valid `.glaze` project found recursively under `<DIR>` and every saved group in those projects. Source files are read only; scanning never changes them. The index and thumbnail cache live in the library folder: `--library` if given, else `GLAZE_LIBRARY_DIR`, else `.glaze-library` in the current folder.
 
 - `scan <dir>` walks the folder in sorted order, parses and validates each `.glaze` file, writes `index.json` and prints entry counts by source (presets, projects, groups) and every skipped file with its reason (malformed JSON, future format version, invalid graph, or unreadable file). Output order is deterministic. `--json` includes `counts`, `skipped` and the full `entries` list.
-- `list` loads the saved index and prints deterministic rows or JSON (`{library_dir, count, entries}`). `--query` matches name, description, id, category, tags, preset and group source; `--tag`, `--category` (`preset`, `material`, `group`), `--preset` and `--group-source` (for example `preset:terrain_material` or the project path) filter exactly. Each row shows whether a cached thumbnail exists.
+- `list` loads the saved index and prints deterministic rows or JSON (`{library_dir, count, entries}`). `--query` matches name, description, id, category, tags, preset and group source; `--tag`, `--category` (`preset`, `material`, `group`), `--preset` and `--group-source` (for example `preset:terrain_material` or the project path) filter exactly. `--favourite` keeps favourites and `--min-stars N` (1..=5) keeps entries rated at least N stars. Each row shows stars/favourite and whether a cached thumbnail exists.
+- `rate <id> [--stars N] [--favourite] [--unfavourite]` stores a 0..=5 star rating (`0` clears) and/or favourite flag in `<library>/ratings.json`, prints the saved rating, and never modifies source projects.
+- `pack-export <id>... --out <dir>` writes a portable library pack (`pack.json`, `.glaze` projects and cached thumbnails) for the chosen entries. `pack-import <pack> --into <dir>` validates the pack, writes its projects into `<dir>` with collision-safe names and copies thumbnails. Both print what they did; bad ids or packs exit non-zero.
 - `thumbnails` renders a real base-colour map thumbnail for every indexed entry at `--size` (default 128, minimum 64), writes PNGs under `<library>/thumbnails/` and records source content hashes in `thumbnails.json`. Unchanged entries are reused; changed or missing sources are rendered again. One failed entry is reported and does not stop the rest; the command exits non-zero if any entry failed.
 - `export <id> --out <dir>` writes a valid `.glaze` project for a preset, project or saved-group entry into `<dir>` and copies its cached thumbnail beside it when present. The project can be opened directly with `glaze validate`, `glaze render`, `glaze export` or the editor.
 
@@ -132,6 +145,10 @@ glaze library scan examples/library
 glaze library list --category group
 glaze library list --query brick --json
 glaze library thumbnails --size 128
+glaze library rate preset:marble --stars 5 --favourite
+glaze library list --favourite --min-stars 4
+glaze library pack-export preset:brick_wall preset:marble --out pack/
+glaze library pack-import pack/ --into imported/
 glaze library export preset:brick_wall --out out/library
 glaze library export group:stone_base-5d00a8b0 --out out/library
 ```
@@ -289,15 +306,16 @@ Evaluates the project and checks all seven material maps. For each map and axis 
 ## `glaze batch`
 
 ```
-glaze batch run <JOBS.json> [--jobs N]
+glaze batch run <JOBS.json> [--jobs N] [--resume] [--progress] [--logs <DIR> | --no-logs]
 glaze batch validate <JOBS.json>
 glaze batch <LEGACY-JOBS.json>
 ```
 
-The v0.7.0 batch farm runs interchange export jobs from a strict JSON job file. Each job has `project`, `out`, `target`, `format`, `size`, `maps` and optional `id` and `material`. Relative paths resolve against the folder that contains the job file.
+The batch farm runs interchange export jobs from a strict JSON job file. Each job has `project`, `out`, `target`, `format`, `size`, `maps` and optional `id` and `material`. Relative paths resolve against the folder that contains the job file.
 
 - `batch validate <jobs.json>` checks JSON shape, unknown fields, ids, project paths (loads and validates each project without rendering), output paths (not an existing regular file), target, format, size, map names and duplicates. It creates no files or folders. Valid files print `VALID batch job file ...`; invalid files print every issue and exit non-zero.
 - `batch run <jobs.json> [--jobs N]` validates first, then runs every job. `--jobs N` (default 1) runs up to N independent jobs at the same time; each job evaluates single-threaded. `run` prints per-job status, wall time, export time, file count, output bytes and output folder, then summary counts and the report path. It writes `batch-report.json` next to the job file with per-job status, timings, output sizes and FNV-1a 64 hashes of every exported file. A failed job is recorded and the other jobs still run; the command exits non-zero at the end if any job failed. Results and report order follow the job file order, and per-job output hashes are identical for `--jobs 1` and `--jobs N`.
+- `--resume` reuses an `ok` job from the recorded `batch-report.json` when its settings match and every output file still exists with the same size; reused jobs print `[ok/resumed]` and are marked `resumed: true`. `--logs <dir>` writes one log per job (default `batch-logs/` next to the job file); `--no-logs` disables logs. `--progress` prints `[start i/n] <id>` and `[done i/n] <id>` lines.
 - `batch <legacy-jobs.json>` keeps the v0.3–v0.6 op-based runner. Each legacy job has an `op` (`render`/`export`, `preview`, `tile-check`, `graph`) and runs sequentially; the summary prints `[ok]`/`[fail]` per job and `Batch finished: N ok, M failed, T total.`
 
 ```bash
@@ -331,7 +349,7 @@ See [BATCH.md](BATCH.md) for the full schema, validation errors, report format a
 glaze presets [--write <DIR>] [--json]
 ```
 
-Lists the fourteen built-in materials. `--write DIR` writes every preset `.glaze` file into `DIR`. `--json` prints `{"count": 14, "presets": [...]}` with node, connection and layer counts. The export-oriented v0.5.0 preset is `engine_trim` (2 layers plus post chain, checked in every export target); the v0.4.0 layered presets are `painted_metal` (2 layers), `layered_stone_wall` (1 lapped layer in `height` mode) and `laminated_floor` (2 layers); the v0.6.0 grouped preset is `terrain_material` (one saved `stone_base` group reused twice with different exposed parameters).
+Lists the 26 built-in materials across seven families (metal, stone, wood, fabric, ground, paint, stylised). `--write DIR` writes every preset `.glaze` file into `DIR`. `--json` prints `{"count": 26, "presets": [...]}` with node, connection and layer counts. The export-oriented v0.5.0 preset is `engine_trim` (2 layers plus post chain, checked in every export target); the v0.4.0 layered presets are `painted_metal` (2 layers), `layered_stone_wall` (1 lapped layer in `height` mode) and `laminated_floor` (2 layers); the v0.6.0 grouped preset is `terrain_material` (one saved `stone_base` group reused twice with different exposed parameters). v1.0.0 adds twelve presets: `brushed_steel`, `cast_iron`, `copper_patina` (metal); `sandstone`, `marble` (stone); `oak_parquet` (wood); `burlap`, `velvet` (fabric); `asphalt`, `mossy_ground` (ground); `enamel_paint` (paint); `comic_ink` (stylised).
 
 ## `glaze mcp`
 
@@ -354,7 +372,7 @@ Prints the generated MCP reference (the content of `docs/MCP.md`, 34 tools).
 ```
 glaze bench [OPTIONS]
   --size <LIST>          Comma separated map sizes [default: 512,1024]
-  --presets <LIST>       Comma separated preset ids [default: all fourteen]
+  --presets <LIST>       Comma separated preset ids [default: all 26 presets]
   --preview-size <N>     Lit preview size [default: 768]
   --json                 Machine-readable output
 ```

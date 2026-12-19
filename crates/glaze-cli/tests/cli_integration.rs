@@ -57,13 +57,14 @@ fn png_header(bytes: &[u8]) -> (u8, u8) {
 fn version_and_help_cover_the_cli() {
     let (ok, out, _) = run(&["--version"]);
     assert!(ok);
-    assert!(out.contains("glaze 0.7.0"), "version output: {out}");
+    assert!(out.contains("glaze 1.0.0"), "version output: {out}");
     let (ok, out, _) = run(&["--help"]);
     assert!(ok);
     for cmd in [
         "new",
         "info",
         "validate",
+        "migrate",
         "graph",
         "nodes",
         "layer",
@@ -245,9 +246,9 @@ fn presets_list_and_write_all_fourteen() {
     let (ok, out, _) = run(&["presets", "--json"]);
     assert!(ok);
     let list: Value = serde_json::from_str(&out).unwrap();
-    assert_eq!(list["count"], 14);
+    assert_eq!(list["count"], 26);
     let arr = list["presets"].as_array().expect("preset array");
-    assert_eq!(arr.len(), 14);
+    assert_eq!(arr.len(), 26);
     let ids: Vec<&str> = arr.iter().filter_map(|p| p["id"].as_str()).collect();
     for id in [
         "brick_wall",
@@ -872,7 +873,7 @@ fn library_scan_list_thumbnails_and_export() {
     let (ok, out, err) = run(&["library", "scan", source_s, "--library", lib_s, "--json"]);
     assert!(ok, "library scan failed: {out} {err}");
     let scan: Value = serde_json::from_str(&out).unwrap();
-    assert_eq!(scan["counts"]["presets"], 14);
+    assert_eq!(scan["counts"]["presets"], 26);
     assert_eq!(scan["counts"]["projects"], 5, "four flat + one nested project");
     assert_eq!(scan["counts"]["groups"], 2, "preset and file stone_base groups");
     let skipped = scan["skipped"].as_array().unwrap();
@@ -915,7 +916,7 @@ fn library_scan_list_thumbnails_and_export() {
     // Deterministic output across two scans.
     let (ok, out2, _) = run(&["library", "scan", source_s, "--library", lib_s]);
     assert!(ok, "{out2}");
-    assert!(out2.contains("14 presets, 5 projects, 2 groups"), "{out2}");
+    assert!(out2.contains("26 presets, 5 projects, 2 groups"), "{out2}");
     assert!(out2.contains("bad.glaze"), "{out2}");
     let (ok, out3, _) = run(&["library", "scan", source_s, "--library", lib_s]);
     assert!(ok);

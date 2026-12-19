@@ -1,0 +1,29 @@
+{
+  "preset": "enamel_paint",
+  "resolution": 4096,
+  "maps": 7,
+  "previews": false,
+  "wall_ms": 20171,
+  "eval_seconds": 16.4,
+  "label": "CPU evaluation (single-threaded), no GPU used",
+  "note": "6-node preset; brick_wall at 4096 was killed by memory pressure on this 7.8 GiB VM and is not reported.",
+  "machine": {
+    "hostname": "358t8yl4um",
+    "platform": "Linux-7.0.0-38-generic-x86_64-with-glibc2.39",
+    "cpu_count": 4
+  },
+  "render_log": [
+    "Rendered \"Enamel Paint\" at 4096x4096 in 16.40s (eval).",
+    "Output: /tmp/tmp.s2gBiqnqm6/4k",
+    "Normal convention: opengl   data bit depth: 8",
+    "  basecolor.png srgb       8-bit rgb    4096x4096",
+    "  height.png   linear     8-bit gray   4096x4096",
+    "  normal.png   linear     8-bit rgb    4096x4096",
+    "  roughness.png linear     8-bit gray   4096x4096",
+    "  metallic.png linear     8-bit gray   4096x4096",
+    "  ao.png       linear     8-bit gray   4096x4096",
+    "  orm.png      linear     8-bit rgb    4096x4096",
+    "  preview_tiled.png  2x2 tiled base colour (8192x8192)",
+    "  manifest.json"
+  ]
+}

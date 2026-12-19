@@ -153,6 +153,28 @@ pub struct BatchJobResult {
     /// Error text when the job failed or was cancelled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// True when the result was reused from a previous report by --resume.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub resumed: bool,
+}
+
+/// Progress event reported while a batch runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BatchProgress {
+    Started { index: usize, total: usize, id: String },
+    Finished { index: usize, total: usize, id: String, status: BatchJobStatus },
+}
+
+/// Extra batch run options used by the CLI and other front ends.
+#[derive(Clone, Default)]
+pub struct BatchRunOptions {
+    /// Reuse jobs that were `ok` in an existing `batch-report.json` when their
+    /// output files still exist with the recorded sizes.
+    pub resume: bool,
+    /// Optional folder for one log file per job (`<id>.log`).
+    pub log_dir: Option<PathBuf>,
+    /// Optional progress callback (start and finish of each job).
+    pub progress: Option<Arc<dyn Fn(BatchProgress) + Send + Sync>>,
 }
 
 /// Summary report written to `batch-report.json` next to the job file.
@@ -429,6 +451,7 @@ fn failed_result(
         output_bytes: 0,
         files: Vec::new(),
         error: Some(error),
+        resumed: false,
     }
 }
 
@@ -563,6 +586,7 @@ fn execute_job(job: &BatchJob, id: &str, base: &Path) -> BatchJobResult {
         output_bytes,
         files,
         error: None,
+        resumed: false,
     }
 }
 
@@ -582,6 +606,18 @@ pub fn run_batch_file(
     workers: usize,
     cancel: Option<Arc<AtomicBool>>,
 ) -> Result<BatchReport> {
+    run_batch_file_with_options(job_file, workers, cancel, &BatchRunOptions::default())
+}
+
+/// Run a batch with extra options: resumable jobs, per-job log files and a
+/// progress callback. The report format is unchanged except that reused jobs
+/// carry `"resumed": true`.
+pub fn run_batch_file_with_options(
+    job_file: &Path,
+    workers: usize,
+    cancel: Option<Arc<AtomicBool>>,
+    options: &BatchRunOptions,
+) -> Result<BatchReport> {
     let overall_started = Instant::now();
     let (model, validation) = parse_and_validate(job_file)?;
     if !validation.valid {
@@ -597,6 +633,39 @@ pub fn run_batch_file(
 
     let is_cancelled = || cancel_flag.map(|f| f.load(Ordering::SeqCst)).unwrap_or(false);
 
+    // Resume: reuse ok jobs from the existing report when the job id matches and
+    // every recorded output file is still present with the same size.
+    let mut resumed_count = 0usize;
+    if options.resume {
+        if let Ok(previous) = load_batch_report(job_file) {
+            for (index, job) in model.jobs.iter().enumerate() {
+                let id = job.effective_id(index);
+                let Some(prev) = previous
+                    .jobs
+                    .iter()
+                    .find(|r| r.id == id && r.status == BatchJobStatus::Ok)
+                else {
+                    continue;
+                };
+                let out_dir = resolve_path(&base, &job.out);
+                let files_ok = prev.files.iter().all(|f| {
+                    std::fs::metadata(out_dir.join(&f.name))
+                        .map(|m| m.is_file() && m.len() == f.size)
+                        .unwrap_or(false)
+                });
+                if files_ok {
+                    let mut reused = prev.clone();
+                    reused.resumed = true;
+                    if let Ok(mut guard) = slots.lock() {
+                        guard[index] = Some(reused);
+                    }
+                    resumed_count += 1;
+                }
+            }
+        }
+    }
+
+    let progress = options.progress.clone();
     if !is_cancelled() {
         let thread_count = workers.min(job_count).max(1);
         std::thread::scope(|scope| {
@@ -605,6 +674,7 @@ pub fn run_batch_file(
                 let base = &base;
                 let next = &next;
                 let slots = &slots;
+                let progress = progress.as_ref();
                 scope.spawn(move || loop {
                     if is_cancelled() {
                         break;
@@ -616,9 +686,27 @@ pub fn run_batch_file(
                     if is_cancelled() {
                         break;
                     }
+                    if slots.lock().map(|g| g[index].is_some()).unwrap_or(false) {
+                        continue;
+                    }
                     let job = &model.jobs[index];
                     let id = job.effective_id(index);
+                    if let Some(cb) = progress {
+                        cb(BatchProgress::Started {
+                            index: index + 1,
+                            total: job_count,
+                            id: id.clone(),
+                        });
+                    }
                     let result = execute_job(job, &id, base);
+                    if let Some(cb) = progress {
+                        cb(BatchProgress::Finished {
+                            index: index + 1,
+                            total: job_count,
+                            id: id.clone(),
+                            status: result.status,
+                        });
+                    }
                     if let Ok(mut guard) = slots.lock() {
                         guard[index] = Some(result);
                     }
@@ -646,6 +734,7 @@ pub fn run_batch_file(
                 output_bytes: 0,
                 files: Vec::new(),
                 error: Some("cancelled before start".to_string()),
+                resumed: false,
             });
         }
     }
@@ -675,6 +764,54 @@ pub fn run_batch_file(
         total_output_bytes: jobs.iter().map(|j| j.output_bytes).sum(),
         jobs,
     };
+    if let Some(log_dir) = &options.log_dir {
+        std::fs::create_dir_all(log_dir).map_err(|e| {
+            GlazeError::io(format!(
+                "cannot create batch log folder '{}': {e}",
+                log_dir.display()
+            ))
+        })?;
+        for job in &report.jobs {
+            let mut safe: String = job
+                .id
+                .chars()
+                .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' { c } else { '_' })
+                .collect();
+            if safe.is_empty() {
+                safe.push_str("job");
+            }
+            let mut text = format!(
+                "job: {}\nproject: {}\nout: {}\ntarget: {} format: {} size: {}\nstatus: {}\nwall_ms: {}\nexport_ms: {}\noutput_bytes: {}\n",
+                job.id,
+                job.project,
+                job.out,
+                job.target,
+                job.format,
+                job.size,
+                job.status.as_str(),
+                job.wall_ms,
+                job.export_ms,
+                job.output_bytes
+            );
+            if job.resumed {
+                text.push_str("resumed: true\n");
+            }
+            if let Some(err) = &job.error {
+                text.push_str(&format!("error: {err}\n"));
+            }
+            for f in &job.files {
+                text.push_str(&format!("file: {} {} {}\n", f.name, f.size, f.fnv1a64));
+            }
+            let log_path = log_dir.join(format!("{safe}.log"));
+            std::fs::write(&log_path, text).map_err(|e| {
+                GlazeError::io(format!(
+                    "cannot write batch job log '{}': {e}",
+                    log_path.display()
+                ))
+            })?;
+        }
+    }
+    let _ = resumed_count;
     let report_path = batch_report_path(job_file);
     let json = serde_json::to_string_pretty(&report)
         .map_err(|e| GlazeError::io(format!("cannot serialize batch report: {e}")))?;

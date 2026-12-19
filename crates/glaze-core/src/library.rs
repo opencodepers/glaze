@@ -8,7 +8,7 @@
 use crate::error::{GlazeError, Result};
 use crate::eval::evaluate;
 use crate::export::{encode_png, fnv1a64, write_bytes};
-use crate::graph::{load_project, parse_project_str, save_project, Node, Project};
+use crate::graph::{load_project, load_validated, parse_project_str, save_project, Node, Project};
 use crate::groups::{node_ports, GROUP_NODE_TYPE};
 use crate::image::Image;
 use crate::nodes::DataType;
@@ -93,6 +93,25 @@ pub struct LibraryEntry {
     /// Preferred project resolution.
     #[serde(default)]
     pub resolution: u32,
+    /// User star rating, 0 (unrated) to 5. Stored in the library folder, never in source files.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub stars: u8,
+    /// User favourite flag. Stored in the library folder, never in source files.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub favourite: bool,
+}
+
+fn is_zero(v: &u8) -> bool {
+    *v == 0
+}
+
+/// User rating and favourite flag for one library entry.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LibraryRating {
+    #[serde(default)]
+    pub stars: u8,
+    #[serde(default)]
+    pub favourite: bool,
 }
 
 /// A file skipped during a scan and the reason why.
@@ -229,11 +248,17 @@ fn parse_preset_entry(preset: &crate::presets::Preset) -> Result<(LibraryEntry, 
         group_id: None,
         group_source: None,
         category: "preset".to_string(),
-        tags: project_tags(&project, LibraryKind::Preset, Some(preset.id)),
+        tags: {
+            let mut tags = project_tags(&project, LibraryKind::Preset, Some(preset.id));
+            tags.push(crate::presets::preset_family(preset.id).to_string());
+            normalize_tags(tags)
+        },
         source_hash: hash_hex(preset.source.as_bytes()),
         node_count: project.nodes.len(),
         group_count: project.groups.len(),
         resolution: project.resolution,
+        stars: 0,
+        favourite: false,
     };
     Ok((entry, project))
 }
@@ -276,6 +301,8 @@ fn group_entries(
             node_count: def.nodes.len(),
             group_count: project.groups.len(),
             resolution: project.resolution,
+            stars: 0,
+            favourite: false,
         });
     }
     out
@@ -444,6 +471,8 @@ pub fn scan_library(source_dir: &Path, library_dir: &Path) -> Result<LibraryInde
             node_count: project.nodes.len(),
             group_count: project.groups.len(),
             resolution: project.resolution,
+            stars: 0,
+            favourite: false,
         };
         entries.extend(group_entries(
             &project,
@@ -456,6 +485,7 @@ pub fn scan_library(source_dir: &Path, library_dir: &Path) -> Result<LibraryInde
     }
 
     entries.extend(preset_groups);
+    apply_ratings(&mut entries, library_dir);
     entries.sort_by(|a, b| {
         a.kind
             .sort_rank()
@@ -488,7 +518,81 @@ pub fn scan_library(source_dir: &Path, library_dir: &Path) -> Result<LibraryInde
     Ok(index)
 }
 
-/// Load the saved library index.
+fn ratings_path(library_dir: &Path) -> PathBuf {
+    library_dir.join("ratings.json")
+}
+
+/// Load star ratings and favourites stored in the library folder.
+pub fn load_ratings(library_dir: &Path) -> BTreeMap<String, LibraryRating> {
+    match fs::read_to_string(ratings_path(library_dir)) {
+        Ok(text) => serde_json::from_str(&text).unwrap_or_default(),
+        Err(_) => BTreeMap::new(),
+    }
+}
+
+/// Apply stored ratings to entries in memory (source files and index stay unchanged).
+pub fn apply_ratings(entries: &mut [LibraryEntry], library_dir: &Path) {
+    let ratings = load_ratings(library_dir);
+    for entry in entries {
+        if let Some(r) = ratings.get(&entry.id) {
+            entry.stars = r.stars;
+            entry.favourite = r.favourite;
+        }
+    }
+}
+
+fn save_ratings(library_dir: &Path, ratings: &BTreeMap<String, LibraryRating>) -> Result<()> {
+    fs::create_dir_all(library_dir).map_err(|e| {
+        GlazeError::io(format!(
+            "cannot create library folder '{}': {e}",
+            library_dir.display()
+        ))
+    })?;
+    let text = serde_json::to_string_pretty(ratings)
+        .map_err(|e| GlazeError::io(format!("cannot serialize ratings: {e}")))?;
+    fs::write(ratings_path(library_dir), format!("{text}\n")).map_err(|e| {
+        GlazeError::io(format!(
+            "cannot write ratings in '{}': {e}",
+            library_dir.display()
+        ))
+    })
+}
+
+/// Set the star rating (0 clears) and/or favourite flag of a library entry.
+/// Ratings live in `<library>/ratings.json`; source `.glaze` files are untouched.
+pub fn rate_entry(
+    library_dir: &Path,
+    id: &str,
+    stars: Option<u8>,
+    favourite: Option<bool>,
+) -> Result<LibraryRating> {
+    let index = load_library_index(library_dir)?;
+    if find_entry(&index, id).is_none() {
+        return Err(GlazeError::not_found(format!(
+            "library entry '{id}' does not exist"
+        )));
+    }
+    if let Some(s) = stars {
+        if s > 5 {
+            return Err(GlazeError::usage(format!(
+                "stars must be 0..=5, got {s}"
+            )));
+        }
+    }
+    let mut ratings = load_ratings(library_dir);
+    let r = ratings.entry(id.to_string()).or_default();
+    if let Some(s) = stars {
+        r.stars = s;
+    }
+    if let Some(f) = favourite {
+        r.favourite = f;
+    }
+    let out = r.clone();
+    save_ratings(library_dir, &ratings)?;
+    Ok(out)
+}
+
+/// Load the saved library index and merge user ratings/favourites.
 pub fn load_library_index(library_dir: &Path) -> Result<LibraryIndex> {
     let path = library_dir.join("index.json");
     let text = fs::read_to_string(&path).map_err(|e| {
@@ -497,8 +601,10 @@ pub fn load_library_index(library_dir: &Path) -> Result<LibraryIndex> {
             path.display()
         ))
     })?;
-    serde_json::from_str(&text)
-        .map_err(|e| GlazeError::parse(format!("library index '{}' is not valid JSON: {e}", path.display())))
+    let mut index: LibraryIndex = serde_json::from_str(&text)
+        .map_err(|e| GlazeError::parse(format!("library index '{}' is not valid JSON: {e}", path.display())))?;
+    apply_ratings(&mut index.entries, library_dir);
+    Ok(index)
 }
 
 /// Find one entry by id.
@@ -985,6 +1091,151 @@ pub fn export_library_entry(
         })?;
     }
     Ok(project_path)
+}
+
+/// One entry in a portable library pack.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LibraryPackEntry {
+    pub id: String,
+    pub name: String,
+    pub project_file: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thumbnail_file: Option<String>,
+}
+
+/// Manifest of a portable library pack folder (`pack.json`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LibraryPack {
+    pub format: String,
+    pub version: u32,
+    pub entries: Vec<LibraryPackEntry>,
+}
+
+/// Export selected library entries as a portable folder: `pack.json` plus one
+/// valid `.glaze` file and optional cached thumbnail per entry.
+pub fn export_library_pack(
+    library_dir: &Path,
+    index: &LibraryIndex,
+    ids: &[String],
+    out_dir: &Path,
+) -> Result<LibraryPack> {
+    if ids.is_empty() {
+        return Err(GlazeError::usage("a library pack needs at least one entry id"));
+    }
+    fs::create_dir_all(out_dir).map_err(|e| {
+        GlazeError::io(format!(
+            "cannot create pack folder '{}': {e}",
+            out_dir.display()
+        ))
+    })?;
+    let mut entries = Vec::new();
+    let mut used = BTreeSet::new();
+    for id in ids {
+        let entry = find_entry(index, id)
+            .ok_or_else(|| GlazeError::not_found(format!("library entry '{id}' does not exist")))?;
+        let project = load_entry_project(entry)?;
+        project.validate_strict()?;
+        let base = slug(id);
+        let mut stem = base.clone();
+        let mut n = 2;
+        while !used.insert(stem.clone()) {
+            stem = format!("{base}_{n}");
+            n += 1;
+        }
+        let project_file = format!("{stem}.glaze");
+        save_project(out_dir.join(&project_file), &project)?;
+        let thumb = thumbnail_path(library_dir, entry);
+        let thumbnail_file = if thumb.exists() {
+            let name = format!("{stem}_thumb.png");
+            fs::copy(&thumb, out_dir.join(&name)).map_err(|e| {
+                GlazeError::io(format!(
+                    "cannot copy thumbnail '{}' into pack: {e}",
+                    thumb.display()
+                ))
+            })?;
+            Some(name)
+        } else {
+            None
+        };
+        entries.push(LibraryPackEntry {
+            id: entry.id.clone(),
+            name: entry.name.clone(),
+            project_file,
+            thumbnail_file,
+        });
+    }
+    let pack = LibraryPack {
+        format: "glaze-library-pack".to_string(),
+        version: 1,
+        entries,
+    };
+    let text = serde_json::to_string_pretty(&pack)
+        .map_err(|e| GlazeError::io(format!("cannot serialize library pack: {e}")))?;
+    fs::write(out_dir.join("pack.json"), format!("{text}\n")).map_err(|e| {
+        GlazeError::io(format!(
+            "cannot write pack.json in '{}': {e}",
+            out_dir.display()
+        ))
+    })?;
+    Ok(pack)
+}
+
+/// Import a portable library pack folder into a materials folder. Every project
+/// is validated and written as a loadable `.glaze` file; thumbnails are copied
+/// beside the project when present. Returns the written project paths.
+pub fn import_library_pack(pack_dir: &Path, into_dir: &Path) -> Result<Vec<PathBuf>> {
+    let text = fs::read_to_string(pack_dir.join("pack.json")).map_err(|e| {
+        GlazeError::io(format!(
+            "cannot read '{}/pack.json': {e}",
+            pack_dir.display()
+        ))
+    })?;
+    let pack: LibraryPack = serde_json::from_str(&text).map_err(|e| {
+        GlazeError::parse(format!(
+            "'{}' is not a valid library pack: {e}",
+            pack_dir.join("pack.json").display()
+        ))
+    })?;
+    if pack.format != "glaze-library-pack" {
+        return Err(GlazeError::parse(format!(
+            "pack format must be 'glaze-library-pack', got '{}'",
+            pack.format
+        )));
+    }
+    if pack.version != 1 {
+        return Err(GlazeError::parse(format!(
+            "unsupported library pack version {} (supported: 1)",
+            pack.version
+        )));
+    }
+    fs::create_dir_all(into_dir).map_err(|e| {
+        GlazeError::io(format!(
+            "cannot create import folder '{}': {e}",
+            into_dir.display()
+        ))
+    })?;
+    let mut written = Vec::new();
+    let mut used = BTreeSet::new();
+    for entry in &pack.entries {
+        let source = load_validated(pack_dir.join(&entry.project_file))?;
+        let base = slug(&entry.name);
+        let mut stem = base.clone();
+        let mut n = 2;
+        while !used.insert(stem.clone()) {
+            stem = format!("{base}_{n}");
+            n += 1;
+        }
+        let dest = into_dir.join(format!("{stem}.glaze"));
+        save_project(&dest, &source)?;
+        if let Some(thumb) = &entry.thumbnail_file {
+            let from = pack_dir.join(thumb);
+            if from.exists() {
+                let _ = fs::copy(&from, into_dir.join(format!("{stem}_thumb.png")));
+            }
+        }
+        written.push(dest);
+    }
+    Ok(written)
 }
 
 /// Create a new project from a library entry without writing files.

@@ -9,3 +9,5 @@
 .glaze-library/
 /batch-out/
 /examples/batch/batch-report.json
+/examples/batch/batch-logs/
+/batch-logs/

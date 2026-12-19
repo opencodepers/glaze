@@ -1,0 +1,101 @@
+# Glaze API reference
+
+Glaze is a Rust workspace with five crates. This page lists the stable public entry points used by the CLI, MCP server and editor. The node reference is generated in [NODES.md](NODES.md); the MCP tool reference is generated in [MCP.md](MCP.md). `scripts/check-docs.sh` runs in CI and checks that the symbols below exist in this file and that required docs and links are valid.
+
+## Workspace crates
+
+| Crate | Role | Key modules |
+|---|---|---|
+| `glaze-core` | Project model, validation, migration, evaluation, layers, groups, plugins, export, library and batch. No GPU. | `graph`, `eval`, `export`, `library`, `batch`, `presets` |
+| `glaze-render` | wgpu lit preview renderer (hardware or software adapter) and preview PNG writing. | `render_lit_preview`, `write_preview_png` |
+| `glaze-cli` | The `glaze` binary and all subcommands. | `main` |
+| `glaze-mcp` | JSON-RPC stdio MCP server with 34 tools. | `serve_stdio`, `handle_line`, `call_tool`, `tool_definitions`, `tools_markdown` |
+| `glaze-app` | Native editor (wgpu + egui). | binary `glaze-app` |
+
+## Quick start (Rust)
+
+```rust
+use glaze_core::eval::evaluate;
+use glaze_core::export::{export_map_set, NormalConvention};
+use glaze_core::graph::{load_validated, save_project};
+
+let project = load_validated("examples/materials/marble.glaze")?;
+let evaluation = evaluate(&project, Some(512))?;        // seven RGBA maps
+let manifest = export_map_set(
+    &evaluation.material,
+    &project.name,
+    1,
+    "out/marble",
+    8,
+    NormalConvention::OpenGl,
+)?;
+println!("{} files", manifest.files.len());
+```
+
+Add `glaze-core = "1.0"` and `glaze-render = "1.0"` as path or git dependencies for this workspace. Formats and semantics are documented in [FORMAT.md](FORMAT.md).
+
+## Core functions (`glaze-core`)
+
+### Graph and format
+
+| Function | Purpose |
+|---|---|
+| `graph::load_project(path)` | Parse a `.glaze` file (v1, v2 or v3) without validation. |
+| `graph::load_validated(path)` | Parse and validate; returns every structured error (`node`, `port`, `param`). |
+| `graph::parse_project_str(text)` | Parse project JSON in memory and run in-memory migration to v3. |
+| `graph::migrate_project_str(text) -> Result<(Project, u32)>` | Losslessly migrate v1/v2 to v3 and return the source version. |
+| `graph::save_project(path, &project)` | Write canonical v3 JSON (atomic replace). |
+| `graph::project_to_json(&project)` | Serialise canonical v3 JSON with stable ordering. |
+| `Project::validate()` / `validate_project` | Strict validation of nodes, ports, parameters, layers, groups and output markers. |
+
+### Evaluation and export
+
+| Function | Purpose |
+|---|---|
+| `eval::evaluate(&project, resolution) -> Result<Evaluation>` | Deterministic CPU evaluation of the whole graph (layers, groups and plugins expanded first) into basecolour, height, normal, roughness, metallic, AO and ORM. |
+| `eval::compute_normal(height, strength)` | Tangent-space normal map from a height field (OpenGL convention; DirectX flips green at export). |
+| `export::export_target(...)` | Engine interchange export for `generic`, `unity`, `unreal`, `gltf` and `usd` with 8/16-bit PNG, EXR or TIFF and colour-space rules. See [EXPORT.md](EXPORT.md). |
+| `export::export_map_set(...)` | Legacy seven-map PNG set plus `manifest.json` and previews. |
+| `export::NormalConvention` | `OpenGl` or `DirectX`. |
+| `presets::PRESETS`, `presets::load_preset(id)`, `presets::preset_family(id)` | The 26 built-in presets and their seven family tags. |
+
+### Library
+
+| Function | Purpose |
+|---|---|
+| `library::scan_library(source_dir, library_dir) -> Result<LibraryIndex>` | Recursively index presets, projects and saved groups; merge ratings; never edits source files. |
+| `library::load_library_index(library_dir)` | Reload a cached index. |
+| `library::search_library(&index, query, tag, category, preset, group_source)` | Deterministic search and filters. |
+| `library::rate_entry(library_dir, id, stars, favourite)` | Set 0..=5 stars and/or favourite in the library's `ratings.json`. |
+| `library::refresh_thumbnails(library_dir, &index, size)` | Render and cache real base-colour thumbnails, keyed by source hash. |
+| `library::export_library_entry(&index, id, out_dir)` | Export one preset/project/group as a valid `.glaze`. |
+| `library::export_library_pack(library_dir, &index, ids, out_dir)` | Write a portable pack (`pack.json`, projects, thumbnails). |
+| `library::import_library_pack(pack_dir, into_dir)` | Validate and copy a pack's projects into a materials folder. |
+| `library::find_entry(&index, id)`, `library::load_entry_project(entry)` | Look up entries and load their projects. |
+
+### Batch
+
+| Function | Purpose |
+|---|---|
+| `batch::validate_batch_file(path)` | Validate job JSON, paths, ids, targets, formats, sizes and maps without rendering. |
+| `batch::run_batch_file(jobs_path, workers, cancel)` | Run jobs with `workers` parallel jobs; writes `batch-report.json`. |
+| `batch::run_batch_file_with_options(jobs_path, workers, cancel, &BatchRunOptions)` | Same with `resume`, `log_dir` and per-job `progress` callbacks (`BatchProgress::Started` / `Finished`). |
+| `batch::load_batch_report(jobs_path)` | Read the report (`BatchJobResult` includes `resumed`). |
+
+## Renderer (`glaze-render`)
+
+| Function | Purpose |
+|---|---|
+| `render_lit_preview(&material, convention, width, height)` | wgpu lit preview; adapter may be hardware or software (`RenderInfo::is_software`). |
+| `write_preview_png(path, &material, convention, width, height)` | Write `preview_lit.png` and return its info. |
+
+## MCP server (`glaze-mcp`)
+
+`glaze mcp` runs `serve_stdio()`. Internally `handle_line(line)` and `call_tool(name, args)` process JSON-RPC requests; `tool_definitions()` and `tools_markdown()` expose the 34 tools. The full tool list, parameters and examples are generated in [MCP.md](MCP.md).
+
+## Stability and limits
+
+- The public functions above are the supported integration surface for Glaze 1.x. The `.glaze` v3 compatibility guarantee is in [FORMAT.md](FORMAT.md).
+- Evaluation is deterministic and single-threaded per job; `--jobs N` parallelises independent jobs. There is no GPU compute path for map generation in v1.0.0.
+- Library, batch and migration are CPU-only. Only lit previews use wgpu.
+- Public items not listed here may change without notice; crate semver is 1.x.

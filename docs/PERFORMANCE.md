@@ -267,4 +267,14 @@ A 2048 px `brick_wall` evaluation took 5.5 seconds on one CPU thread; a 2048 px 
 
 - All numbers come from a shared 2 vCPU cloud VM with software Vulkan (`llvmpipe`). They show what a CPU-only headless machine can do; they say nothing about hardware GPU acceleration.
 - Results depend on CPU load from other tenants, compiler version and crate versions. Rebuild with the locked `Cargo.lock` for comparable numbers.
-- Performance work (multi-threaded evaluation, optional GPU compute) is a v1.0.0 roadmap item, not part of v0.2.0.
+- Performance work (multi-threaded evaluation, optional GPU compute) is on the after-v1.0.0 list, not part of v0.2.0 or v1.0.0.
+
+
+## v1.0.0 measured benchmark and 4K target
+
+The public benchmark suite (`scripts/benchmark.sh`, committed results in `benchmarks/`) measured Glaze 1.0.0 release builds on VM `358t8yl4um` (observed 4 vCPU Intel Xeon E-2386G, 7.8 GiB RAM, no GPU; wgpu adapter `llvmpipe`, software rasteriser). Full tables and the CI gate are in [BENCHMARKS.md](BENCHMARKS.md).
+
+- CPU evaluation (single-threaded) and 128 px lit preview (llvmpipe software Vulkan), single runs: `brick_wall` 512 px 337 ms eval / 45 ms preview, 1024 px 966 ms / 98 ms; `engine_trim` 512 px 451 ms / 38 ms, 1024 px 2,485 ms / 104 ms.
+- 4K target: `enamel_paint` (6 nodes) at 4096x4096, seven maps plus 2x2 tiled preview, about 85 MB output: 16.40 s CPU evaluation, 20,171 ms total wall time. `brick_wall` (21 nodes) at 4096 was killed by OOM on the 7.8 GiB VM and is not reported as a completed run.
+- Multi-threaded evaluation inside one job and a GPU compute path for map generation did **not** ship in v1.0.0; both are on the after-v1.0.0 list in [ROADMAP.md](ROADMAP.md). Batch parallelism still comes from independent jobs (`--jobs N`); the v0.7.0 4-job timing table in [BATCH.md](BATCH.md) remains valid for the unchanged worker scheduler.
+- No hardware GPU, macOS or Windows timing and no comparison with another tool is claimed.

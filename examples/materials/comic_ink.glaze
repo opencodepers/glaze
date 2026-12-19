@@ -1,0 +1,125 @@
+{
+  "format": "glaze",
+  "version": 3,
+  "name": "Comic Ink",
+  "description": "Stylised bold ink and halftone dots on a bright comic-book yellow.",
+  "resolution": 512,
+  "seed": 5,
+  "nodes": [
+    {
+      "id": "height_src",
+      "type": "checker",
+      "params": {
+        "cols": 16,
+        "rows": 16,
+        "phase": 0.0
+      }
+    },
+    {
+      "id": "color_src",
+      "type": "wave",
+      "params": {
+        "frequency": 24,
+        "angle": 45.0,
+        "wave_type": "triangle",
+        "warp": 0.0,
+        "seed": 79
+      }
+    },
+    {
+      "id": "ramp",
+      "type": "color_ramp",
+      "params": {
+        "stops": "0:#15120c;0.35:#3b2c13;0.7:#f2c532;1:#ffe27a",
+        "mode": "smooth"
+      }
+    },
+    {
+      "id": "rough",
+      "type": "uniform",
+      "params": {
+        "value": 0.68
+      }
+    },
+    {
+      "id": "metal",
+      "type": "uniform",
+      "params": {
+        "value": 0.0
+      }
+    },
+    {
+      "id": "ao_gen",
+      "type": "ambient_occlusion",
+      "params": {
+        "radius": 8.0,
+        "intensity": 2.0
+      }
+    },
+    {
+      "id": "material",
+      "type": "material",
+      "params": {
+        "normal_strength": 2.0
+      }
+    },
+    {
+      "id": "ink",
+      "type": "threshold",
+      "params": {
+        "threshold": 0.5,
+        "softness": 0.04
+      }
+    }
+  ],
+  "connections": [
+    {
+      "from_node": "ramp",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "base_color"
+    },
+    {
+      "from_node": "height_src",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "height"
+    },
+    {
+      "from_node": "rough",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "roughness"
+    },
+    {
+      "from_node": "metal",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "metallic"
+    },
+    {
+      "from_node": "height_src",
+      "from_port": "out",
+      "to_node": "ao_gen",
+      "to_port": "height"
+    },
+    {
+      "from_node": "ao_gen",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "ao"
+    },
+    {
+      "from_node": "color_src",
+      "from_port": "out",
+      "to_node": "ink",
+      "to_port": "in"
+    },
+    {
+      "from_node": "ink",
+      "from_port": "out",
+      "to_node": "ramp",
+      "to_port": "in"
+    }
+  ]
+}

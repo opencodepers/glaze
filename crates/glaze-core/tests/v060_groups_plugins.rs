@@ -473,7 +473,7 @@ fn terrain_preset_uses_group_twice_and_evaluates() {
         ev.material.base_color.to_rgba(),
         ev2.material.base_color.to_rgba()
     );
-    assert_eq!(glaze_core::presets::PRESETS.len(), 14);
+    assert_eq!(glaze_core::presets::PRESETS.len(), 26);
 }
 
 #[test]

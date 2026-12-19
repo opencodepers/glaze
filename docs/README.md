@@ -1,0 +1,48 @@
+# Glaze documentation index
+
+Start here, then follow the links. Every document is checked in CI for required content and local links (`scripts/check-docs.sh`); the node and MCP references are generated and diffed against the binary.
+
+## Getting started
+
+- [README](../README.md) — download, quick start, feature overview, install assets and limits.
+- [User guide](USER_GUIDE.md) — install, concepts, authoring, export, library, batch, benchmarks and troubleshooting.
+- [Tutorials](TUTORIALS.md) — four step-by-step lessons: first material, layers and export, groups/plugins/library, migration and resumable batch.
+- [CLI reference](CLI.md) — every top-level command and flag.
+- [Library](LIBRARY.md) — scanning, thumbnails, search, ratings/favourites and portable packs.
+- [Batch farm](BATCH.md) — job schema, validation, workers, resume, logs, progress and reports.
+
+## Format, API and migration
+
+- [Format spec](FORMAT.md) — stable `.glaze` v3 schema, map set and export manifests, versioning policy and compatibility guarantee.
+- [Migration guide](MIGRATION.md) — v1/v2/v3 differences, `glaze migrate`, fixtures and lossless proof.
+- [API reference](API.md) — Rust crate entry points, renderer, MCP server and stability.
+- [Export interchange](EXPORT.md) — Unity, Unreal, glTF, USD and generic targets, formats and colour spaces.
+- [Node groups](GROUPS.md) — group schema, exposed ports/parameters, nesting, ungrouping and limits.
+- [Declarative plugins](PLUGINS.md) — JSON plugin spec format, expressions, validation and limits.
+
+## Reference
+
+- [Node reference](NODES.md) — generated full reference for all built-in and example plugin nodes.
+- [MCP tool reference](MCP.md) — generated reference for the 34 MCP tools.
+- [Performance](PERFORMANCE.md) — evaluation model, measured timings, memory notes and limits.
+- [Benchmarks](BENCHMARKS.md) — public benchmark suite, committed baseline, CI regression gate and measured 4K target.
+- [Parity matrix](PARITY.md) — feature comparison against established tools from published documentation, plus a site-ready table.
+
+## Project
+
+- [Roadmap](ROADMAP.md) — every milestone through v1.0.0 and the "After v1.0.0" list.
+- [Changelog](CHANGELOG.md) — `[1.0.0]` and earlier release notes.
+- [Examples](../examples/) — 26 preset `.glaze` files, library samples, batch jobs and migration fixtures; real renders in [examples/renders](../examples/renders/).
+- [Plugins](../plugins/) — example declarative plugin spec.
+
+## Quick links by task
+
+| I want to... | Read |
+|---|---|
+| make my first material | [Tutorial 1](TUTORIALS.md#tutorial-1-your-first-material-in-five-minutes) |
+| export for Unity, Unreal, glTF or USD | [EXPORT.md](EXPORT.md), [Tutorial 2](TUTORIALS.md#tutorial-2-layers-masks-and-engine-export) |
+| rate or pack materials | [LIBRARY.md](LIBRARY.md), [Tutorial 3](TUTORIALS.md#tutorial-3-groups-plugins-and-the-library) |
+| resume a batch or read job logs | [BATCH.md](BATCH.md), [Tutorial 4](TUTORIALS.md#tutorial-4-migrate-old-projects-and-run-a-resumable-batch) |
+| upgrade an old `.glaze` file | [MIGRATION.md](MIGRATION.md) |
+| call Glaze from code or an AI client | [API.md](API.md), [MCP.md](MCP.md) |
+| check measured speed and limits | [BENCHMARKS.md](BENCHMARKS.md), [PERFORMANCE.md](PERFORMANCE.md) |

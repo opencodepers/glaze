@@ -514,7 +514,7 @@ fn every_post_node_output_tiles_and_is_deterministic() {
 
 #[test]
 fn new_presets_use_layers_post_nodes_validate_and_tile() {
-    assert_eq!(PRESETS.len(), 14);
+    assert_eq!(PRESETS.len(), 26);
     for id in [
         "painted_metal",
         "layered_stone_wall",

@@ -73,7 +73,7 @@ is a file. That case fails at run time for that job and is recorded as a failed 
 ## Running
 
 ```bash
-glaze batch run <jobs.json> [--jobs N]
+glaze batch run <jobs.json> [--jobs N] [--resume] [--progress] [--logs <dir> | --no-logs]
 ```
 
 - `--jobs N` (default `1`) runs up to `N` independent jobs at the same time. Each job
@@ -89,6 +89,18 @@ glaze batch run <jobs.json> [--jobs N]
 - Per-job wall time, export time, output bytes, file count and each exported file's
   FNV-1a 64-bit hash are printed/written. Output hashes are identical for `--jobs 1`,
   `--jobs 2` and any other worker count.
+- `--resume` reuses an `ok` job from the previous `batch-report.json` when its job id,
+  target, format, size, output folder and exported files still match and every recorded
+  output file exists with the same size. Reused jobs print `[ok/resumed]`, keep their
+  previous file hashes and set `"resumed": true` in the new report. Jobs without a
+  matching id or whose outputs changed run again. `--resume` is off by default.
+- `--logs <dir>` writes one log file per job named `<sanitized id>.log` (id dots and
+  separators become `_`; the file contains job id, status, timings, output, resumed flag,
+  error if any and one line per exported file). The default folder is `batch-logs/` next
+  to the job file; `--no-logs` disables log files.
+- `--progress` prints `[start i/n] <id>` before each job starts and `[done i/n] <id>`
+  after it finishes to stdout along with the normal result lines. The core also exposes a
+  `BatchProgress` callback (`Started` / `Finished`) for embedders.
 
 Output lines look like this:
 
@@ -156,6 +168,9 @@ Per-job fields:
 - `output_bytes`: sum of exported file sizes.
 - `files`: sorted by file name; each has `name`, `size` and `fnv1a64` (16 hex digits).
 - `error`: present for `failed` and `cancelled` jobs.
+- `resumed`: `true` only for a job skipped by `--resume`; omitted otherwise.
+- Per-job log files live in `batch-logs/` (or `--logs <dir>`) and are not part of the
+  report schema.
 
 Timings are real measured wall-clock values on the machine that ran the job. They vary
 with CPU load, filesystem cache, size, target and format.
@@ -169,7 +184,7 @@ comparison with any other tool.
   @ 3.50 GHz, 4 cores/4 threads), 7.8 GiB RAM, no GPU used.
 - Workload: 4 independent jobs (`brick_wall`, `painted_metal`, `engine_trim`,
   `terrain_material`), glTF target, `png16`, size 512, all 7 maps with material, release
-  build of `glaze` 0.7.0, each worker count run 3 times.
+  build of `glaze` 0.7.0 (the parallel worker scheduler is unchanged in 1.0.0), each worker count run 3 times.
 - Metric: `total_wall_ms` from `batch-report.json` (median of 3 runs, individual runs in
   brackets):
 
@@ -210,8 +225,12 @@ report when present so the screenshot shows a real finished report from an earli
 
 - Parallelism is across independent jobs only. A single job evaluates and exports on one
   thread.
-- There is no job dependency graph, retry policy, priority queue, remote worker, watch
-  folder, distributed queue or resumable resume-by-id in v0.7.0. A rerun redoes its jobs.
+- Resumable batches by job id, per-job log files and per-job CLI progress shipped in
+  v1.0.0. There is no job dependency graph, retry policy, priority queue, live progress
+  bar in the editor, remote/headless worker, watch folder or distributed queue; those
+  remain on the after-v1.0.0 list in ROADMAP.md. Reruns without `--resume` redo all jobs.
+- `--resume` matches the recorded report; deleting `batch-report.json` or changing a job's
+  output settings makes that job run again.
 - Cancellation stops new jobs from starting; a job already in progress completes before
   the run returns and writes the partial report.
 - The batch farm only runs interchange export jobs. The older op-based `glaze batch`

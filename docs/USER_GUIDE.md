@@ -1,0 +1,128 @@
+# Glaze user guide
+
+Glaze is a procedural PBR material studio. You build a tileable material as a node graph in a `.glaze` project, validate it, render seamless maps, inspect lit previews, manage a local material library and run batch exports. It comes as a CLI (`glaze`), an MCP server (`glaze-mcp` / `glaze mcp`) and a native editor (`glaze-app`).
+
+## 1. Install
+
+Release archives on the Releases page contain `glaze`, `glaze-mcp`, `glaze-app`, docs, examples, plugins and (Linux) a `.deb` package.
+
+| Platform | Archive | Notes |
+|---|---|---|
+| Linux x86_64 | `glaze-v1.0.0-linux-x86_64.tar.gz` | Extract and run `./glaze`. Contains `glaze_1.0.0_amd64.deb` for `sudo apt install ./glaze_1.0.0_amd64.deb` (package build checked, install not tested in CI). Needs glibc 2.35+ for CLI/MCP and 2.39+ for the editor; wgpu software Vulkan (`mesa-vulkan-drivers`, `libvulkan1`) for lit previews. |
+| macOS arm64 | `glaze-v1.0.0-macos-arm64.tar.gz` | Built in CI, not launched on macOS here. Unsigned. |
+| Windows x86_64 | `glaze-v1.0.0-windows-x86_64.zip` | Built in CI with the static C runtime (`+crt-static`), not launched on Windows here. No installer; unzip and run. Unsigned. |
+
+From source: install a stable Rust toolchain, then `cargo build --release -p glaze-cli -p glaze-mcp -p glaze-app` (or `cargo test --workspace --locked`). There is no server and no account; everything runs locally.
+
+## 2. Core concepts
+
+- **Project (`.glaze`)** — UTF-8 JSON at format version 3. Contains nodes, typed connections, an optional layer stack and optional saved groups. See [FORMAT.md](FORMAT.md).
+- **Node graph** — sources (generators, noise, gradients) feed masks, filters, blend and post nodes ending in `material` or `pbr_*` output markers. Ports are `gray` or `color`; gray may feed color, color may not feed gray.
+- **Layer stack** — each layer references its own `material` node and blends over the base material with a mode, opacity and optional mask.
+- **Groups** — reusable subgraphs with exposed ports and parameters. See [GROUPS.md](GROUPS.md).
+- **Plugins** — declarative JSON node specs in a plugins folder. No native code is loaded. See [PLUGINS.md](PLUGINS.md).
+- **Maps** — basecolour, height, normal, roughness, metallic, AO and ORM; 8- or 16-bit; OpenGL or DirectX normals. See [EXPORT.md](EXPORT.md).
+
+## 3. First material
+
+```sh
+glaze presets                                  # list 26 built-in presets
+glaze presets --write my-presets               # write them as editable .glaze files
+glaze new --preset marble --out marble.glaze   # start from a preset
+glaze info marble.glaze                        # metadata, validation status
+glaze validate marble.glaze                    # strict check, every problem listed
+glaze render marble.glaze --out out/marble --size 1024 --preview-size 768
+```
+
+`render` writes the seven maps, `manifest.json`, `preview_tiled.png` and `preview_lit.png` (lit preview uses wgpu; software Vulkan works headlessly). Use `--no-previews` to skip the lit preview, `--bit-depth 16` for data maps, `--normal directx` for DirectX normals. `glaze tile-check <file>` checks seamless edges.
+
+Built-in presets cover seven families: metal, stone, wood, fabric, ground, paint and stylised. Every preset has real lit/tiled/graph renders in `examples/renders/` and a library entry tagged with its family.
+
+## 4. Authoring
+
+```sh
+glaze nodes                                    # browse/search the node library
+glaze nodes --markdown                         # full generated node reference
+glaze graph marble.glaze --format png --output graph.png
+glaze layer list marble.glaze
+glaze layer add marble.glaze --material paint_material --mode overlay
+glaze groups list marble.glaze
+glaze plugins list
+```
+
+The editor `glaze-app` offers a node canvas, inspector, live lit/tiled previews, export dialog, Layers, Groups, Plugins, Library and Batch panels. Headless environments can run it under Xvfb with Mesa llvmpipe; the editor is not verified on hardware GPUs or on macOS/Windows here.
+
+Step-by-step lessons: [TUTORIALS.md](TUTORIALS.md).
+
+## 5. Export for engines
+
+```sh
+glaze export examples/materials/engine_trim.glaze --out out/trim --target gltf --format png16 --material
+glaze export marble.glaze --out out/unity --target unity --format png8
+glaze export marble.glaze --out out/unreal --target unreal --format png16
+```
+
+Targets: `generic`, `unity`, `unreal`, `gltf`, `usd`. Formats: `png8`, `png16`, `exr-half`, `exr-float`, `tiff8`, `tiff16`. Full naming, packing and colour-space rules are in [EXPORT.md](EXPORT.md). Glaze does not open Unity, Unreal or USD tools; exported files are checked by tests and parsers only.
+
+## 6. Library, ratings and packs
+
+```sh
+glaze library scan examples/library                           # index presets, projects, groups
+glaze library list --query brick --json
+glaze library rate preset:marble --stars 5 --favourite
+glaze library list --favourite --min-stars 4
+glaze library thumbnails --size 128
+glaze library pack-export preset:brick_wall preset:marble --out pack/
+glaze library pack-import pack/ --into imported-materials/
+```
+
+The library cache (default `.glaze-library/`, or `GLAZE_LIBRARY_DIR` / `--library`) stores the index, thumbnails and `ratings.json`; source `.glaze` files are never modified. Packs contain a `pack.json`, `.glaze` projects and cached thumbnails and are portable between projects. See [LIBRARY.md](LIBRARY.md).
+
+## 7. Batch farm
+
+```sh
+glaze batch validate examples/batch/jobs.json
+glaze batch run examples/batch/jobs.json --jobs 2 --progress --logs batch-logs
+glaze batch run examples/batch/jobs.json --jobs 2 --resume --no-logs
+```
+
+Each job has a stable `id`; `--resume` reuses an `ok` job from `batch-report.json` when its output files still exist with the same sizes. Per-job logs go to `<job file dir>/batch-logs/` by default or `--logs <dir>` (`--no-logs` disables). `--progress` prints `[start i/n]` and `[done i/n]` lines. `batch-report.json` records status, timings, byte sizes and per-file hashes. See [BATCH.md](BATCH.md).
+
+## 8. Format migration
+
+```sh
+glaze migrate examples/migrations/brick_wall_v1.glaze --out upgraded.glaze --json
+```
+
+v1 and v2 files load losslessly and upgrade to v3 on save. See [MIGRATION.md](MIGRATION.md) and the guarantee in [FORMAT.md](FORMAT.md).
+
+## 9. Performance and benchmarks
+
+```sh
+scripts/benchmark.sh           # writes benchmarks/latest.json
+scripts/benchmark.sh --check   # CI regression gate against benchmarks/baseline.json
+scripts/benchmark.sh --4k      # writes benchmarks/4k.json
+```
+
+Measured numbers, the benchmark VM name and hardware/software labels are in [BENCHMARKS.md](BENCHMARKS.md) and [PERFORMANCE.md](PERFORMANCE.md). Glaze has no comparison numbers against other tools.
+
+## 10. Scripting and MCP
+
+`glaze mcp` serves 34 tools over stdio; `glaze mcp-docs` prints the reference in [MCP.md](MCP.md). Rust library entry points are in [API.md](API.md).
+
+## 11. Troubleshooting
+
+- `E_RENDER: no wgpu adapter found` — lit previews need Vulkan (Linux), DX12 (Windows) or Metal (macOS). Install `libvulkan1` and `mesa-vulkan-drivers` on Linux; CPU evaluation, `render --no-previews` maps and exports still work.
+- `E_VERSION` — the project is newer than the running Glaze build; upgrade Glaze.
+- Batch leaves `ok` jobs skipped — that is `--resume`; use `--no-resume` (default) or delete `batch-report.json`.
+- Plugin node unknown — install the plugin spec with `glaze plugins install <file>` or point `GLAZE_PLUGINS_DIR` at the folder.
+- Editor on headless Linux — run under `xvfb-run -a` and set `XDG_RUNTIME_DIR` to a writable directory.
+
+## 12. Known limits in v1.0.0
+
+- No hardware GPU was available on the build VM. Lit previews and editor screenshots were run with Mesa llvmpipe (software Vulkan); no hardware GPU performance or correctness claim is made.
+- macOS and Windows builds are built by CI but not launched on those systems. All release binaries are unsigned.
+- Multi-threaded evaluation inside one job and a GPU compute path for map generation are **not shipped**; each job evaluates on one CPU thread. Parallelism is across jobs (`--jobs N`). See the "After v1.0.0" list in [ROADMAP.md](ROADMAP.md).
+- Watch folders, cross-project plugin packs, remote/headless render workers and editor UI for ratings/packs are not shipped.
+- The whole-material 4K preset `brick_wall` ran out of memory on the 7.8 GiB VM; the measured 4K target is the six-node `enamel_paint` preset (see [BENCHMARKS.md](BENCHMARKS.md)).
+- Export interchange targets are validated by tests and parsers, not inside Unity, Unreal Engine or USD tools.

@@ -28,6 +28,7 @@ use glaze_core::presets::{load_preset, starter_project, PRESETS};
 use glaze_core::tile::{all_seamless, tile_check_maps};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Instant;
 
 #[derive(Parser)]
@@ -60,6 +61,20 @@ enum Command {
     Validate {
         /// Project file (.glaze)
         file: PathBuf,
+    },
+    /// Migrate a v1 or v2 .glaze project losslessly to format v3
+    Migrate {
+        /// Project file (.glaze)
+        file: PathBuf,
+        /// Write the migrated format v3 project here
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Overwrite the input file with format v3
+        #[arg(long)]
+        in_place: bool,
+        /// Print JSON summary
+        #[arg(long)]
+        json: bool,
     },
     /// Show or draw the node graph (text, DOT, Mermaid, SVG or PNG)
     Graph(GraphArgs),
@@ -159,6 +174,58 @@ enum LibraryCommand {
         /// Filter by group source (for example preset:terrain_material or a project path)
         #[arg(long)]
         group_source: Option<String>,
+        /// Show only favourites
+        #[arg(long)]
+        favourite: bool,
+        /// Show only entries with at least this many stars (1..=5)
+        #[arg(long)]
+        min_stars: Option<u8>,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Rate (0..=5 stars) or favourite a library entry
+    Rate {
+        /// Library entry id
+        id: String,
+        /// Star rating 1..=5; 0 clears the rating
+        #[arg(long)]
+        stars: Option<u8>,
+        /// Mark as favourite
+        #[arg(long)]
+        favourite: bool,
+        /// Remove from favourites
+        #[arg(long)]
+        unfavourite: bool,
+        /// Library cache folder
+        #[arg(long)]
+        library: Option<PathBuf>,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Export library entries as a portable folder pack
+    PackExport {
+        /// Library entry ids to include
+        #[arg(required = true)]
+        ids: Vec<String>,
+        /// Destination pack folder
+        #[arg(long)]
+        out: PathBuf,
+        /// Library cache folder
+        #[arg(long)]
+        library: Option<PathBuf>,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Import a library pack folder into a materials folder
+    PackImport {
+        /// Pack folder containing pack.json
+        pack: PathBuf,
+        /// Folder to write imported .glaze projects into
+        #[arg(long)]
+        into: PathBuf,
         /// Print JSON
         #[arg(long)]
         json: bool,
@@ -506,6 +573,7 @@ fn run(command: Command) -> Result<i32> {
         Command::New(args) => cmd_new(args),
         Command::Info { file, json } => cmd_info(&file, json),
         Command::Validate { file } => cmd_validate(&file),
+        Command::Migrate { file, out, in_place, json } => cmd_migrate(&file, out.as_deref(), in_place, json),
         Command::Graph(args) => cmd_graph(args),
         Command::Nodes(args) => cmd_nodes(args),
         Command::Layer(args) => cmd_layer(args),
@@ -544,6 +612,54 @@ fn run(command: Command) -> Result<i32> {
     }
 }
 
+fn cmd_migrate(file: &Path, out: Option<&Path>, in_place: bool, json: bool) -> Result<i32> {
+    if out.is_some() && in_place {
+        return Err(GlazeError::usage("use either --out or --in-place, not both"));
+    }
+    if out.is_none() && !in_place {
+        return Err(GlazeError::usage("give --out <file> or --in-place"));
+    }
+    let text = std::fs::read_to_string(file)
+        .map_err(|e| GlazeError::io(format!("cannot read '{}': {e}", file.display())))?;
+    let (project, from) = glaze_core::graph::migrate_project_str(&text)?;
+    project.validate_strict()?;
+    let target = if in_place { file } else { out.unwrap() };
+    glaze_core::graph::save_project(target, &project)?;
+    let migrated = from < glaze_core::graph::CURRENT_VERSION;
+    if json {
+        println!(
+            "{}",
+            serde_json::json!({
+                "file": file.display().to_string(),
+                "out": target.display().to_string(),
+                "from_version": from,
+                "to_version": glaze_core::graph::CURRENT_VERSION,
+                "migrated": migrated,
+                "nodes": project.nodes.len(),
+                "connections": project.connections.len(),
+                "layers": project.layers.len(),
+                "groups": project.groups.len(),
+            })
+        );
+    } else if migrated {
+        println!(
+            "Migrated '{}' from format v{} to stable format v{} -> {}",
+            file.display(),
+            from,
+            glaze_core::graph::CURRENT_VERSION,
+            target.display()
+        );
+    } else {
+        println!(
+            "'{}' is already format v{}; wrote canonical copy to {}",
+            file.display(),
+            from,
+            target.display()
+        );
+    }
+    Ok(0)
+}
+
 fn cmd_library(args: LibraryArgs) -> Result<i32> {
     match args.command {
         LibraryCommand::Scan {
@@ -558,6 +674,8 @@ fn cmd_library(args: LibraryArgs) -> Result<i32> {
             category,
             preset,
             group_source,
+            favourite,
+            min_stars,
             json,
         } => cmd_library_list(
             library.as_deref(),
@@ -566,6 +684,8 @@ fn cmd_library(args: LibraryArgs) -> Result<i32> {
             category.as_deref(),
             preset.as_deref(),
             group_source.as_deref(),
+            favourite,
+            min_stars,
             json,
         ),
         LibraryCommand::Thumbnails {
@@ -579,6 +699,72 @@ fn cmd_library(args: LibraryArgs) -> Result<i32> {
             library,
             json,
         } => cmd_library_export(library.as_deref(), &id, &out, json),
+        LibraryCommand::Rate {
+            id,
+            stars,
+            favourite,
+            unfavourite,
+            library,
+            json,
+        } => {
+            if favourite && unfavourite {
+                return Err(GlazeError::usage("use either --favourite or --unfavourite, not both"));
+            }
+            if stars.is_none() && !favourite && !unfavourite {
+                return Err(GlazeError::usage("give --stars N, --favourite or --unfavourite"));
+            }
+            let flag = if favourite { Some(true) } else if unfavourite { Some(false) } else { None };
+            let dir = library::resolve_library_dir(library.as_deref());
+            let rating = library::rate_entry(&dir, &id, stars, flag)?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::json!({"id": id, "stars": rating.stars, "favourite": rating.favourite})
+                );
+            } else {
+                println!(
+                    "Rated '{}': {} star(s), favourite: {}.",
+                    id, rating.stars, rating.favourite
+                );
+            }
+            Ok(0)
+        }
+        LibraryCommand::PackExport {
+            ids,
+            out,
+            library,
+            json,
+        } => {
+            let dir = library::resolve_library_dir(library.as_deref());
+            let index = library::load_library_index(&dir)?;
+            let pack = library::export_library_pack(&dir, &index, &ids, &out)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&pack).unwrap());
+            } else {
+                println!(
+                    "Exported {} library entr{} into pack '{}' (pack.json).",
+                    pack.entries.len(),
+                    if pack.entries.len() == 1 { "y" } else { "ies" },
+                    out.display()
+                );
+            }
+            Ok(0)
+        }
+        LibraryCommand::PackImport { pack, into, json } => {
+            let written = library::import_library_pack(&pack, &into)?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::json!({"imported": written.len(), "files": written.iter().map(|p| p.display().to_string()).collect::<Vec<_>>()})
+                );
+            } else {
+                println!("Imported {} project(s) from '{}' into '{}'.", written.len(), pack.display(), into.display());
+                for p in &written {
+                    println!("  {}", p.display());
+                }
+            }
+            Ok(0)
+        }
     }
 }
 
@@ -637,6 +823,7 @@ fn cmd_library_scan(dir: &Path, library_arg: Option<&Path>, json: bool) -> Resul
     Ok(0)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn cmd_library_list(
     library_arg: Option<&Path>,
     query: Option<&str>,
@@ -644,11 +831,19 @@ fn cmd_library_list(
     category: Option<&str>,
     preset: Option<&str>,
     group_source: Option<&str>,
+    favourite_only: bool,
+    min_stars: Option<u8>,
     json: bool,
 ) -> Result<i32> {
     let library_dir = library::resolve_library_dir(library_arg);
     let index = library::load_library_index(&library_dir)?;
-    let entries = library::search_library(&index, query, tag, category, preset, group_source);
+    let mut entries = library::search_library(&index, query, tag, category, preset, group_source);
+    if let Some(min) = min_stars {
+        entries.retain(|e| e.stars >= min);
+    }
+    if favourite_only {
+        entries.retain(|e| e.favourite);
+    }
     if json {
         println!(
             "{}",
@@ -782,7 +977,16 @@ fn cmd_library_export(
 }
 
 fn batch_help_text() -> &'static str {
-    "Run and validate batch farm job files.\n\nUSAGE:\n  glaze batch run <jobs.json> [--jobs N]\n  glaze batch validate <jobs.json>\n  glaze batch <legacy-jobs.json>\n\nThe farm commands use the JSON schema in docs/BATCH.md. `--jobs N` runs up to N\nindependent jobs at once (default 1); each job evaluates single-threaded. `run`\nwrites batch-report.json next to the job file. The legacy form runs op-based\ntile-check/render/preview/graph jobs."
+    "Run and validate batch farm job files.\n\nUSAGE:\n  glaze batch run <jobs.json> [--jobs N] [--resume] [--progress] [--logs DIR|--no-logs]\n  glaze batch validate <jobs.json>\n  glaze batch <legacy-jobs.json>\n\nThe farm commands use the JSON schema in docs/BATCH.md. `--jobs N` runs up to N\nindependent jobs at once (default 1); each job evaluates single-threaded. `run`\nwrites batch-report.json next to the job file and one log file per job under\nbatch-logs/ unless --no-logs or --logs DIR is given. `--resume` reuses jobs that\nwere ok in the previous report when their output files still match. The legacy\nform runs op-based tile-check/render/preview/graph jobs."
+}
+
+#[derive(Debug, Clone)]
+struct BatchRunArgs {
+    jobs_path: PathBuf,
+    workers: usize,
+    resume: bool,
+    progress: bool,
+    logs: Option<PathBuf>,
 }
 
 fn cmd_batch_command(args: &BatchArgs) -> Result<i32> {
@@ -809,9 +1013,13 @@ fn cmd_batch_command(args: &BatchArgs) -> Result<i32> {
     }
 }
 
-fn parse_batch_run_args(rest: &[String]) -> Result<Option<(PathBuf, usize)>> {
+fn parse_batch_run_args(rest: &[String]) -> Result<Option<BatchRunArgs>> {
     let mut jobs_path: Option<PathBuf> = None;
     let mut workers = 1usize;
+    let mut resume = false;
+    let mut progress = false;
+    let mut logs_override: Option<PathBuf> = None;
+    let mut no_logs = false;
     let mut i = 0;
     while i < rest.len() {
         let arg = rest[i].as_str();
@@ -819,16 +1027,20 @@ fn parse_batch_run_args(rest: &[String]) -> Result<Option<(PathBuf, usize)>> {
             println!("{}", batch_help_text());
             return Ok(None);
         }
-        if arg == "--jobs" {
+        if arg == "--jobs" || arg == "--logs" {
             i += 1;
             let value = rest
                 .get(i)
-                .ok_or_else(|| GlazeError::usage("--jobs needs a worker count"))?;
-            workers = value
-                .parse::<usize>()
-                .map_err(|_| GlazeError::usage(format!("invalid --jobs value '{value}'")))?;
-            if workers == 0 {
-                return Err(GlazeError::usage("--jobs must be at least 1"));
+                .ok_or_else(|| GlazeError::usage(format!("{arg} needs a value")))?;
+            if arg == "--jobs" {
+                workers = value
+                    .parse::<usize>()
+                    .map_err(|_| GlazeError::usage(format!("invalid --jobs value '{value}'")))?;
+                if workers == 0 {
+                    return Err(GlazeError::usage("--jobs must be at least 1"));
+                }
+            } else {
+                logs_override = Some(PathBuf::from(value));
             }
         } else if let Some(value) = arg.strip_prefix("--jobs=") {
             workers = value
@@ -837,6 +1049,14 @@ fn parse_batch_run_args(rest: &[String]) -> Result<Option<(PathBuf, usize)>> {
             if workers == 0 {
                 return Err(GlazeError::usage("--jobs must be at least 1"));
             }
+        } else if let Some(value) = arg.strip_prefix("--logs=") {
+            logs_override = Some(PathBuf::from(value));
+        } else if arg == "--resume" {
+            resume = true;
+        } else if arg == "--progress" {
+            progress = true;
+        } else if arg == "--no-logs" {
+            no_logs = true;
         } else if arg.starts_with('-') {
             return Err(GlazeError::usage(format!(
                 "unknown option '{arg}' for `glaze batch run`"
@@ -853,7 +1073,25 @@ fn parse_batch_run_args(rest: &[String]) -> Result<Option<(PathBuf, usize)>> {
     }
     let jobs_path = jobs_path
         .ok_or_else(|| GlazeError::usage("`glaze batch run` needs a jobs JSON path"))?;
-    Ok(Some((jobs_path, workers)))
+    let logs = if no_logs {
+        None
+    } else if let Some(dir) = logs_override {
+        Some(dir)
+    } else {
+        let parent = jobs_path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."));
+        Some(parent.join("batch-logs"))
+    };
+    Ok(Some(BatchRunArgs {
+        jobs_path,
+        workers,
+        resume,
+        progress,
+        logs,
+    }))
 }
 
 fn print_batch_issues(validation: &batch::BatchValidation) {
@@ -863,9 +1101,10 @@ fn print_batch_issues(validation: &batch::BatchValidation) {
 }
 
 fn cmd_batch_run(rest: &[String]) -> Result<i32> {
-    let Some((jobs_path, workers)) = parse_batch_run_args(rest)? else {
+    let Some(args) = parse_batch_run_args(rest)? else {
         return Ok(0);
     };
+    let jobs_path = args.jobs_path;
     let validation = batch::validate_batch_file(&jobs_path)?;
     if !validation.valid {
         eprintln!(
@@ -876,9 +1115,38 @@ fn cmd_batch_run(rest: &[String]) -> Result<i32> {
         print_batch_issues(&validation);
         return Ok(1);
     }
-    let report = batch::run_batch_file(&jobs_path, workers, None)?;
+    let mut options = batch::BatchRunOptions {
+        resume: args.resume,
+        log_dir: args.logs.clone(),
+        progress: None,
+    };
+    if args.progress {
+        options.progress = Some(Arc::new(|event: batch::BatchProgress| match event {
+            batch::BatchProgress::Started { index, total, id } => {
+                println!("[start {index}/{total}] {id}");
+            }
+            batch::BatchProgress::Finished {
+                index,
+                total,
+                id,
+                status,
+            } => {
+                println!("[done {index}/{total}] {id}: {}", status.as_str());
+            }
+        }));
+    }
+    let report = batch::run_batch_file_with_options(&jobs_path, args.workers, None, &options)?;
     for job in &report.jobs {
         match job.status {
+            BatchJobStatus::Ok if job.resumed => println!(
+                "[ok/resumed] {}: wall {} ms, export {} ms, {} file(s), {} bytes -> {}",
+                job.id,
+                job.wall_ms,
+                job.export_ms,
+                job.files.len(),
+                job.output_bytes,
+                job.out
+            ),
             BatchJobStatus::Ok => println!(
                 "[ok] {}: wall {} ms, export {} ms, {} file(s), {} bytes -> {}",
                 job.id,
@@ -917,6 +1185,9 @@ fn cmd_batch_run(rest: &[String]) -> Result<i32> {
         "Report: {}",
         batch::batch_report_path(&jobs_path).display()
     );
+    if let Some(dir) = &args.logs {
+        println!("Job logs: {}", dir.display());
+    }
     Ok(if report.failed == 0 && report.cancelled == 0 {
         0
     } else {

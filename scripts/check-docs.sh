@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Documentation checks used by CI: required files, local Markdown links,
+# tutorial count and API coverage of key public entry points.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+required=(
+  README.md docs/README.md docs/USER_GUIDE.md docs/FORMAT.md docs/API.md
+  docs/MIGRATION.md docs/TUTORIALS.md docs/PARITY.md docs/NODES.md docs/MCP.md
+  docs/CLI.md docs/LIBRARY.md docs/BATCH.md docs/EXPORT.md docs/GROUPS.md
+  docs/PLUGINS.md docs/ROADMAP.md docs/CHANGELOG.md docs/PERFORMANCE.md
+  docs/BENCHMARKS.md benchmarks/baseline.json benchmarks/4k.json
+)
+for f in "${required[@]}"; do
+  test -s "$f" || { echo "missing required doc or benchmark file: $f"; exit 1; }
+done
+
+for f in docs/USER_GUIDE.md docs/FORMAT.md docs/API.md docs/MIGRATION.md docs/TUTORIALS.md docs/PARITY.md README.md docs/README.md; do
+  grep -q 'Glaze' "$f" || { echo "$f does not look like a Glaze document"; exit 1; }
+done
+
+python3 - <<'PY'
+import re, os, pathlib, sys
+files = [pathlib.Path('README.md')] + sorted(pathlib.Path('docs').glob('*.md'))
+bad = []
+for f in files:
+    text = f.read_text(encoding='utf-8')
+    for m in re.finditer(r'\[[^\]]*\]\(([^)]+)\)', text):
+        target = m.group(1).strip()
+        if target.startswith(('http://', 'https://', 'mailto:', '#')):
+            continue
+        target = target.split('#', 1)[0]
+        if not target or '<' in target or '{' in target:
+            continue
+        if target.startswith('/'):
+            p = pathlib.Path('.' + target)
+        else:
+            p = (f.parent / target).resolve()
+        if not p.exists():
+            bad.append(f"{f}: {target}")
+if bad:
+    print('Broken local Markdown links:')
+    for b in bad:
+        print(' ', b)
+    sys.exit(1)
+tutorials = pathlib.Path('docs/TUTORIALS.md').read_text(encoding='utf-8')
+count = len(re.findall(r'^## Tutorial \d+', tutorials, re.M))
+if count < 4:
+    print(f'docs/TUTORIALS.md needs at least 4 tutorials, found {count}')
+    sys.exit(1)
+api = pathlib.Path('docs/API.md').read_text(encoding='utf-8')
+for symbol in ['evaluate', 'load_project', 'migrate_project_str', 'scan_library', 'export_library_pack', 'rate_entry', 'run_batch_file_with_options', 'export_target', 'serve_stdio']:
+    if symbol not in api:
+        print(f'docs/API.md is missing documented symbol: {symbol}')
+        sys.exit(1)
+print(f'Documentation checks passed: {len(files)} Markdown files, {count} tutorials, links and API index valid.')
+PY

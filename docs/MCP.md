@@ -70,7 +70,7 @@ Create a new .glaze project. Uses the starter graph or a built-in preset. Fails 
 | `name` | string | no |  |
 | `overwrite` | boolean | no |  Default: false. |
 | `path` | string (.glaze) | yes | Path to a .glaze project file. |
-| `preset` | string | no |  Values: brick_wall, wood_planks, rusted_metal, concrete, fabric_weave, cobblestone, worn_pavement, terrazzo_tiles, deco_starburst, painted_metal, engine_trim, layered_stone_wall, terrain_material, laminated_floor. |
+| `preset` | string | no |  Values: brick_wall, wood_planks, rusted_metal, concrete, fabric_weave, cobblestone, worn_pavement, terrazzo_tiles, deco_starburst, painted_metal, engine_trim, layered_stone_wall, terrain_material, laminated_floor, brushed_steel, cast_iron, copper_patina, sandstone, marble, oak_parquet, burlap, velvet, asphalt, mossy_ground, enamel_paint, comic_ink. |
 | `resolution` | integer | no |  Default: 512. |
 | `seed` | integer | no |  |
 

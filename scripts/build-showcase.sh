@@ -14,7 +14,7 @@ fi
 
 mkdir -p examples/renders
 count=0
-for id in brick_wall wood_planks rusted_metal concrete fabric_weave cobblestone worn_pavement terrazzo_tiles deco_starburst painted_metal engine_trim layered_stone_wall laminated_floor terrain_material; do
+for id in brick_wall wood_planks rusted_metal concrete fabric_weave cobblestone worn_pavement terrazzo_tiles deco_starburst painted_metal engine_trim layered_stone_wall terrain_material laminated_floor brushed_steel cast_iron copper_patina sandstone marble oak_parquet burlap velvet asphalt mossy_ground enamel_paint comic_ink; do
   project="examples/materials/${id}.glaze"
   out="examples/renders/${id}"
   echo "== ${id} (maps ${MAP_SIZE}px, lit preview ${PREVIEW_SIZE}px)"
@@ -64,7 +64,7 @@ for project in examples/library/*.glaze; do
   count=$((count + 1))
 done
 
-echo "Showcase built: ${count} preset/node/library top-level PNG renders plus 14 map sets in examples/renders/ (13 editor screenshots follow)."
+echo "Showcase built: ${count} preset/node/library top-level PNG renders plus 26 map sets in examples/renders/ (13 editor screenshots follow)."
 
 # Editor screenshots from the native glaze-app window (wgpu + egui). On headless
 # Linux these run under Xvfb with the Mesa llvmpipe software Vulkan adapter.
@@ -114,5 +114,5 @@ done
 
 # Keep the generated batch report and outputs out of the repository tree.
 rm -f examples/batch/batch-report.json
-rm -rf batch-out "$LIB_CACHE"
+rm -rf batch-out examples/batch/batch-logs "$LIB_CACHE"
 echo "Editor screenshots built: editor-open.png, editor-node-edit.png, editor-export.png, editor-export-panel.png, editor-errors.png, editor-masks.png, editor-scatter.png, editor-layers.png, editor-post.png, editor-groups.png, editor-plugins.png, editor-library.png, editor-batch.png"

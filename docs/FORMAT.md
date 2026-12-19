@@ -2,7 +2,7 @@
 
 ## Project file
 
-A `.glaze` file is UTF-8 JSON. Glaze v0.6.0 reads format versions 1, 2 and 3 and writes version 3. Group definitions live in format v3; v1 and v2 files load losslessly and migrate to v3 in memory (the next save writes v3). Unknown top-level, node, group or connection fields are rejected on load (`E_FORMAT` / `E_PARSE`), while missing optional fields take their defaults. A file whose `version` is newer than the running build returns `E_VERSION` telling you to upgrade Glaze, even if the rest of the document would not parse as v3.
+A `.glaze` file is UTF-8 JSON. **Format version 3 is the stable published format for Glaze 1.x** (introduced in v0.6.0 for groups; see [Compatibility guarantee](#compatibility-guarantee)). Glaze 1.0.0 reads format versions 1, 2 and 3 and writes version 3. Group definitions live in format v3; v1 and v2 files load losslessly and migrate to v3 in memory or explicitly with `glaze migrate` (the next save writes v3). Unknown top-level, node, group or connection fields are rejected on load (`E_FORMAT` / `E_PARSE`), while missing optional fields take their defaults. A file whose `version` is newer than the running build returns `E_VERSION` telling you to upgrade Glaze, even if the rest of the document would not parse as v3.
 
 ```json
 {
@@ -47,7 +47,7 @@ A `.glaze` file is UTF-8 JSON. Glaze v0.6.0 reads format versions 1, 2 and 3 and
 | Field | Type | Required | Notes |
 |---|---|---|---|
 | `format` | string | yes | Must be exactly `"glaze"`. |
-| `version` | integer | yes | Format version. v0.6.0 supports `1..=3`; files are saved as `3`. |
+| `version` | integer | yes | Format version. Glaze 1.0.0 supports `1..=3`; files are saved as the stable version `3`. |
 | `name` | string | yes | Display name; also used in manifest and graph drawings. |
 | `description` | string | no | Notes; omitted when empty. |
 | `resolution` | integer | yes | Preferred square map size, 64..=4096. Used when `render`/`preview` have no `--size`. |
@@ -142,12 +142,14 @@ A node `type` may also be an installed plugin node id (see [PLUGINS.md](PLUGINS.
 
 ### Format migration (v1 to v2 to v3)
 
+Full migration steps, the CLI, fixtures and the compatibility guarantee are in [MIGRATION.md](MIGRATION.md). Run `glaze migrate <file> --out <path>` (or `--in-place`) to write a lossless v3 file; loading and saving also upgrades in memory.
+
 - **v1 -> v2 (lossless):** a version 1 file has no `layers`; it loads with an empty layer stack, evaluates exactly as before and is written as version 2 the next time it is saved. No node, parameter or position changes. A version 1 file that declares a non-empty `layers` array fails validation (`layers require project format version 2`).
 - **v2 -> v3 (lossless):** a version 2 file has no `groups` and no `nodes[].group`. It loads with an empty `groups` array and no group fields; every existing node, parameter, position, connection and layer is preserved, and validation/evaluation are unchanged. The next save writes version 3. Version 2 files without `layers` remain valid as long as the project has one `material` node (or the fallback marker set); `layers` and `groups` are omitted on save when empty.
 - **v1 files** pass through both migrations in memory (empty layers, empty groups) and save as version 3.
 - A `.glaze` file with `version` below 3 that declares a non-empty `groups` array fails validation (`groups require project format version 3`).
 - A version 2 file read by Glaze v0.3.0 or earlier fails with `E_VERSION` and an upgrade message; a version 3 file read by Glaze v0.5.0 or earlier also fails with `E_VERSION` and an upgrade message.
-- Saving always writes the current format version (`3` in v0.6.0) regardless of the version read.
+- Saving always writes the current format version (`3` in Glaze 1.x) regardless of the version read.
 
 ### Validation rules
 
@@ -206,4 +208,9 @@ The legacy `glaze render` / `glaze_export` layout above is unchanged in v0.5.0. 
 - **Version 3 was introduced in v0.6.0** for `groups` and `nodes[].group`. v1 and v2 files load losslessly and upgrade on save as described above.
 - Additive changes (new built-in node types, new optional parameters or fields with defaults) keep the version and are listed in [CHANGELOG.md](CHANGELOG.md). Plugin node types are supplied by installed plugin specs rather than the base format.
 - A newer file on an older binary must fail with `E_VERSION` and an upgrade message. This is tested.
-- Format v3 is the planned stable format for the v1.0.0 milestone (see [ROADMAP.md](ROADMAP.md)) with a compatibility guarantee, including the published v1/v2 migration paths above.
+### Compatibility guarantee
+
+- **Stable v3.** Format version 3 is the published stable `.glaze` format for the Glaze 1.x line. A version 3 file written by any released Glaze 1.x build loads, validates, evaluates and exports with identical map bytes in later Glaze 1.x builds. Node math and map encoding for existing node types and parameters do not change within 1.x; additive features keep version 3 and list their optional fields or new node types in [CHANGELOG.md](CHANGELOG.md).
+- **Breaking changes.** Any breaking change needs a new format version number, a published spec in this file and a lossless migration from v3. Older binaries must reject a newer version with `E_VERSION` and an upgrade message before parsing fields.
+- **Legacy v1 and v2.** Glaze 1.0.0 reads v1 and v2 files losslessly into v3. They are frozen legacy inputs: no Glaze 1.x build writes v1 or v2. `glaze migrate` makes the upgrade explicit; load/save upgrades on write.
+- **Proven by tests.** Fixtures `examples/migrations/brick_wall_v1.glaze`, `painted_metal_v2.glaze` and their v3 counterparts migrate and render to byte-identical maps in `crates/glaze-core/tests/v100_format.rs`. Unknown fields stay errors on every version, so typos never pass silently.

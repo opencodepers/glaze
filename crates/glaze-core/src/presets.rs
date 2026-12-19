@@ -1,6 +1,6 @@
 //! Built-in example materials and the starter graph.
 //!
-//! The fourteen presets are complete `.glaze` projects shipped in `examples/materials/`.
+//! The twenty-six presets are complete `.glaze` projects shipped in `examples/materials/`.
 //! They are embedded at compile time so installed binaries can list and write them
 //! without needing the source tree.
 
@@ -123,7 +123,112 @@ pub const PRESETS: &[Preset] = &[
         file: "laminated_floor.glaze",
         source: include_str!("../../../examples/materials/laminated_floor.glaze"),
     },
+    Preset {
+        id: "brushed_steel",
+        name: "Brushed Steel",
+        summary: "Directional brushed stainless steel with fine streaks, bright metallic response and low roughness.",
+        file: "brushed_steel.glaze",
+        source: include_str!("../../../examples/materials/brushed_steel.glaze"),
+    },
+    Preset {
+        id: "cast_iron",
+        name: "Cast Iron",
+        summary: "Dark cast iron with pitted cellular grain, high metallic value and satin roughness.",
+        file: "cast_iron.glaze",
+        source: include_str!("../../../examples/materials/cast_iron.glaze"),
+    },
+    Preset {
+        id: "copper_patina",
+        name: "Copper Patina",
+        summary: "Aged copper with warm metal highlights and irregular verdigris patches.",
+        file: "copper_patina.glaze",
+        source: include_str!("../../../examples/materials/copper_patina.glaze"),
+    },
+    Preset {
+        id: "sandstone",
+        name: "Sandstone",
+        summary: "Layered warm sandstone with fine sediment bands and soft pores.",
+        file: "sandstone.glaze",
+        source: include_str!("../../../examples/materials/sandstone.glaze"),
+    },
+    Preset {
+        id: "marble",
+        name: "Marble",
+        summary: "Polished marble with soft white body and dark winding veins.",
+        file: "marble.glaze",
+        source: include_str!("../../../examples/materials/marble.glaze"),
+    },
+    Preset {
+        id: "oak_parquet",
+        name: "Oak Parquet",
+        summary: "Warm oak parquet panels with linear grain, subtle gaps and satin finish.",
+        file: "oak_parquet.glaze",
+        source: include_str!("../../../examples/materials/oak_parquet.glaze"),
+    },
+    Preset {
+        id: "burlap",
+        name: "Burlap",
+        summary: "Woven burlap cloth with coarse crossing threads and fibrous variation.",
+        file: "burlap.glaze",
+        source: include_str!("../../../examples/materials/burlap.glaze"),
+    },
+    Preset {
+        id: "velvet",
+        name: "Velvet",
+        summary: "Deep burgundy velvet with soft folded texture and high roughness.",
+        file: "velvet.glaze",
+        source: include_str!("../../../examples/materials/velvet.glaze"),
+    },
+    Preset {
+        id: "asphalt",
+        name: "Asphalt",
+        summary: "Dark rough asphalt with aggregate stones, fine pores and matte surface.",
+        file: "asphalt.glaze",
+        source: include_str!("../../../examples/materials/asphalt.glaze"),
+    },
+    Preset {
+        id: "mossy_ground",
+        name: "Mossy Ground",
+        summary: "Forest floor with moss patches over dark damp earth.",
+        file: "mossy_ground.glaze",
+        source: include_str!("../../../examples/materials/mossy_ground.glaze"),
+    },
+    Preset {
+        id: "enamel_paint",
+        name: "Enamel Paint",
+        summary: "Glossy enamel paint with subtle orange-peel texture and clean bright colour.",
+        file: "enamel_paint.glaze",
+        source: include_str!("../../../examples/materials/enamel_paint.glaze"),
+    },
+    Preset {
+        id: "comic_ink",
+        name: "Comic Ink",
+        summary: "Stylised bold ink and halftone dots on a bright comic-book yellow.",
+        file: "comic_ink.glaze",
+        source: include_str!("../../../examples/materials/comic_ink.glaze"),
+    },
 ];
+
+
+/// Material family used for library tags and browsing. Families: metal, stone,
+/// wood, fabric, ground, paint and stylised.
+pub fn preset_family(id: &str) -> &'static str {
+    match id {
+        "rusted_metal" | "painted_metal" | "engine_trim" | "brushed_steel" | "cast_iron"
+        | "copper_patina" => "metal",
+        "brick_wall" | "cobblestone" | "worn_pavement" | "terrazzo_tiles" | "layered_stone_wall"
+        | "terrain_material" | "sandstone" | "marble" => "stone",
+        "wood_planks" | "laminated_floor" | "oak_parquet" => "wood",
+        "fabric_weave" | "burlap" | "velvet" => "fabric",
+        "concrete" | "asphalt" | "mossy_ground" => "ground",
+        "enamel_paint" => "paint",
+        "deco_starburst" | "comic_ink" => "stylised",
+        _ => "stone",
+    }
+}
+
+/// All preset families in display order.
+pub const PRESET_FAMILIES: [&str; 7] = ["metal", "stone", "wood", "fabric", "ground", "paint", "stylised"];
 
 /// Look up a preset by id.
 pub fn preset(id: &str) -> Option<&'static Preset> {

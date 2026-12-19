@@ -2,6 +2,36 @@
 
 All notable changes to Glaze are documented here. The format follows Keep a Changelog and the project uses semantic versioning. The release workflow publishes the section for the tagged version as the GitHub release body.
 
+## [1.0.0] - 2026-12-19
+
+Parity with the big tools — the final roadmap milestone.
+
+### Added
+
+- **Stable `.glaze` format v3 and published compatibility guarantee.** [FORMAT.md](FORMAT.md) publishes the full v3 schema, validation rules, map/export manifests, versioning policy and a written 1.x compatibility guarantee. `glaze migrate <file> --out <path>|--in-place [--json]` and `glaze_core::graph::migrate_project_str` upgrade v1 and v2 projects losslessly to v3 and validate before writing. Fixtures in `examples/migrations/` (`brick_wall_v1.glaze`, `brick_wall_v3.glaze`, `painted_metal_v2.glaze`, `painted_metal_v3.glaze`) and tests prove v1/v2 migration produces byte-identical maps, v3 canonical output is stable and newer versions fail with `E_VERSION`. New [MIGRATION.md](MIGRATION.md).
+- **Curated library: 26 presets across seven families.** Twelve new presets — `brushed_steel`, `cast_iron`, `copper_patina`, `sandstone`, `marble`, `oak_parquet`, `burlap`, `velvet`, `asphalt`, `mossy_ground`, `enamel_paint`, `comic_ink` — cover metal, stone, wood, fabric, ground, paint and stylised surfaces. Each has real lit, tiled and graph renders and a map set in `examples/renders/`, and a library entry tagged with its family via `preset_family()` / `PRESET_FAMILIES`.
+- **Library ratings, favourites and portable packs.** `LibraryEntry` gains `stars` (0..=5) and `favourite`; ratings live in `<library>/ratings.json` and never modify source projects. `glaze library rate <id> [--stars N] [--favourite] [--unfavourite]`, `--favourite`/`--min-stars` list filters, `glaze library pack-export <ids>... --out <dir>` and `glaze library pack-import <pack> --into <dir>` ship in core and CLI. Packs carry `pack.json`, `.glaze` projects and cached thumbnails; import validates paths, projects and collisions.
+- **Resumable batch, per-job logs and progress.** `glaze batch run --resume` reuses matching `ok` jobs by id from `batch-report.json` when recorded outputs still exist with the same sizes and marks them `resumed: true` (omitted otherwise). `--logs <dir>` writes one log per job (default `batch-logs/` next to the job file); `--no-logs` disables. `--progress` prints `[start i/n]`/`[done i/n]`; core exposes `BatchRunOptions` and `BatchProgress`.
+- **Public benchmark suite and measured 4K target.** `scripts/benchmark.sh` writes `benchmarks/latest.json`, `--check` compares CPU evaluation with `benchmarks/baseline.json` (2.5x upper bound, used by the new CI `benchmark` job), and `--4k` records `benchmarks/4k.json`. Results are labelled hardware GPU vs software rasteriser. New [BENCHMARKS.md](BENCHMARKS.md); PERFORMANCE updated.
+- **Complete documentation set.** New [USER_GUIDE.md](USER_GUIDE.md), [API.md](API.md), [MIGRATION.md](MIGRATION.md), [TUTORIALS.md](TUTORIALS.md) (four tutorials), [PARITY.md](PARITY.md) with a published-docs-only feature matrix and site-ready HTML table, [BENCHMARKS.md](BENCHMARKS.md), and the [docs index](README.md). `scripts/check-docs.sh` runs in CI to check required files, local links, tutorial count and API coverage; generated [NODES.md](NODES.md) and [MCP.md](MCP.md) are diffed against the binary.
+- **Release packaging.** Linux archive adds `glaze_1.0.0_amd64.deb` (inspected in CI with `dpkg-deb --info`; install not tested); Windows build uses the static C runtime (`+crt-static`); archives include `examples/migrations/`. Release asset count stays 9 with `.sha256` files and `SHA256SUMS.txt`.
+- **Tests.** The workspace suite has 143 passing tests (135 in v0.7.0). New `v100_format`, `v100_features` and `v100_cli` suites cover lossless v1/v2 migration and map hash equality, v3 stability, future-version rejection, 26 presets across seven families, ratings, packs with thumbnails, batch resume/logs/progress and the CLI flows. Existing preset-count expectations update to 26; v0.7.0 output hashes remain unchanged.
+- **Showcase:** adds real lit/tiled/graph renders and map sets for all twelve new presets (118 top-level PNGs), updated Showcase workflow inventory and artifact name `glaze-showcase-v1.0.0`. Showcase stays upload-only.
+
+### Measured in v1.0.0
+
+- Benchmark VM `358t8yl4um`: Ubuntu 24.04.5 LTS, observed 4 vCPU Intel Xeon E-2386G @ 3.50 GHz, 7.8 GiB RAM, no GPU, wgpu adapter `llvmpipe` (software rasteriser, Vulkan, CPU).
+- CPU evaluation / 128 px lit preview (single runs): `brick_wall` 512 px 337 ms / 45 ms, 1024 px 966 ms / 98 ms; `engine_trim` 512 px 451 ms / 38 ms, 1024 px 2,485 ms / 104 ms.
+- 4K target, `enamel_paint` (6 nodes) at 4096x4096, seven maps plus 2x2 tiled preview (~85 MB): 16.40 s CPU evaluation, 20,171 ms total wall time. `brick_wall` (21 nodes) at 4096 was killed by OOM on this 7.8 GiB VM and is not reported as a completed run. No speed comparison with another tool is made.
+
+### Known limits
+
+- No hardware GPU was available on the VM. Lit previews and editor screenshots ran only under Xvfb on Linux with Mesa llvmpipe (software Vulkan); hardware GPU behaviour and performance are not verified.
+- macOS and Windows builds are built by CI but were not launched here. All release binaries are unsigned. The Linux `.deb` is built and metadata-checked, not installed in this environment.
+- Multi-threaded evaluation inside one job and a GPU compute path for map generation did **not** ship; each job evaluates on one CPU thread and `--jobs N` parallelises independent jobs. The 4K render target is measured on a six-node preset; heavier presets can exceed the 7.8 GiB VM memory.
+- Watch folders, cross-project plugin packs, remote/headless render workers, editor UI for ratings/packs and a live per-job progress bar in the editor Batch panel did **not** ship. They are listed under "After v1.0.0" in [ROADMAP.md](ROADMAP.md).
+- Export targets are validated by tests and parsers, not opened in real Unity, Unreal Engine or USD tools. No nested-group editor editing beyond the top-level Groups panel, no native dynamic-library plugins, no editor flatten layer stack.
+
 ## [0.7.0] - 2026-12-19
 
 Library browser and batch farm.
@@ -74,7 +104,7 @@ Export interchange.
 - Four new MCP tools in the `glaze_` style: `glaze_list_export_targets`, `glaze_export_interchange`, `glaze_read_material`, `glaze_import_material` (26 tools total), with regenerated `docs/MCP.md`, stdio/lib tests and CLI/MCP docs.
 - New export-oriented preset `engine_trim`: a layered stack (brushed alloy base with map splitter, chipped burnt-orange paint layer masked by edge wear, multiply cavity grime) and post chain; validates, tiles seamlessly and is exported and checked against all five targets. Thirteen presets in total.
 - Tests (102 passed on the benchmark VM, all without a GPU): colour-space conversion values; EXR read-back of every map with correct channel count and sample type for half and float; Unity mask packing and Unreal ORM/normal-green packing and names; glTF material JSON parsing, USD parsing and material import round trips; deterministic exported bytes for every format; planned file names matching written files for every target; unchanged v0.4.0 8-bit PNG hashes for two presets; CLI export/import and MCP interchange tests. Existing UI smoke tests updated for v0.5.0.
-- Docs: new [docs/EXPORT.md](docs/EXPORT.md); README, CLI, generated MCP and NODES, FORMAT, PERFORMANCE (measured v0.5.0 export timings on the same VM, Mesa llvmpipe software Vulkan/CPU, `engine_trim` 512 px), DECISIONS (D28–D32), ROADMAP and CHANGELOG updated.
+- Docs: new [EXPORT.md](EXPORT.md); README, CLI, generated MCP and NODES, FORMAT, PERFORMANCE (measured v0.5.0 export timings on the same VM, Mesa llvmpipe software Vulkan/CPU, `engine_trim` 512 px), DECISIONS (D28–D32), ROADMAP and CHANGELOG updated.
 - Showcase: `engine_trim` preset renders and map set plus `editor-export-panel.png`: 39 preset renders, 27 node renders, 9 editor screenshots, 13 map sets (75 top-level PNGs). The existing 71 renders and 12 map sets remain; the showcase workflow stays upload-only.
 
 ### Changed

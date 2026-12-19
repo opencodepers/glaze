@@ -99,10 +99,32 @@ Shipped. This release.
 
 ## v1.0.0 - Parity with the big tools
 
-- Stable `.glaze` format v3 (introduced in v0.6.0 for groups) with published lossless migrations from v1 and v2 and a compatibility guarantee.
-- Editor builds shipped in release archives for Linux, macOS and Windows, with installers/packages where practical.
-- Curated built-in material library and templates covering common game/film surfaces.
-- Performance work: multi-threaded evaluation, optional GPU compute paths, 4K maps within interactive edit budgets on mid-range hardware.
-- Public benchmark suite with reproducible hardware results (labelled hardware vs software), regression tracking in CI.
-- Complete documentation: user guide, node reference, format spec, API docs, migration guide and tutorials.
-- Parity targets with established material authoring tools for a documented feature matrix: node coverage, masks, layers, export presets, editor workflow and performance.
+Shipped. This release.
+
+- **Stable `.glaze` format v3 published.** [FORMAT.md](FORMAT.md) specifies every field, validation rule, map/export manifest, versioning policy and the written compatibility guarantee for the 1.x line. v1 and v2 files migrate losslessly to v3 in memory, on save or explicitly with `glaze migrate <file> --out <path>|--in-place [--json]`. Fixtures in `examples/migrations/` and tests in `crates/glaze-core/tests/v100_format.rs` prove that v1/v2 fixtures and their v3 counterparts render byte-identical maps, a v3 file is canonical-stable and newer versions are rejected with `E_VERSION`. Guide: [MIGRATION.md](MIGRATION.md).
+- **Editor builds shipped.** Linux, macOS arm64 and Windows x86_64 archives keep `glaze`, `glaze-mcp`, `glaze-app`, docs, examples and plugins. The Linux archive also contains `glaze_1.0.0_amd64.deb` (package structure and metadata inspected in CI; installation not tested here). The Windows build uses the static C runtime (`+crt-static`) so no extra C runtime DLL is needed; it is built in CI and not launched here. Archives keep per-asset `.sha256` files and `SHA256SUMS.txt`.
+- **Curated material library: 26 presets across seven families.** Twelve new presets join the fourteen existing ones: `brushed_steel`, `cast_iron`, `copper_patina` (metal); `sandstone`, `marble` (stone); `oak_parquet` (wood); `burlap`, `velvet` (fabric); `asphalt`, `mossy_ground` (ground); `enamel_paint` (paint); `comic_ink` (stylised). Every preset has real lit, tiled and graph renders in `examples/renders/`, a map set folder, and a library entry tagged with its family. `preset_family()` and `PRESET_FAMILIES` expose the families.
+- **Measured 4K and published benchmarks.** `scripts/benchmark.sh` runs the public CPU-evaluation + lit-preview benchmark, `--check` is a CI regression gate (2.5x CPU-eval baseline) and `--4k` records the 4K target. Committed results are in `benchmarks/baseline.json`, `benchmarks/latest.json` and `benchmarks/4k.json`; [BENCHMARKS.md](BENCHMARKS.md) labels the renderer as software rasteriser or hardware GPU and names the VM. On VM `358t8yl4um` (observed 4 vCPU Xeon E-2386G, 7.8 GiB RAM, no GPU, llvmpipe software Vulkan), the six-node `enamel_paint` preset rendered 4096x4096 seven-map output in 16.40 s CPU evaluation / 20,171 ms total wall time. The 21-node `brick_wall` preset at 4096 was killed by OOM on that 7.8 GiB VM and is reported as not completed. No hardware GPU timing is claimed.
+- **Complete documentation set.** New [USER_GUIDE.md](USER_GUIDE.md), [API.md](API.md), [MIGRATION.md](MIGRATION.md), [TUTORIALS.md](TUTORIALS.md) (four tutorials), [PARITY.md](PARITY.md), [BENCHMARKS.md](BENCHMARKS.md) and [docs/README.md](README.md) index. [NODES.md](NODES.md) (74 built-in nodes plus plugin-supplied nodes) and [MCP.md](MCP.md) (34 tools) are regenerated in CI and diffed against the binary; `scripts/check-docs.sh` checks required docs, local links, tutorial count and API coverage.
+- **Parity matrix from published docs only.** [PARITY.md](PARITY.md) compares Glaze with Blender, Substance 3D Designer, Material Maker and ArmorPaint, with linked official documentation and `Documented` / `Unknown` cells (Unknown means not verified, not absent), plus a site-ready HTML table and an explicit no-speed-comparison rule.
+- **Carried-forward features shipped:** star ratings and favourites stored in the library (`glaze library rate`, `--favourite`/`--min-stars` filters); portable library pack export/import (`glaze library pack-export|pack-import`, validated paths, projects and thumbnails); resumable batches by job id (`glaze batch run --resume`, checks recorded files and sizes); per-job log files (`--logs <dir>` or default `batch-logs/`, `--no-logs`); per-job progress (`--progress` start/done lines and `BatchProgress` core callback). Tests cover ratings, packs, resume, logs and progress.
+- **Roadmap status:** v1.0.0 completes the roadmap. The project moves to maintenance on the 1.x line under the format compatibility guarantee.
+
+### v1.0.0 known limits
+
+- No hardware GPU was available. Lit previews and editor screenshots ran only with Mesa llvmpipe (software Vulkan) on Linux; hardware GPU behaviour and performance are not verified.
+- macOS and Windows builds are produced by CI but were not launched here. All binaries are unsigned. The Linux `.deb` is built and inspected, not installed in this environment.
+- The 4K render target was measured on a six-node preset; the heavier `brick_wall` preset ran out of memory on the 7.8 GiB VM.
+- Exported assets target Unity, Unreal, glTF, USD and generic conventions and are checked by tests/parsers, not opened inside those tools.
+
+### After v1.0.0
+
+These items were in the v1.0.0 sketch or earlier leftovers and are **not shipped**; they are not half-built:
+
+- Multi-threaded evaluation inside a single job (v1.0.0 parallelises across jobs with `--jobs N`; one job uses one CPU thread).
+- Optional GPU compute path for material evaluation with CPU fallback (only lit previews use wgpu; map generation is CPU-only).
+- Watch folders for the material library (scanning stays explicit).
+- Cross-project plugin packs / plugin registry (plugins remain folder-local declarative JSON specs; library packs carry materials, not plugins).
+- Remote or headless render workers and a distributed queue (batch farm runs locally).
+- Editor UI for star ratings, favourites and library packs, and a live per-job progress bar in the Batch panel (the CLI/core features ship; the editor panels do not expose them yet).
+- 4K preset coverage for heavier presets on low-memory machines (memory-aware tiling or streaming evaluation).

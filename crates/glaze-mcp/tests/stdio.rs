@@ -198,7 +198,7 @@ fn stdio_server_speaks_jsonrpc_and_runs_tools() {
     let info = tool_result_text(by_id(13));
     assert_eq!(info["node_count"], project_nodes(&project));
     let presets = tool_result_text(by_id(14));
-    assert_eq!(presets["presets"].as_array().unwrap().len(), 14);
+    assert_eq!(presets["presets"].as_array().unwrap().len(), 26);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -564,7 +564,7 @@ fn mcp_scans_lists_gets_and_creates_from_library() {
     };
 
     let scanned = tool_result_text(by_id(2));
-    assert_eq!(scanned["counts"]["preset"], 14, "{scanned}");
+    assert_eq!(scanned["counts"]["preset"], 26, "{scanned}");
     assert_eq!(scanned["counts"]["project"], 4, "{scanned}");
     assert!(scanned["counts"]["group"].as_u64().unwrap() >= 1, "{scanned}");
     assert_eq!(scanned["skipped"].as_array().unwrap().len(), 0, "{scanned}");

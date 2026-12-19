@@ -1,0 +1,133 @@
+{
+  "format": "glaze",
+  "version": 3,
+  "name": "Mossy Ground",
+  "description": "Forest floor with moss patches over dark damp earth.",
+  "resolution": 512,
+  "seed": 1,
+  "nodes": [
+    {
+      "id": "height_src",
+      "type": "fbm",
+      "params": {
+        "scale": 5,
+        "octaves": 5,
+        "gain": 0.55,
+        "seed": 67,
+        "contrast": 1.2
+      }
+    },
+    {
+      "id": "clumps",
+      "type": "voronoi",
+      "params": {
+        "scale": 16,
+        "seed": 71,
+        "jitter": 0.9,
+        "mode": "cell",
+        "contrast": 1.2
+      }
+    },
+    {
+      "id": "height_blend",
+      "type": "blend_gray",
+      "params": {
+        "mode": "overlay",
+        "opacity": 0.4
+      }
+    },
+    {
+      "id": "ramp",
+      "type": "color_ramp",
+      "params": {
+        "stops": "0:#1c2414;0.3:#34461f;0.55:#526b2d;0.8:#7c8f43;1:#b2b46b",
+        "mode": "smooth"
+      }
+    },
+    {
+      "id": "rough",
+      "type": "uniform",
+      "params": {
+        "value": 0.95
+      }
+    },
+    {
+      "id": "metal",
+      "type": "uniform",
+      "params": {
+        "value": 0.0
+      }
+    },
+    {
+      "id": "ao_gen",
+      "type": "ambient_occlusion",
+      "params": {
+        "radius": 8.0,
+        "intensity": 2.0
+      }
+    },
+    {
+      "id": "material",
+      "type": "material",
+      "params": {
+        "normal_strength": 4.0
+      }
+    }
+  ],
+  "connections": [
+    {
+      "from_node": "ramp",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "base_color"
+    },
+    {
+      "from_node": "rough",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "roughness"
+    },
+    {
+      "from_node": "metal",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "metallic"
+    },
+    {
+      "from_node": "ao_gen",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "ao"
+    },
+    {
+      "from_node": "height_src",
+      "from_port": "out",
+      "to_node": "ramp",
+      "to_port": "in"
+    },
+    {
+      "from_node": "height_src",
+      "from_port": "out",
+      "to_node": "height_blend",
+      "to_port": "a"
+    },
+    {
+      "from_node": "clumps",
+      "from_port": "out",
+      "to_node": "height_blend",
+      "to_port": "b"
+    },
+    {
+      "from_node": "height_blend",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "height"
+    },
+    {
+      "from_node": "height_blend",
+      "from_port": "out",
+      "to_node": "ao_gen",
+      "to_port": "height"
+    }
+  ]
+}

@@ -1,0 +1,135 @@
+{
+  "format": "glaze",
+  "version": 3,
+  "name": "Burlap",
+  "description": "Woven burlap cloth with coarse crossing threads and fibrous variation.",
+  "resolution": 512,
+  "seed": 1,
+  "nodes": [
+    {
+      "id": "height_src",
+      "type": "wave",
+      "params": {
+        "frequency": 24,
+        "angle": 0.0,
+        "wave_type": "sine",
+        "warp": 0.1,
+        "warp_scale": 4,
+        "seed": 41
+      }
+    },
+    {
+      "id": "weft",
+      "type": "wave",
+      "params": {
+        "frequency": 24,
+        "angle": 90.0,
+        "wave_type": "sine",
+        "warp": 0.1,
+        "warp_scale": 4,
+        "seed": 43
+      }
+    },
+    {
+      "id": "height_blend",
+      "type": "blend_gray",
+      "params": {
+        "mode": "overlay",
+        "opacity": 0.75
+      }
+    },
+    {
+      "id": "ramp",
+      "type": "color_ramp",
+      "params": {
+        "stops": "0:#5a4930;0.45:#927b54;0.8:#c4aa7e;1:#e6d4b0",
+        "mode": "smooth"
+      }
+    },
+    {
+      "id": "rough",
+      "type": "uniform",
+      "params": {
+        "value": 0.9
+      }
+    },
+    {
+      "id": "metal",
+      "type": "uniform",
+      "params": {
+        "value": 0.0
+      }
+    },
+    {
+      "id": "ao_gen",
+      "type": "ambient_occlusion",
+      "params": {
+        "radius": 8.0,
+        "intensity": 2.0
+      }
+    },
+    {
+      "id": "material",
+      "type": "material",
+      "params": {
+        "normal_strength": 4.0
+      }
+    }
+  ],
+  "connections": [
+    {
+      "from_node": "ramp",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "base_color"
+    },
+    {
+      "from_node": "rough",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "roughness"
+    },
+    {
+      "from_node": "metal",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "metallic"
+    },
+    {
+      "from_node": "ao_gen",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "ao"
+    },
+    {
+      "from_node": "height_src",
+      "from_port": "out",
+      "to_node": "ramp",
+      "to_port": "in"
+    },
+    {
+      "from_node": "height_src",
+      "from_port": "out",
+      "to_node": "height_blend",
+      "to_port": "a"
+    },
+    {
+      "from_node": "weft",
+      "from_port": "out",
+      "to_node": "height_blend",
+      "to_port": "b"
+    },
+    {
+      "from_node": "height_blend",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "height"
+    },
+    {
+      "from_node": "height_blend",
+      "from_port": "out",
+      "to_node": "ao_gen",
+      "to_port": "height"
+    }
+  ]
+}

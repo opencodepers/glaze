@@ -108,7 +108,7 @@ fn scan_indexes_presets_projects_and_groups_and_skips_bad_files() {
         .iter()
         .filter(|e| e.kind == LibraryKind::Group)
         .collect();
-    assert_eq!(presets, 14, "14 built-in presets");
+    assert_eq!(presets, 26, "26 built-in presets");
     assert_eq!(projects, 3, "three recursive project files");
     assert_eq!(groups.len(), 2, "saved groups from preset and file project");
     assert!(groups.iter().any(|g| {

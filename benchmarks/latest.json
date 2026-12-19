@@ -1,0 +1,48 @@
+{
+  "renderer": {
+    "adapter": "llvmpipe (LLVM 17.0.6, 256 bits)",
+    "backend": "Vulkan",
+    "device_type": "Cpu",
+    "software": true
+  },
+  "rows": [
+    {
+      "connections": 29,
+      "evaluate_seconds": 0.337,
+      "lit_preview_seconds": 0.045,
+      "nodes": 21,
+      "preset": "brick_wall",
+      "preview_size": 128,
+      "resolution": 512
+    },
+    {
+      "connections": 29,
+      "evaluate_seconds": 0.966,
+      "lit_preview_seconds": 0.098,
+      "nodes": 21,
+      "preset": "brick_wall",
+      "preview_size": 128,
+      "resolution": 1024
+    },
+    {
+      "connections": 52,
+      "evaluate_seconds": 0.451,
+      "lit_preview_seconds": 0.038,
+      "nodes": 41,
+      "preset": "engine_trim",
+      "preview_size": 128,
+      "resolution": 512
+    },
+    {
+      "connections": 52,
+      "evaluate_seconds": 2.485,
+      "lit_preview_seconds": 0.104,
+      "nodes": 41,
+      "preset": "engine_trim",
+      "preview_size": 128,
+      "resolution": 1024
+    }
+  ],
+  "hardware": false,
+  "label": "software rasteriser"
+}

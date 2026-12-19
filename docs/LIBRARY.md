@@ -1,6 +1,6 @@
 # Material library and thumbnails
 
-The library in Glaze v0.7.0 indexes materials so you can find a starting point quickly.
+The library in Glaze 1.0.0 indexes materials so you can find a starting point quickly.
 It reads `.glaze` files and never writes to them. It stores its own plain JSON index and
 cached thumbnail PNGs in a library folder.
 
@@ -9,7 +9,7 @@ cached thumbnail PNGs in a library folder.
 `glaze library scan <dir>` (and the editor Library panel, or the MCP
 `glaze_scan_library` tool) indexes three kinds of entry:
 
-1. **Built-in presets** — all fourteen presets from `glaze_core::presets`, always added
+1. **Built-in presets** — all 26 presets from `glaze_core::presets`, always added
    even when the scanned folder is empty. IDs are `preset:<preset_id>`, for example
    `preset:brick_wall`.
 2. **Project files** — every `.glaze` file found recursively under `<dir>`. Directories
@@ -45,7 +45,9 @@ editor.
 | `group_id` | Saved group id for group entries. |
 | `group_source` | Where a saved group lives: `preset:<preset_id>` or a file path. |
 | `category` | Plain category: `preset`, `material` or `group`. |
-| `tags` | Deterministic lowercase tags: kind, preset id, filename stem, material name, node types and saved group ids. |
+| `tags` | Deterministic lowercase tags: kind, preset id, filename stem, material name, node types, saved group ids and the preset family (`metal`, `stone`, `wood`, `fabric`, `ground`, `paint`, `stylised`) for preset entries. |
+| `stars` | Star rating 1..=5, or 0 when unrated (stored in the library, not in source files). |
+| `favourite` | Whether the entry is marked as a favourite. |
 | `source_hash` | FNV-1a 64-bit hash (hex) of the source bytes. Used to invalidate thumbnails. |
 | `node_count` | Top-level nodes for projects/presets; internal nodes for groups. |
 | `group_count` | Number of saved groups in the source project. |
@@ -74,6 +76,8 @@ The folder contains:
 - `thumbnails/<slug>-<hash8>.png` — 8-bit RGB PNG thumbnails of the base colour map.
 - `thumbnails.json` — cache records keyed by entry id (`source_hash`, `thumb_path`,
   `width`, `height`, `rendered`).
+- `ratings.json` — star ratings and favourites keyed by entry id. It is separate from the
+  index and from source `.glaze` files; a rescan keeps ratings.
 
 Scanning writes only to the library folder. It never edits, renames or deletes a source
 `.glaze` file. A test hashes a scanned source project before and after scanning and
@@ -118,12 +122,38 @@ glaze library list --tag stone_base
 glaze library list --category group
 glaze library list --preset terrain_material
 glaze library list --group-source preset:terrain_material
+glaze library list --favourite
+glaze library list --min-stars 4
+glaze library list --tag metal
 glaze library list --query wood --json
 ```
 
 `--query` is a case-insensitive substring match over name, description, tags, preset id
 and group source. `--tag`, `--category`, `--preset` and `--group-source` are
-case-insensitive filters. `--json` prints the filtered entries and their count.
+case-insensitive filters. `--favourite` keeps favourites only and `--min-stars N` keeps
+entries rated at least N stars (1..=5). `--json` prints the filtered entries and their
+count.
+
+## Ratings, favourites and portable packs
+
+```bash
+glaze library rate preset:marble --stars 5 --favourite
+glaze library rate preset:marble --stars 0 --unfavourite
+glaze library pack-export preset:brick_wall preset:marble --out pack/
+glaze library pack-import pack/ --into imported-materials/
+```
+
+`rate` sets 0..=5 stars (`0` clears) and/or toggles the favourite flag in
+`<library>/ratings.json`. Ratings never touch source projects.
+
+`pack-export` writes a portable folder: `pack.json` (format `glaze-library-pack`, version
+1, entry ids, names, kinds, descriptions, tags, source hashes and thumbnail file names),
+the `.glaze` project for each entry and its cached thumbnail when available. Entry ids
+that do not exist fail the command. `pack-import` validates `pack.json`, resolves every
+pack file inside the pack folder (path traversal is rejected), validates each `.glaze`
+project, writes it into `--into` with a collision-safe name and copies its thumbnail. It
+prints what it wrote and exits non-zero on bad packs. Imported packs are plain project
+folders; run `glaze library scan` on `--into` to add them to a library.
 
 ## Exporting a library entry
 
@@ -165,29 +195,32 @@ Relevant environment variables and flags for screenshot automation:
 
 ## Command and tool summary
 
-- CLI: `glaze library scan|list|thumbnails|export` (see [CLI.md](CLI.md)).
+- CLI: `glaze library scan|list|rate|pack-export|pack-import|thumbnails|export` (see [CLI.md](CLI.md)).
 - MCP: `glaze_scan_library`, `glaze_list_library`, `glaze_get_library_entry`,
   `glaze_create_project_from_library` (see [MCP.md](MCP.md)).
 - Core API: `glaze_core::library::{scan_library, load_library_index, search_library,
-  refresh_thumbnails, export_library_entry, load_entry_project, project_from_group,
-  insert_group_into_project}`.
+  rate_entry, export_library_pack, import_library_pack, refresh_thumbnails,
+  export_library_entry, load_entry_project, project_from_group, insert_group_into_project}`.
 
 ## Example data
 
 `examples/library/` contains four `.glaze` projects generated from built-in presets at
 resolution 256 (`brick_sample`, `painted_metal_sample`, `wood_sample`, `terrain_sample`).
 Its README and `scripts/build-library-examples.sh` state that they are generated demo
-data, not hand-authored materials. A first scan of that folder finds 14 presets, 4
-projects and 2 saved `stone_base` groups (20 entries total), with no skipped files.
+data, not hand-authored materials. A first scan of that folder finds 26 presets, 4
+projects and 2 saved `stone_base` groups (32 entries total), with no skipped files.
 
 ## Limits
 
-- Metadata is plain project/group data plus derived tags. There are no user-authored
-  licence fields, star ratings, favourites, collections or remote pack downloads.
+- Metadata is plain project/group data plus derived tags and local ratings. There are no
+  user-authored licence fields, named collections, remote pack downloads or cross-project
+  plugin packs (plugins remain folder-local; see the after-v1.0.0 list in ROADMAP.md).
 - Thumbnails are base-colour renders only; there are no normal/ORM thumbnails and no
   embedded thumbnails in `.glaze` files.
-- Scanning is explicit (`scan`, editor open or MCP scan). The library does not watch
-  folders for changes; run scan again after editing or adding files.
+- Ratings, packs and CLI rate/pack commands are shipped. The editor Library panel does
+  not yet have rating controls or pack buttons; that UI is on the after-v1.0.0 list.
+- Scanning is explicit (`scan`, editor open or MCP scan). Watch folders are not shipped;
+  run scan again after editing or adding files.
 - Group previews use default parameters and synthetic uniform inputs for exposed inputs;
   they show the group as a usable material preview, not a user-specific input setup.
 - The index and thumbnail cache are local files under the library folder. They are not
