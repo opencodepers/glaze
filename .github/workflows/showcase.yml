@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - "examples/materials/**"
+      - "examples/nodes/**"
       - "crates/**"
       - "scripts/build-showcase.sh"
       - ".github/workflows/showcase.yml"
@@ -43,14 +44,17 @@ jobs:
           set -euo pipefail
           n=$(find examples/renders -maxdepth 1 -name '*.png' | wc -l)
           echo "top-level showcase PNGs: $n"
-          test "$n" -ge 22
-          for id in brick_wall wood_planks rusted_metal concrete fabric_weave cobblestone; do
+          test "$n" -ge 52
+          for id in brick_wall wood_planks rusted_metal concrete fabric_weave cobblestone worn_pavement terrazzo_tiles deco_starburst; do
             test -s "examples/renders/${id}_lit.png"
             test -s "examples/renders/${id}_tiled.png"
             test -s "examples/renders/${id}_graph.png"
             test -s "examples/renders/${id}/manifest.json"
           done
-          for name in editor-open editor-node-edit editor-export editor-errors; do
+          for id in tile_generator scatter_points scatter_splines splatter starburst pavement brick_variants rounded_polygon arcs rings curve_remap histogram_scan distance slope cavity curvature edge_wear position_mask gradient_mask; do
+            test -s "examples/renders/node_${id}.png"
+          done
+          for name in editor-open editor-node-edit editor-export editor-errors editor-masks editor-scatter; do
             test -s "examples/renders/${name}.png"
           done
       - name: Commit showcase renders to main
@@ -62,7 +66,7 @@ jobs:
           if git diff --cached --quiet; then
             echo "Showcase already up to date."
           else
-            git commit -m "Build showcase renders for v0.2.0"
+            git commit -m "Build showcase renders for v0.3.0"
             git pull --rebase origin main
             git push origin HEAD:main
           fi
@@ -70,6 +74,6 @@ jobs:
       - name: Upload showcase artifact
         uses: actions/upload-artifact@v4
         with:
-          name: glaze-showcase-v0.2.0
+          name: glaze-showcase-v0.3.0
           path: examples/renders
           if-no-files-found: error
