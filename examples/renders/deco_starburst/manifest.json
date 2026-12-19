@@ -26,7 +26,7 @@
       "color_space": "linear",
       "width": 512,
       "height": 512,
-      "fnv1a64": "8401d693e006d14a"
+      "fnv1a64": "04050303b1d3c879"
     },
     {
       "name": "normal",
@@ -36,7 +36,7 @@
       "color_space": "linear",
       "width": 512,
       "height": 512,
-      "fnv1a64": "0220a9650bf30b94"
+      "fnv1a64": "069ef3fad48dd34f"
     },
     {
       "name": "roughness",
@@ -56,7 +56,7 @@
       "color_space": "linear",
       "width": 512,
       "height": 512,
-      "fnv1a64": "8078f0526a749dc3"
+      "fnv1a64": "10f9d5e6df523faf"
     },
     {
       "name": "ao",
@@ -66,7 +66,7 @@
       "color_space": "linear",
       "width": 512,
       "height": 512,
-      "fnv1a64": "1d91de36ad478800"
+      "fnv1a64": "308d307b482052b1"
     },
     {
       "name": "orm",
@@ -76,7 +76,7 @@
       "color_space": "linear",
       "width": 512,
       "height": 512,
-      "fnv1a64": "9cc7901c225fb776"
+      "fnv1a64": "ab2d119e76e0417f"
     }
   ],
   "preview_tiled": "preview_tiled.png",
