@@ -72,7 +72,7 @@ jobs:
           - os: ubuntu-latest
             target: linux-x86_64
             archive: tar.gz
-          - os: macos-14
+          - os: macos-latest
             target: macos-arm64
             archive: tar.gz
           - os: windows-latest
@@ -116,14 +116,17 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          LIST=$(mktemp)
           if [ "${{ runner.os }}" = "Windows" ]; then
-            unzip -l dist/*.zip
-            unzip -l dist/*.zip | grep -q "glaze.exe"
-            unzip -l dist/*.zip | grep -q "glaze-mcp.exe"
+            unzip -l dist/*.zip > "$LIST"
+            cat "$LIST"
+            grep -q "glaze.exe" "$LIST"
+            grep -q "glaze-mcp.exe" "$LIST"
           else
-            tar -tzf dist/*.tar.gz
-            tar -tzf dist/*.tar.gz | grep -q "/glaze$"
-            tar -tzf dist/*.tar.gz | grep -q "/glaze-mcp$"
+            tar -tzf dist/*.tar.gz > "$LIST"
+            cat "$LIST"
+            grep -q "/glaze$" "$LIST"
+            grep -q "/glaze-mcp$" "$LIST"
           fi
       - name: Upload archive
         uses: actions/upload-artifact@v4
@@ -189,9 +192,8 @@ jobs:
           test -f "../smoke/glaze-v${V}-source/Cargo.toml"
           "../smoke/glaze-v${V}-linux-x86_64/glaze" --version
           "../smoke/glaze-v${V}-linux-x86_64/glaze" tile-check "../smoke/glaze-v${V}-source/examples/materials/brick_wall.glaze" --size 96 --json > /dev/null
-          ../smoke/glaze-v${V}-linux-x86_64/glaze-mcp <<'EOF' | grep -q '"serverInfo"'
-          {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"smoke","version":"1"}}}
-          EOF
+          printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"smoke","version":"1"}}}' | ../smoke/glaze-v${V}-linux-x86_64/glaze-mcp > mcp_smoke.json
+          grep -q '"serverInfo"' mcp_smoke.json
           echo "Smoke test passed: all archives extracted, all checksums verified."
       - name: Publish GitHub release
         shell: bash
