@@ -52,6 +52,41 @@ impl NodeCategory {
             NodeCategory::Pbr => "pbr",
         }
     }
+
+    pub fn parse(name: &str) -> Option<Self> {
+        Some(match name {
+            "generator" => NodeCategory::Generator,
+            "mask" => NodeCategory::Mask,
+            "filter" => NodeCategory::Filter,
+            "adjustment" => NodeCategory::Adjustment,
+            "operation" => NodeCategory::Operation,
+            "color" => NodeCategory::Color,
+            "post" => NodeCategory::Post,
+            "pbr" => NodeCategory::Pbr,
+            _ => return None,
+        })
+    }
+}
+
+/// Owned port description used by dynamic node types (groups and plugins).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PortInfo {
+    pub name: String,
+    pub ty: DataType,
+    pub optional: bool,
+    pub doc: String,
+}
+
+/// Owned parameter description used by dynamic node types and docs.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ParamInfo {
+    pub name: String,
+    pub type_name: String,
+    pub default: Json,
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+    pub variants: Vec<String>,
+    pub doc: String,
 }
 
 /// Input or output port declaration.
@@ -204,6 +239,122 @@ impl NodeSpec {
     }
     pub fn output(&self, name: &str) -> Option<&'static PortSpec> {
         self.outputs.iter().find(|p| p.name == name)
+    }
+
+    pub fn input_infos(&self) -> Vec<PortInfo> {
+        self.inputs
+            .iter()
+            .map(|p| PortInfo {
+                name: p.name.to_string(),
+                ty: p.ty,
+                optional: p.optional,
+                doc: p.doc.to_string(),
+            })
+            .collect()
+    }
+
+    pub fn output_infos(&self) -> Vec<PortInfo> {
+        self.outputs
+            .iter()
+            .map(|p| PortInfo {
+                name: p.name.to_string(),
+                ty: p.ty,
+                optional: false,
+                doc: p.doc.to_string(),
+            })
+            .collect()
+    }
+
+    pub fn param_infos(&self) -> Vec<ParamInfo> {
+        self.params
+            .iter()
+            .map(|p| {
+                let (min, max) = match p.kind {
+                    ParamKind::Float { min, max, .. } => (Some(min as f64), Some(max as f64)),
+                    ParamKind::Int { min, max, .. } => (Some(min as f64), Some(max as f64)),
+                    _ => (None, None),
+                };
+                let variants = match p.kind {
+                    ParamKind::Enum { variants, .. } => {
+                        variants.iter().map(|s| s.to_string()).collect()
+                    }
+                    _ => Vec::new(),
+                };
+                ParamInfo {
+                    name: p.name.to_string(),
+                    type_name: p.kind.type_name().to_string(),
+                    default: p.kind.default_json(),
+                    min,
+                    max,
+                    variants,
+                    doc: p.doc.to_string(),
+                }
+            })
+            .collect()
+    }
+}
+
+/// Validate one JSON parameter value against a built-in parameter kind.
+pub fn validate_param_json(kind: &ParamKind, name: &str, value: &Json) -> Result<()> {
+    match (kind, value) {
+        (ParamKind::Float { min, max, .. }, Json::Number(n)) => {
+            let v = n.as_f64().unwrap_or(f64::NAN) as f32;
+            if !v.is_finite() || v < *min - 1e-6 || v > *max + 1e-6 {
+                return Err(GlazeError::validation(format!(
+                    "parameter '{name}' = {v} is outside the allowed range {min}..={max}"
+                )));
+            }
+            Ok(())
+        }
+        (ParamKind::Float { .. }, _) => Err(GlazeError::validation(format!(
+            "parameter '{name}' must be a number"
+        ))),
+        (ParamKind::Int { min, max, .. }, Json::Number(n)) => {
+            let f = n.as_f64().unwrap_or(f64::NAN);
+            if !f.is_finite() || f.fract().abs() > 1e-6 {
+                return Err(GlazeError::validation(format!(
+                    "parameter '{name}' must be an integer, got {n}"
+                )));
+            }
+            let v = f.round() as i64;
+            if v < *min || v > *max {
+                return Err(GlazeError::validation(format!(
+                    "parameter '{name}' = {v} is outside the allowed range {min}..={max}"
+                )));
+            }
+            Ok(())
+        }
+        (ParamKind::Int { .. }, _) => Err(GlazeError::validation(format!(
+            "parameter '{name}' must be an integer"
+        ))),
+        (ParamKind::Bool { .. }, Json::Bool(_)) => Ok(()),
+        (ParamKind::Bool { .. }, _) => Err(GlazeError::validation(format!(
+            "parameter '{name}' must be true or false"
+        ))),
+        (ParamKind::Color { .. }, Json::String(s)) => {
+            parse_hex(s)?;
+            Ok(())
+        }
+        (ParamKind::Color { .. }, _) => Err(GlazeError::validation(format!(
+            "parameter '{name}' must be a #rrggbb colour string"
+        ))),
+        (ParamKind::Enum { variants, .. }, Json::String(s)) => {
+            if variants.contains(&s.as_str()) {
+                Ok(())
+            } else {
+                Err(GlazeError::validation(format!(
+                    "parameter '{name}' must be one of: {}",
+                    variants.join(", ")
+                )))
+            }
+        }
+        (ParamKind::Enum { .. }, _) => Err(GlazeError::validation(format!(
+            "parameter '{name}' must be a string"
+        ))),
+        (ParamKind::Text { .. }, Json::String(_)) => Ok(()),
+        (ParamKind::Text { .. }, _) => Err(GlazeError::validation(format!(
+            "parameter '{name}' must be a string"
+        ))),
     }
 }
 

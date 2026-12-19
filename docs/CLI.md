@@ -1,6 +1,6 @@
 # Glaze CLI reference
 
-Binary: `glaze` (crate `glaze-cli`). Run `glaze --help` or `glaze <command> --help` for the built-in help. `glaze --version` prints `glaze 0.5.0`.
+Binary: `glaze` (crate `glaze-cli`). Run `glaze --help` or `glaze <command> --help` for the built-in help. `glaze --version` prints `glaze 0.6.0`.
 
 The native editor binary `glaze-app` is documented in the [glaze-app section](#glaze-app-editor-binary) at the end of this file.
 
@@ -19,7 +19,7 @@ glaze new [OPTIONS] <PATH>
   --force             Overwrite an existing file
 ```
 
-Creates a validated `.glaze` project (format version 2). Preset ids: `brick_wall`, `wood_planks`, `rusted_metal`, `concrete`, `fabric_weave`, `cobblestone`, `worn_pavement`, `terrazzo_tiles`, `deco_starburst`, `painted_metal`, `engine_trim`, `layered_stone_wall`, `laminated_floor`.
+Creates a validated `.glaze` project (format version 3). Preset ids: `brick_wall`, `wood_planks`, `rusted_metal`, `concrete`, `fabric_weave`, `cobblestone`, `worn_pavement`, `terrazzo_tiles`, `deco_starburst`, `painted_metal`, `engine_trim`, `layered_stone_wall`, `laminated_floor`, `terrain_material`.
 
 ```bash
 glaze new wall.glaze --preset brick_wall --resolution 1024
@@ -40,7 +40,7 @@ Shows project name, description, format version, resolution, seed, node and conn
 glaze validate <FILE>
 ```
 
-Validates strictly: JSON shape, format name, format version, node ids and types, duplicate ids, parameter names, types and ranges, connections to existing nodes and ports, type compatibility, required inputs, cycles, the presence of a `material` node or the `pbr_*` marker set, and (for format v2) the layer rules: unique valid layer ids and names, known blend modes, opacity 0..=1, one unique `material` node per layer, one unreferenced base material, and gray-only mask outputs. Prints every error it finds, not only the first. Newer format versions report `E_VERSION` with an "upgrade Glaze" message.
+Validates strictly: JSON shape, format name, format version, node ids and types (including plugin-supplied types and group nodes), duplicate ids, parameter names, types and ranges, connections to existing nodes and ports, type compatibility, required inputs, cycles, the presence of a `material` node or the `pbr_*` marker set, format v3 group definitions and exposed ports, v1/v2 migration, and the layer rules: unique valid layer ids and names, known blend modes, opacity 0..=1, one unique `material` node per layer, one unreferenced base material, and gray-only mask outputs. Prints every error it finds, not only the first. Newer format versions report `E_VERSION` with an "upgrade Glaze" message.
 
 ## `glaze nodes`
 
@@ -52,14 +52,63 @@ glaze nodes [QUERY] [OPTIONS]
   --markdown         Print the full node reference (this is docs/NODES.md)
 ```
 
-With no query and no `--full`, prints one line per node type (74 in eight categories). A query matches id, documentation and parameter names, case-insensitive. `post` lists the eight v0.4.0 finishing nodes.
+With no query and no `--full`, prints one line per node type (74 built-in types in eight categories, plus plugin-supplied nodes from the active plugin registry). A query matches id, documentation, parameter names and plugin ids, case-insensitive. `post` lists the eight v0.4.0 finishing nodes. Plugin nodes appear in their declared category with a `plugin:<plugin_id>` source marker and are marked `(plugin-supplied by <plugin_id>)` in `--full`. `--json` adds `"plugin": true`, `"source": "plugin"` and `"plugin_id"` for plugin nodes (and `"plugin": false` for built-ins). `--markdown` prints the built-in reference plus a plugin-supplied nodes section when plugins are loaded.
 
 ```bash
 glaze nodes
 glaze nodes voronoi --full
+glaze nodes --category generator
+glaze nodes plugin_checker_tile --full
 glaze nodes --category post --json
 glaze nodes tonemap --full
 glaze nodes --markdown > docs/NODES.md
+```
+
+## `glaze plugins`
+
+```
+glaze plugins list [--json]
+glaze plugins validate <PATH>
+glaze plugins install <PATH>
+glaze plugins remove <ID>
+glaze plugins example --out <DIR>
+```
+
+Every CLI command loads declarative plugins at startup from `GLAZE_PLUGINS_DIR` when set, otherwise from `./plugins` next to the current working directory. Plugin specs are plain JSON (no native code); see [PLUGINS.md](PLUGINS.md).
+
+- `list` loads the plugins folder, prints each installed plugin with its plugin-supplied node ids/categories, reports invalid spec files with their error and `(skipped)` on stderr, and still lists good plugins. `--json` prints `{plugins_dir, plugin_count, node_count, issue_count, plugins, issues}`.
+- `validate <path>` strictly validates one spec: format name/version, known fields only, plugin/node id rules, cannot shadow a built-in id, typed parameters with ranges and defaults, template graph references/ports, expressions and output bindings. On success prints `VALID plugin ...` and exits 0; on failure prints `INVALID plugin spec ...` with the reason and exits non-zero.
+- `install <path>` validates the spec, rejects an id or node id already installed, creates the plugins folder, copies the JSON file there and prints the installed path and node ids. Already-installed identical files are reported without error. Exits non-zero on a bad spec or conflict.
+- `remove <id>` finds the installed JSON whose plugin id matches `<id>` in the plugins folder, deletes only that file and prints what it removed; exits non-zero if not found.
+- `example --out <dir>` writes the shipped example plugin (`plugin_checker_tile.json`) into `<dir>`, creating the folder, and prints the path.
+
+```bash
+glaze plugins example --out /tmp/glaze-plugins
+glaze plugins validate /tmp/glaze-plugins/plugin_checker_tile.json
+GLAZE_PLUGINS_DIR=/tmp/glaze-plugins glaze plugins list
+GLAZE_PLUGINS_DIR=/tmp/glaze-plugins glaze plugins install plugins/plugin_checker_tile.json
+GLAZE_PLUGINS_DIR=/tmp/glaze-plugins glaze plugins remove cudic_checker_tile
+```
+
+## `glaze groups`
+
+```
+glaze groups list [<FILE>] [--json]
+glaze groups create <FILE> --select <IDS> --name <NAME> [--out <PATH>]
+glaze groups expand <FILE> [--out <PATH>]
+```
+
+Saved groups are subgraphs stored inside the `.glaze` v3 document (see [GROUPS.md](GROUPS.md)). Group instances are nodes with `"type": "group"` and a `"group"` reference; evaluation expands them deterministically before running the existing engine.
+
+- `list <file>` loads and validates the project and prints each group definition (id, name, node and internal connection counts, exposed inputs/outputs, exposed parameters) and each group instance. `--json` prints `{path, project, group_count, instance_count, groups, instances}`. With no file, lists built-in presets that contain groups (`terrain_material` reuses one `stone_base` group twice) and prints a hint; `--json` returns that preset summary.
+- `create <file> --select <ids> --name <name> [--out <path>]` creates a group from selected top-level nodes. `<ids>` is a comma-separated list and `--select` may be repeated. Boundary connections become exposed ports automatically; the group replaces the selection with one instance node. Writes v3 to `--out` (default: overwrite the input after saving) and prints the group id, instance node id, exposed ports and output path. Exits non-zero for unknown/terminal nodes or invalid names.
+- `expand <file> [--out <path>]` validates the project and deterministically expands every group instance into a flat graph (no groups, no group nodes). With `--out`, saves the flat project to that path and prints counts; without `--out`, prints the flat summary and node ids without modifying the input.
+
+```bash
+glaze groups list examples/materials/terrain_material.glaze
+glaze groups create wall.glaze --select brick_raw,bricks --name "Brick Core" --out wall_grouped.glaze
+glaze groups expand wall_grouped.glaze --out wall_flat.glaze
+glaze groups list wall_grouped.glaze --json
 ```
 
 ## `glaze graph`
@@ -99,7 +148,7 @@ glaze layer set [OPTIONS] <FILE> <ID>
   --solo <true|false>    Solo or unsolo the layer
 ```
 
-`list` prints the layer stack bottom to top with material node, mode, opacity, mask, mute/solo flags, and the base material node id. `--json` prints `{file, version, base_material, layers: [...]}`. `add` creates a starter layer graph (fBm height, colour ramp, uniform roughness/metallic/AO and a `material` node with ids `<id>_height`, `<id>_base`, `<id>_rough`, `<id>_metal`, `<id>_ao`, `<id>_material`) unless `--material` names an existing unreferenced `material` node. `remove` deletes the layer and prunes its material node and any nodes used only by that layer graph. `reorder` moves a layer to a zero-based index (`0` is the first layer over the base). `set` changes any combination of name, mode, opacity, mask, mute and solo; `--mask none` clears the mask. All commands validate the project after editing, save it as format v2 and keep layer ids unique. Errors use the stable codes above (`E_NOT_FOUND` for an unknown layer or node, `E_USAGE` for bad ids/modes/opacity and `E_VALIDATION` for mask/validation failures).
+`list` prints the layer stack bottom to top with material node, mode, opacity, mask, mute/solo flags, and the base material node id. `--json` prints `{file, version, base_material, layers: [...]}`. `add` creates a starter layer graph (fBm height, colour ramp, uniform roughness/metallic/AO and a `material` node with ids `<id>_height`, `<id>_base`, `<id>_rough`, `<id>_metal`, `<id>_ao`, `<id>_material`) unless `--material` names an existing unreferenced `material` node. `remove` deletes the layer and prunes its material node and any nodes used only by that layer graph. `reorder` moves a layer to a zero-based index (`0` is the first layer over the base). `set` changes any combination of name, mode, opacity, mask, mute and solo; `--mask none` clears the mask. All commands validate the project after editing, save it as format v3 and keep layer ids unique. Errors use the stable codes above (`E_NOT_FOUND` for an unknown layer or node, `E_USAGE` for bad ids/modes/opacity and `E_VALIDATION` for mask/validation failures).
 
 ```bash
 glaze layer list examples/materials/painted_metal.glaze
@@ -174,7 +223,7 @@ glaze import [OPTIONS] <FILE>
   --json               Print the parsed material description as JSON
 ```
 
-Reads a Glaze-written glTF (`.gltf`) or USD (`.usda`) material description back, prints/keeps its name, texture references and factors, and writes a valid `.glaze` starter project (neutral starter graph at 512 px, format v2) whose description records the imported material. Glaze has no image-texture node yet, so imported textures are not connected into the graph. The reader covers Glaze-generated material files; it is not a general glTF/USD importer. See [EXPORT.md](EXPORT.md).
+Reads a Glaze-written glTF (`.gltf`) or USD (`.usda`) material description back, prints/keeps its name, texture references and factors, and writes a valid `.glaze` starter project (neutral starter graph at 512 px, format v3) whose description records the imported material. Glaze has no image-texture node yet, so imported textures are not connected into the graph. The reader covers Glaze-generated material files; it is not a general glTF/USD importer. See [EXPORT.md](EXPORT.md).
 
 ```bash
 glaze import out/gltf/Engine_Trim.gltf --out out/engine_starter.glaze
@@ -243,7 +292,7 @@ All jobs run even if one fails. The summary prints `[ok]`/`[fail]` per job and `
 glaze presets [--write <DIR>] [--json]
 ```
 
-Lists the thirteen built-in materials. `--write DIR` writes every preset `.glaze` file into `DIR`. `--json` prints `{"count": 13, "presets": [...]}` with node, connection and layer counts. The export-oriented v0.5.0 preset is `engine_trim` (2 layers plus post chain, checked in every export target); the v0.4.0 layered presets are `painted_metal` (2 layers), `layered_stone_wall` (1 lapped layer in `height` mode) and `laminated_floor` (2 layers).
+Lists the fourteen built-in materials. `--write DIR` writes every preset `.glaze` file into `DIR`. `--json` prints `{"count": 14, "presets": [...]}` with node, connection and layer counts. The export-oriented v0.5.0 preset is `engine_trim` (2 layers plus post chain, checked in every export target); the v0.4.0 layered presets are `painted_metal` (2 layers), `layered_stone_wall` (1 lapped layer in `height` mode) and `laminated_floor` (2 layers); the v0.6.0 grouped preset is `terrain_material` (one saved `stone_base` group reused twice with different exposed parameters).
 
 ## `glaze mcp`
 
@@ -251,7 +300,7 @@ Lists the thirteen built-in materials. `--write DIR` writes every preset `.glaze
 glaze mcp
 ```
 
-Runs the MCP server on stdin/stdout (newline-delimited JSON-RPC 2.0). Diagnostics go to stderr only. The standalone binary `glaze-mcp` does the same. See [MCP.md](MCP.md).
+Runs the MCP server on stdin/stdout (newline-delimited JSON-RPC 2.0) and loads the active plugin registry at startup. Diagnostics go to stderr only. The standalone binary `glaze-mcp` does the same. It exposes 30 tools, including plugin listing/validation and group creation/expansion. See [MCP.md](MCP.md).
 
 ## `glaze mcp-docs`
 
@@ -259,14 +308,14 @@ Runs the MCP server on stdin/stdout (newline-delimited JSON-RPC 2.0). Diagnostic
 glaze mcp-docs [--output <FILE>]
 ```
 
-Prints the generated MCP reference (the content of `docs/MCP.md`).
+Prints the generated MCP reference (the content of `docs/MCP.md`, 30 tools).
 
 ## `glaze bench`
 
 ```
 glaze bench [OPTIONS]
   --size <LIST>          Comma separated map sizes [default: 512,1024]
-  --presets <LIST>       Comma separated preset ids [default: all thirteen]
+  --presets <LIST>       Comma separated preset ids [default: all fourteen]
   --preview-size <N>     Lit preview size [default: 768]
   --json                 Machine-readable output
 ```
@@ -325,6 +374,7 @@ xvfb-run -a -s "-screen 0 1280x800x24" \
 
 ## Environment and headless notes
 
+- `GLAZE_PLUGINS_DIR` selects the declarative plugins folder loaded at startup (default: `plugins` in the current working directory). Bad spec files in that folder are reported and skipped; they never crash a command. `glaze plugins list --json` and the MCP `glaze_list_plugins` tool report them.
 - `glaze render --no-previews`, `glaze export`, `glaze import`, `glaze preview --mode tiled`, `glaze tile-check`, `glaze graph`, `glaze batch` jobs with `"previews": false`: no GPU or display needed.
 - On a headless Linux box with Mesa llvmpipe, point Vulkan at the lavapipe ICD (`VK_ICD_FILENAMES` / `VK_DRIVER_FILES`) as described in [PERFORMANCE.md](PERFORMANCE.md). Glaze does not create a window; offscreen wgpu rendering works under llvmpipe without X11 or Wayland.
 - No command modifies a file unless you point it at an output path; `new` refuses to overwrite unless `--force` is given.

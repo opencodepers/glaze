@@ -1,6 +1,6 @@
 //! Built-in example materials and the starter graph.
 //!
-//! The thirteen presets are complete `.glaze` projects shipped in `examples/materials/`.
+//! The fourteen presets are complete `.glaze` projects shipped in `examples/materials/`.
 //! They are embedded at compile time so installed binaries can list and write them
 //! without needing the source tree.
 
@@ -108,6 +108,13 @@ pub const PRESETS: &[Preset] = &[
         summary: "Two-layer stone wall: worn flagstone base with edge-wear dust and a lapped layer of smaller stones blended by height mode through a band mask.",
         file: "layered_stone_wall.glaze",
         source: include_str!("../../../examples/materials/layered_stone_wall.glaze"),
+    },
+    Preset {
+        id: "terrain_material",
+        name: "Terrain Material",
+        summary: "Grouped terrain stone built from one reusable 'Stone Base' group used twice with different parameters, blended by a gradient mask.",
+        file: "terrain_material.glaze",
+        source: include_str!("../../../examples/materials/terrain_material.glaze"),
     },
     Preset {
         id: "laminated_floor",

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Rebuild every showcase asset in examples/renders/ from the thirteen built-in presets,
+# Rebuild every showcase asset in examples/renders/ from the fourteen built-in presets,
 # the new-node demo projects in examples/nodes/ and the native editor.
 #
 # Outputs per preset (under examples/renders/):
@@ -19,6 +19,10 @@
 #   editor-errors.png     error list linked to material.roughness
 #   editor-masks.png      worn_pavement open, with the mask nodes visible
 #   editor-scatter.png    terrazzo_tiles open, with tile/scatter nodes visible
+#   editor-layers.png     painted_metal open with the layer stack visible
+#   editor-post.png       painted_metal open with post nodes visible
+#   editor-groups.png     terrain_material open with the Groups panel and group nodes
+#   editor-plugins.png    the Plugins panel with the installed example plugin
 #
 # Environment:
 #   MAP_SIZE=512      map resolution
@@ -42,7 +46,7 @@ fi
 
 mkdir -p examples/renders
 count=0
-for id in brick_wall wood_planks rusted_metal concrete fabric_weave cobblestone worn_pavement terrazzo_tiles deco_starburst painted_metal engine_trim layered_stone_wall laminated_floor; do
+for id in brick_wall wood_planks rusted_metal concrete fabric_weave cobblestone worn_pavement terrazzo_tiles deco_starburst painted_metal engine_trim layered_stone_wall laminated_floor terrain_material; do
   project="examples/materials/${id}.glaze"
   out="examples/renders/${id}"
   echo "== ${id} (maps ${MAP_SIZE}px, lit preview ${PREVIEW_SIZE}px)"
@@ -71,7 +75,7 @@ for project in examples/nodes/*.glaze; do
   count=$((count + 1))
 done
 
-echo "Showcase built: ${count} preset/node top-level PNG renders plus 13 map sets in examples/renders/ (9 editor screenshots follow)."
+echo "Showcase built: ${count} preset/node top-level PNG renders plus 14 map sets in examples/renders/ (11 editor screenshots follow)."
 
 # Editor screenshots from the native glaze-app window (wgpu + egui). On headless
 # Linux these run under Xvfb with the Mesa llvmpipe software Vulkan adapter.
@@ -97,11 +101,13 @@ for spec in \
   "editor-masks:worn_pavement:open" \
   "editor-scatter:terrazzo_tiles:open" \
   "editor-layers:painted_metal:layers" \
-  "editor-post:painted_metal:post"; do
+  "editor-post:painted_metal:post" \
+  "editor-groups:terrain_material:groups" \
+  "editor-plugins:terrain_material:plugins"; do
   IFS=: read -r name preset view <<< "$spec"
   echo "-- ${name}.png (preset ${preset}, view ${view})"
   "${EDITOR_RUN[@]}" --preset "$preset" --view "$view" \
     --size 1280x800 --screenshot "examples/renders/${name}.png"
   test -s "examples/renders/${name}.png"
 done
-echo "Editor screenshots built: editor-open.png, editor-node-edit.png, editor-export.png, editor-export-panel.png, editor-errors.png, editor-masks.png, editor-scatter.png, editor-layers.png, editor-post.png"
+echo "Editor screenshots built: editor-open.png, editor-node-edit.png, editor-export.png, editor-export-panel.png, editor-errors.png, editor-masks.png, editor-scatter.png, editor-layers.png, editor-post.png, editor-groups.png, editor-plugins.png"

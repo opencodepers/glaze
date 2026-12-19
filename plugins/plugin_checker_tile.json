@@ -1,0 +1,73 @@
+{
+  "format": "glaze-plugin",
+  "version": 1,
+  "id": "cudic_checker_tile",
+  "name": "Checker Tile Pack",
+  "description": "A declarative checkerboard tile generator built from the built-in tiles node. No native code is loaded.",
+  "nodes": [
+    {
+      "id": "plugin_checker_tile",
+      "display_name": "Checker Tile",
+      "category": "generator",
+      "description": "Seamless checker-style tile height and mask. Composes the built-in tiles generator with a small parameter expression form; useful for quick checker tests and layered grout overrides.",
+      "inputs": [],
+      "params": [
+        {
+          "name": "cells",
+          "type": "int",
+          "min": 2,
+          "max": 16,
+          "default": 6,
+          "doc": "Tiles per side of the checker grid."
+        },
+        {
+          "name": "gap",
+          "type": "float",
+          "min": 0.0,
+          "max": 0.3,
+          "default": 0.06,
+          "doc": "Mortar gap as a fraction of one tile cell."
+        },
+        {
+          "name": "bevel",
+          "type": "float",
+          "min": 0.01,
+          "max": 0.25,
+          "default": 0.06,
+          "doc": "Bevel width from the mortar edge to the tile top."
+        },
+        {
+          "name": "variation",
+          "type": "float",
+          "min": 0.0,
+          "max": 0.8,
+          "default": 0.25,
+          "doc": "Per-tile height variation."
+        }
+      ],
+      "graph": {
+        "nodes": [
+          {
+            "id": "tiles",
+            "type": "tiles",
+            "params": {
+              "rows": { "expr": "cells" },
+              "cols": { "expr": "cells" },
+              "gap": { "expr": "gap" },
+              "bevel": { "expr": "bevel" },
+              "roundness": 0.12,
+              "variation": { "expr": "variation" },
+              "seed": 1
+            }
+          }
+        ],
+        "connections": [],
+        "inputs": [],
+        "outputs": [
+          { "name": "height", "node": "tiles", "port": "out" },
+          { "name": "mask", "node": "tiles", "port": "out" }
+        ]
+      }
+    }
+  ]
+}

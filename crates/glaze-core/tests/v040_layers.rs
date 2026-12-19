@@ -179,8 +179,8 @@ fn every_blend_mode_matches_its_defined_math() {
 }
 
 #[test]
-fn format_v1_loads_without_layers_and_saves_as_v2() {
-    assert_eq!(CURRENT_VERSION, 2);
+fn format_v1_loads_without_layers_and_saves_as_current() {
+    assert_eq!(CURRENT_VERSION, 3);
     let mut v1 = Project::empty("old");
     v1.version = 1;
     v1.layers.clear();
@@ -193,18 +193,18 @@ fn format_v1_loads_without_layers_and_saves_as_v2() {
         "v1-style project has no layers field: {json}"
     );
     let parsed = parse_project_str(&json).unwrap();
-    assert_eq!(parsed.version, 1);
+    assert_eq!(parsed.version, CURRENT_VERSION);
     assert!(parsed.layers.is_empty());
     assert!(parsed.validate().is_empty(), "{:?}", parsed.validate());
 
-    // Saving upgrades the written version to 2.
+    // Saving writes the current format version (v3).
     let dir = std::env::temp_dir().join(format!("glaze-v040-migrate-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("old.glaze");
     save_project(&path, &parsed).unwrap();
     let text = std::fs::read_to_string(&path).unwrap();
     let saved = parse_project_str(&text).unwrap();
-    assert_eq!(saved.version, 2);
+    assert_eq!(saved.version, CURRENT_VERSION);
     assert!(saved.layers.is_empty());
 
     // A v1 project that declares layers is rejected within validation.
@@ -514,7 +514,7 @@ fn every_post_node_output_tiles_and_is_deterministic() {
 
 #[test]
 fn new_presets_use_layers_post_nodes_validate_and_tile() {
-    assert_eq!(PRESETS.len(), 13);
+    assert_eq!(PRESETS.len(), 14);
     for id in [
         "painted_metal",
         "layered_stone_wall",
@@ -523,7 +523,7 @@ fn new_presets_use_layers_post_nodes_validate_and_tile() {
     ] {
         let project = load_preset(id).unwrap_or_else(|| panic!("preset {id} missing"));
         assert!(!project.layers.is_empty(), "preset {id} must use layers");
-        assert_eq!(project.version, 2, "preset {id} uses format v2");
+        assert_eq!(project.version, 3, "preset {id} uses format v3");
         assert!(
             project.validate().is_empty(),
             "preset {id}: {:?}",

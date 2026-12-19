@@ -158,7 +158,7 @@ fn version_flag_needs_no_window() {
     assert!(output.status.success());
     let text = String::from_utf8_lossy(&output.stdout);
     assert!(
-        text.starts_with("glaze-app 0.5.0"),
+        text.starts_with(concat!("glaze-app ", env!("CARGO_PKG_VERSION"))),
         "unexpected version line: {text}"
     );
 }
@@ -363,4 +363,53 @@ fn window_shows_layers_panel_and_post_node() {
     assert_eq!(fields.get("selected").map(String::as_str), Some("base_ao"));
     assert_real_ui_screenshot(&post_shot, 1280, 800);
     let _ = std::fs::remove_file(&post_shot);
+}
+
+#[test]
+fn window_shows_groups_and_plugins_views() {
+    if !have_display() {
+        return;
+    }
+    let groups_shot = temp_out("editor-groups-view");
+    let stdout = run_automated(&[
+        "--preset",
+        "terrain_material",
+        "--view",
+        "groups",
+        "--size",
+        "1280x800",
+        "--screenshot",
+        groups_shot.to_str().unwrap(),
+    ]);
+    let fields = smoke_line(&stdout);
+    assert_eq!(fields.get("view").map(String::as_str), Some("groups"));
+    assert_eq!(fields.get("preview").map(String::as_str), Some("lit+tiled"));
+    assert_eq!(fields.get("valid").map(String::as_str), Some("true"));
+    assert_eq!(fields.get("groups").map(String::as_str), Some("1"));
+    assert_eq!(
+        fields.get("selected").map(String::as_str),
+        Some("lower_stone")
+    );
+    assert_real_ui_screenshot(&groups_shot, 1280, 800);
+    let _ = std::fs::remove_file(&groups_shot);
+
+    let plugins_shot = temp_out("editor-plugins-view");
+    let stdout = run_automated(&[
+        "--preset",
+        "terrain_material",
+        "--view",
+        "plugins",
+        "--size",
+        "1280x800",
+        "--screenshot",
+        plugins_shot.to_str().unwrap(),
+    ]);
+    let fields = smoke_line(&stdout);
+    assert_eq!(fields.get("view").map(String::as_str), Some("plugins"));
+    assert_eq!(fields.get("preview").map(String::as_str), Some("lit+tiled"));
+    assert_eq!(fields.get("valid").map(String::as_str), Some("true"));
+    assert_eq!(fields.get("plugins").map(String::as_str), Some("1"));
+    assert_eq!(fields.get("plugin_issues").map(String::as_str), Some("0"));
+    assert_real_ui_screenshot(&plugins_shot, 1280, 800);
+    let _ = std::fs::remove_file(&plugins_shot);
 }

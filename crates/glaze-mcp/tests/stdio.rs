@@ -123,7 +123,7 @@ fn stdio_server_speaks_jsonrpc_and_runs_tools() {
     assert!(init["result"]["capabilities"]["tools"].is_object());
 
     let tools = by_id(2)["result"]["tools"].as_array().unwrap().clone();
-    assert_eq!(tools.len(), 26, "MCP tool count");
+    assert_eq!(tools.len(), 30, "MCP tool count");
     let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
     for required in [
         "glaze_list_nodes",
@@ -152,6 +152,10 @@ fn stdio_server_speaks_jsonrpc_and_runs_tools() {
         "glaze_export_interchange",
         "glaze_read_material",
         "glaze_import_material",
+        "glaze_list_plugins",
+        "glaze_validate_plugin",
+        "glaze_create_group",
+        "glaze_expand_group",
     ] {
         assert!(names.contains(&required), "missing tool {required}");
     }
@@ -190,7 +194,7 @@ fn stdio_server_speaks_jsonrpc_and_runs_tools() {
     let info = tool_result_text(by_id(13));
     assert_eq!(info["node_count"], project_nodes(&project));
     let presets = tool_result_text(by_id(14));
-    assert_eq!(presets["presets"].as_array().unwrap().len(), 13);
+    assert_eq!(presets["presets"].as_array().unwrap().len(), 14);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -323,5 +327,154 @@ fn mcp_drives_new_mask_and_scatter_nodes() {
     assert!(out_dir.join("height.png").exists());
     let info = tool_result_text(by_id(13));
     assert_eq!(info["node_count"], project_nodes(&project));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn mcp_validates_plugins_and_creates_and_expands_groups() {
+    let dir: PathBuf = std::env::temp_dir().join(format!("glaze-mcp-v060-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let plugins_dir = dir.join("plugins");
+    std::fs::create_dir_all(&plugins_dir).unwrap();
+    let workspace_plugin =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../plugins/plugin_checker_tile.json");
+    let plugin_s = workspace_plugin.to_str().unwrap();
+    let project = dir.join("group_source.glaze");
+    let preset =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/materials/brick_wall.glaze");
+    let source_text = std::fs::read_to_string(&preset).unwrap();
+    std::fs::write(&project, source_text).unwrap();
+    let project_s = project.to_str().unwrap();
+    let out_flat = dir.join("flat.glaze");
+    let out_flat_s = out_flat.to_str().unwrap();
+    let grouped = dir.join("grouped.glaze");
+    let grouped_s = grouped.to_str().unwrap();
+    let bad = dir.join("bad.json");
+    std::fs::write(
+        &bad,
+        r#"{"format":"glaze-plugin","version":1,"id":"bad_one","unknown":1,"nodes":[]}"#,
+    )
+    .unwrap();
+    let bad_s = bad.to_str().unwrap();
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_glaze-mcp"))
+        .env("GLAZE_PLUGINS_DIR", &plugins_dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn glaze-mcp");
+    {
+        let stdin = child.stdin.as_mut().unwrap();
+        send(
+            stdin,
+            &json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}),
+        );
+        send(
+            stdin,
+            &json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+        );
+        // 2: validate good plugin
+        send(
+            stdin,
+            &json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"glaze_validate_plugin","arguments":{"path":plugin_s}}}),
+        );
+        // 3: validate bad plugin
+        send(
+            stdin,
+            &json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"glaze_validate_plugin","arguments":{"path":bad_s}}}),
+        );
+        // 4: list plugins with an installed good file plus a bad file copied in
+        std::fs::copy(&workspace_plugin, plugins_dir.join("good.json")).unwrap();
+        std::fs::copy(&bad, plugins_dir.join("bad.json")).unwrap();
+        send(
+            stdin,
+            &json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"glaze_list_plugins","arguments":{}}}),
+        );
+        // 5: create group from brick_raw/bricks into grouped.glaze
+        send(
+            stdin,
+            &json!({"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"glaze_create_group","arguments":{"path":project_s,"select":["brick_raw","bricks"],"name":"Brick Core","out_path":grouped_s}}}),
+        );
+        // 6: list groups in grouped project via read_project
+        send(
+            stdin,
+            &json!({"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"glaze_read_project","arguments":{"path":grouped_s}}}),
+        );
+        // 7: expand groups to flat file
+        send(
+            stdin,
+            &json!({"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"glaze_expand_group","arguments":{"path":grouped_s,"out_path":out_flat_s}}}),
+        );
+        // 8: validate expanded flat project
+        send(
+            stdin,
+            &json!({"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"glaze_validate_project","arguments":{"path":out_flat_s}}}),
+        );
+        // 9: add plugin node to grouped project via glaze_add_node
+        send(
+            stdin,
+            &json!({"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"glaze_add_node","arguments":{"path":project_s,"id":"checker","type":"plugin_checker_tile","params":{"cells":5}}}}),
+        );
+    }
+    let output = child.wait_with_output().expect("wait for server");
+    assert!(
+        output.status.success(),
+        "server exited non-zero: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let responses: Vec<Value> = stdout
+        .lines()
+        .map(|l| serde_json::from_str(l).expect("json line"))
+        .collect();
+    let by_id = |id: u64| {
+        responses
+            .iter()
+            .find(|r| r["id"] == id)
+            .unwrap_or_else(|| panic!("no response id {id}: {stdout}"))
+    };
+    let good = tool_result_text(by_id(2));
+    assert_eq!(good["valid"], true, "{good}");
+    assert_eq!(good["plugin_id"], "cudic_checker_tile");
+    assert_eq!(good["nodes"][0]["id"], "plugin_checker_tile");
+    let bad_result = tool_result_text(by_id(3));
+    assert_eq!(bad_result["valid"], false, "{bad_result}");
+    assert!(
+        bad_result["errors"][0]
+            .as_str()
+            .unwrap()
+            .contains("unknown spec field 'unknown'"),
+        "{bad_result}"
+    );
+    let listed = tool_result_text(by_id(4));
+    assert_eq!(listed["plugin_count"], 1, "{listed}");
+    assert_eq!(listed["node_count"], 1);
+    assert_eq!(listed["issue_count"], 1);
+    assert!(listed["issues"][0]["message"]
+        .as_str()
+        .unwrap()
+        .contains("unknown spec field 'unknown'"));
+    let created = tool_result_text(by_id(5));
+    assert_eq!(created["valid"], true, "{created}");
+    assert_eq!(created["group_id"], "brick_core");
+    assert_eq!(created["node_id"], "brick_core_node");
+    assert!(!created["outputs"].as_array().unwrap().is_empty());
+    assert!(grouped.exists());
+    let read = tool_result_text(by_id(6));
+    assert_eq!(read["valid"], true, "{read}");
+    assert_eq!(read["project"]["version"], 3);
+    assert_eq!(read["project"]["groups"].as_array().unwrap().len(), 1);
+    let expanded = tool_result_text(by_id(7));
+    assert_eq!(expanded["saved"], true, "{expanded}");
+    assert_eq!(expanded["group_instances"], 1);
+    assert!(expanded["node_ids"].as_array().unwrap().len() > 5);
+    assert!(out_flat.exists());
+    let flat_valid = tool_result_text(by_id(8));
+    assert_eq!(flat_valid["valid"], true, "{flat_valid}");
+    let added = tool_result_text(by_id(9));
+    assert_eq!(added["valid"], true, "{added}");
+    assert_eq!(added["type"], "plugin_checker_tile");
     let _ = std::fs::remove_dir_all(&dir);
 }

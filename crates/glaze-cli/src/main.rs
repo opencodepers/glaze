@@ -12,9 +12,16 @@ use glaze_core::eval::evaluate;
 use glaze_core::export::{self, NormalConvention};
 use glaze_core::graph::{load_project, load_validated, save_project, Layer, Project};
 use glaze_core::graphviz::{graph_svg, write_graph_png};
+use glaze_core::groups::{create_group, expand_groups, GROUP_NODE_TYPE};
 use glaze_core::interchange::{self, ColorSpaceMode, ExportRequest, ExportTarget, ImageFormat};
 use glaze_core::layers::{self, LayerPatch};
-use glaze_core::nodes::{node_reference_markdown, node_specs, node_to_json, ParamKind};
+use glaze_core::nodes::{
+    node_reference_markdown, node_spec, node_specs, node_to_json, NodeCategory, ParamInfo, PortInfo,
+};
+use glaze_core::plugins::{
+    active_registry, default_plugins_dir, validate_plugin_file, NodeLookup, PluginRegistry,
+    PluginSpec,
+};
 use glaze_core::presets::{load_preset, starter_project, PRESETS};
 use glaze_core::tile::{all_seamless, tile_check_maps};
 use std::io::Write as _;
@@ -81,6 +88,10 @@ enum Command {
         #[arg(long)]
         output: Option<PathBuf>,
     },
+    /// Inspect, validate, install, remove and create declarative plugins
+    Plugins(PluginsArgs),
+    /// List, create and expand saved node groups
+    Groups(GroupsArgs),
     /// List built-in material presets or write them to a folder
     Presets {
         /// Write every preset .glaze file into this folder
@@ -104,6 +115,85 @@ enum Command {
         /// Print JSON
         #[arg(long)]
         json: bool,
+    },
+}
+
+#[derive(Args)]
+struct PluginsArgs {
+    #[command(subcommand)]
+    command: PluginsCommand,
+}
+
+#[derive(Subcommand)]
+#[command(rename_all = "kebab-case")]
+enum PluginsCommand {
+    /// List installed plugins and plugin-supplied node types
+    List {
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Strictly validate one plugin spec file
+    Validate {
+        /// Plugin spec JSON file
+        path: PathBuf,
+    },
+    /// Validate a plugin spec and copy it into the plugins folder
+    Install {
+        /// Plugin spec JSON file
+        path: PathBuf,
+    },
+    /// Remove an installed plugin by plugin id
+    Remove {
+        /// Plugin id, for example cudic_checker_tile
+        id: String,
+    },
+    /// Write the shipped example plugin into a folder
+    Example {
+        /// Destination folder
+        #[arg(long)]
+        out: PathBuf,
+    },
+}
+
+#[derive(Args)]
+struct GroupsArgs {
+    #[command(subcommand)]
+    command: GroupsCommand,
+}
+
+#[derive(Subcommand)]
+#[command(rename_all = "kebab-case")]
+enum GroupsCommand {
+    /// List saved group definitions and group instances
+    List {
+        /// Project file (.glaze); omitted lists built-in presets that contain groups
+        file: Option<PathBuf>,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Create a saved group from selected top-level nodes
+    Create {
+        /// Project file (.glaze)
+        file: PathBuf,
+        /// Comma separated or repeated top-level node ids to group
+        #[arg(long = "select", value_delimiter = ',', required = true)]
+        select: Vec<String>,
+        /// Human readable group name
+        #[arg(long)]
+        name: String,
+        /// Output .glaze file (default: overwrite the input file)
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    /// Deterministically expand every group into a flat graph
+    Expand {
+        /// Project file (.glaze)
+        file: PathBuf,
+        /// Output .glaze file for the expanded graph
+        #[arg(long)]
+        out: Option<PathBuf>,
     },
 }
 
@@ -314,6 +404,8 @@ struct TileCheckArgs {
 
 fn main() {
     let cli = Cli::parse();
+    // Load declarative plugins from GLAZE_PLUGINS_DIR or ./plugins at startup.
+    let _ = glaze_core::plugins::reload_active_plugins();
     let code = match run(cli.command) {
         Ok(code) => code,
         Err(e) => {
@@ -359,6 +451,8 @@ fn run(command: Command) -> Result<i32> {
             }
             Ok(0)
         }
+        Command::Plugins(args) => cmd_plugins(args),
+        Command::Groups(args) => cmd_groups(args),
         Command::Presets { write, json } => cmd_presets(write, json),
         Command::Bench {
             size,
@@ -610,52 +704,218 @@ fn write_text_or_stdout(output: Option<&Path>, text: &str) -> Result<()> {
     Ok(())
 }
 
+#[derive(Clone)]
+struct CliNode {
+    id: String,
+    category: String,
+    doc: String,
+    inputs: Vec<PortInfo>,
+    outputs: Vec<PortInfo>,
+    params: Vec<ParamInfo>,
+    plugin: Option<String>,
+}
+
+fn cli_nodes(reg: &PluginRegistry) -> Vec<CliNode> {
+    let mut out = Vec::new();
+    for spec in node_specs() {
+        let lookup = NodeLookup::Builtin(spec);
+        out.push(CliNode {
+            id: lookup.id().to_string(),
+            category: lookup.category().as_str().to_string(),
+            doc: lookup.doc().to_string(),
+            inputs: lookup.inputs(),
+            outputs: lookup.outputs(),
+            params: lookup.params(),
+            plugin: None,
+        });
+    }
+    for p in &reg.nodes {
+        let lookup = NodeLookup::Plugin(p);
+        out.push(CliNode {
+            id: lookup.id().to_string(),
+            category: lookup.category().as_str().to_string(),
+            doc: lookup.doc().to_string(),
+            inputs: lookup.inputs(),
+            outputs: lookup.outputs(),
+            params: lookup.params(),
+            plugin: Some(p.plugin_id.clone()),
+        });
+    }
+    out
+}
+
+fn plugin_node_json(p: &glaze_core::plugins::PluginNode) -> serde_json::Value {
+    let lookup = NodeLookup::Plugin(p);
+    let ports = |ports: Vec<PortInfo>| -> Vec<serde_json::Value> {
+        ports
+            .into_iter()
+            .map(|port| {
+                serde_json::json!({
+                    "name": port.name,
+                    "type": port.ty.as_str(),
+                    "optional": port.optional,
+                    "doc": port.doc
+                })
+            })
+            .collect()
+    };
+    let params: Vec<serde_json::Value> = lookup
+        .params()
+        .into_iter()
+        .map(|param| {
+            let mut obj = serde_json::json!({
+                "name": param.name,
+                "type": param.type_name,
+                "default": param.default,
+                "doc": param.doc
+            });
+            if let Some(min) = param.min {
+                obj["min"] = serde_json::json!(min);
+            }
+            if let Some(max) = param.max {
+                obj["max"] = serde_json::json!(max);
+            }
+            if !param.variants.is_empty() {
+                obj["variants"] = serde_json::json!(param.variants);
+            }
+            obj
+        })
+        .collect();
+    serde_json::json!({
+        "id": p.id,
+        "category": p.category.as_str(),
+        "doc": p.description,
+        "display_name": p.display_name,
+        "inputs": ports(lookup.inputs()),
+        "outputs": ports(lookup.outputs()),
+        "params": params,
+        "plugin": true,
+        "source": "plugin",
+        "plugin_id": p.plugin_id
+    })
+}
+
+fn plugin_nodes_markdown(reg: &PluginRegistry, version: &str) -> String {
+    let mut out = String::new();
+    out.push_str(&format!(
+        "\n## Plugin-supplied nodes\n\nPlugin nodes come from the plain JSON specs in the plugins folder (see `docs/PLUGINS.md`). Active registry for this reference: **{} plugin node type(s)** from **{} plugin(s)**. Plugin nodes are expanded to their template before evaluation and are marked `[plugin]` in `glaze nodes`.\n",
+        reg.nodes.len(),
+        reg.plugins.len()
+    ));
+    for p in &reg.nodes {
+        out.push_str(&format!(
+            "\n### `{}` (plugin: `{}`)\n\n{}\n\n**Category:** {} · **Plugin:** `{}`\n",
+            p.id,
+            p.display_name,
+            p.description,
+            p.category.as_str(),
+            p.plugin_id
+        ));
+        if p.inputs.is_empty() {
+            out.push_str("\n**Inputs:** none\n");
+        } else {
+            out.push_str("\n**Inputs:**\n\n");
+            for i in &p.inputs {
+                out.push_str(&format!(
+                    "- `{}` (`{}`{}) - {}\n",
+                    i.name,
+                    i.ty,
+                    if i.optional { ", optional" } else { "" },
+                    i.doc
+                ));
+            }
+        }
+        out.push_str("\n**Outputs:**\n\n");
+        for o in NodeLookup::Plugin(p).outputs() {
+            out.push_str(&format!(
+                "- `{}` (`{}`) - {}\n",
+                o.name,
+                o.ty.as_str(),
+                o.doc
+            ));
+        }
+        if p.params.is_empty() {
+            out.push_str("\n**Parameters:** none\n");
+        } else {
+            out.push_str("\n**Parameters:**\n\n| Name | Type | Default | Range / values | Description |\n|---|---|---|---|---|\n");
+            for param in NodeLookup::Plugin(p).params() {
+                let range = if !param.variants.is_empty() {
+                    param.variants.join(", ")
+                } else if let (Some(min), Some(max)) = (param.min, param.max) {
+                    format!("{min}..={max}")
+                } else {
+                    "value".to_string()
+                };
+                out.push_str(&format!(
+                    "| `{}` | {} | {} | {} | {} |\n",
+                    param.name, param.type_name, param.default, range, param.doc
+                ));
+            }
+        }
+    }
+    out.push_str(&format!(
+        "\nGenerated from the active registry for Glaze v{version}.\n"
+    ));
+    out
+}
+
 fn cmd_nodes(args: NodesArgs) -> Result<i32> {
+    let reg = active_registry();
     if args.markdown {
         print!("{}", node_reference_markdown(glaze_core::VERSION));
+        if !reg.nodes.is_empty() {
+            print!("{}", plugin_nodes_markdown(&reg, glaze_core::VERSION));
+        }
         return Ok(0);
     }
-    let all = node_specs();
+    let all = cli_nodes(&reg);
     if let Some(c) = &args.category {
-        if ![
-            "generator",
-            "mask",
-            "filter",
-            "adjustment",
-            "operation",
-            "color",
-            "post",
-            "pbr",
-        ]
-        .contains(&c.as_str())
-        {
-            return Err(GlazeError::usage(format!("unknown category '{c}'; use generator, mask, filter, adjustment, operation, color, post or pbr")));
+        if NodeCategory::parse(c).is_none() {
+            return Err(GlazeError::usage(format!(
+                "unknown category '{c}'; use generator, mask, filter, adjustment, operation, color, post or pbr"
+            )));
         }
     }
     let q = args.query.as_ref().map(|s| s.to_ascii_lowercase());
     let matched: Vec<_> = all
         .iter()
-        .copied()
         .filter(|s| {
             args.category
                 .as_deref()
-                .map(|c| s.category.as_str() == c)
+                .map(|c| s.category == c)
                 .unwrap_or(true)
         })
         .filter(|s| match &q {
             None => true,
             Some(q) => {
                 s.id.to_ascii_lowercase().contains(q)
-                    || s.category.as_str().contains(q)
+                    || s.category.contains(q)
                     || s.doc.to_ascii_lowercase().contains(q)
                     || s.params
                         .iter()
                         .any(|p| p.name.to_ascii_lowercase().contains(q))
+                    || s.plugin
+                        .as_ref()
+                        .map(|p| p.to_ascii_lowercase().contains(q))
+                        .unwrap_or(false)
             }
         })
         .collect();
     if args.json {
-        let arr = matched.iter().map(|s| node_to_json(s)).collect::<Vec<_>>();
+        let arr: Vec<serde_json::Value> = matched
+            .iter()
+            .map(|entry| {
+                if let Some(spec) = node_spec(&entry.id) {
+                    let mut obj = node_to_json(spec);
+                    obj["plugin"] = serde_json::json!(false);
+                    obj
+                } else {
+                    reg.node(&entry.id)
+                        .map(plugin_node_json)
+                        .unwrap_or_else(|| serde_json::json!({"id": entry.id}))
+                }
+            })
+            .collect();
         println!(
             "{}",
             serde_json::to_string_pretty(
@@ -667,20 +927,28 @@ fn cmd_nodes(args: NodesArgs) -> Result<i32> {
     }
     if matched.is_empty() {
         println!(
-            "No nodes match. The library has {} node types; run `glaze nodes` to list them.",
-            all.len()
+            "No nodes match. The library has {} node types ({} built-in, {} plugin-supplied); run `glaze nodes` to list them.",
+            all.len(),
+            node_specs().len(),
+            reg.nodes.len()
         );
         return Ok(0);
     }
     if args.full || q.is_some() || args.category.is_some() {
-        for (i, spec) in matched.iter().enumerate() {
+        for (i, entry) in matched.iter().enumerate() {
             if i > 0 {
                 println!();
             }
-            println!("{}  [{}]", spec.id, spec.category.as_str());
-            println!("  {}", spec.doc);
-            if !spec.inputs.is_empty() {
-                let ins: Vec<String> = spec
+            match &entry.plugin {
+                Some(plugin) => println!(
+                    "{}  [{}]  (plugin-supplied by {})",
+                    entry.id, entry.category, plugin
+                ),
+                None => println!("{}  [{}]", entry.id, entry.category),
+            }
+            println!("  {}", entry.doc);
+            if !entry.inputs.is_empty() {
+                let ins: Vec<String> = entry
                     .inputs
                     .iter()
                     .map(|p| {
@@ -694,35 +962,33 @@ fn cmd_nodes(args: NodesArgs) -> Result<i32> {
                     .collect();
                 println!("  inputs:  {}", ins.join(", "));
             }
-            if !spec.outputs.is_empty() {
-                let outs: Vec<String> = spec
+            if !entry.outputs.is_empty() {
+                let outs: Vec<String> = entry
                     .outputs
                     .iter()
                     .map(|p| format!("{}:{}", p.name, p.ty.as_str()))
                     .collect();
                 println!("  outputs: {}", outs.join(", "));
             }
-            if !spec.params.is_empty() {
+            if !entry.params.is_empty() {
                 println!("  params:");
-                for p in spec.params {
-                    let range = match p.kind {
-                        ParamKind::Float { min, max, default } => {
-                            format!("float {min}..={max}, default {default}")
-                        }
-                        ParamKind::Int { min, max, default } => {
-                            format!("int {min}..={max}, default {default}")
-                        }
-                        ParamKind::Bool { default } => format!("bool, default {default}"),
-                        ParamKind::Color { default } => format!("color #rrggbb, default {default}"),
-                        ParamKind::Enum { variants, default } => {
-                            format!("enum [{}], default {default}", variants.join("|"))
-                        }
-                        ParamKind::Text { default } => format!("text, default \"{default}\""),
+                for p in &entry.params {
+                    let range = match p.type_name.as_str() {
+                        "float" | "int" => match (p.min, p.max) {
+                            (Some(min), Some(max)) => {
+                                format!("{} {min}..={max}, default {}", p.type_name, p.default)
+                            }
+                            _ => format!("{}, default {}", p.type_name, p.default),
+                        },
+                        "bool" => format!("bool, default {}", p.default),
+                        "color" => format!("color #rrggbb, default {}", p.default),
+                        "enum" => format!("enum [{}], default {}", p.variants.join("|"), p.default),
+                        _ => format!("text, default \"{}\"", p.default),
                     };
                     println!("    {:<14} {:<48} {}", p.name, range, p.doc);
                 }
             }
-            if let Some(example) = glaze_core::nodes::node_example(spec.id) {
+            if let Some(example) = glaze_core::nodes::node_example(&entry.id) {
                 println!("  example: {example}");
             }
         }
@@ -734,17 +1000,485 @@ fn cmd_nodes(args: NodesArgs) -> Result<i32> {
             );
         }
     } else {
-        println!("{:<16} {:<11} {}", "ID", "CATEGORY", "DESCRIPTION");
-        for spec in &matched {
-            let mut doc: String = spec.doc.chars().take(88).collect();
-            if spec.doc.chars().count() > 88 {
+        println!(
+            "{:<22} {:<11} {:<24} {}",
+            "ID", "CATEGORY", "SOURCE", "DESCRIPTION"
+        );
+        for entry in &matched {
+            let mut doc: String = entry.doc.chars().take(78).collect();
+            if entry.doc.chars().count() > 78 {
                 doc.push_str("...");
             }
-            println!("{:<16} {:<11} {}", spec.id, spec.category.as_str(), doc);
+            let source = match &entry.plugin {
+                Some(p) => format!("plugin:{p}"),
+                None => "built-in".to_string(),
+            };
+            println!(
+                "{:<22} {:<11} {:<24} {}",
+                entry.id, entry.category, source, doc
+            );
         }
-        println!("\n{} node types. Run `glaze nodes <query> --full` for parameters, or `glaze nodes --markdown` for the full reference.", all.len());
+        println!(
+            "\n{} node types ({} built-in, {} plugin-supplied). Run `glaze nodes <query> --full` for parameters, or `glaze nodes --markdown` for the full reference.",
+            all.len(),
+            node_specs().len(),
+            reg.nodes.len()
+        );
     }
     Ok(0)
+}
+
+fn cmd_plugins(args: PluginsArgs) -> Result<i32> {
+    match args.command {
+        PluginsCommand::List { json } => {
+            let dir = default_plugins_dir();
+            let reg = PluginRegistry::load_dir(&dir);
+            if json {
+                let plugins: Vec<serde_json::Value> = reg
+                    .plugins
+                    .iter()
+                    .map(|p| {
+                        serde_json::json!({
+                            "id": p.id,
+                            "name": p.name,
+                            "description": p.description,
+                            "source": p.source.display().to_string(),
+                            "nodes": p.node_ids
+                        })
+                    })
+                    .collect();
+                let issues: Vec<serde_json::Value> = reg
+                    .issues
+                    .iter()
+                    .map(|i| serde_json::json!({"path": i.path, "message": i.message}))
+                    .collect();
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "plugins_dir": dir.display().to_string(),
+                        "plugin_count": reg.plugins.len(),
+                        "node_count": reg.nodes.len(),
+                        "issue_count": reg.issues.len(),
+                        "plugins": plugins,
+                        "issues": issues
+                    }))
+                    .unwrap()
+                );
+                return Ok(0);
+            }
+            println!("Plugins folder: {}", dir.display());
+            if reg.plugins.is_empty() {
+                println!("No valid plugins installed.");
+            } else {
+                for p in &reg.plugins {
+                    println!("  {} ({}) - {}", p.id, p.name, p.source.display());
+                    for nid in &p.node_ids {
+                        if let Some(n) = reg.node(nid) {
+                            println!(
+                                "      node {} [{}] (plugin-supplied by {}) - {}",
+                                n.id,
+                                n.category.as_str(),
+                                p.id,
+                                n.display_name
+                            );
+                        }
+                    }
+                }
+            }
+            for issue in &reg.issues {
+                eprintln!("  invalid: {}: {} (skipped)", issue.path, issue.message);
+            }
+            println!(
+                "Loaded {} plugin(s) supplying {} node type(s); {} invalid spec(s) reported and skipped.",
+                reg.plugins.len(),
+                reg.nodes.len(),
+                reg.issues.len()
+            );
+            Ok(0)
+        }
+        PluginsCommand::Validate { path } => match validate_plugin_file(&path) {
+            Ok(spec) => {
+                println!(
+                    "VALID plugin '{}' ({}): {} node type(s): {}",
+                    spec.id,
+                    spec.name,
+                    spec.nodes.len(),
+                    spec.nodes
+                        .iter()
+                        .map(|n| n.id.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                );
+                Ok(0)
+            }
+            Err(err) => {
+                eprintln!("INVALID plugin spec {}: {err}", path.display());
+                Ok(1)
+            }
+        },
+        PluginsCommand::Install { path } => {
+            let spec = match validate_plugin_file(&path) {
+                Ok(spec) => spec,
+                Err(err) => {
+                    eprintln!("INVALID plugin spec {}: {err}", path.display());
+                    return Ok(1);
+                }
+            };
+            let dir = default_plugins_dir();
+            let reg = PluginRegistry::load_dir(&dir);
+            if reg.plugins.iter().any(|p| p.id == spec.id) {
+                let existing = reg.plugins.iter().find(|p| p.id == spec.id).unwrap();
+                if same_file(&existing.source, &path)? {
+                    println!(
+                        "Plugin '{}' is already installed at {}",
+                        spec.id,
+                        existing.source.display()
+                    );
+                    return Ok(0);
+                }
+                return Err(GlazeError::validation(format!(
+                    "plugin id '{}' is already installed from {}; remove it first",
+                    spec.id,
+                    existing.source.display()
+                )));
+            }
+            for node in &spec.nodes {
+                if let Some(existing) = reg.node(&node.id) {
+                    return Err(GlazeError::validation(format!(
+                        "node id '{}' is already supplied by installed plugin '{}'",
+                        node.id, existing.plugin_id
+                    )));
+                }
+            }
+            std::fs::create_dir_all(&dir)
+                .map_err(|e| GlazeError::io(format!("cannot create '{}': {e}", dir.display())))?;
+            let base = path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .filter(|s| s.ends_with(".json"))
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| format!("{}.json", spec.id));
+            let mut dest = dir.join(&base);
+            if dest.exists() && !same_file(&dest, &path)? {
+                if let Ok(existing) = validate_plugin_file(&dest) {
+                    if existing.id != spec.id {
+                        dest = dir.join(format!("{}.json", spec.id.replace('.', "_")));
+                    }
+                }
+            }
+            if same_file(&dest, &path)? {
+                println!(
+                    "Plugin '{}' is already in the plugins folder at {}",
+                    spec.id,
+                    dest.display()
+                );
+                return Ok(0);
+            }
+            std::fs::copy(&path, &dest).map_err(|e| {
+                GlazeError::io(format!(
+                    "cannot install '{}' to '{}': {e}",
+                    path.display(),
+                    dest.display()
+                ))
+            })?;
+            println!(
+                "Installed plugin '{}' ({}) at {}; node types: {}",
+                spec.id,
+                spec.name,
+                dest.display(),
+                spec.nodes
+                    .iter()
+                    .map(|n| n.id.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+            Ok(0)
+        }
+        PluginsCommand::Remove { id } => {
+            let dir = default_plugins_dir();
+            if !dir.exists() {
+                return Err(GlazeError::not_found(format!(
+                    "plugin '{}' is not installed (plugins folder '{}' does not exist)",
+                    id,
+                    dir.display()
+                )));
+            }
+            let mut found = None;
+            let entries = std::fs::read_dir(&dir)
+                .map_err(|e| GlazeError::io(format!("cannot read '{}': {e}", dir.display())))?;
+            let mut files: Vec<PathBuf> = entries
+                .filter_map(|e| e.ok().map(|e| e.path()))
+                .filter(|p| p.is_file() && p.extension().and_then(|s| s.to_str()) == Some("json"))
+                .collect();
+            files.sort();
+            for file in files {
+                let Ok(text) = std::fs::read_to_string(&file) else {
+                    continue;
+                };
+                let Ok(spec) = serde_json::from_str::<PluginSpec>(&text) else {
+                    continue;
+                };
+                if spec.id == id {
+                    found = Some(file);
+                    break;
+                }
+            }
+            let Some(file) = found else {
+                return Err(GlazeError::not_found(format!(
+                    "plugin '{}' is not installed in {}",
+                    id,
+                    dir.display()
+                )));
+            };
+            std::fs::remove_file(&file)
+                .map_err(|e| GlazeError::io(format!("cannot remove '{}': {e}", file.display())))?;
+            println!("Removed plugin '{}' from {}", id, file.display());
+            Ok(0)
+        }
+        PluginsCommand::Example { out } => {
+            let example: &str = include_str!("../../../plugins/plugin_checker_tile.json");
+            std::fs::create_dir_all(&out)
+                .map_err(|e| GlazeError::io(format!("cannot create '{}': {e}", out.display())))?;
+            let dest = out.join("plugin_checker_tile.json");
+            std::fs::write(&dest, example)
+                .map_err(|e| GlazeError::io(format!("cannot write '{}': {e}", dest.display())))?;
+            println!(
+                "Wrote example plugin spec to {} ({} bytes); validate it with `glaze plugins validate {}`",
+                dest.display(),
+                example.len(),
+                dest.display()
+            );
+            Ok(0)
+        }
+    }
+}
+
+fn same_file(a: &Path, b: &Path) -> Result<bool> {
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(a), Ok(b)) => Ok(a == b),
+        _ => Ok(a == b),
+    }
+}
+
+fn group_port_list(ports: &[glaze_core::groups::GroupPort]) -> String {
+    if ports.is_empty() {
+        "(none)".to_string()
+    } else {
+        ports
+            .iter()
+            .map(|p| format!("{} <- {}.{}", p.name, p.node, p.port))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+}
+
+fn cmd_groups(args: GroupsArgs) -> Result<i32> {
+    match args.command {
+        GroupsCommand::List { file, json } => {
+            if let Some(file) = file {
+                let project = load_validated(&file)?;
+                let instances: Vec<_> = project
+                    .nodes
+                    .iter()
+                    .filter(|n| n.node_type == GROUP_NODE_TYPE)
+                    .collect();
+                if json {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&serde_json::json!({
+                            "path": file.display().to_string(),
+                            "project": project.name,
+                            "group_count": project.groups.len(),
+                            "instance_count": instances.len(),
+                            "groups": project.groups,
+                            "instances": instances.iter().map(|n| serde_json::json!({
+                                "id": n.id,
+                                "group": n.group,
+                                "name": n.label(),
+                                "params": n.params
+                            })).collect::<Vec<_>>()
+                        }))
+                        .unwrap()
+                    );
+                    return Ok(0);
+                }
+                println!(
+                    "{}: {} saved group definition(s), {} group instance(s)",
+                    file.display(),
+                    project.groups.len(),
+                    instances.len()
+                );
+                if project.groups.is_empty() {
+                    println!("No groups in this project.");
+                }
+                for g in &project.groups {
+                    println!(
+                        "  group '{}' ({}) - {} node(s), {} internal connection(s)",
+                        g.id,
+                        g.name,
+                        g.nodes.len(),
+                        g.connections.len()
+                    );
+                    println!("    inputs:  {}", group_port_list(&g.inputs));
+                    println!("    outputs: {}", group_port_list(&g.outputs));
+                    if g.params.is_empty() {
+                        println!("    params:  (none)");
+                    } else {
+                        println!(
+                            "    params:  {}",
+                            g.params
+                                .iter()
+                                .map(|p| format!("{} -> {}.{}", p.name, p.node, p.param))
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        );
+                    }
+                }
+                for n in instances {
+                    println!(
+                        "  instance '{}' -> group '{}' ({}){}",
+                        n.id,
+                        n.group.as_deref().unwrap_or("?"),
+                        n.label(),
+                        if n.params.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" params: {:?}", n.params)
+                        }
+                    );
+                }
+                Ok(0)
+            } else {
+                let mut entries = Vec::new();
+                for preset in PRESETS {
+                    if let Some(project) = load_preset(preset.id) {
+                        if !project.groups.is_empty() {
+                            entries.push((preset.id, preset.name, project));
+                        }
+                    }
+                }
+                if json {
+                    let arr: Vec<_> = entries
+                        .iter()
+                        .map(|(id, name, p)| {
+                            serde_json::json!({
+                                "preset": id,
+                                "preset_name": name,
+                                "groups": p.groups,
+                                "instances": p.nodes.iter().filter(|n| n.node_type == GROUP_NODE_TYPE).map(|n| serde_json::json!({"id": n.id, "group": n.group})).collect::<Vec<_>>()
+                            })
+                        })
+                        .collect();
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&serde_json::json!({"presets": arr})).unwrap()
+                    );
+                    return Ok(0);
+                }
+                println!("No project file given; built-in presets that contain saved groups:");
+                for (id, name, p) in &entries {
+                    println!(
+                        "  {} ({}) - group(s): {}, instance(s): {}",
+                        id,
+                        name,
+                        p.groups
+                            .iter()
+                            .map(|g| g.id.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                        p.nodes
+                            .iter()
+                            .filter(|n| n.node_type == GROUP_NODE_TYPE)
+                            .count()
+                    );
+                }
+                println!("Run `glaze groups list <in.glaze>` to inspect a project's groups.");
+                Ok(0)
+            }
+        }
+        GroupsCommand::Create {
+            file,
+            select,
+            name,
+            out,
+        } => {
+            let mut project = load_validated(&file)?;
+            let selected: Vec<String> = select
+                .iter()
+                .flat_map(|s| s.split(','))
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
+            if selected.is_empty() {
+                return Err(GlazeError::usage("--select needs at least one node id"));
+            }
+            let created = create_group(&mut project, &selected, &name)?;
+            let def = project
+                .groups
+                .iter()
+                .find(|g| g.id == created.group_id)
+                .expect("new group exists");
+            let dest = out.unwrap_or_else(|| file.clone());
+            save_project(&dest, &project)?;
+            println!(
+                "Created group '{}' ({}) from {} node(s); instance node id '{}'",
+                created.group_id,
+                def.name,
+                selected.len(),
+                created.node_id
+            );
+            println!("  exposed inputs:  {}", group_port_list(&def.inputs));
+            println!("  exposed outputs: {}", group_port_list(&def.outputs));
+            println!(
+                "Saved {} (format v{}, {} nodes, {} connections)",
+                dest.display(),
+                project.version,
+                project.nodes.len(),
+                project.connections.len()
+            );
+            Ok(0)
+        }
+        GroupsCommand::Expand { file, out } => {
+            let project = load_validated(&file)?;
+            let group_instances = project
+                .nodes
+                .iter()
+                .filter(|n| n.node_type == GROUP_NODE_TYPE)
+                .count();
+            let flat = expand_groups(&project)?;
+            let node_ids: Vec<&str> = flat.nodes.iter().map(|n| n.id.as_str()).collect();
+            match out {
+                Some(dest) => {
+                    save_project(&dest, &flat)?;
+                    println!(
+                        "Expanded {} group instance(s) from {} into {} flat node(s) and {} connection(s); saved {}",
+                        group_instances,
+                        file.display(),
+                        flat.nodes.len(),
+                        flat.connections.len(),
+                        dest.display()
+                    );
+                }
+                None => {
+                    println!(
+                        "Expanded {} group instance(s) from {} into {} flat node(s), {} connection(s) ({} group definition(s) removed from the flat view). No output file written; use --out PATH to save.",
+                        group_instances,
+                        file.display(),
+                        flat.nodes.len(),
+                        flat.connections.len(),
+                        project.groups.len()
+                    );
+                    println!("Flat node ids: {}", node_ids.join(", "));
+                }
+            }
+            if flat.nodes.iter().any(|n| n.node_type == GROUP_NODE_TYPE) {
+                return Err(GlazeError::validation(
+                    "internal error: expanded graph still contains a group node",
+                ));
+            }
+            Ok(0)
+        }
+    }
 }
 
 fn layer_mask_arg(text: Option<&str>) -> Result<Option<Option<glaze_core::graph::PortRef>>> {

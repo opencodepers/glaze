@@ -18,8 +18,10 @@
 
 use glaze_core::error::{GlazeError, Result};
 use glaze_core::graph::{Connection, Node, PortRef, Project};
+use glaze_core::groups::{self, GroupPort};
 use glaze_core::layers::{self, LayerPatch};
-use glaze_core::nodes::node_spec;
+use glaze_core::nodes::ParamInfo;
+use glaze_core::plugins::{active_registry, NodeLookup};
 use serde_json::Value as Json;
 use std::collections::BTreeMap;
 
@@ -94,6 +96,16 @@ impl Problem {
     }
 }
 
+/// One internal port of a group definition, with its current exposure state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InternalGroupPort {
+    pub is_input: bool,
+    pub node: String,
+    pub port: String,
+    pub ty: glaze_core::nodes::DataType,
+    pub exposed_as: Option<String>,
+}
+
 /// One open material with undo/redo history and selection.
 #[derive(Debug, Clone)]
 pub struct Editor {
@@ -103,6 +115,9 @@ pub struct Editor {
     saved: Project,
     selected: Option<String>,
     selected_layer: Option<String>,
+    selected_group: Option<String>,
+    group_selection: Vec<String>,
+    group_view: Vec<String>,
     max_history: usize,
 }
 
@@ -117,6 +132,9 @@ impl Editor {
             redo_stack: Vec::new(),
             selected: None,
             selected_layer: None,
+            selected_group: None,
+            group_selection: Vec::new(),
+            group_view: Vec::new(),
             max_history: 200,
         }
     }
@@ -129,6 +147,9 @@ impl Editor {
         self.redo_stack.clear();
         self.selected = None;
         self.selected_layer = None;
+        self.selected_group = None;
+        self.group_selection.clear();
+        self.group_view.clear();
     }
 
     /// Current project state.
@@ -317,7 +338,7 @@ impl Editor {
     /// Validation errors of the current graph, linked to nodes, ports and parameters.
     pub fn problems(&self) -> Vec<Problem> {
         self.project
-            .validate()
+            .validate_with_registry(&active_registry())
             .into_iter()
             .map(Problem::from_error)
             .collect()
@@ -325,7 +346,7 @@ impl Editor {
 
     /// Validation errors of the current graph.
     pub fn validate(&self) -> Vec<GlazeError> {
-        self.project.validate()
+        self.project.validate_with_registry(&active_registry())
     }
 
     /// Select a node. Selecting `None` clears the selection.
@@ -402,7 +423,12 @@ impl Editor {
                     .with_subject("graph"),
             );
         }
-        if node_spec(&node.node_type).is_none() {
+        if node.node_type == groups::GROUP_NODE_TYPE {
+            return Err(GlazeError::validation(
+                "group instances are created from a node selection in the Groups panel",
+            ));
+        }
+        if NodeLookup::get(&active_registry(), &node.node_type).is_none() {
             return Err(GlazeError::validation(format!(
                 "unknown node type '{}'",
                 node.node_type
@@ -448,13 +474,14 @@ impl Editor {
             .project
             .node(node_id)
             .ok_or_else(|| GlazeError::not_found(format!("node '{node_id}' does not exist")))?;
-        let spec = node_spec(&node.node_type).ok_or_else(|| {
-            GlazeError::validation(format!("unknown node type '{}'", node.node_type))
-        })?;
-        if spec.param(param).is_none() {
+        if !self
+            .param_infos_for_node(node_id)
+            .iter()
+            .any(|p| p.name == param)
+        {
             return Err(GlazeError::validation(format!(
                 "node type '{}' has no parameter '{param}'",
-                spec.id
+                node.node_type
             )));
         }
         Ok(())
@@ -554,14 +581,21 @@ impl Editor {
                 return Err(GlazeError::not_found(format!("node '{id}' does not exist")));
             }
         }
-        let from_spec = node_spec(&self.project.node(from_node).unwrap().node_type).unwrap();
-        let to_spec = node_spec(&self.project.node(to_node).unwrap().node_type).unwrap();
-        if from_spec.output(from_port).is_none() {
+        let reg = active_registry();
+        let from = self.project.node(from_node).unwrap();
+        let to = self.project.node(to_node).unwrap();
+        let has_out = groups::node_outputs(&self.project, from, &reg)
+            .map(|ports| ports.iter().any(|p| p.name == from_port))
+            .unwrap_or(false);
+        let has_in = groups::node_inputs(&self.project, to, &reg)
+            .map(|ports| ports.iter().any(|p| p.name == to_port))
+            .unwrap_or(false);
+        if !has_out {
             return Err(GlazeError::validation(format!(
                 "node '{from_node}' has no output '{from_port}'"
             )));
         }
-        if to_spec.input(to_port).is_none() {
+        if !has_in {
             return Err(GlazeError::validation(format!(
                 "node '{to_node}' has no input '{to_port}'"
             )));
@@ -631,6 +665,426 @@ impl Editor {
     /// Parameter values currently stored on a node (defaults are not materialised).
     pub fn raw_params(&self, node_id: &str) -> Option<&BTreeMap<String, Json>> {
         self.project.node(node_id).map(|n| &n.params)
+    }
+
+    // ---- Groups -------------------------------------------------------------
+
+    /// Selected group definition, if any (used by the Groups panel).
+    pub fn selected_group(&self) -> Option<&str> {
+        self.selected_group.as_deref()
+    }
+
+    /// Select a group definition for exposed-port editing.
+    pub fn select_group_definition(&mut self, id: Option<&str>) {
+        self.selected_group = id.map(|s| s.to_string());
+    }
+
+    /// Nodes ticked for group creation in the Groups panel.
+    pub fn group_selection(&self) -> &[String] {
+        &self.group_selection
+    }
+
+    /// Toggle a top-level node in the group-creation selection.
+    pub fn toggle_group_selection(&mut self, id: &str) {
+        if let Some(pos) = self.group_selection.iter().position(|n| n == id) {
+            self.group_selection.remove(pos);
+        } else if self.project.node(id).is_some() {
+            self.group_selection.push(id.to_string());
+        }
+    }
+
+    /// Replace the group-creation selection.
+    pub fn select_many_for_group(&mut self, ids: &[String]) {
+        self.group_selection = ids
+            .iter()
+            .filter(|id| self.project.node(id).is_some())
+            .cloned()
+            .collect();
+    }
+
+    pub fn clear_group_selection(&mut self) {
+        self.group_selection.clear();
+    }
+
+    /// Effective selection for creating a group: the Groups panel selection, or the
+    /// single selected node when the multi-selection is empty.
+    pub fn effective_group_selection(&self) -> Vec<String> {
+        if !self.group_selection.is_empty() {
+            return self.group_selection.clone();
+        }
+        self.selected.iter().cloned().collect()
+    }
+
+    /// Create a group from the current selection, replacing those nodes with one
+    /// group instance. Records one undo step and selects the new instance.
+    pub fn create_group_from_selection(&mut self, name: &str) -> Result<groups::CreateGroupResult> {
+        let selected = self.effective_group_selection();
+        let before = self.project.clone();
+        match groups::create_group(&mut self.project, &selected, name) {
+            Ok(result) => {
+                self.commit_snapshot(before);
+                self.selected = Some(result.node_id.clone());
+                self.selected_group = Some(result.group_id.clone());
+                self.selected_layer = None;
+                self.group_selection.clear();
+                Ok(result)
+            }
+            Err(e) => {
+                self.project = before;
+                Err(e)
+            }
+        }
+    }
+
+    /// Ungroup a top-level group instance, recording one undo step.
+    pub fn ungroup_node(&mut self, node_id: &str) -> Result<Vec<String>> {
+        let before = self.project.clone();
+        match groups::ungroup(&mut self.project, node_id) {
+            Ok(ids) => {
+                self.commit_snapshot(before);
+                self.selected = ids.first().cloned();
+                self.selected_layer = None;
+                self.selected_group = None;
+                self.group_view.clear();
+                Ok(ids)
+            }
+            Err(e) => {
+                self.project = before;
+                Err(e)
+            }
+        }
+    }
+
+    /// Internal input/output ports of a group definition and their exposure state.
+    pub fn group_internal_ports(&self, group_id: &str) -> Vec<InternalGroupPort> {
+        let reg = active_registry();
+        let Some(def) = self.project.groups.iter().find(|g| g.id == group_id) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for node in &def.nodes {
+            if let Some(inputs) = groups::node_inputs(&self.project, node, &reg) {
+                for p in inputs {
+                    let exposed_as = def
+                        .inputs
+                        .iter()
+                        .find(|gp| gp.node == node.id && gp.port == p.name)
+                        .map(|gp| gp.name.clone());
+                    out.push(InternalGroupPort {
+                        is_input: true,
+                        node: node.id.clone(),
+                        port: p.name,
+                        ty: p.ty,
+                        exposed_as,
+                    });
+                }
+            }
+            if let Some(outputs) = groups::node_outputs(&self.project, node, &reg) {
+                for p in outputs {
+                    let exposed_as = def
+                        .outputs
+                        .iter()
+                        .find(|gp| gp.node == node.id && gp.port == p.name)
+                        .map(|gp| gp.name.clone());
+                    out.push(InternalGroupPort {
+                        is_input: false,
+                        node: node.id.clone(),
+                        port: p.name,
+                        ty: p.ty,
+                        exposed_as,
+                    });
+                }
+            }
+        }
+        out
+    }
+
+    /// Replace exposed input/output ports of a group definition.
+    pub fn set_exposed_ports_for(
+        &mut self,
+        group_id: &str,
+        inputs: Vec<GroupPort>,
+        outputs: Vec<GroupPort>,
+    ) -> Result<()> {
+        let before = self.project.clone();
+        match groups::set_exposed_ports(&mut self.project, group_id, inputs, outputs) {
+            Ok(()) => {
+                self.commit_snapshot(before);
+                Ok(())
+            }
+            Err(e) => {
+                self.project = before;
+                Err(e)
+            }
+        }
+    }
+
+    fn unique_exposed_name(used: &[String], base: &str, node: &str) -> String {
+        let clean = |s: &str| -> String {
+            let mut out: String = s
+                .chars()
+                .map(|c| {
+                    if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                        c
+                    } else {
+                        '_'
+                    }
+                })
+                .collect();
+            if out.is_empty() || !out.chars().next().unwrap().is_ascii_alphabetic() {
+                out.insert_str(0, "p_");
+            }
+            out
+        };
+        let mut base = clean(base);
+        if base.len() > 56 {
+            base.truncate(56);
+        }
+        if !used.iter().any(|u| u == &base) {
+            return base;
+        }
+        let with_node = clean(&format!("{node}_{base}"));
+        if !used.iter().any(|u| u == &with_node) {
+            return with_node;
+        }
+        let mut i = 2;
+        loop {
+            let candidate = format!("{with_node}_{i}");
+            if !used.iter().any(|u| u == &candidate) {
+                return candidate;
+            }
+            i += 1;
+        }
+    }
+
+    /// Expose or hide one internal port on a group definition. Newly exposed ports get
+    /// a deterministic unique name; hiding an exposed port removes it.
+    pub fn toggle_exposed_port(
+        &mut self,
+        group_id: &str,
+        is_input: bool,
+        node: &str,
+        port: &str,
+    ) -> Result<Option<String>> {
+        let Some(def) = self
+            .project
+            .groups
+            .iter()
+            .find(|g| g.id == group_id)
+            .cloned()
+        else {
+            return Err(GlazeError::not_found(format!(
+                "group '{group_id}' does not exist"
+            )));
+        };
+        let mut inputs = def.inputs.clone();
+        let mut outputs = def.outputs.clone();
+        let list = if is_input { &mut inputs } else { &mut outputs };
+        if let Some(pos) = list
+            .iter()
+            .position(|gp| gp.node == node && gp.port == port)
+        {
+            list.remove(pos);
+            self.set_exposed_ports_for(group_id, inputs, outputs)?;
+            return Ok(None);
+        }
+        let used: Vec<String> = list.iter().map(|gp| gp.name.clone()).collect();
+        let name = Self::unique_exposed_name(&used, port, node);
+        list.push(GroupPort::new(name.clone(), node, port));
+        self.set_exposed_ports_for(group_id, inputs, outputs)?;
+        Ok(Some(name))
+    }
+
+    /// Remove an exposed port by its exposed name.
+    pub fn remove_exposed_port(
+        &mut self,
+        group_id: &str,
+        is_input: bool,
+        exposed_name: &str,
+    ) -> Result<()> {
+        let Some(def) = self
+            .project
+            .groups
+            .iter()
+            .find(|g| g.id == group_id)
+            .cloned()
+        else {
+            return Err(GlazeError::not_found(format!(
+                "group '{group_id}' does not exist"
+            )));
+        };
+        let mut inputs = def.inputs.clone();
+        let mut outputs = def.outputs.clone();
+        let list = if is_input { &mut inputs } else { &mut outputs };
+        list.retain(|gp| gp.name != exposed_name);
+        self.set_exposed_ports_for(group_id, inputs, outputs)
+    }
+
+    /// Rename an exposed port.
+    pub fn rename_exposed_port(
+        &mut self,
+        group_id: &str,
+        is_input: bool,
+        old_name: &str,
+        new_name: &str,
+    ) -> Result<()> {
+        let Some(def) = self
+            .project
+            .groups
+            .iter()
+            .find(|g| g.id == group_id)
+            .cloned()
+        else {
+            return Err(GlazeError::not_found(format!(
+                "group '{group_id}' does not exist"
+            )));
+        };
+        let mut inputs = def.inputs.clone();
+        let mut outputs = def.outputs.clone();
+        let list = if is_input { &mut inputs } else { &mut outputs };
+        let Some(gp) = list.iter_mut().find(|gp| gp.name == old_name) else {
+            return Err(GlazeError::not_found(format!(
+                "group '{}' has no exposed {} '{}'",
+                def.name,
+                if is_input { "input" } else { "output" },
+                old_name
+            )));
+        };
+        gp.name = new_name.trim().to_string();
+        self.set_exposed_ports_for(group_id, inputs, outputs)
+    }
+
+    /// Open the nested view of a group node (or of a group definition by id).
+    pub fn open_group_node(&mut self, node_id: &str) -> Result<()> {
+        let Some(node) = self.project.node(node_id) else {
+            return Err(GlazeError::not_found(format!(
+                "node '{node_id}' does not exist"
+            )));
+        };
+        if node.node_type != groups::GROUP_NODE_TYPE {
+            return Err(GlazeError::validation(format!(
+                "node '{node_id}' is not a group node"
+            )));
+        }
+        let gid = node
+            .group
+            .clone()
+            .ok_or_else(|| GlazeError::validation("group node has no group reference"))?;
+        if !self.project.groups.iter().any(|g| g.id == gid) {
+            return Err(GlazeError::not_found(format!(
+                "group '{gid}' does not exist"
+            )));
+        }
+        self.group_view.push(gid.clone());
+        self.selected_group = Some(gid);
+        self.selected = Some(node_id.to_string());
+        Ok(())
+    }
+
+    /// Open a group definition directly in the nested view.
+    pub fn open_group_definition(&mut self, group_id: &str) -> Result<()> {
+        if !self.project.groups.iter().any(|g| g.id == group_id) {
+            return Err(GlazeError::not_found(format!(
+                "group '{group_id}' does not exist"
+            )));
+        }
+        self.group_view.push(group_id.to_string());
+        self.selected_group = Some(group_id.to_string());
+        self.selected = None;
+        Ok(())
+    }
+
+    /// Leave one nested group view level.
+    pub fn back_group_view(&mut self) -> bool {
+        if self.group_view.pop().is_some() {
+            self.selected_group = self
+                .group_view
+                .last()
+                .cloned()
+                .or_else(|| self.selected_group.clone());
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn close_group_view(&mut self) {
+        self.group_view.clear();
+    }
+
+    pub fn group_view_stack(&self) -> &[String] {
+        &self.group_view
+    }
+
+    pub fn is_group_view(&self) -> bool {
+        !self.group_view.is_empty()
+    }
+
+    /// Project used by the canvas: top-level graph, or the internal subgraph of the
+    /// innermost open group. Nested group nodes keep resolving their ports against
+    /// the retained group definitions.
+    pub fn view_project(&self) -> Project {
+        let Some(gid) = self.group_view.last() else {
+            return self.project.clone();
+        };
+        let mut view = self.project.clone();
+        if let Some(def) = self.project.groups.iter().find(|g| &g.id == gid) {
+            view.nodes = def.nodes.clone();
+            view.connections = def.connections.clone();
+            view.layers.clear();
+        } else {
+            view.nodes.clear();
+            view.connections.clear();
+            view.layers.clear();
+        }
+        view
+    }
+
+    /// Parameter metadata for any node type (built-in, plugin, or exposed group param).
+    pub fn param_info_for_node(&self, node_id: &str, param: &str) -> Option<ParamInfo> {
+        let reg = active_registry();
+        let node = self.project.node(node_id)?;
+        if node.node_type == groups::GROUP_NODE_TYPE {
+            let gid = node.group.as_deref()?;
+            let def = self.project.groups.iter().find(|g| g.id == gid)?;
+            let gp = def.params.iter().find(|p| p.name == param)?;
+            let target = def.nodes.iter().find(|n| n.id == gp.node)?;
+            let lookup = NodeLookup::get(&reg, &target.node_type)?;
+            return lookup.params().into_iter().find(|p| p.name == gp.param);
+        }
+        let lookup = NodeLookup::get(&reg, &node.node_type)?;
+        lookup.params().into_iter().find(|p| p.name == param)
+    }
+
+    /// All user-editable parameters of a node (including plugin and group params).
+    pub fn param_infos_for_node(&self, node_id: &str) -> Vec<ParamInfo> {
+        let reg = active_registry();
+        let Some(node) = self.project.node(node_id) else {
+            return Vec::new();
+        };
+        if node.node_type == groups::GROUP_NODE_TYPE {
+            let Some(def) = node
+                .group
+                .as_deref()
+                .and_then(|gid| self.project.groups.iter().find(|g| g.id == gid))
+            else {
+                return Vec::new();
+            };
+            return def
+                .params
+                .iter()
+                .filter_map(|gp| {
+                    let target = def.nodes.iter().find(|n| n.id == gp.node)?;
+                    let lookup = NodeLookup::get(&reg, &target.node_type)?;
+                    let mut info = lookup.params().into_iter().find(|p| p.name == gp.param)?;
+                    info.name = gp.name.clone();
+                    Some(info)
+                })
+                .collect();
+        }
+        NodeLookup::get(&reg, &node.node_type)
+            .map(|l| l.params())
+            .unwrap_or_default()
     }
 }
 
@@ -761,6 +1215,149 @@ mod tests {
         assert!(ed.move_node("material", 5.0, 6.0).is_ok());
         assert_eq!(ed.undo_depth(), 1);
         assert!(ed.move_node("material", f32::NAN, 0.0).is_err());
+    }
+
+    #[test]
+    fn group_panel_api_creates_edits_opens_and_ungroups() {
+        let mut ed = Editor::new(starter_project("Starter", 64));
+        ed.select_many_for_group(&["height_noise".into(), "base_color".into()]);
+        let created = ed.create_group_from_selection("Height Base").unwrap();
+        assert_eq!(created.group_id, "height_base");
+        assert!(ed.project().node("height_noise").is_none());
+        assert_eq!(ed.selected(), Some(created.node_id.as_str()));
+        assert_eq!(ed.selected_group(), Some("height_base"));
+        assert!(ed.validate().is_empty(), "{:?}", ed.validate());
+        let undo_after_create = ed.undo_depth();
+        assert_eq!(undo_after_create, 1);
+
+        // Internal ports list includes the group's boundary ports and can be toggled.
+        let ports = ed.group_internal_ports(&created.group_id);
+        assert!(ports.iter().any(|p| !p.is_input && p.port == "out"));
+        let out_port = ports
+            .iter()
+            .find(|p| !p.is_input && p.exposed_as.is_some())
+            .unwrap();
+        assert!(out_port.exposed_as.is_some());
+        // Expose an already exposed port toggles it off, then on again.
+        let old_exposed = out_port.exposed_as.clone().unwrap();
+        let hidden = ed
+            .toggle_exposed_port(&created.group_id, false, &out_port.node, &out_port.port)
+            .unwrap();
+        assert!(hidden.is_none());
+        assert!(!ed
+            .project()
+            .groups
+            .iter()
+            .find(|g| g.id == created.group_id)
+            .unwrap()
+            .outputs
+            .iter()
+            .any(|p| p.node == out_port.node && p.port == out_port.port));
+        let _ = old_exposed;
+        let shown = ed
+            .toggle_exposed_port(&created.group_id, false, &out_port.node, &out_port.port)
+            .unwrap();
+        assert!(shown.is_some());
+        // Rename exposed port and reject an invalid name without corrupting the graph.
+        let old_name = shown.unwrap();
+        ed.rename_exposed_port(&created.group_id, false, &old_name, "height_out")
+            .unwrap();
+        assert!(ed
+            .project()
+            .groups
+            .iter()
+            .find(|g| g.id == created.group_id)
+            .unwrap()
+            .outputs
+            .iter()
+            .any(|p| p.name == "height_out"));
+        let before_groups = ed.project().groups.clone();
+        let err = ed
+            .rename_exposed_port(&created.group_id, false, "height_out", "bad name!")
+            .unwrap_err();
+        assert!(
+            err.message.contains("invalid") || err.message.contains("exposed"),
+            "{}",
+            err.message
+        );
+        assert_eq!(
+            ed.project().groups,
+            before_groups,
+            "failed rename must roll back"
+        );
+
+        // Group parameter metadata comes from the internal target node.
+        let infos = ed.param_infos_for_node(&created.node_id);
+        // Reuse the stone_base preset group to test exposed parameters and nested view.
+        let mut terrain =
+            Editor::new(glaze_core::presets::load_preset("terrain_material").unwrap());
+        terrain.select(Some("lower_stone")).unwrap();
+        terrain.select_group_definition(Some("stone_base"));
+        assert!(!terrain.group_internal_ports("stone_base").is_empty());
+        terrain.open_group_node("lower_stone").unwrap();
+        assert!(terrain.is_group_view());
+        let view = terrain.view_project();
+        assert!(view.nodes.iter().any(|n| n.id == "bricks"));
+        assert!(view.nodes.iter().all(|n| n.node_type != "group"));
+        assert!(terrain.back_group_view());
+        assert!(!terrain.is_group_view());
+        // Ungroup round trip on a group created from starter nodes.
+        let mut plain = Editor::new(starter_project("Starter", 64));
+        plain.select_many_for_group(&["height_noise".into(), "base_color".into()]);
+        let c = plain.create_group_from_selection("Height Base").unwrap();
+        let moved = plain.ungroup_node(&c.node_id).unwrap();
+        assert_eq!(moved.len(), 2);
+        assert!(plain.validate().is_empty(), "{:?}", plain.validate());
+        assert!(plain.project().groups.is_empty());
+        let _ = infos;
+    }
+
+    #[test]
+    fn plugin_node_can_be_added_edited_and_grouped_in_editor() {
+        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../plugins");
+        let reg = glaze_core::plugins::set_active_registry(
+            glaze_core::plugins::PluginRegistry::load_dir(&dir),
+        );
+        assert!(reg.node("plugin_checker_tile").is_some());
+        let mut ed = Editor::new(starter_project("Plugin Test", 64));
+        let mut node = Node::new("checker", "plugin_checker_tile").with_param("cells", 5);
+        node.position = Some([100.0, 100.0]);
+        ed.add_node(node).unwrap();
+        assert!(ed
+            .param_infos_for_node("checker")
+            .iter()
+            .any(|p| p.name == "cells"));
+        assert_eq!(
+            ed.param_info_for_node("checker", "cells")
+                .unwrap()
+                .type_name,
+            "int"
+        );
+        // Unknown plugin params are rejected and bad values are reported by validation.
+        assert!(ed.set_param("checker", "nope", json!(1)).is_err());
+        ed.set_param("checker", "cells", json!(99)).unwrap();
+        assert!(ed
+            .validate()
+            .iter()
+            .any(|e| e.message.contains("outside the allowed range")));
+        ed.set_param("checker", "cells", json!(4)).unwrap();
+        // Plugin node renders a dynamic layout and can be wired into the graph.
+        let project = ed.project();
+        let checker = project.node("checker").unwrap();
+        let size = crate::canvas::node_size_for_node(project, checker, &reg);
+        assert!(size.y > crate::canvas::HEADER_H);
+        ed.connect("checker", "height", "material", "height")
+            .unwrap();
+        ed.connect("checker", "height", "material", "base_color")
+            .unwrap();
+        assert!(
+            ed.validate()
+                .iter()
+                .all(|e| !e.message.contains("plugin_checker_tile")
+                    && !e.message.contains("checker")),
+            "{:?}",
+            ed.validate()
+        );
     }
 
     #[test]

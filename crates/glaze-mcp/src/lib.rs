@@ -2,7 +2,7 @@
 //! # glaze-mcp
 //!
 //! Model Context Protocol (MCP) server for Glaze. It speaks newline-delimited JSON-RPC
-//! 2.0 on stdin/stdout and exposes 26 tools for browsing the node library, creating and
+//! 2.0 on stdin/stdout and exposes 30 tools for browsing the node library, creating and
 //! editing projects and layer stacks, validating graphs, rendering maps and previews,
 //! checking tiling, listing presets, exporting map sets and engine interchange materials.
 //!
@@ -14,9 +14,15 @@ use glaze_core::error::{GlazeError, Result};
 use glaze_core::eval::{evaluate, MaterialMaps};
 use glaze_core::export::{self, NormalConvention};
 use glaze_core::graph::{load_project, load_validated, save_project, Node, Project};
+use glaze_core::groups::{
+    create_group, expand_groups, node_inputs, node_outputs, ungroup, GROUP_NODE_TYPE,
+};
 use glaze_core::interchange::{self, ColorSpaceMode, ExportRequest, ExportTarget, ImageFormat};
 use glaze_core::layers::{self, LayerPatch};
 use glaze_core::nodes::{node_reference_markdown, node_spec, node_specs, node_to_json};
+use glaze_core::plugins::{
+    active_registry, default_plugins_dir, validate_plugin_file, NodeLookup, PluginRegistry,
+};
 use glaze_core::presets::{load_preset, starter_project, PRESETS};
 use glaze_core::tile::{all_seamless, tile_check_maps};
 use serde_json::{json, Value as Json};
@@ -28,10 +34,11 @@ pub const PROTOCOL_VERSION: &str = "2024-11-05";
 /// Server name reported in `initialize`.
 pub const SERVER_NAME: &str = "glaze";
 /// Number of tools exposed through `tools/list`.
-pub const TOOL_COUNT: usize = 26;
+pub const TOOL_COUNT: usize = 30;
 
 /// Run the stdio JSON-RPC loop until stdin closes.
 pub fn serve_stdio() -> std::io::Result<()> {
+    let _ = glaze_core::plugins::reload_active_plugins();
     let stdin = std::io::stdin();
     let stdout = std::io::stdout();
     let mut out = stdout.lock();
@@ -418,6 +425,39 @@ pub fn tool_definitions() -> Vec<Json> {
             "name": {"type": "string", "description": "Optional material name override."}
         }), &["path", "out"]),
     );
+    add(
+        "glaze_list_plugins",
+        "List installed declarative plugins from the plugins folder (or an explicit plugins_dir), including plugin-supplied node ids and any rejected spec files with their validation errors.",
+        schema(json!({
+            "plugins_dir": {"type": "string", "description": "Optional plugins folder; defaults to GLAZE_PLUGINS_DIR or ./plugins."}
+        }), &[]),
+    );
+    add(
+        "glaze_validate_plugin",
+        "Validate one declarative plugin JSON spec strictly. Returns valid=true with plugin id and node ids, or valid=false with the full error message; unknown fields, bad expressions and attempts to shadow built-in node ids are rejected.",
+        schema(json!({"path": {"type": "string", "description": "Path to a plugin JSON spec file."}}), &["path"]),
+    );
+    add(
+        "glaze_create_group",
+        "Create a saved node group from a set of top-level node ids in a .glaze project. Boundary connections become exposed ports; writes v3 format to the project (or out_path) and returns the group id, instance node id and exposed ports.",
+        schema(json!({
+            "path": {"type": "string", "description": "Path to a .glaze project file."},
+            "select": {"type": "array", "items": {"type": "string"}, "description": "Top-level node ids to group."},
+            "name": {"type": "string", "description": "Group name."},
+            "out_path": {"type": "string", "description": "Optional output .glaze path (default: overwrite the input)."},
+            "overwrite": {"type": "boolean", "default": false, "description": "Allow replacing an existing out_path."}
+        }), &["path", "select", "name"]),
+    );
+    add(
+        "glaze_expand_group",
+        "Deterministically expand groups into a flat graph. By default expands every group instance and can save to out_path; with node it ungroups that one group instance and saves the edited project. Returns node/connection counts and flat node ids.",
+        schema(json!({
+            "path": {"type": "string", "description": "Path to a .glaze project file."},
+            "out_path": {"type": "string", "description": "Optional output .glaze path for the expanded graph."},
+            "node": {"type": "string", "description": "Optional group node id to ungroup in place instead of expanding all groups to a flat view."},
+            "overwrite": {"type": "boolean", "default": false, "description": "Allow replacing an existing out_path."}
+        }), &["path"]),
+    );
     out
 }
 
@@ -543,6 +583,57 @@ fn evaluate_at(path: &Path, size: Option<usize>) -> Result<(Project, MaterialMap
     Ok((project, ev.material, res))
 }
 
+fn plugin_node_json_mcp(p: &glaze_core::plugins::PluginNode) -> Json {
+    let lookup = NodeLookup::Plugin(p);
+    let ports = |ports: Vec<glaze_core::nodes::PortInfo>| -> Vec<Json> {
+        ports
+            .into_iter()
+            .map(|port| {
+                json!({
+                    "name": port.name,
+                    "type": port.ty.as_str(),
+                    "optional": port.optional,
+                    "doc": port.doc
+                })
+            })
+            .collect()
+    };
+    let params: Vec<Json> = lookup
+        .params()
+        .into_iter()
+        .map(|param| {
+            let mut obj = json!({
+                "name": param.name,
+                "type": param.type_name,
+                "default": param.default,
+                "doc": param.doc
+            });
+            if let Some(min) = param.min {
+                obj["min"] = json!(min);
+            }
+            if let Some(max) = param.max {
+                obj["max"] = json!(max);
+            }
+            if !param.variants.is_empty() {
+                obj["variants"] = json!(param.variants);
+            }
+            obj
+        })
+        .collect();
+    json!({
+        "id": p.id,
+        "category": p.category.as_str(),
+        "doc": p.description,
+        "display_name": p.display_name,
+        "inputs": ports(lookup.inputs()),
+        "outputs": ports(lookup.outputs()),
+        "params": params,
+        "plugin": true,
+        "source": "plugin",
+        "plugin_id": p.plugin_id
+    })
+}
+
 /// Execute one tool by name with JSON arguments. Errors become `isError: true` results
 /// in the JSON-RPC layer.
 pub fn call_tool(name: &str, args: &Json) -> Result<Json> {
@@ -567,38 +658,242 @@ pub fn call_tool(name: &str, args: &Json) -> Result<Json> {
             }
             let search = opt_str(args, "search").map(|s| s.to_ascii_lowercase());
             let full = opt_bool(args, "full", true)?;
-            let nodes: Vec<Json> = node_specs()
-                .into_iter()
-                .filter(|s| cat.map(|c| s.category.as_str() == c).unwrap_or(true))
-                .filter(|s| {
-                    search
+            let reg = active_registry();
+            let matches = |id: &str, category: &str, doc: &str, params: &[String]| -> bool {
+                cat.map(|c| category == c).unwrap_or(true)
+                    && search
                         .as_ref()
                         .map(|q| {
-                            s.id.to_ascii_lowercase().contains(q)
-                                || s.doc.to_ascii_lowercase().contains(q)
-                                || s.params
-                                    .iter()
-                                    .any(|p| p.name.to_ascii_lowercase().contains(q))
+                            id.to_ascii_lowercase().contains(q)
+                                || doc.to_ascii_lowercase().contains(q)
+                                || params.iter().any(|p| p.to_ascii_lowercase().contains(q))
                         })
                         .unwrap_or(true)
-                })
-                .map(|s| {
+            };
+            let mut nodes: Vec<Json> = Vec::new();
+            for spec in node_specs() {
+                let names: Vec<String> = spec.params.iter().map(|p| p.name.to_string()).collect();
+                if matches(spec.id, spec.category.as_str(), spec.doc, &names) {
                     if full {
-                        node_to_json(s)
+                        let mut obj = node_to_json(spec);
+                        obj["plugin"] = json!(false);
+                        nodes.push(obj);
                     } else {
-                        json!({"id": s.id, "category": s.category.as_str(), "doc": s.doc})
+                        nodes.push(json!({"id": spec.id, "category": spec.category.as_str(), "doc": spec.doc, "plugin": false}));
                     }
-                })
-                .collect();
-            Ok(
-                json!({"total_in_library": node_specs().len(), "count": nodes.len(), "nodes": nodes}),
-            )
+                }
+            }
+            for p in &reg.nodes {
+                let lookup = NodeLookup::Plugin(p);
+                let names: Vec<String> = lookup
+                    .params()
+                    .into_iter()
+                    .map(|param| param.name)
+                    .collect();
+                if matches(&p.id, p.category.as_str(), &p.description, &names) {
+                    if full {
+                        nodes.push(plugin_node_json_mcp(p));
+                    } else {
+                        nodes.push(json!({"id": p.id, "category": p.category.as_str(), "doc": p.description, "plugin": true, "plugin_id": p.plugin_id}));
+                    }
+                }
+            }
+            Ok(json!({
+                "total_in_library": node_specs().len() + reg.nodes.len(),
+                "builtin_count": node_specs().len(),
+                "plugin_count": reg.nodes.len(),
+                "count": nodes.len(),
+                "nodes": nodes
+            }))
         }
         "glaze_get_node" => {
             let id = arg_str(args, "id")?;
-            let spec = node_spec(id)
-                .ok_or_else(|| GlazeError::not_found(format!("unknown node type '{id}'")))?;
-            Ok(node_to_json(spec))
+            let reg = active_registry();
+            if let Some(spec) = node_spec(id) {
+                let mut obj = node_to_json(spec);
+                obj["plugin"] = json!(false);
+                return Ok(obj);
+            }
+            if let Some(p) = reg.node(id) {
+                return Ok(plugin_node_json_mcp(p));
+            }
+            Err(GlazeError::not_found(format!("unknown node type '{id}'")))
+        }
+        "glaze_list_plugins" => {
+            let dir = match opt_str(args, "plugins_dir") {
+                Some(d) => PathBuf::from(d),
+                None => default_plugins_dir(),
+            };
+            let reg = PluginRegistry::load_dir(&dir);
+            let plugins: Vec<Json> = reg
+                .plugins
+                .iter()
+                .map(|p| {
+                    json!({
+                        "id": p.id,
+                        "name": p.name,
+                        "description": p.description,
+                        "source": p.source.display().to_string(),
+                        "nodes": p.node_ids
+                    })
+                })
+                .collect();
+            let nodes: Vec<Json> = reg
+                .nodes
+                .iter()
+                .map(|p| {
+                    let lookup = NodeLookup::Plugin(p);
+                    json!({
+                        "id": p.id,
+                        "plugin_id": p.plugin_id,
+                        "category": p.category.as_str(),
+                        "display_name": p.display_name,
+                        "doc": p.description,
+                        "inputs": lookup.inputs().iter().map(|i| json!({"name": i.name, "type": i.ty.as_str(), "optional": i.optional})).collect::<Vec<_>>(),
+                        "outputs": lookup.outputs().iter().map(|o| json!({"name": o.name, "type": o.ty.as_str()})).collect::<Vec<_>>(),
+                        "params": lookup.params().iter().map(|x| json!({"name": x.name, "type": x.type_name, "default": x.default, "min": x.min, "max": x.max, "variants": x.variants})).collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            let issues: Vec<Json> = reg
+                .issues
+                .iter()
+                .map(|i| json!({"path": i.path, "message": i.message}))
+                .collect();
+            Ok(json!({
+                "plugins_dir": dir.display().to_string(),
+                "plugin_count": reg.plugins.len(),
+                "node_count": reg.nodes.len(),
+                "issue_count": reg.issues.len(),
+                "plugins": plugins,
+                "nodes": nodes,
+                "issues": issues
+            }))
+        }
+        "glaze_validate_plugin" => {
+            let path = PathBuf::from(arg_str(args, "path")?);
+            match validate_plugin_file(&path) {
+                Ok(spec) => Ok(json!({
+                    "path": path.display().to_string(),
+                    "valid": true,
+                    "plugin_id": spec.id,
+                    "name": spec.name,
+                    "description": spec.description,
+                    "nodes": spec.nodes.iter().map(|n| json!({"id": n.id, "display_name": n.display_name, "category": n.category, "param_count": n.params.len()})).collect::<Vec<_>>()
+                })),
+                Err(err) => Ok(json!({
+                    "path": path.display().to_string(),
+                    "valid": false,
+                    "errors": [err]
+                })),
+            }
+        }
+        "glaze_create_group" => {
+            let path = PathBuf::from(arg_str(args, "path")?);
+            let name = arg_str(args, "name")?;
+            let select: Vec<String> = match args.get("select") {
+                Some(Json::Array(arr)) => arr
+                    .iter()
+                    .map(|v| {
+                        v.as_str().map(|s| s.to_string()).ok_or_else(|| {
+                            GlazeError::usage("argument 'select' must be an array of node ids")
+                        })
+                    })
+                    .collect::<Result<Vec<_>>>()?,
+                Some(Json::String(s)) => s
+                    .split(',')
+                    .map(|v| v.trim().to_string())
+                    .filter(|v| !v.is_empty())
+                    .collect(),
+                _ => {
+                    return Err(GlazeError::usage(
+                        "argument 'select' must be an array of node ids",
+                    ))
+                }
+            };
+            let mut project = load_validated(&path)?;
+            let created = create_group(&mut project, &select, name)?;
+            let dest = match opt_str(args, "out_path") {
+                Some(p) => PathBuf::from(p),
+                None => path.clone(),
+            };
+            if dest != path && dest.exists() && !opt_bool(args, "overwrite", false)? {
+                return Err(GlazeError::io(format!(
+                    "'{}' already exists; pass overwrite=true to replace it",
+                    dest.display()
+                )));
+            }
+            save_project(&dest, &project)?;
+            let def = project
+                .groups
+                .iter()
+                .find(|g| g.id == created.group_id)
+                .unwrap();
+            let mut out = edit_result(&project);
+            out["group_id"] = json!(created.group_id);
+            out["node_id"] = json!(created.node_id);
+            out["name"] = json!(def.name);
+            out["inputs"] = serde_json::to_value(&def.inputs).unwrap_or(Json::Null);
+            out["outputs"] = serde_json::to_value(&def.outputs).unwrap_or(Json::Null);
+            out["group_count"] = json!(project.groups.len());
+            out["path"] = json!(dest.display().to_string());
+            Ok(out)
+        }
+        "glaze_expand_group" => {
+            let path = PathBuf::from(arg_str(args, "path")?);
+            let project = load_validated(&path)?;
+            let out_path = opt_str(args, "out_path").map(PathBuf::from);
+            if let Some(p) = &out_path {
+                if *p != path && p.exists() && !opt_bool(args, "overwrite", false)? {
+                    return Err(GlazeError::io(format!(
+                        "'{}' already exists; pass overwrite=true to replace it",
+                        p.display()
+                    )));
+                }
+            }
+            if let Some(node) = opt_str(args, "node") {
+                let mut edited = project.clone();
+                let group_instances = edited
+                    .nodes
+                    .iter()
+                    .filter(|n| n.node_type == GROUP_NODE_TYPE)
+                    .count();
+                let added = ungroup(&mut edited, node)?;
+                let dest = out_path.unwrap_or_else(|| path.clone());
+                save_project(&dest, &edited)?;
+                let mut out = edit_result(&edited);
+                out["ungrouped"] = json!(node);
+                out["added_node_ids"] = json!(added);
+                out["group_instances_before"] = json!(group_instances);
+                out["group_count"] = json!(edited.groups.len());
+                out["path"] = json!(dest.display().to_string());
+                return Ok(out);
+            }
+            let group_instances = project
+                .nodes
+                .iter()
+                .filter(|n| n.node_type == GROUP_NODE_TYPE)
+                .count();
+            let flat = expand_groups(&project)?;
+            let node_ids: Vec<&str> = flat.nodes.iter().map(|n| n.id.as_str()).collect();
+            let saved = if let Some(dest) = &out_path {
+                save_project(dest, &flat)?;
+                true
+            } else {
+                false
+            };
+            Ok(json!({
+                "path": path.display().to_string(),
+                "out_path": out_path.as_ref().map(|p| p.display().to_string()),
+                "saved": saved,
+                "group_instances": group_instances,
+                "group_definition_count": project.groups.len(),
+                "node_count": flat.nodes.len(),
+                "connection_count": flat.connections.len(),
+                "node_ids": node_ids,
+                "nodes": flat.nodes.iter().map(|n| json!({"id": n.id, "type": n.node_type})).collect::<Vec<_>>(),
+                "connections": flat.connections
+            }))
         }
         "glaze_list_presets" => {
             let presets: Vec<Json> = PRESETS
@@ -697,7 +992,8 @@ pub fn call_tool(name: &str, args: &Json) -> Result<Json> {
             let mut project = load_project(&path)?;
             let id = arg_str(args, "id")?;
             let ty = arg_str(args, "type")?;
-            if node_spec(ty).is_none() {
+            let reg = active_registry();
+            if NodeLookup::get(&reg, ty).is_none() {
                 return Err(GlazeError::validation(format!("unknown node type '{ty}'")));
             }
             if project.node(id).is_some() {
@@ -752,13 +1048,14 @@ pub fn call_tool(name: &str, args: &Json) -> Result<Json> {
             let node = project
                 .node(node_id)
                 .ok_or_else(|| GlazeError::not_found(format!("node '{node_id}' does not exist")))?;
-            let spec = node_spec(&node.node_type).ok_or_else(|| {
+            let reg = active_registry();
+            let lookup = NodeLookup::get(&reg, &node.node_type).ok_or_else(|| {
                 GlazeError::validation(format!("unknown node type '{}'", node.node_type))
             })?;
-            if spec.param(param).is_none() {
+            if !lookup.params().iter().any(|p| p.name == param) {
                 return Err(GlazeError::validation(format!(
                     "node type '{}' has no parameter '{param}'",
-                    spec.id
+                    lookup.id()
                 )));
             }
             if let Some(node) = project.nodes.iter_mut().find(|n| n.id == node_id) {
@@ -783,19 +1080,42 @@ pub fn call_tool(name: &str, args: &Json) -> Result<Json> {
                 let node = project
                     .node(id)
                     .ok_or_else(|| GlazeError::not_found(format!("node '{id}' does not exist")))?;
-                let spec = node_spec(&node.node_type).ok_or_else(|| {
-                    GlazeError::validation(format!("unknown node type '{}'", node.node_type))
-                })?;
-                let ok = if is_output {
-                    spec.output(port).is_some()
+                let reg = active_registry();
+                let ports_ok = if is_output {
+                    node_outputs(&project, node, &reg)
                 } else {
-                    spec.input(port).is_some()
+                    node_inputs(&project, node, &reg)
                 };
-                if !ok {
+                let known = node.node_type == GROUP_NODE_TYPE
+                    || NodeLookup::get(&reg, &node.node_type).is_some();
+                if ports_ok.is_none() && !known {
                     return Err(GlazeError::validation(format!(
-                        "node '{id}' ({}) has no {} port '{port}'",
-                        spec.id,
-                        if is_output { "output" } else { "input" }
+                        "unknown node type '{}'",
+                        node.node_type
+                    )));
+                }
+                let ok = ports_ok
+                    .map(|ports| ports.iter().any(|p| p.name == port))
+                    .unwrap_or(false);
+                if !ok {
+                    let valid_names: Vec<String> = if is_output {
+                        node_outputs(&project, node, &reg)
+                    } else {
+                        node_inputs(&project, node, &reg)
+                    }
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|p| p.name)
+                    .collect();
+                    return Err(GlazeError::validation(format!(
+                        "node '{id}' ({}) has no {} port '{port}'. Available: {}",
+                        node.node_type,
+                        if is_output { "output" } else { "input" },
+                        if valid_names.is_empty() {
+                            "(none)".to_string()
+                        } else {
+                            valid_names.join(", ")
+                        }
                     )));
                 }
             }
@@ -1260,6 +1580,9 @@ pub fn tools_markdown() -> String {
     s.push_str("- `glaze_set_param` validates the whole project after the change; an out-of-range value is rejected and the file is left unchanged.\n");
     s.push_str("- `glaze_update_project` validates after the change (a new resolution must stay in 64..=4096).\n");
     s.push_str("- `glaze_add_layer`, `glaze_remove_layer`, `glaze_reorder_layer` and `glaze_set_layer` edit the layer stack, validate the whole project and save; invalid changes are rejected and the file is left unchanged. Layers require format version 2; older version 1 files load with an empty stack and are upgraded on the next save.\n\n");
+    s.push_str("## Groups and plugins (v0.6.0)\n\n");
+    s.push_str("- `glaze_create_group` turns selected top-level nodes into a saved group in the `.glaze` v3 document and saves the project; `glaze_expand_group` expands all groups deterministically into a flat graph (`out_path` saves it) or ungroups one group instance when `node` is passed.\n");
+    s.push_str("- `glaze_list_plugins` reports installed declarative plugins and rejected specs; `glaze_validate_plugin` returns `{valid, errors}` without loading code. Plugins are plain JSON specs in the plugins folder (or `GLAZE_PLUGINS_DIR`); bad specs are reported and skipped, and plugin nodes are expanded to built-in node templates before evaluation.\n\n");
     s.push_str("## Limits\n\n");
     s.push_str("- Paths only: there is no tool that returns an image inline; render tools write PNG files and return their paths.\n");
     s.push_str("- No undo history is kept by the MCP server; the client owns rollback.\n");

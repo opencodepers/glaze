@@ -38,10 +38,12 @@ pub mod eval;
 pub mod export;
 pub mod graph;
 pub mod graphviz;
+pub mod groups;
 pub mod image;
 pub mod layers;
 pub mod nodes;
 pub mod noise;
+pub mod plugins;
 pub mod presets;
 pub mod tile;
 
@@ -55,7 +57,11 @@ pub use graph::{
     load_project, load_validated, parse_project_str, save_project, Connection, Layer, Node,
     PortRef, Project,
 };
+pub use groups::{create_group, expand_groups, ungroup, Group, GroupParam, GroupPort};
 pub use image::Image;
+pub use plugins::{
+    active_registry, expand_plugins, validate_plugin_file, PluginRegistry, PluginSpec,
+};
 pub mod interchange;
 pub use interchange::{
     default_encoding, encode_raster, export_target, image_to_raster, import_material,

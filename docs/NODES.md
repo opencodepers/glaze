@@ -1,6 +1,6 @@
 # Glaze node reference
 
-Generated from the `glaze-core` node registry for Glaze v0.5.0. Do not edit by hand; run `scripts/gen-nodes-doc.sh`.
+Generated from the `glaze-core` node registry for Glaze v0.6.0. Do not edit by hand; run `scripts/gen-nodes-doc.sh`.
 
 The library has **74 node types** in eight categories. Port types are `gray` (single channel linear data) and `color` (RGB). A `gray` output can connect to a `color` input (it is promoted by replication); a `color` output cannot connect to a `gray` input.
 
@@ -1590,3 +1590,31 @@ Master PBR output. Gathers base colour, height, roughness, metallic and ambient 
 | Name | Type | Default | Range / values | Description |
 |---|---|---|---|---|
 | `normal_strength` | float | 4 | 0.1..=16 | Strength used when the normal is generated from height. |
+
+## Plugin-supplied nodes
+
+Plugin nodes come from the plain JSON specs in the plugins folder (see `docs/PLUGINS.md`). Active registry for this reference: **1 plugin node type(s)** from **1 plugin(s)**. Plugin nodes are expanded to their template before evaluation and are marked `[plugin]` in `glaze nodes`.
+
+### `plugin_checker_tile` (plugin: `Checker Tile`)
+
+Seamless checker-style tile height and mask. Composes the built-in tiles generator with a small parameter expression form; useful for quick checker tests and layered grout overrides.
+
+**Category:** generator · **Plugin:** `cudic_checker_tile`
+
+**Inputs:** none
+
+**Outputs:**
+
+- `height` (`gray`) - Output from template node 'tiles:out'.
+- `mask` (`gray`) - Output from template node 'tiles:out'.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `cells` | int | 6 | 2..=16 | Tiles per side of the checker grid. |
+| `gap` | float | 0.06 | 0..=0.3 | Mortar gap as a fraction of one tile cell. |
+| `bevel` | float | 0.06 | 0.01..=0.25 | Bevel width from the mortar edge to the tile top. |
+| `variation` | float | 0.25 | 0..=0.8 | Per-tile height variation. |
+
+Generated from the active registry for Glaze v0.6.0.

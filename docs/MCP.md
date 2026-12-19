@@ -1,6 +1,6 @@
 # Glaze MCP server
 
-The `glaze-mcp` binary (also available as `glaze mcp`) is a Model Context Protocol server over stdio. It implements protocol revision `2024-11-05` and exposes **26 tools**.
+The `glaze-mcp` binary (also available as `glaze mcp`) is a Model Context Protocol server over stdio. It implements protocol revision `2024-11-05` and exposes **30 tools**.
 
 ## Transport and startup
 
@@ -70,7 +70,7 @@ Create a new .glaze project. Uses the starter graph or a built-in preset. Fails 
 | `name` | string | no |  |
 | `overwrite` | boolean | no |  Default: false. |
 | `path` | string (.glaze) | yes | Path to a .glaze project file. |
-| `preset` | string | no |  Values: brick_wall, wood_planks, rusted_metal, concrete, fabric_weave, cobblestone, worn_pavement, terrazzo_tiles, deco_starburst, painted_metal, engine_trim, layered_stone_wall, laminated_floor. |
+| `preset` | string | no |  Values: brick_wall, wood_planks, rusted_metal, concrete, fabric_weave, cobblestone, worn_pavement, terrazzo_tiles, deco_starburst, painted_metal, engine_trim, layered_stone_wall, terrain_material, laminated_floor. |
 | `resolution` | integer | no |  Default: 512. |
 | `seed` | integer | no |  |
 
@@ -309,6 +309,45 @@ Read a Glaze glTF or USD material description back as a valid starter .glaze pro
 | `out` | string | yes | Output .glaze project path. |
 | `path` | string (.glaze) | yes |  |
 
+### `glaze_list_plugins`
+
+List installed declarative plugins from the plugins folder (or an explicit plugins_dir), including plugin-supplied node ids and any rejected spec files with their validation errors.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `plugins_dir` | string | no | Optional plugins folder; defaults to GLAZE_PLUGINS_DIR or ./plugins. |
+
+### `glaze_validate_plugin`
+
+Validate one declarative plugin JSON spec strictly. Returns valid=true with plugin id and node ids, or valid=false with the full error message; unknown fields, bad expressions and attempts to shadow built-in node ids are rejected.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string (.glaze) | yes | Path to a plugin JSON spec file. |
+
+### `glaze_create_group`
+
+Create a saved node group from a set of top-level node ids in a .glaze project. Boundary connections become exposed ports; writes v3 format to the project (or out_path) and returns the group id, instance node id and exposed ports.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | yes | Group name. |
+| `out_path` | string | no | Optional output .glaze path (default: overwrite the input). |
+| `overwrite` | boolean | no | Allow replacing an existing out_path. Default: false. |
+| `path` | string (.glaze) | yes | Path to a .glaze project file. |
+| `select` | array | yes | Top-level node ids to group. |
+
+### `glaze_expand_group`
+
+Deterministically expand groups into a flat graph. By default expands every group instance and can save to out_path; with node it ungroups that one group instance and saves the edited project. Returns node/connection counts and flat node ids.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `node` | string | no | Optional group node id to ungroup in place instead of expanding all groups to a flat view. |
+| `out_path` | string | no | Optional output .glaze path for the expanded graph. |
+| `overwrite` | boolean | no | Allow replacing an existing out_path. Default: false. |
+| `path` | string (.glaze) | yes | Path to a .glaze project file. |
+
 ## Graph editing behaviour
 
 - `glaze_add_node`, `glaze_connect` and `glaze_remove_node` save the project and return `{valid, errors}`. Adds and connects that would make the graph structurally invalid (unknown node type, duplicate id, missing port, type mismatch, cycle, missing required input) are rejected with `isError: true` and the file is not changed.
@@ -316,6 +355,11 @@ Read a Glaze glTF or USD material description back as a valid starter .glaze pro
 - `glaze_set_param` validates the whole project after the change; an out-of-range value is rejected and the file is left unchanged.
 - `glaze_update_project` validates after the change (a new resolution must stay in 64..=4096).
 - `glaze_add_layer`, `glaze_remove_layer`, `glaze_reorder_layer` and `glaze_set_layer` edit the layer stack, validate the whole project and save; invalid changes are rejected and the file is left unchanged. Layers require format version 2; older version 1 files load with an empty stack and are upgraded on the next save.
+
+## Groups and plugins (v0.6.0)
+
+- `glaze_create_group` turns selected top-level nodes into a saved group in the `.glaze` v3 document and saves the project; `glaze_expand_group` expands all groups deterministically into a flat graph (`out_path` saves it) or ungroups one group instance when `node` is passed.
+- `glaze_list_plugins` reports installed declarative plugins and rejected specs; `glaze_validate_plugin` returns `{valid, errors}` without loading code. Plugins are plain JSON specs in the plugins folder (or `GLAZE_PLUGINS_DIR`); bad specs are reported and skipped, and plugin nodes are expanded to built-in node templates before evaluation.
 
 ## Limits
 
@@ -325,4 +369,4 @@ Read a Glaze glTF or USD material description back as a valid starter .glaze pro
 - A single server process handles one request at a time in arrival order.
 - Node reference for tool responses: see `docs/NODES.md` (generated from the same registry).
 
-<!-- Generated with `glaze mcp-docs` (74 node types, 26 tools). -->
+<!-- Generated with `glaze mcp-docs` (74 node types, 30 tools). -->

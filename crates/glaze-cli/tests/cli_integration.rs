@@ -35,6 +35,20 @@ fn run(args: &[&str]) -> (bool, String, String) {
     )
 }
 
+fn run_env(args: &[&str], envs: &[(&str, &str)]) -> (bool, String, String) {
+    let mut cmd = Command::new(bin());
+    cmd.args(args);
+    for (k, v) in envs {
+        cmd.env(k, v);
+    }
+    let out = cmd.output().expect("spawn glaze");
+    (
+        out.status.success(),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
 fn png_header(bytes: &[u8]) -> (u8, u8) {
     (bytes[24], bytes[25])
 }
@@ -43,7 +57,7 @@ fn png_header(bytes: &[u8]) -> (u8, u8) {
 fn version_and_help_cover_the_cli() {
     let (ok, out, _) = run(&["--version"]);
     assert!(ok);
-    assert!(out.contains("glaze 0.5.0"), "version output: {out}");
+    assert!(out.contains("glaze 0.6.0"), "version output: {out}");
     let (ok, out, _) = run(&["--help"]);
     assert!(ok);
     for cmd in [
@@ -157,8 +171,8 @@ fn node_library_is_complete_and_documented() {
     assert!(ok);
     assert_eq!(
         out.matches("### `glaze_").count(),
-        26,
-        "26 documented MCP tools"
+        30,
+        "30 documented MCP tools"
     );
 }
 
@@ -226,13 +240,13 @@ fn project_lifecycle_and_validation_errors() {
 }
 
 #[test]
-fn presets_list_and_write_all_thirteen() {
+fn presets_list_and_write_all_fourteen() {
     let (ok, out, _) = run(&["presets", "--json"]);
     assert!(ok);
     let list: Value = serde_json::from_str(&out).unwrap();
-    assert_eq!(list["count"], 13);
+    assert_eq!(list["count"], 14);
     let arr = list["presets"].as_array().expect("preset array");
-    assert_eq!(arr.len(), 13);
+    assert_eq!(arr.len(), 14);
     let ids: Vec<&str> = arr.iter().filter_map(|p| p["id"].as_str()).collect();
     for id in [
         "brick_wall",
@@ -248,6 +262,7 @@ fn presets_list_and_write_all_thirteen() {
         "engine_trim",
         "layered_stone_wall",
         "laminated_floor",
+        "terrain_material",
     ] {
         assert!(ids.contains(&id), "missing preset {id}");
     }
@@ -620,5 +635,202 @@ fn export_interchange_and_import_material_round_trip() {
     assert!(ok, "exr export failed: {stderr}");
     let bytes = std::fs::read(exr_out.join("height.exr")).unwrap();
     assert_eq!(&bytes[..4], &[0x76, 0x2f, 0x31, 0x01]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn plugin_commands_validate_install_list_remove_and_example() {
+    let dir = temp_dir("plugins");
+    let plugins_dir = dir.join("plugins");
+    let example_dir = dir.join("example");
+    let plugins_s = plugins_dir.to_str().unwrap();
+    let example_s = example_dir.to_str().unwrap();
+    let envs = [("GLAZE_PLUGINS_DIR", plugins_s)];
+
+    // Example extraction.
+    let (ok, out, err) = run(&["plugins", "example", "--out", example_s]);
+    assert!(ok, "plugins example failed: {out} {err}");
+    let example = example_dir.join("plugin_checker_tile.json");
+    assert!(example.exists());
+    assert!(out.contains("plugin_checker_tile.json"), "{out}");
+    let example_s = example.to_str().unwrap();
+
+    // Validate good and bad specs.
+    let (ok, out, _) = run(&["plugins", "validate", example_s]);
+    assert!(ok, "validate example failed: {out}");
+    assert!(out.contains("VALID plugin 'cudic_checker_tile'"), "{out}");
+    assert!(out.contains("plugin_checker_tile"), "{out}");
+    let bad = dir.join("bad_plugin.json");
+    std::fs::write(
+        &bad,
+        r#"{"format":"glaze-plugin","version":1,"id":"bad_plugin","bogus":true,"nodes":[]}"#,
+    )
+    .unwrap();
+    let (ok, out, err) = run(&["plugins", "validate", bad.to_str().unwrap()]);
+    assert!(!ok, "bad spec must exit non-zero");
+    assert!(err.contains("unknown spec field 'bogus'"), "stderr: {err}");
+    assert!(!out.contains("VALID"), "{out}");
+
+    // Empty folder listing.
+    let (ok, out, err) = run_env(&["plugins", "list"], &envs);
+    assert!(ok, "plugins list failed: {out} {err}");
+    assert!(out.contains("No valid plugins installed"), "{out}");
+
+    // Bad install is rejected and exits non-zero.
+    let (ok, _, err) = run_env(&["plugins", "install", bad.to_str().unwrap()], &envs);
+    assert!(!ok, "bad install must exit non-zero");
+    assert!(
+        err.contains("INVALID plugin spec") || err.contains("unknown spec field"),
+        "{err}"
+    );
+    assert!(!plugins_dir.join("bad_plugin.json").exists());
+
+    // Good install, list, nodes listing with plugin-supplied marker, remove.
+    let (ok, out, err) = run_env(&["plugins", "install", example_s], &envs);
+    assert!(ok, "install example failed: {out} {err}");
+    assert!(
+        out.contains("Installed plugin 'cudic_checker_tile'"),
+        "{out}"
+    );
+    assert!(plugins_dir.join("plugin_checker_tile.json").exists());
+    let (ok, out, _) = run_env(&["plugins", "list"], &envs);
+    assert!(ok);
+    assert!(out.contains("cudic_checker_tile"), "{out}");
+    assert!(out.contains("plugin_checker_tile"), "{out}");
+    assert!(out.contains("plugin-supplied"), "{out}");
+    let (ok, out, _) = run_env(&["nodes", "--json"], &envs);
+    assert!(ok);
+    let doc: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(doc["total"], 75, "74 built-in + 1 plugin node: {out}");
+    let plugin_node = doc["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["id"] == "plugin_checker_tile")
+        .expect("plugin node listed");
+    assert_eq!(plugin_node["plugin"], true);
+    assert_eq!(plugin_node["plugin_id"], "cudic_checker_tile");
+    assert_eq!(plugin_node["category"], "generator");
+    assert_eq!(plugin_node["params"].as_array().unwrap().len(), 4);
+    let (ok, out, _) = run_env(&["nodes", "plugin_checker_tile", "--full"], &envs);
+    assert!(ok);
+    assert!(
+        out.contains("plugin-supplied by cudic_checker_tile"),
+        "{out}"
+    );
+    assert!(out.contains("cells"), "{out}");
+    let (ok, out, _) = run_env(&["nodes", "--category", "generator"], &envs);
+    assert!(ok);
+    assert!(out.contains("plugin_checker_tile"), "{out}");
+    let (ok, out, _) = run_env(&["nodes", "--markdown"], &envs);
+    assert!(ok);
+    assert!(out.contains("Plugin-supplied nodes"), "{out}");
+
+    let (ok, out, err) = run_env(&["plugins", "remove", "cudic_checker_tile"], &envs);
+    assert!(ok, "remove failed: {out} {err}");
+    assert!(out.contains("Removed plugin 'cudic_checker_tile'"), "{out}");
+    assert!(!plugins_dir.join("plugin_checker_tile.json").exists());
+    let (ok, _, _) = run_env(&["plugins", "remove", "cudic_checker_tile"], &envs);
+    assert!(!ok, "removing a missing plugin must exit non-zero");
+    let (ok, out, _) = run_env(&["plugins", "list"], &envs);
+    assert!(ok);
+    assert!(out.contains("No valid plugins installed"), "{out}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn group_commands_list_create_and_expand() {
+    let dir = temp_dir("groups");
+    // Built-in preset list without a project.
+    let (ok, out, err) = run(&["groups", "list"]);
+    assert!(ok, "groups list failed: {out} {err}");
+    assert!(out.contains("terrain_material"), "{out}");
+    assert!(out.contains("stone_base"), "{out}");
+
+    // Preset with a group: list JSON and expand.
+    let terrain = preset("terrain_material");
+    let terrain_s = terrain.to_str().unwrap();
+    let (ok, out, err) = run(&["groups", "list", terrain_s, "--json"]);
+    assert!(ok, "groups list preset failed: {out} {err}");
+    let doc: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(doc["group_count"], 1);
+    assert_eq!(doc["instance_count"], 2);
+    assert_eq!(doc["groups"][0]["id"], "stone_base");
+    let expanded = dir.join("terrain_flat.glaze");
+    let (ok, out, err) = run(&[
+        "groups",
+        "expand",
+        terrain_s,
+        "--out",
+        expanded.to_str().unwrap(),
+    ]);
+    assert!(ok, "groups expand failed: {out} {err}");
+    assert!(out.contains("Expanded 2 group instance(s)"), "{out}");
+    assert!(expanded.exists());
+    let (ok, out, _) = run(&["groups", "list", expanded.to_str().unwrap(), "--json"]);
+    assert!(ok);
+    let flat_doc: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(flat_doc["group_count"], 0);
+    assert_eq!(flat_doc["instance_count"], 0);
+    let (ok, out, err) = run(&["validate", expanded.to_str().unwrap()]);
+    assert!(ok, "expanded project must validate: {out} {err}");
+    // Expand without --out prints a summary and does not overwrite input.
+    let before = std::fs::read_to_string(&terrain).unwrap();
+    let (ok, out, err) = run(&["groups", "expand", terrain_s]);
+    assert!(ok, "groups expand summary failed: {out} {err}");
+    assert!(out.contains("Flat node ids:"), "{out}");
+    assert_eq!(std::fs::read_to_string(&terrain).unwrap(), before);
+
+    // Create a group from a selection in a fresh project.
+    let project = dir.join("bricks.glaze");
+    let project_s = project.to_str().unwrap();
+    let (ok, out, err) = run(&[
+        "new",
+        project_s,
+        "--preset",
+        "brick_wall",
+        "--resolution",
+        "128",
+    ]);
+    assert!(ok, "new failed: {out} {err}");
+    let grouped = dir.join("bricks_grouped.glaze");
+    let (ok, out, err) = run(&[
+        "groups",
+        "create",
+        project_s,
+        "--select",
+        "brick_raw,bricks",
+        "--name",
+        "Brick Core",
+        "--out",
+        grouped.to_str().unwrap(),
+    ]);
+    assert!(ok, "groups create failed: {out} {err}");
+    assert!(out.contains("Created group 'brick_core'"), "{out}");
+    assert!(out.contains("brick_core_node"), "{out}");
+    assert!(grouped.exists());
+    let (ok, out, err) = run(&["validate", grouped.to_str().unwrap()]);
+    assert!(ok, "grouped project must validate: {out} {err}");
+    let (ok, out, _) = run(&["groups", "list", grouped.to_str().unwrap(), "--json"]);
+    assert!(ok);
+    let gdoc: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(gdoc["group_count"], 1);
+    assert_eq!(gdoc["instance_count"], 1);
+    assert_eq!(gdoc["groups"][0]["id"], "brick_core");
+    let (ok, out, _) = run(&["groups", "expand", grouped.to_str().unwrap()]);
+    assert!(ok);
+    assert!(out.contains("Expanded 1 group instance(s)"), "{out}");
+    // Bad selection exits non-zero.
+    let (ok, _, err) = run(&[
+        "groups",
+        "create",
+        project_s,
+        "--select",
+        "no_such_node",
+        "--name",
+        "Broken",
+    ]);
+    assert!(!ok, "bad selection must exit non-zero");
+    assert!(err.contains("does not exist"), "{err}");
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -91,7 +91,15 @@ pub struct Evaluation {
 /// Evaluate a validated project. `resolution` overrides the project resolution when set.
 /// Same project + same seed + same resolution = bit-identical images.
 pub fn evaluate(project: &Project, resolution: Option<usize>) -> Result<Evaluation> {
-    project.validate_strict()?;
+    let reg = crate::plugins::active_registry();
+    project.validate_strict_with_registry(&reg)?;
+    let grouped = crate::groups::expand_groups_with_registry(project, &reg)?;
+    let flat = crate::plugins::expand_plugins(&grouped, &reg)?;
+    flat.validate_strict_with_registry(&reg)?;
+    evaluate_flat(&flat, resolution)
+}
+
+fn evaluate_flat(project: &Project, resolution: Option<usize>) -> Result<Evaluation> {
     let size = resolution.unwrap_or(project.resolution as usize);
     if !(crate::graph::MIN_RESOLUTION as usize..=crate::graph::MAX_RESOLUTION as usize)
         .contains(&size)

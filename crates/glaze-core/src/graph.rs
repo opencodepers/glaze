@@ -2,7 +2,9 @@
 //! topological ordering.
 
 use crate::error::{ErrorKind, GlazeError, Result};
+use crate::groups::Group;
 use crate::nodes::{node_spec, DataType, NodeSpec, Params};
+use crate::plugins::{active_registry, NodeLookup, PluginRegistry};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map as JsonMap, Value as Json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -11,7 +13,7 @@ use std::path::Path;
 /// Format identifier stored in every project file.
 pub const FORMAT_NAME: &str = "glaze";
 /// Highest project format version understood by this build.
-pub const CURRENT_VERSION: u32 = 2;
+pub const CURRENT_VERSION: u32 = 3;
 /// Lowest allowed project resolution.
 pub const MIN_RESOLUTION: u32 = 64;
 /// Highest allowed project resolution.
@@ -35,6 +37,9 @@ pub struct Node {
     /// Optional editor canvas position. Has no effect on evaluation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position: Option<[f32; 2]>,
+    /// For `type: "group"` nodes, the id of the saved group definition (format v3+).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
 }
 
 impl Node {
@@ -46,7 +51,14 @@ impl Node {
             name: None,
             params: BTreeMap::new(),
             position: None,
+            group: None,
         }
+    }
+
+    /// Set the group definition reference for a `group` node.
+    pub fn with_group(mut self, group: impl Into<String>) -> Self {
+        self.group = Some(group.into());
+        self
     }
 
     /// Set one parameter value.
@@ -198,6 +210,9 @@ pub struct Project {
     /// in array order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub layers: Vec<Layer>,
+    /// Saved group definitions (format version 3+).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<Group>,
 }
 
 impl Project {
@@ -213,6 +228,7 @@ impl Project {
             nodes: Vec::new(),
             connections: Vec::new(),
             layers: Vec::new(),
+            groups: Vec::new(),
         }
     }
 
@@ -262,7 +278,24 @@ impl Project {
 
     /// Validate the project and return every problem found, in a stable order.
     pub fn validate(&self) -> Vec<GlazeError> {
+        let reg = active_registry();
+        self.validate_with_registry(&reg)
+    }
+
+    /// Validate using an explicit plugin registry.
+    pub fn validate_with_registry(&self, reg: &PluginRegistry) -> Vec<GlazeError> {
         let mut errors: Vec<GlazeError> = Vec::new();
+        if !self.groups.is_empty() {
+            if self.version < 3 {
+                errors.push(
+                    GlazeError::validation("groups require project format version 3")
+                        .with_subject("project"),
+                );
+            }
+            errors.extend(crate::groups::validate_groups(self, reg));
+        } else {
+            errors.extend(crate::groups::validate_groups(self, reg));
+        }
 
         if self.format != FORMAT_NAME {
             errors.push(
@@ -337,26 +370,34 @@ impl Project {
                         .with_node(node.id.clone()),
                 );
             }
-            match node_spec(&node.node_type) {
-                None => {
-                    let hint = if node.node_type.is_empty() {
-                        "node type must not be empty".to_string()
-                    } else {
-                        format!(
-                            "unknown node type '{}'; run `glaze nodes` to list the {} available types",
-                            node.node_type,
-                            crate::nodes::node_count()
-                        )
-                    };
-                    errors.push(
-                        GlazeError::validation(hint)
-                            .with_subject(subject.clone())
-                            .with_node(node.id.clone()),
-                    );
+            if node.node_type == crate::groups::GROUP_NODE_TYPE {
+                if node.node_type.is_empty() {
+                    // unreachable, group is non-empty
                 }
-                Some(spec) => {
-                    if let Err(e) = Params::compile(spec, &node.id, &node.params) {
-                        errors.push(with_param_from_message(e.with_node(node.id.clone())));
+            } else {
+                match NodeLookup::get(reg, &node.node_type) {
+                    None => {
+                        let hint = if node.node_type.is_empty() {
+                            "node type must not be empty".to_string()
+                        } else if let Some(plugin) = reg.node(&node.node_type) {
+                            format!("plugin node '{}' is invalid", plugin.id)
+                        } else {
+                            format!(
+                                "unknown node type '{}'; run `glaze nodes` to list the {} available types",
+                                node.node_type,
+                                crate::nodes::node_count() + reg.nodes.len()
+                            )
+                        };
+                        errors.push(
+                            GlazeError::validation(hint)
+                                .with_subject(subject.clone())
+                                .with_node(node.id.clone()),
+                        );
+                    }
+                    Some(lookup) => {
+                        if let Err(e) = lookup.validate_params(&node.id, &node.params) {
+                            errors.push(with_param_from_message(e.with_node(node.id.clone())));
+                        }
                     }
                 }
             }
@@ -400,52 +441,57 @@ impl Project {
             }
             let from_node = from_node.unwrap();
             let to_node = to_node.unwrap();
-            let from_port = node_spec(&from_node.node_type).and_then(|s| s.output(&c.from_port));
-            let to_spec = node_spec(&to_node.node_type);
-            let to_port = to_spec.and_then(|s| s.input(&c.to_port));
-            if from_port.is_none() {
-                if let Some(spec) = node_spec(&from_node.node_type) {
-                    let valid = spec
-                        .outputs
-                        .iter()
-                        .map(|p| p.name)
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    errors.push(
-                        GlazeError::validation(format!(
-                            "node '{}' ({}) has no output port '{}'. Outputs: {}",
-                            from_node.id,
-                            spec.id,
-                            c.from_port,
-                            if valid.is_empty() { "(none)" } else { &valid }
-                        ))
-                        .with_subject(subject.clone())
-                        .with_node(from_node.id.clone())
-                        .with_port(c.from_port.clone()),
-                    );
-                }
+            let from_ports = crate::groups::node_outputs(self, from_node, reg);
+            let to_ports = crate::groups::node_inputs(self, to_node, reg);
+            let from_port = from_ports
+                .as_ref()
+                .and_then(|ports| ports.iter().find(|p| p.name == c.from_port).cloned());
+            let to_port = to_ports
+                .as_ref()
+                .and_then(|ports| ports.iter().find(|p| p.name == c.to_port).cloned());
+            let from_known = from_node.node_type == crate::groups::GROUP_NODE_TYPE
+                || NodeLookup::get(reg, &from_node.node_type).is_some();
+            let to_known = to_node.node_type == crate::groups::GROUP_NODE_TYPE
+                || NodeLookup::get(reg, &to_node.node_type).is_some();
+            if from_port.is_none() && from_known {
+                let valid = from_ports
+                    .unwrap_or_default()
+                    .iter()
+                    .map(|p| p.name.clone())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                errors.push(
+                    GlazeError::validation(format!(
+                        "node '{}' ({}) has no output port '{}'. Outputs: {}",
+                        from_node.id,
+                        from_node.node_type,
+                        c.from_port,
+                        if valid.is_empty() { "(none)" } else { &valid }
+                    ))
+                    .with_subject(subject.clone())
+                    .with_node(from_node.id.clone())
+                    .with_port(c.from_port.clone()),
+                );
             }
-            if to_port.is_none() {
-                if let Some(spec) = to_spec {
-                    let valid = spec
-                        .inputs
-                        .iter()
-                        .map(|p| p.name)
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    errors.push(
-                        GlazeError::validation(format!(
-                            "node '{}' ({}) has no input port '{}'. Inputs: {}",
-                            to_node.id,
-                            spec.id,
-                            c.to_port,
-                            if valid.is_empty() { "(none)" } else { &valid }
-                        ))
-                        .with_subject(subject.clone())
-                        .with_node(to_node.id.clone())
-                        .with_port(c.to_port.clone()),
-                    );
-                }
+            if to_port.is_none() && to_known {
+                let valid = to_ports
+                    .unwrap_or_default()
+                    .iter()
+                    .map(|p| p.name.clone())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                errors.push(
+                    GlazeError::validation(format!(
+                        "node '{}' ({}) has no input port '{}'. Inputs: {}",
+                        to_node.id,
+                        to_node.node_type,
+                        c.to_port,
+                        if valid.is_empty() { "(none)" } else { &valid }
+                    ))
+                    .with_subject(subject.clone())
+                    .with_node(to_node.id.clone())
+                    .with_port(c.to_port.clone()),
+                );
             }
             if let (Some(fp), Some(tp)) = (from_port, to_port) {
                 let compatible =
@@ -487,14 +533,14 @@ impl Project {
 
         // Required inputs.
         for node in &self.nodes {
-            let Some(spec) = node_spec(&node.node_type) else {
+            let Some(ports) = crate::groups::node_inputs(self, node, reg) else {
                 continue;
             };
-            for port in spec.inputs {
+            for port in ports {
                 if port.optional {
                     continue;
                 }
-                if !occupied_inputs.contains(&(node.id.clone(), port.name.to_string())) {
+                if !occupied_inputs.contains(&(node.id.clone(), port.name.clone())) {
                     errors.push(
                         GlazeError::validation(format!(
                             "missing input '{}' ({}): connect a {} output to '{}.{}'",
@@ -504,7 +550,7 @@ impl Project {
                             node.id,
                             port.name
                         ))
-                        .with_subject(format!("node '{}' ({})", node.id, spec.id))
+                        .with_subject(format!("node '{}' ({})", node.id, node.node_type))
                         .with_node(node.id.clone())
                         .with_port(port.name),
                     );
@@ -609,7 +655,9 @@ impl Project {
                         .with_node(mask.from_node.clone()),
                     ),
                     Some(node) => {
-                        match node_spec(&node.node_type).and_then(|s| s.output(&mask.from_port)) {
+                        match crate::groups::node_outputs(self, node, reg)
+                            .and_then(|ports| ports.into_iter().find(|p| p.name == mask.from_port))
+                        {
                             None => errors.push(
                                 GlazeError::validation(format!(
                                     "mask output '{}.{}' does not exist",
@@ -741,6 +789,16 @@ impl Project {
         errors.extend(cycle_errors);
 
         errors
+    }
+
+    /// Validate with an explicit plugin registry and combine errors.
+    pub fn validate_strict_with_registry(&self, reg: &PluginRegistry) -> Result<()> {
+        let errors = self.validate_with_registry(reg);
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(GlazeError::combine(errors))
+        }
     }
 
     /// Validate and return `Ok(())` or one combined error containing every problem.
@@ -903,12 +961,16 @@ pub fn parse_project_str(text: &str) -> Result<Project> {
             ),
         ));
     }
-    let project: Project = serde_json::from_value(value).map_err(|e| {
+    let mut project: Project = serde_json::from_value(value).map_err(|e| {
         GlazeError::new(
             ErrorKind::Format,
             format!("project does not match the .glaze format: {e}"),
         )
     })?;
+    // v1 and v2 are migrated losslessly in memory; saving writes v3.
+    if project.version < CURRENT_VERSION {
+        project.version = CURRENT_VERSION;
+    }
     Ok(project)
 }
 

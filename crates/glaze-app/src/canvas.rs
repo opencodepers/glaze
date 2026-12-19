@@ -10,7 +10,9 @@ use crate::Problem;
 use eframe::egui;
 use egui::{Align2, Color32, FontId, Pos2, Rect, Response, Sense, Stroke, Ui, Vec2};
 use glaze_core::graph::{Node, Project};
-use glaze_core::nodes::{node_spec, DataType, NodeCategory, NodeSpec};
+use glaze_core::groups;
+use glaze_core::nodes::{DataType, NodeCategory, NodeSpec};
+use glaze_core::plugins::{active_registry, NodeLookup, PluginRegistry};
 
 /// Node width in world units.
 pub const NODE_WIDTH: f32 = 192.0;
@@ -92,10 +94,23 @@ impl CanvasState {
     }
 }
 
+/// Node body size in world units for a port count.
+pub fn node_size_for_ports(inputs: usize, outputs: usize) -> Vec2 {
+    let rows = inputs.max(outputs).max(1) as f32;
+    Vec2::new(NODE_WIDTH, HEADER_H + PORTS_TOP + rows * PORT_ROW_H + 8.0)
+}
+
 /// Node body size in world units for a node spec.
 pub fn node_size(spec: &NodeSpec) -> Vec2 {
-    let rows = spec.inputs.len().max(spec.outputs.len()).max(1) as f32;
-    Vec2::new(NODE_WIDTH, HEADER_H + PORTS_TOP + rows * PORT_ROW_H + 8.0)
+    node_size_for_ports(spec.inputs.len(), spec.outputs.len())
+}
+
+/// Node body size for any node (built-in, plugin, or group) using dynamic port lookup.
+pub fn node_size_for_node(project: &Project, node: &Node, reg: &PluginRegistry) -> Vec2 {
+    match groups::node_ports(project, node, reg) {
+        Some((inputs, outputs)) => node_size_for_ports(inputs.len(), outputs.len()),
+        None => Vec2::new(NODE_WIDTH, HEADER_H + PORTS_TOP + PORT_ROW_H + 8.0),
+    }
 }
 
 /// Position of input port `index` relative to the node's top-left corner.
@@ -175,33 +190,59 @@ struct Layout {
     pos: Vec2,
     input_types: Vec<(String, DataType, bool)>,
     output_types: Vec<(String, DataType)>,
+    is_group: bool,
+    is_plugin: bool,
 }
 
 fn build_layouts(project: &Project) -> Vec<Layout> {
+    let reg = active_registry();
     let positions = auto_positions(project);
     project
         .nodes
         .iter()
         .zip(positions)
         .filter_map(|(node, (_, pos))| {
-            let spec = node_spec(&node.node_type)?;
+            let (inputs, outputs, category, is_group, is_plugin, sub_type) =
+                if node.node_type == groups::GROUP_NODE_TYPE {
+                    let (ins, outs) = groups::node_ports(project, node, &reg)?;
+                    let gid = node.group.clone().unwrap_or_default();
+                    (
+                        ins,
+                        outs,
+                        NodeCategory::Operation,
+                        true,
+                        false,
+                        format!("group: {gid}"),
+                    )
+                } else {
+                    let lookup = NodeLookup::get(&reg, &node.node_type)?;
+                    let sub_type = match &lookup {
+                        NodeLookup::Builtin(_) => node.node_type.clone(),
+                        NodeLookup::Plugin(p) => format!("plugin: {}", p.plugin_id),
+                    };
+                    (
+                        lookup.inputs(),
+                        lookup.outputs(),
+                        lookup.category(),
+                        false,
+                        lookup.is_plugin(),
+                        sub_type,
+                    )
+                };
             Some(Layout {
                 id: node.id.clone(),
                 label: node.label().to_string(),
-                node_type: node.node_type.clone(),
-                category: spec.category,
-                size: node_size(spec),
+                node_type: sub_type,
+                category,
+                size: node_size_for_ports(inputs.len(), outputs.len()),
                 pos: Vec2::new(pos[0], pos[1]),
-                input_types: spec
-                    .inputs
+                input_types: inputs
                     .iter()
-                    .map(|p| (p.name.to_string(), p.ty, p.optional))
+                    .map(|p| (p.name.clone(), p.ty, p.optional))
                     .collect(),
-                output_types: spec
-                    .outputs
-                    .iter()
-                    .map(|p| (p.name.to_string(), p.ty))
-                    .collect(),
+                output_types: outputs.iter().map(|p| (p.name.clone(), p.ty)).collect(),
+                is_group,
+                is_plugin,
             })
         })
         .collect()
@@ -330,7 +371,8 @@ pub fn show(
     state: &mut CanvasState,
     problems: &[Problem],
 ) -> Response {
-    let project = editor.project().clone();
+    let viewing = editor.is_group_view();
+    let project = editor.view_project();
     let layouts = build_layouts(&project);
 
     let (response, painter) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
@@ -366,65 +408,83 @@ pub fn show(
     // ---- Input: press -----------------------------------------------------------
     let primary_pressed = ui.input(|i| i.pointer.primary_pressed());
     let secondary_pressed = ui.input(|i| i.pointer.secondary_pressed());
-    if let Some(p) = pointer_in_canvas {
-        if primary_pressed {
-            if let Some((node_id, port, is_output, _ty)) = hovered_port.clone() {
-                let _ = editor.select(Some(&node_id));
-                if is_output {
-                    state.dragging = None;
-                    state.panning = false;
-                    state.pending = Some(PendingLink {
-                        node: node_id,
-                        port,
-                        is_output: true,
-                    });
-                } else if let Some(conn) = project.input_connection(&node_id, &port).cloned() {
-                    // Detach the existing connection and pick it up from its source output.
-                    let _ = editor.disconnect(&node_id, &port);
-                    state.dragging = None;
-                    state.panning = false;
-                    state.pending = Some(PendingLink {
-                        node: conn.from_node,
-                        port: conn.from_port,
-                        is_output: true,
-                    });
-                } else {
-                    state.dragging = None;
-                    state.panning = false;
-                    state.pending = Some(PendingLink {
-                        node: node_id,
-                        port,
-                        is_output: false,
-                    });
+    if !viewing && response.double_clicked() {
+        if let Some(p) = pointer_in_canvas {
+            if let Some(node_id) = hit_node(&layouts, origin, state.pan, state.zoom, p) {
+                let is_group = editor
+                    .project()
+                    .node(&node_id)
+                    .map(|n| n.node_type == groups::GROUP_NODE_TYPE)
+                    .unwrap_or(false);
+                if is_group && editor.open_group_node(&node_id).is_ok() {
+                    state.request_fit();
                 }
-            } else if let Some(node_id) = hit_node(&layouts, origin, state.pan, state.zoom, p) {
-                let _ = editor.select(Some(&node_id));
-                let world = screen_to_world(p, origin, state.pan, state.zoom);
-                let node_pos = layouts
-                    .iter()
-                    .find(|l| l.id == node_id)
-                    .map(|l| l.pos)
-                    .unwrap_or_default();
-                state.pending = None;
-                state.panning = false;
-                state.dragging = Some(DragNode {
-                    id: node_id,
-                    before: project.clone(),
-                    offset: world - node_pos,
-                });
-            } else {
-                state.pending = None;
-                state.dragging = None;
-                state.panning = true;
             }
         }
-        if secondary_pressed {
-            if let Some((node_id, port, is_output, _)) = hovered_port.clone() {
-                if !is_output {
-                    match editor.disconnect(&node_id, &port) {
-                        Ok(true) => state.message = Some(format!("Disconnected {node_id}.{port}")),
-                        Ok(false) => {}
-                        Err(e) => state.message = Some(e.one_line()),
+    }
+    if !viewing {
+        if let Some(p) = pointer_in_canvas {
+            if primary_pressed {
+                if let Some((node_id, port, is_output, _ty)) = hovered_port.clone() {
+                    let _ = editor.select(Some(&node_id));
+                    if is_output {
+                        state.dragging = None;
+                        state.panning = false;
+                        state.pending = Some(PendingLink {
+                            node: node_id,
+                            port,
+                            is_output: true,
+                        });
+                    } else if let Some(conn) = project.input_connection(&node_id, &port).cloned() {
+                        // Detach the existing connection and pick it up from its source output.
+                        let _ = editor.disconnect(&node_id, &port);
+                        state.dragging = None;
+                        state.panning = false;
+                        state.pending = Some(PendingLink {
+                            node: conn.from_node,
+                            port: conn.from_port,
+                            is_output: true,
+                        });
+                    } else {
+                        state.dragging = None;
+                        state.panning = false;
+                        state.pending = Some(PendingLink {
+                            node: node_id,
+                            port,
+                            is_output: false,
+                        });
+                    }
+                } else if let Some(node_id) = hit_node(&layouts, origin, state.pan, state.zoom, p) {
+                    let _ = editor.select(Some(&node_id));
+                    let world = screen_to_world(p, origin, state.pan, state.zoom);
+                    let node_pos = layouts
+                        .iter()
+                        .find(|l| l.id == node_id)
+                        .map(|l| l.pos)
+                        .unwrap_or_default();
+                    state.pending = None;
+                    state.panning = false;
+                    state.dragging = Some(DragNode {
+                        id: node_id,
+                        before: project.clone(),
+                        offset: world - node_pos,
+                    });
+                } else {
+                    state.pending = None;
+                    state.dragging = None;
+                    state.panning = true;
+                }
+            }
+            if secondary_pressed {
+                if let Some((node_id, port, is_output, _)) = hovered_port.clone() {
+                    if !is_output {
+                        match editor.disconnect(&node_id, &port) {
+                            Ok(true) => {
+                                state.message = Some(format!("Disconnected {node_id}.{port}"))
+                            }
+                            Ok(false) => {}
+                            Err(e) => state.message = Some(e.one_line()),
+                        }
                     }
                 }
             }
@@ -432,85 +492,87 @@ pub fn show(
     }
 
     // ---- Input: drag ------------------------------------------------------------
-    if let Some(drag_id) = state.dragging.as_ref().map(|d| d.id.clone()) {
-        if ui.input(|i| i.pointer.primary_down()) {
-            if let Some(p) = pointer {
-                let world = screen_to_world(p, origin, state.pan, state.zoom);
-                if let Some(drag) = state.dragging.as_ref() {
-                    let x = world.x - drag.offset.x;
-                    let y = world.y - drag.offset.y;
-                    editor.set_node_position_live(&drag_id, x, y);
-                }
-            }
-        } else if let Some(drag) = state.dragging.take() {
-            editor.commit_snapshot(drag.before);
-        }
-    }
-
-    let middle_drag = response.dragged_by(egui::PointerButton::Middle);
-    if middle_drag
-        || (state.panning
-            && response.dragged()
-            && state.dragging.is_none()
-            && state.pending.is_none())
-    {
-        state.pan += response.drag_delta();
-        state.fit_requested = false;
-        state.fit_done = true;
-    }
-
-    // ---- Input: release ---------------------------------------------------------
-    let primary_released = ui.input(|i| i.pointer.primary_released());
-    if primary_released {
-        state.panning = false;
-        if let Some(pending) = state.pending.take() {
-            if let Some((target_node, target_port, target_is_output, target_ty)) =
-                hovered_port.clone()
-            {
-                let result = if pending.is_output && !target_is_output {
-                    connect_checked(
-                        editor,
-                        &project,
-                        &pending.node,
-                        &pending.port,
-                        &target_node,
-                        &target_port,
-                        target_ty,
-                    )
-                } else if !pending.is_output && target_is_output {
-                    connect_checked(
-                        editor,
-                        &project,
-                        &target_node,
-                        &target_port,
-                        &pending.node,
-                        &pending.port,
-                        target_ty,
-                    )
-                } else {
-                    Ok(())
-                };
-                match result {
-                    Ok(()) => {
-                        state.message = Some(format!(
-                            "Connected {}.{} -> {}.{}",
-                            pending.node, pending.port, target_node, target_port
-                        ));
+    if !viewing {
+        if let Some(drag_id) = state.dragging.as_ref().map(|d| d.id.clone()) {
+            if ui.input(|i| i.pointer.primary_down()) {
+                if let Some(p) = pointer {
+                    let world = screen_to_world(p, origin, state.pan, state.zoom);
+                    if let Some(drag) = state.dragging.as_ref() {
+                        let x = world.x - drag.offset.x;
+                        let y = world.y - drag.offset.y;
+                        editor.set_node_position_live(&drag_id, x, y);
                     }
-                    Err(e) => state.message = Some(e.one_line()),
+                }
+            } else if let Some(drag) = state.dragging.take() {
+                editor.commit_snapshot(drag.before);
+            }
+        }
+
+        let middle_drag = response.dragged_by(egui::PointerButton::Middle);
+        if middle_drag
+            || (state.panning
+                && response.dragged()
+                && state.dragging.is_none()
+                && state.pending.is_none())
+        {
+            state.pan += response.drag_delta();
+            state.fit_requested = false;
+            state.fit_done = true;
+        }
+
+        // ---- Input: release ---------------------------------------------------------
+        let primary_released = ui.input(|i| i.pointer.primary_released());
+        if primary_released {
+            state.panning = false;
+            if let Some(pending) = state.pending.take() {
+                if let Some((target_node, target_port, target_is_output, target_ty)) =
+                    hovered_port.clone()
+                {
+                    let result = if pending.is_output && !target_is_output {
+                        connect_checked(
+                            editor,
+                            &project,
+                            &pending.node,
+                            &pending.port,
+                            &target_node,
+                            &target_port,
+                            target_ty,
+                        )
+                    } else if !pending.is_output && target_is_output {
+                        connect_checked(
+                            editor,
+                            &project,
+                            &target_node,
+                            &target_port,
+                            &pending.node,
+                            &pending.port,
+                            target_ty,
+                        )
+                    } else {
+                        Ok(())
+                    };
+                    match result {
+                        Ok(()) => {
+                            state.message = Some(format!(
+                                "Connected {}.{} -> {}.{}",
+                                pending.node, pending.port, target_node, target_port
+                            ));
+                        }
+                        Err(e) => state.message = Some(e.one_line()),
+                    }
                 }
             }
         }
-    }
 
-    // Click on empty background clears the selection.
-    if response.clicked() && state.dragging.is_none() && state.pending.is_none() {
-        if let Some(p) = response.interact_pointer_pos() {
-            if hit_node(&layouts, origin, state.pan, state.zoom, p).is_none()
-                && hit_port(&layouts, origin, state.pan, state.zoom, p).is_none()
-            {
-                let _ = editor.select(None);
-                state.focus_port = None;
+        // Click on empty background clears the selection.
+        if response.clicked() && state.dragging.is_none() && state.pending.is_none() {
+            if let Some(p) = response.interact_pointer_pos() {
+                if hit_node(&layouts, origin, state.pan, state.zoom, p).is_none()
+                    && hit_port(&layouts, origin, state.pan, state.zoom, p).is_none()
+                {
+                    let _ = editor.select(None);
+                    state.focus_port = None;
+                }
             }
         }
     }
@@ -633,7 +695,13 @@ pub fn show(
         // Header.
         let header_h = HEADER_H * zoom;
         let header_rect = Rect::from_min_size(r.min, Vec2::new(r.width(), header_h));
-        let header_color = category_color(layout.category);
+        let header_color = if layout.is_group {
+            Color32::from_rgb(176, 122, 52)
+        } else if layout.is_plugin {
+            Color32::from_rgb(42, 144, 118)
+        } else {
+            category_color(layout.category)
+        };
         painter.rect_filled(header_rect, rounding, header_color);
         painter.rect_filled(
             Rect::from_min_size(
@@ -676,6 +744,18 @@ pub fn show(
                     FontId::monospace(sub_size),
                     Color32::from_rgb(140, 154, 178),
                 );
+            if layout.is_group || layout.is_plugin {
+                let badge = if layout.is_group { "GROUP" } else { "PLUGIN" };
+                painter
+                    .with_clip_rect(header_rect.intersect(painter.clip_rect()))
+                    .text(
+                        Pos2::new(r.right() - 7.0 * zoom, r.top() + header_h * 0.5),
+                        Align2::RIGHT_CENTER,
+                        badge,
+                        FontId::monospace((7.8 * zoom).clamp(6.0, 10.5)),
+                        Color32::from_rgb(255, 248, 232),
+                    );
+            }
         }
 
         // Ports.
@@ -779,10 +859,11 @@ fn connect_checked(
     to_port: &str,
     to_ty: DataType,
 ) -> glaze_core::Result<()> {
+    let reg = active_registry();
     let from_ty = project
         .node(from_node)
-        .and_then(|n| node_spec(&n.node_type))
-        .and_then(|s| s.output(from_port))
+        .and_then(|n| groups::node_outputs(project, n, &reg))
+        .and_then(|ports| ports.into_iter().find(|p| p.name == from_port))
         .map(|p| p.ty)
         .unwrap_or(DataType::Gray);
     if !ports_compatible(from_ty, to_ty) {
@@ -802,9 +883,15 @@ fn connect_checked(
 /// Node helper used by tests and the palette: build a node with the canvas default
 /// position for a new node at the view centre.
 pub fn new_node_at_center(editor: &Editor, state: &CanvasState, node_type: &str) -> Option<Node> {
-    let spec = node_spec(node_type)?;
+    let reg = active_registry();
+    let (ins, outs) = if node_type == groups::GROUP_NODE_TYPE {
+        return None;
+    } else {
+        let lookup = NodeLookup::get(&reg, node_type)?;
+        (lookup.inputs().len(), lookup.outputs().len())
+    };
     let id = editor.unique_node_id(node_type);
-    let size = node_size(spec);
+    let size = node_size_for_ports(ins, outs);
     let world = (state.last_size * 0.5 - state.pan) / state.zoom - size * 0.5;
     Some(Node::new(id, node_type).with_position(world.x, world.y))
 }
@@ -812,6 +899,7 @@ pub fn new_node_at_center(editor: &Editor, state: &CanvasState, node_type: &str)
 #[cfg(test)]
 mod tests {
     use super::*;
+    use glaze_core::nodes::node_spec;
     use glaze_core::presets::starter_project;
 
     #[test]

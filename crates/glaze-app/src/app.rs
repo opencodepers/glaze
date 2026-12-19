@@ -11,15 +11,21 @@
 
 use crate::canvas::{self, CanvasState};
 use crate::export::ExportDialog;
-use crate::{Editor, Problem};
+use crate::{Editor, InternalGroupPort, Problem};
 use eframe::egui;
 use egui::{Color32, RichText, Ui};
 use glaze_core::color::{parse_hex, to_hex};
 use glaze_core::export::{normal_for_convention, NormalConvention};
 use glaze_core::graph::{load_project, save_project, Node, PortRef, Project};
+use glaze_core::groups::{self, GROUP_NODE_TYPE};
 use glaze_core::image::Image;
 use glaze_core::layers::LAYER_BLEND_MODES;
-use glaze_core::nodes::{node_spec, node_specs, NodeCategory, NodeSpec, ParamKind, ParamSpec};
+use glaze_core::nodes::{
+    node_spec, node_specs, NodeCategory, NodeSpec, ParamInfo, ParamKind, ParamSpec, PortInfo,
+};
+use glaze_core::plugins::{
+    active_registry, default_plugins_dir, set_active_registry, NodeLookup, PluginRegistry,
+};
 use glaze_core::presets::{load_preset, starter_project, PRESETS};
 use glaze_core::MAP_KEYS;
 use serde_json::{json, Value as Json};
@@ -36,6 +42,8 @@ pub enum AppView {
     Errors,
     Layers,
     Post,
+    Groups,
+    Plugins,
 }
 
 impl AppView {
@@ -47,6 +55,8 @@ impl AppView {
             "errors" | "error" => Some(AppView::Errors),
             "layers" | "layer" => Some(AppView::Layers),
             "post" => Some(AppView::Post),
+            "groups" | "group" => Some(AppView::Groups),
+            "plugins" | "plugin" => Some(AppView::Plugins),
             _ => None,
         }
     }
@@ -59,6 +69,8 @@ impl AppView {
             AppView::Errors => "errors",
             AppView::Layers => "layers",
             AppView::Post => "post",
+            AppView::Groups => "groups",
+            AppView::Plugins => "plugins",
         }
     }
 }
@@ -149,6 +161,32 @@ struct GlazeApp {
     smoke_edited: String,
     update_ms_total: f64,
     update_count: u32,
+    plugins: PluginRegistry,
+    plugins_dir: PathBuf,
+    show_groups_panel: bool,
+    show_plugins_panel: bool,
+    group_name_buffer: String,
+    group_message: String,
+    group_message_error: bool,
+    expose_name_buffers: HashMap<String, String>,
+    plugins_message: String,
+}
+
+fn load_plugin_registry() -> (PathBuf, PluginRegistry) {
+    let dir = default_plugins_dir();
+    if dir.exists() {
+        let reg = PluginRegistry::load_dir(&dir);
+        return (dir, reg);
+    }
+    // Development and `cargo test` runs may start outside the workspace root; fall
+    // back to the repository's plugins folder when the configured one is absent.
+    let fallback = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../plugins");
+    if fallback.exists() {
+        let reg = PluginRegistry::load_dir(&fallback);
+        return (fallback, reg);
+    }
+    let reg = PluginRegistry::load_dir(&dir);
+    (dir, reg)
 }
 
 impl GlazeApp {
@@ -162,6 +200,8 @@ impl GlazeApp {
         style.spacing.item_spacing = egui::vec2(8.0, 5.0);
         cc.egui_ctx.set_style(style);
 
+        let (plugins_dir, plugins) = load_plugin_registry();
+        set_active_registry(plugins.clone());
         let mut app = Self {
             editor: Editor::new(starter_project("Untitled", 512)),
             path: None,
@@ -188,6 +228,15 @@ impl GlazeApp {
             smoke_edited: String::new(),
             update_ms_total: 0.0,
             update_count: 0,
+            plugins,
+            plugins_dir,
+            show_groups_panel: false,
+            show_plugins_panel: false,
+            group_name_buffer: "Stone Base Group".to_string(),
+            group_message: String::new(),
+            group_message_error: false,
+            expose_name_buffers: HashMap::new(),
+            plugins_message: String::new(),
         };
         app.setup_initial_state();
         app
@@ -200,10 +249,10 @@ impl GlazeApp {
         } else if let Some(preset) = self.options.preset.clone() {
             self.new_from_preset(&preset);
         } else if self.options.view != AppView::Open {
-            let preset = if matches!(self.options.view, AppView::Layers | AppView::Post) {
-                "painted_metal"
-            } else {
-                "brick_wall"
+            let preset = match self.options.view {
+                AppView::Layers | AppView::Post => "painted_metal",
+                AppView::Groups | AppView::Plugins => "terrain_material",
+                _ => "brick_wall",
             };
             self.new_from_preset(preset);
         }
@@ -313,6 +362,87 @@ impl GlazeApp {
                     None => self.status = "Post view: this project has no post node".to_string(),
                 }
             }
+            AppView::Groups => {
+                // If the starting project has no groups yet, make one from the first
+                // few non-terminal nodes so the panel and canvas are populated.
+                if self.editor.project().groups.is_empty() {
+                    let ids: Vec<String> = self
+                        .editor
+                        .project()
+                        .nodes
+                        .iter()
+                        .filter(|n| {
+                            n.node_type != "material"
+                                && !n.node_type.starts_with("pbr_")
+                                && n.node_type != "map_splitter"
+                                && n.node_type != GROUP_NODE_TYPE
+                        })
+                        .take(2)
+                        .map(|n| n.id.clone())
+                        .collect();
+                    if !ids.is_empty() {
+                        self.editor.select_many_for_group(&ids);
+                        match self.editor.create_group_from_selection("Group") {
+                            Ok(r) => {
+                                self.group_name_buffer = "Group".to_string();
+                                self.group_message = format!(
+                                    "Created group '{}' from {} node(s) (instance '{}')",
+                                    r.group_id,
+                                    ids.len(),
+                                    r.node_id
+                                );
+                                self.group_message_error = false;
+                            }
+                            Err(e) => {
+                                self.group_message = e.one_line();
+                                self.group_message_error = true;
+                            }
+                        }
+                    }
+                }
+                self.show_groups_panel = true;
+                self.show_plugins_panel = false;
+                let first_instance = self
+                    .editor
+                    .project()
+                    .nodes
+                    .iter()
+                    .find(|n| n.node_type == GROUP_NODE_TYPE)
+                    .map(|n| (n.id.clone(), n.group.clone()));
+                if let Some((node_id, group_id)) = first_instance {
+                    let _ = self.editor.select(Some(&node_id));
+                    self.editor.select_group_definition(group_id.as_deref());
+                } else if let Some(first_def) = self.editor.project().groups.first() {
+                    let gid = first_def.id.clone();
+                    self.editor.select_group_definition(Some(&gid));
+                }
+                self.status = format!(
+                    "Groups view: {} group definition(s), {} group instance(s)",
+                    self.editor.project().groups.len(),
+                    self.editor
+                        .project()
+                        .nodes
+                        .iter()
+                        .filter(|n| n.node_type == GROUP_NODE_TYPE)
+                        .count()
+                );
+                self.canvas.request_fit();
+            }
+            AppView::Plugins => {
+                self.show_plugins_panel = true;
+                self.show_groups_panel = false;
+                self.plugins_message = format!(
+                    "{} plugin(s) installed, {} validation issue(s)",
+                    self.plugins.plugins.len(),
+                    self.plugins.issues.len()
+                );
+                self.status = format!(
+                    "Plugins view: {} plugin(s), {} node type(s), {} validation issue(s)",
+                    self.plugins.plugins.len(),
+                    self.plugins.nodes.len(),
+                    self.plugins.issues.len()
+                );
+            }
         }
         self.canvas.request_fit();
     }
@@ -349,6 +479,8 @@ impl GlazeApp {
                 self.label_edit = None;
                 self.preview_layers = None;
                 self.export_dialog.reset();
+                self.group_message.clear();
+                self.expose_name_buffers.clear();
                 self.canvas.request_fit();
                 self.status = format!(
                     "New project from {}: \"{name}\"",
@@ -464,8 +596,7 @@ impl GlazeApp {
                 .editor
                 .project()
                 .node(&node_id)
-                .and_then(|n| node_spec(&n.node_type))
-                .map(canvas::node_size)
+                .map(|n| canvas::node_size_for_node(self.editor.project(), n, &active_registry()))
                 .unwrap_or(egui::vec2(canvas::NODE_WIDTH, 80.0));
             self.canvas.center_on(pos, size);
         }
@@ -639,6 +770,20 @@ impl GlazeApp {
             if ui.button("Fit view").clicked() {
                 self.canvas.request_fit();
             }
+            if ui
+                .selectable_label(self.show_groups_panel, "Groups")
+                .on_hover_text("Show the Groups panel: select nodes, create groups, edit exposed ports and ungroup")
+                .clicked()
+            {
+                self.show_groups_panel = !self.show_groups_panel;
+            }
+            if ui
+                .selectable_label(self.show_plugins_panel, "Plugins")
+                .on_hover_text("Show the Plugins panel: installed plugins, plugin nodes, validation errors and Reload")
+                .clicked()
+            {
+                self.show_plugins_panel = !self.show_plugins_panel;
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let name = &self.editor.project().name;
                 let dirty = if self.editor.is_dirty() { " *" } else { "" };
@@ -696,16 +841,16 @@ impl GlazeApp {
                 }
             });
         });
+        let reg = active_registry();
         let outputs: Vec<(String, String)> = project
             .nodes
             .iter()
             .filter_map(|n| {
-                let spec = node_spec(&n.node_type)?;
                 Some(
-                    spec.outputs
-                        .iter()
+                    groups::node_outputs(&project, n, &reg)?
+                        .into_iter()
                         .filter(|p| p.ty == glaze_core::nodes::DataType::Gray)
-                        .map(move |p| (n.id.clone(), p.name.to_string()))
+                        .map(|p| (n.id.clone(), p.name))
                         .collect::<Vec<_>>(),
                 )
             })
@@ -998,7 +1143,21 @@ impl GlazeApp {
         ui.add_space(2.0);
         let query = self.palette_search.trim().to_ascii_lowercase();
         let specs = node_specs();
-        let mut to_add: Option<&'static str> = None;
+        let reg = active_registry();
+        let plugin_nodes: Vec<(String, String, NodeCategory, String, String)> = reg
+            .nodes
+            .iter()
+            .map(|p| {
+                (
+                    p.id.clone(),
+                    p.display_name.clone(),
+                    p.category,
+                    p.plugin_id.clone(),
+                    p.description.clone(),
+                )
+            })
+            .collect();
+        let mut to_add: Option<String> = None;
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
@@ -1028,21 +1187,58 @@ impl GlazeApp {
                         )
                         .on_hover_text(format!("{}\n\nClick to add to the canvas.", spec.doc));
                     if resp.clicked() {
-                        to_add = Some(spec.id);
+                        to_add = Some(spec.id.to_string());
                     }
                 }
-                if last_cat.is_none() {
+                // Plugin-supplied nodes are listed in their declared category and
+                // marked as plugin-supplied in the palette.
+                if !plugin_nodes.is_empty() {
+                    let mut shown_categories: Vec<NodeCategory> = Vec::new();
+                    for (id, display, cat, plugin_id, desc) in &plugin_nodes {
+                        if !query.is_empty()
+                            && !id.to_ascii_lowercase().contains(&query)
+                            && !display.to_ascii_lowercase().contains(&query)
+                            && !cat.as_str().contains(&query)
+                            && !desc.to_ascii_lowercase().contains(&query)
+                            && !plugin_id.to_ascii_lowercase().contains(&query)
+                        {
+                            continue;
+                        }
+                        if !shown_categories.contains(cat) {
+                            shown_categories.push(*cat);
+                            ui.add_space(6.0);
+                            ui.label(
+                                RichText::new(format!("{} · PLUGIN-SUPPLIED", cat.as_str().to_ascii_uppercase()))
+                                    .small()
+                                    .color(canvas::category_color(*cat)),
+                            );
+                        }
+                        let resp = ui
+                            .add(
+                                egui::Button::new(RichText::new(format!("{id}  [plugin]")).monospace())
+                                    .small()
+                                    .min_size(egui::vec2(ui.available_width(), 20.0)),
+                            )
+                            .on_hover_text(format!(
+                                "{display} (plugin-supplied by {plugin_id})\n\n{desc}\n\nClick to add to the canvas."
+                            ));
+                        if resp.clicked() {
+                            to_add = Some(id.clone());
+                        }
+                    }
+                }
+                if last_cat.is_none() && plugin_nodes.is_empty() {
                     ui.label("No nodes match the search.");
                 }
             });
-        if let Some(spec_id) = to_add {
-            if let Some(node) = canvas::new_node_at_center(&self.editor, &self.canvas, spec_id) {
+        if let Some(node_type) = to_add {
+            if let Some(node) = canvas::new_node_at_center(&self.editor, &self.canvas, &node_type) {
                 let id = node.id.clone();
                 match self.editor.add_node(node) {
                     Ok(()) => {
                         let _ = self.editor.select(Some(&id));
                         self.label_edit = None;
-                        self.status = format!("Added node '{id}' ({spec_id})");
+                        self.status = format!("Added node '{id}' ({node_type})");
                     }
                     Err(e) => self.status = e.one_line(),
                 }
@@ -1151,9 +1347,42 @@ impl GlazeApp {
             self.project_settings_ui(ui, &project);
             return;
         };
-        let Some(spec) = node_spec(&node.node_type) else {
+        if node.node_type == GROUP_NODE_TYPE {
+            self.group_inspector_ui(ui, &project, &node);
+            return;
+        }
+        let reg = active_registry();
+        let Some(lookup) = NodeLookup::get(&reg, &node.node_type) else {
             ui.label(format!("Unknown node type '{}'", node.node_type));
             return;
+        };
+        if lookup.is_plugin() {
+            let display = lookup.display_name().to_string();
+            let doc = lookup.doc().to_string();
+            let category = lookup.category();
+            let params = lookup.params();
+            let inputs = lookup.inputs();
+            let outputs = lookup.outputs();
+            self.dynamic_inspector_ui(
+                ui,
+                &node_id,
+                &project,
+                &node,
+                &display,
+                &node.node_type,
+                &doc,
+                category,
+                true,
+                &params,
+                &inputs,
+                &outputs,
+                None,
+            );
+            return;
+        }
+        let spec = match lookup {
+            NodeLookup::Builtin(spec) => spec,
+            NodeLookup::Plugin(_) => unreachable!(),
         };
 
         ui.horizontal(|ui| {
@@ -1279,6 +1508,361 @@ impl GlazeApp {
                     .color(Color32::from_gray(150)),
             );
         }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn dynamic_inspector_ui(
+        &mut self,
+        ui: &mut Ui,
+        node_id: &str,
+        project: &Project,
+        node: &Node,
+        display: &str,
+        subtitle: &str,
+        doc: &str,
+        category: NodeCategory,
+        plugin_supplied: bool,
+        params: &[ParamInfo],
+        inputs: &[PortInfo],
+        outputs: &[PortInfo],
+        group_id: Option<&str>,
+    ) {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Inspector").strong());
+            if plugin_supplied {
+                ui.label(
+                    RichText::new("PLUGIN-SUPPLIED")
+                        .small()
+                        .color(Color32::from_rgb(120, 220, 190)),
+                );
+            } else if group_id.is_some() {
+                ui.label(
+                    RichText::new("GROUP")
+                        .small()
+                        .color(Color32::from_rgb(240, 196, 120)),
+                );
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .button("Delete node")
+                    .on_hover_text("Remove this node and its connections")
+                    .clicked()
+                {
+                    match self.editor.remove_node(node_id) {
+                        Ok(()) => {
+                            self.status = format!("Removed node '{node_id}'");
+                            self.label_edit = None;
+                        }
+                        Err(e) => self.status = e.one_line(),
+                    }
+                }
+            });
+        });
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(&node.id).monospace().strong());
+            ui.label(
+                RichText::new(format!("({subtitle})")).color(if group_id.is_some() {
+                    Color32::from_rgb(220, 170, 92)
+                } else {
+                    canvas::category_color(category)
+                }),
+            );
+        });
+        ui.label(
+            RichText::new(format!("{display} — {doc}"))
+                .small()
+                .color(Color32::from_gray(165)),
+        );
+        if let Some(gid) = group_id {
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                if ui
+                    .button("Open nested view")
+                    .on_hover_text("Open this group definition as a nested graph view")
+                    .clicked()
+                {
+                    match self.editor.open_group_node(node_id) {
+                        Ok(()) => {
+                            self.canvas.request_fit();
+                            self.status = format!("Opened nested view of group '{gid}'");
+                        }
+                        Err(e) => self.status = e.one_line(),
+                    }
+                }
+                if ui
+                    .button("Ungroup")
+                    .on_hover_text("Expand this group instance back into top-level nodes")
+                    .clicked()
+                {
+                    match self.editor.ungroup_node(node_id) {
+                        Ok(ids) => {
+                            self.canvas.request_fit();
+                            self.group_message =
+                                format!("Ungrouped '{node_id}' into {} node(s)", ids.len());
+                            self.group_message_error = false;
+                            self.status = self.group_message.clone();
+                        }
+                        Err(e) => {
+                            self.group_message = e.one_line();
+                            self.group_message_error = true;
+                            self.status = self.group_message.clone();
+                        }
+                    }
+                }
+            });
+            ui.label(
+                RichText::new("Edit exposed ports in the Groups panel.")
+                    .small()
+                    .color(Color32::from_gray(140)),
+            );
+        }
+        ui.add_space(4.0);
+
+        // Display label.
+        let key = format!("label:{node_id}");
+        if self
+            .label_edit
+            .as_ref()
+            .map(|(id, _)| id != &key)
+            .unwrap_or(true)
+        {
+            self.label_edit = Some((key.clone(), node.name.clone().unwrap_or_default()));
+        }
+        ui.horizontal(|ui| {
+            ui.label("Label");
+            let buf = &mut self.label_edit.as_mut().unwrap().1;
+            let resp = ui.add(
+                egui::TextEdit::singleline(buf)
+                    .hint_text(&node.id)
+                    .desired_width(150.0),
+            );
+            if resp.lost_focus() {
+                let new_label = if buf.trim().is_empty() {
+                    None
+                } else {
+                    Some(buf.trim().to_string())
+                };
+                if new_label.as_deref() != node.name.as_deref() {
+                    if let Err(e) = self.editor.set_label(node_id, new_label) {
+                        self.status = e.one_line();
+                    }
+                }
+            }
+        });
+
+        // Parameters.
+        ui.add_space(4.0);
+        ui.label(RichText::new("Parameters").strong());
+        if params.is_empty() {
+            ui.label(
+                RichText::new(if group_id.is_some() {
+                    "This group exposes no parameters."
+                } else {
+                    "This node has no parameters."
+                })
+                .italics()
+                .small(),
+            );
+        }
+        for info in params {
+            self.param_row_info(ui, node_id, info, &node.params);
+        }
+
+        // Connections.
+        ui.add_space(6.0);
+        ui.label(RichText::new("Connections").strong());
+        for port in inputs {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(format!("{}:", port.name)).monospace().small());
+                match project.input_connection(&node.id, &port.name) {
+                    Some(conn) => {
+                        ui.label(
+                            RichText::new(format!("{}.{}", conn.from_node, conn.from_port))
+                                .monospace()
+                                .small()
+                                .color(Color32::from_rgb(150, 190, 240)),
+                        );
+                        if ui.small_button("x").on_hover_text("Disconnect").clicked() {
+                            let _ = self.editor.disconnect(node_id, &port.name);
+                            self.status = format!("Disconnected {node_id}.{}", port.name);
+                        }
+                    }
+                    None => {
+                        ui.label(
+                            RichText::new(if port.optional { "optional" } else { "missing" })
+                                .small()
+                                .color(if port.optional {
+                                    Color32::from_gray(130)
+                                } else {
+                                    Color32::from_rgb(230, 120, 120)
+                                }),
+                        );
+                    }
+                }
+            });
+        }
+        if !outputs.is_empty() {
+            let outs: Vec<String> = outputs
+                .iter()
+                .map(|p| format!("{}:{}", p.name, p.ty.as_str()))
+                .collect();
+            ui.label(
+                RichText::new(format!("Outputs: {}", outs.join(", ")))
+                    .small()
+                    .color(Color32::from_gray(150)),
+            );
+        }
+    }
+
+    fn group_inspector_ui(&mut self, ui: &mut Ui, project: &Project, node: &Node) {
+        let gid = node.group.clone().unwrap_or_default();
+        let def = project.groups.iter().find(|g| g.id == gid);
+        let display = def.map(|d| d.name.clone()).unwrap_or_else(|| gid.clone());
+        let doc = match def {
+            Some(d) if !d.description.trim().is_empty() => d.description.clone(),
+            _ => "Saved subgraph evaluated by the existing engine. Double-click the node or press Open nested view to inspect its internals.".to_string(),
+        };
+        let reg = active_registry();
+        let inputs = groups::node_inputs(project, node, &reg).unwrap_or_default();
+        let outputs = groups::node_outputs(project, node, &reg).unwrap_or_default();
+        let params = self.editor.param_infos_for_node(&node.id);
+        self.dynamic_inspector_ui(
+            ui,
+            &node.id,
+            project,
+            node,
+            &display,
+            &format!("group: {gid}"),
+            &doc,
+            NodeCategory::Operation,
+            false,
+            &params,
+            &inputs,
+            &outputs,
+            Some(&gid),
+        );
+    }
+
+    fn param_row_info(
+        &mut self,
+        ui: &mut Ui,
+        node_id: &str,
+        info: &ParamInfo,
+        raw: &BTreeMap<String, Json>,
+    ) {
+        let name = info.name.clone();
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(&name).monospace().small())
+                .on_hover_text(&info.doc);
+            let current = raw
+                .get(&name)
+                .cloned()
+                .unwrap_or_else(|| info.default.clone());
+            let mut changed_value: Option<Json> = None;
+            match info.type_name.as_str() {
+                "float" => {
+                    let default = info.default.as_f64().unwrap_or(0.0) as f32;
+                    let min = info.min.unwrap_or(-1.0e6) as f32;
+                    let max = info.max.unwrap_or(1.0e6) as f32;
+                    let mut v = current.as_f64().unwrap_or(default as f64) as f32;
+                    let resp = ui.add(
+                        egui::Slider::new(&mut v, min..=max)
+                            .max_decimals(3)
+                            .clamping(egui::SliderClamping::Always),
+                    );
+                    if resp.changed() {
+                        let rounded = ((v as f64) * 1000.0).round() / 1000.0;
+                        changed_value = Some(json!(rounded));
+                    }
+                }
+                "int" => {
+                    let default = info.default.as_i64().unwrap_or(0);
+                    let min = info.min.unwrap_or(-1.0e9) as i64;
+                    let max = info.max.unwrap_or(1.0e9) as i64;
+                    let mut v = current.as_i64().unwrap_or(default);
+                    let resp = ui.add(egui::DragValue::new(&mut v).range(min..=max).speed(0.25));
+                    if resp.changed() {
+                        changed_value = Some(json!(v));
+                    }
+                }
+                "bool" => {
+                    let mut v = current.as_bool().unwrap_or(false);
+                    if ui.checkbox(&mut v, "").changed() {
+                        changed_value = Some(json!(v));
+                    }
+                }
+                "enum" => {
+                    let cur = current.as_str().unwrap_or_default().to_string();
+                    let mut next = cur.clone();
+                    egui::ComboBox::from_id_salt(format!("dyn-param-{node_id}-{name}"))
+                        .selected_text(cur.clone())
+                        .width(140.0)
+                        .show_ui(ui, |ui| {
+                            for variant in &info.variants {
+                                ui.selectable_value(&mut next, variant.clone(), variant);
+                            }
+                        });
+                    if next != cur {
+                        changed_value = Some(json!(next));
+                    }
+                }
+                "color" => {
+                    let hex = current.as_str().unwrap_or("#808080");
+                    let mut rgb = parse_hex(hex).unwrap_or([0.5, 0.5, 0.5]);
+                    let resp = ui.color_edit_button_rgb(&mut rgb);
+                    ui.label(
+                        RichText::new(to_hex(rgb))
+                            .monospace()
+                            .small()
+                            .color(Color32::from_gray(160)),
+                    );
+                    if resp.changed() {
+                        changed_value = Some(json!(to_hex(rgb)));
+                    }
+                }
+                "text" => {
+                    let cur = current.as_str().unwrap_or_default().to_string();
+                    let key = format!("text:{node_id}:{name}");
+                    self.param_text_buffers.entry(key.clone()).or_insert(cur);
+                    let buf = self.param_text_buffers.get_mut(&key).unwrap();
+                    let resp = ui.add(egui::TextEdit::singleline(buf).desired_width(150.0));
+                    if resp.changed() {
+                        self.param_text_before
+                            .entry(key.clone())
+                            .or_insert_with(|| self.editor.project().clone());
+                        let _ = self
+                            .editor
+                            .set_param_live(node_id, &name, json!(buf.clone()));
+                    }
+                    if resp.lost_focus() {
+                        if let Some(before) = self.param_text_before.remove(&key) {
+                            self.editor.commit_snapshot(before);
+                        }
+                    }
+                }
+                other => {
+                    ui.label(RichText::new(format!("{other} ({current})")).small());
+                }
+            }
+            if let Some(value) = changed_value {
+                if let Err(e) = self.editor.set_param(node_id, &name, value) {
+                    self.status = e.one_line();
+                }
+            }
+            let is_modified = raw.contains_key(&name);
+            if is_modified
+                && ui
+                    .small_button("reset")
+                    .on_hover_text("Reset to the default value")
+                    .clicked()
+            {
+                if let Err(e) = self.editor.reset_param(node_id, &name) {
+                    self.status = e.one_line();
+                }
+                self.param_text_buffers
+                    .remove(&format!("text:{node_id}:{name}"));
+            }
+        });
     }
 
     fn project_settings_ui(&mut self, ui: &mut Ui, project: &Project) {
@@ -1536,6 +2120,566 @@ impl GlazeApp {
             });
     }
 
+    // ---- UI: groups panel -----------------------------------------------------
+    fn groups_panel_ui(&mut self, ui: &mut Ui) {
+        #[derive(Clone)]
+        enum Act {
+            ToggleSelect(String),
+            Create,
+            SelectDef(String),
+            TogglePort {
+                group: String,
+                is_input: bool,
+                node: String,
+                port: String,
+            },
+            RemovePort {
+                group: String,
+                is_input: bool,
+                name: String,
+            },
+            RenamePort {
+                group: String,
+                is_input: bool,
+                old: String,
+                new: String,
+            },
+            SelectInstance(String),
+            Open(String),
+            Ungroup(String),
+        }
+        let project = self.editor.project().clone();
+        let selected_def = self.editor.selected_group().map(|s| s.to_string());
+        let selected_instance = self.editor.selected().map(|s| s.to_string());
+        let group_sel = self.editor.group_selection().to_vec();
+        let mut name_buf = self.group_name_buffer.clone();
+        let mut buffers = std::mem::take(&mut self.expose_name_buffers);
+        let mut action: Option<Act> = None;
+        ui.horizontal(|ui| {
+            ui.heading("Groups");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(
+                    RichText::new(format!(
+                        "{} defs · {} instances",
+                        project.groups.len(),
+                        project
+                            .nodes
+                            .iter()
+                            .filter(|n| n.node_type == GROUP_NODE_TYPE)
+                            .count()
+                    ))
+                    .small()
+                    .color(Color32::from_gray(145)),
+                );
+            });
+        });
+        ui.label(
+            RichText::new("Saved subgraphs stored in the .glaze document. Group nodes draw as one node with their exposed ports.")
+                .small()
+                .color(Color32::from_gray(150)),
+        );
+        ui.separator();
+        ui.label(
+            RichText::new("1. Select top-level nodes to group")
+                .strong()
+                .small(),
+        );
+        egui::ScrollArea::vertical()
+            .id_salt("groups-node-select")
+            .max_height(108.0)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                for n in &project.nodes {
+                    let mut checked = group_sel.contains(&n.id);
+                    let label = format!("{}  [{}]", n.id, n.node_type);
+                    if ui.checkbox(&mut checked, label).changed() {
+                        action = Some(Act::ToggleSelect(n.id.clone()));
+                    }
+                }
+            });
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Name").small());
+            ui.add(
+                egui::TextEdit::singleline(&mut name_buf)
+                    .hint_text("Group name")
+                    .desired_width(170.0),
+            );
+            let can_create = !group_sel.is_empty() && !name_buf.trim().is_empty();
+            if ui
+                .add_enabled(can_create, egui::Button::new("Create Group"))
+                .on_hover_text("Replace the selected nodes with one group instance and expose its boundary connections")
+                .clicked()
+            {
+                action = Some(Act::Create);
+            }
+        });
+        if group_sel.is_empty() {
+            ui.label(
+                RichText::new("Tip: tick one or more nodes above. When none are ticked, the canvas selection is used.")
+                    .small()
+                    .color(Color32::from_gray(140)),
+            );
+        }
+        ui.separator();
+        ui.label(RichText::new("2. Group definitions").strong().small());
+        if project.groups.is_empty() {
+            ui.label(
+                RichText::new("No groups yet. Select nodes and press Create Group.")
+                    .small()
+                    .color(Color32::from_gray(150)),
+            );
+        }
+        for def in &project.groups {
+            let label = format!("{}  ({}) — {} node(s)", def.name, def.id, def.nodes.len());
+            if ui
+                .selectable_label(
+                    selected_def.as_deref() == Some(def.id.as_str()),
+                    RichText::new(label).small(),
+                )
+                .clicked()
+            {
+                action = Some(Act::SelectDef(def.id.clone()));
+            }
+        }
+        if let Some(def_id) = selected_def.as_deref() {
+            if let Some(def) = project.groups.iter().find(|g| g.id == def_id) {
+                ui.add_space(3.0);
+                ui.label(
+                    RichText::new(format!("Exposed ports · {}", def.name))
+                        .small()
+                        .strong(),
+                );
+                let ports: Vec<InternalGroupPort> = self.editor.group_internal_ports(def_id);
+                egui::ScrollArea::vertical()
+                    .id_salt("groups-ports")
+                    .max_height(154.0)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        for p in &ports {
+                            ui.horizontal(|ui| {
+                                let mut on = p.exposed_as.is_some();
+                                let io = if p.is_input { "in" } else { "out" };
+                                let label =
+                                    format!("{io}  {}:{} ({})", p.node, p.port, p.ty.as_str());
+                                if ui.checkbox(&mut on, label).changed() {
+                                    action = Some(Act::TogglePort {
+                                        group: def_id.to_string(),
+                                        is_input: p.is_input,
+                                        node: p.node.clone(),
+                                        port: p.port.clone(),
+                                    });
+                                }
+                                if let Some(exposed) = &p.exposed_as {
+                                    let key =
+                                        format!("expose:{}:{}:{}:{}", def_id, io, p.node, p.port);
+                                    let buf = buffers
+                                        .entry(key.clone())
+                                        .or_insert_with(|| exposed.clone());
+                                    let resp = ui
+                                        .add(egui::TextEdit::singleline(buf).desired_width(104.0));
+                                    if resp.lost_focus() && buf.trim() != exposed {
+                                        action = Some(Act::RenamePort {
+                                            group: def_id.to_string(),
+                                            is_input: p.is_input,
+                                            old: exposed.clone(),
+                                            new: buf.trim().to_string(),
+                                        });
+                                    }
+                                    if ui
+                                        .small_button("x")
+                                        .on_hover_text("Hide this exposed port")
+                                        .clicked()
+                                    {
+                                        action = Some(Act::RemovePort {
+                                            group: def_id.to_string(),
+                                            is_input: p.is_input,
+                                            name: exposed.clone(),
+                                        });
+                                    }
+                                }
+                            });
+                        }
+                        if ports.is_empty() {
+                            ui.label(
+                                RichText::new("This group has no internal input/output ports.")
+                                    .small()
+                                    .color(Color32::from_gray(150)),
+                            );
+                        }
+                    });
+                ui.label(
+                    RichText::new("Tick a port to expose it; edit the exposed name; x hides it.")
+                        .small()
+                        .color(Color32::from_gray(140)),
+                );
+            }
+        }
+        ui.separator();
+        ui.label(RichText::new("3. Group instances").strong().small());
+        let instances: Vec<&Node> = project
+            .nodes
+            .iter()
+            .filter(|n| n.node_type == GROUP_NODE_TYPE)
+            .collect();
+        if instances.is_empty() {
+            ui.label(
+                RichText::new("No group instances on the canvas.")
+                    .small()
+                    .color(Color32::from_gray(150)),
+            );
+        }
+        for n in instances {
+            let gname = n
+                .group
+                .as_deref()
+                .and_then(|gid| project.groups.iter().find(|g| g.id == gid))
+                .map(|g| g.name.clone())
+                .unwrap_or_else(|| "(missing group)".to_string());
+            ui.horizontal(|ui| {
+                let label = format!("{}  →  {}", n.label(), gname);
+                if ui
+                    .selectable_label(
+                        selected_instance.as_deref() == Some(n.id.as_str()),
+                        RichText::new(label).small(),
+                    )
+                    .clicked()
+                {
+                    action = Some(Act::SelectInstance(n.id.clone()));
+                }
+                if ui
+                    .small_button("Open")
+                    .on_hover_text("Open nested group view")
+                    .clicked()
+                {
+                    action = Some(Act::Open(n.id.clone()));
+                }
+                if ui
+                    .small_button("Ungroup")
+                    .on_hover_text("Expand this instance into top-level nodes")
+                    .clicked()
+                {
+                    action = Some(Act::Ungroup(n.id.clone()));
+                }
+            });
+        }
+        if !self.group_message.is_empty() {
+            ui.separator();
+            ui.colored_label(
+                if self.group_message_error {
+                    Color32::from_rgb(245, 130, 130)
+                } else {
+                    Color32::from_rgb(140, 215, 160)
+                },
+                RichText::new(&self.group_message).small(),
+            );
+        }
+        ui.separator();
+        ui.label(
+            RichText::new(
+                "Double-click a group node on the canvas or press Open to enter its nested view.",
+            )
+            .small()
+            .color(Color32::from_gray(140)),
+        );
+        self.group_name_buffer = name_buf.clone();
+        self.expose_name_buffers = buffers;
+        match action {
+            Some(Act::ToggleSelect(id)) => self.editor.toggle_group_selection(&id),
+            Some(Act::Create) => match self.editor.create_group_from_selection(&name_buf) {
+                Ok(r) => {
+                    self.group_message =
+                        format!("Created group '{}' (instance '{}')", r.group_id, r.node_id);
+                    self.group_message_error = false;
+                    self.status = self.group_message.clone();
+                    self.expose_name_buffers.clear();
+                    self.canvas.request_fit();
+                }
+                Err(e) => {
+                    self.group_message = e.one_line();
+                    self.group_message_error = true;
+                    self.status = self.group_message.clone();
+                }
+            },
+            Some(Act::SelectDef(id)) => {
+                self.editor.select_group_definition(Some(&id));
+                self.group_message = format!("Editing exposed ports of group '{id}'");
+                self.group_message_error = false;
+            }
+            Some(Act::TogglePort {
+                group,
+                is_input,
+                node,
+                port,
+            }) => match self
+                .editor
+                .toggle_exposed_port(&group, is_input, &node, &port)
+            {
+                Ok(Some(name)) => {
+                    self.group_message =
+                        format!("Exposed {}.{} as '{name}' on group '{group}'", node, port);
+                    self.group_message_error = false;
+                    self.status = self.group_message.clone();
+                    self.canvas.request_fit();
+                }
+                Ok(None) => {
+                    self.group_message =
+                        format!("Hid exposed port for {node}.{port} on group '{group}'");
+                    self.group_message_error = false;
+                    self.status = self.group_message.clone();
+                    self.canvas.request_fit();
+                }
+                Err(e) => {
+                    self.group_message = e.one_line();
+                    self.group_message_error = true;
+                    self.status = self.group_message.clone();
+                }
+            },
+            Some(Act::RemovePort {
+                group,
+                is_input,
+                name,
+            }) => match self.editor.remove_exposed_port(&group, is_input, &name) {
+                Ok(()) => {
+                    self.group_message =
+                        format!("Removed exposed port '{name}' from group '{group}'");
+                    self.group_message_error = false;
+                    self.status = self.group_message.clone();
+                    self.canvas.request_fit();
+                }
+                Err(e) => {
+                    self.group_message = e.one_line();
+                    self.group_message_error = true;
+                    self.status = self.group_message.clone();
+                }
+            },
+            Some(Act::RenamePort {
+                group,
+                is_input,
+                old,
+                new,
+            }) => match self
+                .editor
+                .rename_exposed_port(&group, is_input, &old, &new)
+            {
+                Ok(()) => {
+                    self.group_message = format!("Renamed exposed port '{old}' to '{new}'");
+                    self.group_message_error = false;
+                    self.status = self.group_message.clone();
+                    self.expose_name_buffers.clear();
+                    self.canvas.request_fit();
+                }
+                Err(e) => {
+                    self.group_message = e.one_line();
+                    self.group_message_error = true;
+                    self.status = self.group_message.clone();
+                }
+            },
+            Some(Act::SelectInstance(id)) => {
+                if let Err(e) = self.editor.select(Some(&id)) {
+                    self.status = e.one_line();
+                } else {
+                    if let Some(gid) = project.node(&id).and_then(|n| n.group.clone()) {
+                        self.editor.select_group_definition(Some(&gid));
+                    }
+                    self.status = format!("Selected group instance '{id}'");
+                }
+            }
+            Some(Act::Open(id)) => match self.editor.open_group_node(&id) {
+                Ok(()) => {
+                    self.canvas.request_fit();
+                    self.status = format!("Opened nested view of group instance '{id}'");
+                }
+                Err(e) => {
+                    self.group_message = e.one_line();
+                    self.group_message_error = true;
+                    self.status = self.group_message.clone();
+                }
+            },
+            Some(Act::Ungroup(id)) => match self.editor.ungroup_node(&id) {
+                Ok(ids) => {
+                    self.canvas.request_fit();
+                    self.group_message =
+                        format!("Ungrouped '{id}' into {} top-level node(s)", ids.len());
+                    self.group_message_error = false;
+                    self.status = self.group_message.clone();
+                }
+                Err(e) => {
+                    self.group_message = e.one_line();
+                    self.group_message_error = true;
+                    self.status = self.group_message.clone();
+                }
+            },
+            None => {}
+        }
+    }
+
+    // ---- UI: plugins panel ----------------------------------------------------
+    fn plugins_panel_ui(&mut self, ui: &mut Ui) {
+        let dir = self.plugins_dir.clone();
+        let reg = self.plugins.clone();
+        let mut reload = false;
+        ui.horizontal(|ui| {
+            ui.heading("Plugins");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .button("Reload")
+                    .on_hover_text("Reload plugin specs from the plugins folder")
+                    .clicked()
+                {
+                    reload = true;
+                }
+            });
+        });
+        ui.label(
+            RichText::new(format!("Folder: {}", dir.display()))
+                .small()
+                .monospace()
+                .color(Color32::from_gray(150)),
+        );
+        ui.label(
+            RichText::new(format!(
+                "{} installed plugin(s) · {} node type(s) · {} validation issue(s)",
+                reg.plugins.len(),
+                reg.nodes.len(),
+                reg.issues.len()
+            ))
+            .small()
+            .color(Color32::from_gray(165)),
+        );
+        if !self.plugins_message.is_empty() {
+            ui.label(
+                RichText::new(&self.plugins_message)
+                    .small()
+                    .color(Color32::from_rgb(140, 215, 160)),
+            );
+        }
+        ui.separator();
+        egui::ScrollArea::vertical()
+            .id_salt("plugins-scroll")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                if reg.plugins.is_empty() {
+                    ui.label(
+                        RichText::new(format!(
+                            "No plugins installed in {}. Put signed-off JSON specs (*.json) in that folder and press Reload.",
+                            dir.display()
+                        ))
+                        .small()
+                        .color(Color32::from_gray(160)),
+                    );
+                }
+                for plugin in &reg.plugins {
+                    ui.label(
+                        RichText::new(&plugin.name)
+                            .strong()
+                            .color(Color32::from_rgb(130, 225, 195)),
+                    );
+                    ui.label(
+                        RichText::new(format!("id: {}  ·  {}", plugin.id, plugin.source.display()))
+                            .small()
+                            .monospace()
+                            .color(Color32::from_gray(145)),
+                    );
+                    if !plugin.description.trim().is_empty() {
+                        ui.label(
+                            RichText::new(&plugin.description)
+                                .small()
+                                .color(Color32::from_gray(175)),
+                        );
+                    }
+                    for node_id in &plugin.node_ids {
+                        if let Some(pn) = reg.node(node_id) {
+                            ui.add_space(2.0);
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(
+                                    RichText::new(format!("node: {}", pn.id))
+                                        .monospace()
+                                        .small()
+                                        .strong(),
+                                );
+                                ui.label(
+                                    RichText::new(format!("{} — plugin-supplied", pn.display_name))
+                                        .small()
+                                        .color(Color32::from_rgb(120, 215, 190)),
+                                );
+                            });
+                            let outputs: Vec<String> = reg
+                                .nodes
+                                .iter()
+                                .find(|n| n.id == pn.id)
+                                .map(|n| {
+                                    NodeLookup::Plugin(n)
+                                        .outputs()
+                                        .into_iter()
+                                        .map(|p| format!("{}:{}", p.name, p.ty.as_str()))
+                                        .collect()
+                                })
+                                .unwrap_or_default();
+                            ui.label(
+                                RichText::new(format!(
+                                    "category: {}  ·  {} parameter(s)  ·  outputs: {}",
+                                    pn.category.as_str(),
+                                    pn.params.len(),
+                                    if outputs.is_empty() { "(none)".to_string() } else { outputs.join(", ") }
+                                ))
+                                .small()
+                                .color(Color32::from_gray(155)),
+                            );
+                            if !pn.description.trim().is_empty() {
+                                ui.label(
+                                    RichText::new(&pn.description)
+                                        .small()
+                                        .color(Color32::from_gray(170)),
+                                );
+                            }
+                        }
+                    }
+                    ui.add_space(5.0);
+                    ui.separator();
+                }
+                if !reg.issues.is_empty() {
+                    ui.label(
+                        RichText::new(format!("Validation errors ({} skipped)", reg.issues.len()))
+                            .strong()
+                            .color(Color32::from_rgb(245, 130, 130)),
+                    );
+                    for issue in &reg.issues {
+                        ui.label(
+                            RichText::new(format!("{}: {}", issue.path, issue.message))
+                                .small()
+                                .color(Color32::from_rgb(250, 160, 160)),
+                        );
+                    }
+                    ui.add_space(4.0);
+                }
+                ui.label(
+                    RichText::new("Plugins are signed-off plain JSON specs. No native code is loaded or executed. A malformed spec is reported here and skipped; it never crashes the editor.")
+                        .small()
+                        .color(Color32::from_gray(145)),
+                );
+            });
+        if reload {
+            let (dir, reg) = load_plugin_registry();
+            set_active_registry(reg.clone());
+            self.plugins = reg;
+            self.plugins_dir = dir;
+            self.preview.key = None;
+            self.plugins_message = format!(
+                "Reloaded: {} plugin(s), {} node type(s), {} validation issue(s)",
+                self.plugins.plugins.len(),
+                self.plugins.nodes.len(),
+                self.plugins.issues.len()
+            );
+            self.status = format!(
+                "Reloaded plugins from {}: {} installed, {} issue(s)",
+                self.plugins_dir.display(),
+                self.plugins.plugins.len(),
+                self.plugins.issues.len()
+            );
+            self.refresh_buffers();
+        }
+    }
+
     // ---- UI: status bar --------------------------------------------------------
     fn status_ui(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
@@ -1645,7 +2789,7 @@ impl GlazeApp {
             "pending"
         };
         let line = format!(
-            "glaze-app smoke: view={} frames={} avg_update_ms={:.2} project=\"{}\" nodes={} connections={} layers={} selected={} selected_layer={} edited={} dirty={} undo_depth={} redo_depth={} valid={} errors={} preview={} screenshot={}",
+            "glaze-app smoke: view={} frames={} avg_update_ms={:.2} project=\"{}\" nodes={} connections={} layers={} groups={} plugins={} plugin_issues={} selected={} selected_layer={} edited={} dirty={} undo_depth={} redo_depth={} valid={} errors={} preview={} screenshot={}",
             self.options.view.as_str(),
             self.frame,
             if self.update_count == 0 { 0.0 } else { self.update_ms_total / self.update_count as f64 },
@@ -1653,6 +2797,9 @@ impl GlazeApp {
             project.nodes.len(),
             project.connections.len(),
             project.layers.len(),
+            project.groups.len(),
+            self.plugins.plugins.len(),
+            self.plugins.issues.len(),
             self.editor.selected().unwrap_or("-"),
             self.editor.selected_layer().unwrap_or("-"),
             if self.smoke_edited.is_empty() { "-" } else { &self.smoke_edited },
@@ -1805,13 +2952,81 @@ impl eframe::App for GlazeApp {
                     });
             });
 
+        let group_stack = self.editor.group_view_stack().to_vec();
+        let group_names: Vec<String> = group_stack
+            .iter()
+            .map(|gid| {
+                self.editor
+                    .project()
+                    .groups
+                    .iter()
+                    .find(|g| &g.id == gid)
+                    .map(|g| format!("{} ({})", g.name, g.id))
+                    .unwrap_or_else(|| gid.clone())
+            })
+            .collect();
         egui::CentralPanel::default()
             .frame(egui::Frame::none())
             .show(ctx, |ui| {
+                if !group_stack.is_empty() {
+                    let mut back = false;
+                    let mut close = false;
+                    ui.horizontal(|ui| {
+                        if ui
+                            .button("<- Back")
+                            .on_hover_text("Leave this nested group view")
+                            .clicked()
+                        {
+                            back = true;
+                        }
+                        ui.label(
+                            RichText::new(format!(
+                                "Nested group view: {}",
+                                group_names.join(" / ")
+                            ))
+                            .strong()
+                            .color(Color32::from_rgb(240, 196, 120)),
+                        );
+                        if ui.small_button("Close group view").clicked() {
+                            close = true;
+                        }
+                    });
+                    if back {
+                        self.editor.back_group_view();
+                        self.canvas.request_fit();
+                        self.status = "Returned to parent graph view".to_string();
+                    }
+                    if close {
+                        self.editor.close_group_view();
+                        self.canvas.request_fit();
+                        self.status = "Closed nested group view".to_string();
+                    }
+                }
                 let response = canvas::show(ui, &mut self.editor, &mut self.canvas, &problems);
                 // Keyboard shortcuts that only make sense over the canvas are handled above.
                 let _ = response;
             });
+
+        if self.show_groups_panel {
+            egui::Window::new("Groups")
+                .default_pos(egui::pos2(648.0, 88.0))
+                .default_size(egui::vec2(392.0, 540.0))
+                .min_width(320.0)
+                .resizable(true)
+                .show(ctx, |ui| {
+                    self.groups_panel_ui(ui);
+                });
+        }
+        if self.show_plugins_panel {
+            egui::Window::new("Plugins")
+                .default_pos(egui::pos2(648.0, 88.0))
+                .default_size(egui::vec2(392.0, 500.0))
+                .min_width(320.0)
+                .resizable(true)
+                .show(ctx, |ui| {
+                    self.plugins_panel_ui(ui);
+                });
+        }
 
         if self.export_dialog.ui(ctx, self.editor.project()) {
             self.export_dialog.show = true;
@@ -1919,6 +3134,8 @@ mod tests {
         assert_eq!(AppView::parse("errors"), Some(AppView::Errors));
         assert_eq!(AppView::parse("layers"), Some(AppView::Layers));
         assert_eq!(AppView::parse("post"), Some(AppView::Post));
+        assert_eq!(AppView::parse("groups"), Some(AppView::Groups));
+        assert_eq!(AppView::parse("plugins"), Some(AppView::Plugins));
         assert_eq!(AppView::parse("nope"), None);
     }
 

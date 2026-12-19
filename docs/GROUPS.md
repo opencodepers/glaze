@@ -1,0 +1,199 @@
+# Node groups
+
+Glaze v0.6.0 adds **node groups**: saved subgraphs with a name, exposed input and output ports, and optional exposed parameters, stored inside the `.glaze` document itself (format version 3). A group is a tidy-up tool and a reuse tool. A `type: "group"` node draws as one node on the editor canvas, participates in connections through its exposed ports, and can be opened into a nested view. On evaluation Glaze expands groups deterministically into the existing engine; no new node math is involved.
+
+## What a group is
+
+A `.glaze` project at format version 3 can carry a top-level `groups` array. Each entry is a reusable subgraph definition:
+
+```json
+{
+  "id": "stone_base",
+  "name": "Stone Base",
+  "description": "Reusable stone block generator.",
+  "inputs": [],
+  "outputs": [
+    { "name": "base_color", "node": "ramp", "port": "out" },
+    { "name": "height", "node": "height", "port": "out" },
+    { "name": "roughness", "node": "rough", "port": "out" },
+    { "name": "ao", "node": "ao", "port": "out" }
+  ],
+  "params": [
+    { "name": "rows", "node": "bricks", "param": "rows" },
+    { "name": "tone", "node": "ramp", "param": "stops" }
+  ],
+  "nodes": [ /* internal built-in, plugin or nested group nodes */ ],
+  "connections": [ /* internal connections */ ]
+}
+```
+
+A top-level node instantiates a group:
+
+```json
+{
+  "id": "lower_stone",
+  "type": "group",
+  "name": "Lower Stone Base",
+  "group": "stone_base",
+  "params": { "rows": 8, "tone": "0:#2b2825;0.5:#6e665b;1:#a89f8f" },
+  "position": [120, 160]
+}
+```
+
+The instance's `group` field names the definition. Its `params` object contains values for the group's **exposed parameters**; an instance with no overrides uses the internal nodes' own defaults.
+
+### Ports and exposed parameters
+
+- **Exposed inputs** (`inputs`): `{ "name", "node", "port" }` publishes an input port of an internal node as an input port of the group node. The port type and optional flag come from the internal target port.
+- **Exposed outputs** (`outputs`): `{ "name", "node", "port" }` publishes an output port of an internal node as an output port of the group node. The port type comes from the internal source port.
+- **Exposed parameters** (`params`): `{ "name", "node", "param" }` publishes one parameter of a direct internal built-in or plugin node on every group instance. The target node must be directly inside the group (not a nested group); values are validated against that node's parameter spec and forwarded to the internal node during expansion. Exposed parameter names must be unique.
+- Port and parameter names follow the standard identifier rules: letters, digits, `_` and `-`, starting with a letter or `_`, max 64 characters. Exposed port names must be unique within their direction.
+
+A group node has exactly the exposed ports above: connections outside the group can only attach to exposed inputs and outputs. Internal connections cannot reach out of the group.
+
+## Creating a group
+
+### Editor
+
+Use the **Groups** panel:
+
+1. Select the nodes you want to wrap on the canvas (the panel shows the current selection; multi-select is supported for grouping).
+2. Choose **Create group**, enter a name, and confirm. Glaze replaces the selected nodes with one group node, saves the definition in the project, and keeps the graph valid.
+3. On a group node, use **Edit exposed ports** to choose which internal input/output ports are exposed, and **Open** to enter the nested view showing the group's internal nodes and connections. **Ungroup** removes the instance and splices its internal nodes back at the top level.
+
+A group node is drawn as a single node with one port pin per exposed input (left) and exposed output (right), using the group's display name. Double-clicking or using Open enters the nested view; the breadcrumb/panel returns to the top level.
+
+### CLI
+
+```bash
+glaze groups list [<in.glaze>]
+glaze groups create <in.glaze> --select <id1,id2,...> --name "<name>" [--out <path>]
+glaze groups expand <in.glaze> [--out <path>]
+```
+
+- `groups list <in.glaze>` prints every group definition in the project: id, name, exposed inputs/outputs, exposed parameters, internal node and connection counts, and which top-level nodes instantiate it. With no file, it prints the built-in presets that contain groups (for example `terrain_material`).
+- `groups create` wraps the comma-separated selection into a new group using the requested name, prints the new group id and instance node id and the file it wrote, and exits non-zero if the selection is invalid. By default it writes back to the input file; `--out <path>` writes to a different file. Boundary connections become exposed ports automatically (one per distinct boundary internal port); disconnected required inputs and outputs of a freshly selected standalone node are exposed so the group remains valid.
+- `groups expand <in.glaze> [--out <path>]` validates the project, expands every group instance into built-in/plugin nodes, and writes the flat project when `--out` is given (and prints a summary of expanded nodes/connections; without `--out` it prints the summary without modifying the input). Every command prints what it did; invalid projects exit non-zero.
+
+### API
+
+The core APIs are `glaze_core::groups::{create_group, ungroup, expand_groups, set_exposed_ports, set_group_param, validate_groups}`. MCP exposes tools for creating a group from a node set and expanding a group (see [MCP.md](MCP.md)).
+
+### What creation does
+
+Given a selection of top-level nodes:
+
+- Connections with both ends inside the selection move into the group definition as internal connections.
+- A connection from outside into the selection becomes an **exposed input** and a connection from the new group node's matching input to the outside target is not created; instead the external source connects to the group node input. Multiple external connections to the same internal input port share one exposed input.
+- A connection from inside the selection to outside becomes an **exposed output**: the group node output connects to each outside target.
+- Default exposed names use the internal port name when unique, otherwise `<node>_<port>`, with numeric suffixes on collision.
+- Selected nodes are removed from the top-level graph and replaced by one `type: "group"` node positioned at the average of their canvas positions. The selection order is ignored; node ids, parameters and internal positions are preserved.
+- The resulting project is validated before create returns.
+
+## Editing exposed ports
+
+`set_exposed_ports(project, group_id, inputs, outputs)` replaces a group's exposed input/output lists after validating every binding against the internal nodes. The editor's Groups panel exposes the same operation. Existing placeholder tokens/connections that refer to a removed exposed port make the project invalid until rewired or renamed; the editor's error list identifies them. Removing an exposed input that feeds a required internal input also requires either an internal connection or a different exposed input to satisfy that internal input.
+
+Exposed outputs can be renamed freely; a group node's existing connections still use the old output name until updated, so rename in the editor or update connections. In the editor the port-editing dialog keeps the wires consistent by updating connections that use a renamed port.
+
+## Nesting
+
+A group definition's `nodes` may contain `type: "group"` nodes that reference another group definition in the same project. This is a **nested group**. Nested groups expand recursively, as do groups composed inside another group after creation. Cycles in the group reference graph are rejected (`group nesting cycle detected`) as are self-references, and a missing nested group reference is a validation error. A nested group can have exposed inputs/outputs and exposed parameters like any other group node; nested exposed parameter overrides are validated against the nested group's exposed parameter list.
+
+Group definitions live in the same `.glaze` document as their instances; groups cannot reference a group from another project file.
+
+## Ungrouping
+
+Ungrouping a top-level group node removes the instance and splices the group's internal nodes and internal connections into the top-level graph. External connections are rewired to the corresponding internal exposed ports. Nested groups inside the removed instance are expanded during ungrouping. The group definition is pruned from `groups` when no remaining node or group definition references it. The resulting flat graph is validated before returning; the show/hide and expansion semantics mean the resulting rendered images match the grouped graph for the same inputs.
+
+## Deterministic expansion and evaluation
+
+Both evaluation and `glaze groups expand` use the same deterministic expansion:
+
+- A group instance expands to its internal nodes and internal connections, with external connections mapped through its exposed ports and exposed parameter values applied to the target internal node parameters.
+- Internal node ids are kept unchanged when they are free at the top level (or at the enclosing expansion level). This preserves node-id-derived noise seeds, so a project with one group instance evaluates **bit-identically** to the same graph with the group ungrouped. Only genuine id collisions (for example two instances of the same group) are renamed with a stable hash derived from the instance path and original id; a numeric suffix is added on the rare hash collision.
+- The expanded node order is fixed: top-level nodes in project order, with group internals inserted at the position of the group instance in definition order, followed by deterministic topological evaluation by ascending id. The same project, seed, resolution and installed plugins therefore always produce the same buffers and PNG bytes.
+- Exposed parameter overrides are validated against the target parameter spec at both project validation and expansion; an out-of-range override is a validation error.
+
+Because evaluation expands groups before running the existing evaluator, group nodes have no effect on node math or tiling. The test suite covers: group round trip through `.glaze` v3, identical all-map evaluation between grouped, expanded and ungrouped graphs, ungrouping, nested groups, exposed port editing, exposed parameter validation, and a single-group expansion preserving seeds.
+
+## Worked preset: `terrain_material`
+
+Glaze v0.6.0 ships a fourteenth preset, `terrain_material` (`examples/materials/terrain_material.glaze`), shown in the showcase. It defines one group, `stone_base`:
+
+- Internal nodes: `bricks` (type `bricks`), `grain` (`fbm`), `height` (`blend_gray`, overlay of bricks and grain), `ramp` (`color_ramp`), and two `uniform` nodes for roughness and AO.
+- Exposed outputs: `base_color`, `height`, `roughness`, `ao`.
+- Exposed parameters: `rows` -> `bricks.rows`, `gap` -> `bricks.gap`, `variation` -> `bricks.variation`, `tone` -> `ramp.stops`.
+
+The top level uses the group twice:
+
+- `lower_stone` with `rows: 8`, `gap: 0.07`, `variation: 0.45`, and a cool dark-to-light stone ramp.
+- `upper_stone` with `rows: 5`, `gap: 0.1`, `variation: 0.25`, and a warmer light stone ramp.
+
+A `gradient_mask` (`blend_mask`) drives `blend` and `blend_gray` nodes that mix the two group outputs into the final `material` node. To inspect it:
+
+```bash
+glaze presets
+glaze render examples/materials/terrain_material.glaze --out out/terrain --size 512
+glaze groups list examples/materials/terrain_material.glaze
+glaze groups expand examples/materials/terrain_material.glaze --out out/terrain_flat.glaze
+```
+
+## Format v3
+
+Groups require `.glaze` format version 3. `groups` is a top-level array (omitted when empty); `nodes[].group` is an optional string used by `type: "group"` nodes. Format v1 and v2 files load losslessly: they receive an empty `groups` array and no `nodes[].group` fields; all existing nodes, parameters, positions, connections and layers are unchanged, and the next save writes version 3. See [FORMAT.md](FORMAT.md) for the full schema and migration rules.
+
+Minimal v3 project with a group:
+
+```json
+{
+  "format": "glaze",
+  "version": 3,
+  "name": "Grouped Example",
+  "resolution": 256,
+  "seed": 1,
+  "nodes": [
+    { "id": "mix", "type": "group", "group": "mixer", "params": { "opacity": 0.5 } },
+    { "id": "rough", "type": "uniform", "params": { "value": 0.7 } },
+    { "id": "metal", "type": "uniform", "params": { "value": 0.0 } },
+    { "id": "ao", "type": "uniform", "params": { "value": 1.0 } },
+    { "id": "material", "type": "material" }
+  ],
+  "connections": [
+    { "from_node": "mix", "from_port": "out", "to_node": "material", "to_port": "height" },
+    { "from_node": "mix", "from_port": "out", "to_node": "material", "to_port": "base_color" },
+    { "from_node": "rough", "from_port": "out", "to_node": "material", "to_port": "roughness" },
+    { "from_node": "metal", "from_port": "out", "to_node": "material", "to_port": "metallic" },
+    { "from_node": "ao", "from_port": "out", "to_node": "material", "to_port": "ao" }
+  ],
+  "groups": [
+    {
+      "id": "mixer",
+      "name": "Mixer",
+      "outputs": [ { "name": "out", "node": "mix", "port": "out" } ],
+      "params": [ { "name": "opacity", "node": "mix", "param": "opacity" } ],
+      "nodes": [
+        { "id": "a", "type": "uniform", "params": { "value": 0.2 } },
+        { "id": "b", "type": "uniform", "params": { "value": 0.8 } },
+        { "id": "mix", "type": "blend_gray", "params": { "mode": "mix", "opacity": 0.5 } }
+      ],
+      "connections": [
+        { "from_node": "a", "from_port": "out", "to_node": "mix", "to_port": "a" },
+        { "from_node": "b", "from_port": "out", "to_node": "mix", "to_port": "b" }
+      ]
+    }
+  ]
+}
+```
+
+## What is not supported
+
+- **Terminal/output nodes inside groups.** `material`, the `pbr_*` output markers and `map_splitter` are rejected inside a group (`node type 'material' is an output/terminal node and cannot be inside a group`). Group upstream content and connect the group's exposed output(s) to a top-level material node.
+- **Layer materials in groups.** A node referenced as a layer's `material` cannot be selected for grouping, and a group cannot be used as a layer material; layers reference ordinary top-level `material` nodes. Group nodes can still feed nodes that are layer materials.
+- **Nested exposed parameters targeting nested groups.** Exposed parameters must target a built-in or plugin node directly inside the group definition. Use the nested group's own exposed parameters and override them on the nested instance if needed.
+- **Cycles and cross-project references.** Group nesting must be acyclic and every referenced group definition must be in the same `.glaze` file. There is no cross-file group library (planned with the v0.7.0 library browser).
+- **Standalone group-only projects.** A project still needs a top-level terminal output (`material` or the marker set); a group definition on its own is not an output node.
+- **Group-local coordinate transforms.** Groups have no transform/offset parameters; internal node positions are for the nested editor view only and do not affect evaluation.
+- **Comments, frames and arbitrary graph nesting beyond groups.** Frames and comments are still not implemented.
+- **Editor nested-view editing limits.** The nested view shows the group's internal nodes and connections and allows selection/inspection; group creation, port editing and ungrouping live in the Groups panel at the top level. Nested-view layout uses the stored internal positions or automatic layout.
+- **No parallel group evaluation.** Groups expand before the single-threaded evaluator; expansion itself is single-threaded.

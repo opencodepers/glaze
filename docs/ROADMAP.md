@@ -62,21 +62,37 @@ Shipped. This release.
 
 ## v0.6.0 - Extensible nodes and plugins
 
-- Stable node API for external crates: custom generators, filters and adjustments registered at runtime.
-- Plugin discovery/loading with a declared ABI/version check; no dynamic code from untrusted sources by default.
-- Declarative shader-style node graph for simple pixel expressions, compiled to the CPU evaluator, with tiling guarantees.
-- Sandboxed limits (resolution, iteration count, memory) for third-party nodes; MCP/CLI list plugin nodes.
+Shipped. This release.
+
+- Node groups in core and `.glaze` format v3: saved subgraphs with a name, exposed input/output ports, optional exposed parameters, nested groups and deterministic expansion. Internal node ids are preserved when free so a single group evaluates bit-identically to the equivalent ungrouped graph. Users can create a group from a selection, edit exposed ports and ungroup; groups cannot contain terminal material/output nodes or layer materials. v1 and v2 files load losslessly and save as v3. The new `terrain_material` preset reuses one `stone_base` group twice with different row, gap, variation and colour-ramp parameters (fourteen presets total).
+- Declarative JSON plugins (spec format `glaze-plugin`, version 1) in the plugins folder: node id, category, display name, description, typed parameters with ranges/defaults, input/output bindings and a template graph of built-in nodes with a small documented arithmetic expression form over parameters. Strict validation rejects unknown fields, built-in shadowing, duplicates, bad ranges/types, bad expressions, cycles, missing bindings and terminal template nodes. A bad plugin is reported and skipped; no native code or dynamic libraries are loaded. One example plugin ships in `plugins/plugin_checker_tile.json` (node `plugin_checker_tile`, four parameters).
+- CLI `glaze plugins list|validate <path>|install <path>|remove <id>|example --out <dir>`, `glaze groups list|create|expand`, and plugin nodes listed in their category by `glaze nodes` marked plugin-supplied.
+- MCP tools for listing plugins, validating a plugin spec, creating a group from a node set and expanding a group, with regenerated `docs/MCP.md`.
+- Editor Groups panel (select nodes, create a group, edit exposed ports, ungroup; group nodes draw as one node with exposed ports and open into a nested view) and Plugins panel (installed plugins, validation errors, reload), with real showcases screenshots `editor-groups.png` and `editor-plugins.png`.
+- Tests above v0.5.0's 102 covering group round trip, nested groups, v2 to v3 migration, exposed ports and parameters, ungrouping, plugin validation and rejection, deterministic plugin rendering (the same map rendered twice byte-identically), the grouped preset, and unchanged v0.5.0 outputs for `brick_wall`/`painted_metal` renders and `engine_trim` export.
+- Docs: new [PLUGINS.md](PLUGINS.md) and [GROUPS.md](GROUPS.md); updated [FORMAT.md](FORMAT.md) (v3), [NODES.md](NODES.md) (plugin-supplied nodes), [CLI.md](CLI.md), regenerated [MCP.md](MCP.md), README Extend section, CHANGELOG and ROADMAP.
+- Not shipped from the original v0.6.0 sketch and moved forward: a native Rust node API for external crates registered at runtime; a shader-style per-pixel expression language compiled to the CPU evaluator (v0.6.0 uses declarative built-in template graphs plus parameter arithmetic instead); and plugin-specific per-node resource quotas beyond the existing project resolution/evaluator limits. Native dynamic-library plugins remain out of scope by design.
+
+### v0.6.0 known limits
+
+- No hardware GPU was available; the editor was run and screenshotted only under Xvfb on Linux with Mesa llvmpipe (software Vulkan, CPU).
+- macOS and Windows binaries are built by the release workflow but were not launched on those operating systems. Release binaries are unsigned.
+- Evaluation, group expansion and plugin expansion are single-threaded; no parallel evaluation or speed claim is made.
+- No native dynamic-library plugins and no arbitrary code execution in plugin specs; plugin expressions cover numeric parameters, and non-numeric parameters are literal template values.
+- No group cross-file library, group-local transforms, or layer material inside a group; nested exposed parameters target direct internal built-in/plugin nodes only.
+- The editor nested group view is for inspection and selection; group creation, port editing and ungrouping live in the Groups panel at top level.
 
 ## v0.7.0 - Library browser and batch farm
 
-- Material library browser with tags, search, thumbnails, favourites and import/export of library packs.
+- Material library browser with tags, search, thumbnails, favourites and import/export of library packs, including reusable group/plugin packs across projects.
 - Thumbnail cache and preview grid in the editor.
 - Batch farm: job queues with parallel workers, resumable batches, progress reporting, per-job logs, watch folders.
 - Remote/headless render mode using the same job format as `glaze batch`.
+- Remaining v0.6.0 limits carried forward: no hardware GPU verification (editor remains Xvfb + llvmpipe on the benchmark VM), macOS/Windows binaries built but not launched, unsigned binaries, single-threaded evaluation unless a parallel path is implemented and measured, no native dynamic-library plugins, and no editor nested-group editing beyond the top-level Groups panel.
 
 ## v1.0.0 - Parity with the big tools
 
-- Stable `.glaze` format v2 (introduced in v0.4.0) with a published migration from v1 and a compatibility guarantee.
+- Stable `.glaze` format v3 (introduced in v0.6.0 for groups) with published lossless migrations from v1 and v2 and a compatibility guarantee.
 - Editor builds shipped in release archives for Linux, macOS and Windows, with installers/packages where practical.
 - Curated built-in material library and templates covering common game/film surfaces.
 - Performance work: multi-threaded evaluation, optional GPU compute paths, 4K maps within interactive edit budgets on mid-range hardware.

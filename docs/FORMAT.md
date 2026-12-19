@@ -2,12 +2,12 @@
 
 ## Project file
 
-A `.glaze` file is UTF-8 JSON. Glaze v0.5.0 reads format versions 1 and 2 and writes version 2 (the v0.5.0 export interchange work does not change the `.glaze` file format). Unknown top-level or node fields are rejected on load (`E_FORMAT` / `E_PARSE`), while missing optional fields take their defaults. A file whose `version` is newer than the running build returns `E_VERSION` telling you to upgrade Glaze, even if the rest of the document would not parse as v2.
+A `.glaze` file is UTF-8 JSON. Glaze v0.6.0 reads format versions 1, 2 and 3 and writes version 3. Group definitions live in format v3; v1 and v2 files load losslessly and migrate to v3 in memory (the next save writes v3). Unknown top-level, node, group or connection fields are rejected on load (`E_FORMAT` / `E_PARSE`), while missing optional fields take their defaults. A file whose `version` is newer than the running build returns `E_VERSION` telling you to upgrade Glaze, even if the rest of the document would not parse as v3.
 
 ```json
 {
   "format": "glaze",
-  "version": 2,
+  "version": 3,
   "name": "Painted Metal",
   "description": "Optional notes.",
   "resolution": 1024,
@@ -47,7 +47,7 @@ A `.glaze` file is UTF-8 JSON. Glaze v0.5.0 reads format versions 1 and 2 and wr
 | Field | Type | Required | Notes |
 |---|---|---|---|
 | `format` | string | yes | Must be exactly `"glaze"`. |
-| `version` | integer | yes | Format version. v0.5.0 supports `1..=2`; files are saved as `2`. |
+| `version` | integer | yes | Format version. v0.6.0 supports `1..=3`; files are saved as `3`. |
 | `name` | string | yes | Display name; also used in manifest and graph drawings. |
 | `description` | string | no | Notes; omitted when empty. |
 | `resolution` | integer | yes | Preferred square map size, 64..=4096. Used when `render`/`preview` have no `--size`. |
@@ -55,16 +55,18 @@ A `.glaze` file is UTF-8 JSON. Glaze v0.5.0 reads format versions 1 and 2 and wr
 | `nodes` | array | no | Node objects. Default empty (such a project fails validation because it has no output). |
 | `connections` | array | no | Connection objects. Default empty. |
 | `layers` | array | no | Layer objects (format version 2+). Omitted when empty. |
+| `groups` | array | no | Group definitions (format version 3+). Omitted when empty. See [Group object](#group-object-format-version-3). |
 
 ### Node object
 
 | Field | Type | Required | Notes |
 |---|---|---|---|
 | `id` | string | yes | Unique in the project. Used by connections and error messages. Referenced node ids must exist. |
-| `type` | string | yes | Node type id from the library (`glaze nodes --json`). |
+| `type` | string | yes | Node type id from the built-in library (`glaze nodes --json`), an installed plugin node id, or `"group"` for a group instance. |
 | `name` | string | no | Optional display label for editors and drawings. No effect on evaluation. |
-| `params` | object | no | Parameter values keyed by parameter name. Missing parameters use the node's defaults. Unknown parameter names are validation errors. |
+| `params` | object | no | Parameter values keyed by parameter name. Missing parameters use the node's defaults. Unknown parameter names are validation errors. For a `type: "group"` node, keys are the group's exposed parameter names. |
 | `position` | `[x, y]` | no | Optional editor canvas position. No effect on evaluation or graph PNG layout. |
+| `group` | string | for `type: "group"` | Format version 3+. Id of a group definition in the top-level `groups` array. Forbidden on all non-group nodes (`field 'group' is only allowed on group nodes`). |
 
 ### Connection object
 
@@ -99,12 +101,53 @@ Layer evaluation rules:
 - Packed ORM is repacked from the blended AO, roughness and metallic at the end.
 - Layer blending is deterministic and wraps: every operation is per pixel on wrapped buffers, so layer stacks tile seamlessly and evaluate in a fixed order.
 
-### Format migration (v1 to v2)
+### Group object (format version 3)
 
-- A version 1 file has no `layers`; it loads with an empty layer stack, evaluates exactly as before and is written as version 2 the next time it is saved. No node, parameter or position changes.
-- A version 1 file that declares a non-empty `layers` array fails validation (`layers require project format version 2`).
-- Version 2 files without `layers` are valid as long as the project has one `material` node (or the fallback marker set); the `layers` field is omitted on save when empty.
-- A version 2 file read by Glaze v0.3.0 or earlier fails with `E_VERSION` and an upgrade message.
+A group is a saved subgraph with a named set of exposed ports and optional exposed parameters. Group instances are ordinary nodes with `type: "group"` and a `group` reference. See [GROUPS.md](GROUPS.md) for creation, nesting, editing and evaluation rules.
+
+```json
+{
+  "id": "stone_base",
+  "name": "Stone Base",
+  "description": "Optional notes.",
+  "inputs": [ { "name": "height_in", "node": "height", "port": "a" } ],
+  "outputs": [ { "name": "height", "node": "height", "port": "out" } ],
+  "params": [ { "name": "rows", "node": "bricks", "param": "rows" } ],
+  "nodes": [ /* internal nodes */ ],
+  "connections": [ /* internal connections */ ]
+}
+```
+
+| Field | Type | Required | Notes |
+|---|---|---|---|
+| `id` | string | yes | Unique group id, 1–64 characters from letters, digits, `_` and `-`, starting with a letter or `_`. Referenced by `nodes[].group`. |
+| `name` | string | yes | Display name, 1–128 characters. |
+| `description` | string | no | Optional notes; omitted when empty. |
+| `inputs` | array | no | Exposed input bindings `{ "name", "node", "port" }`. Names unique. `node` is an internal node id and `port` an input port of that internal node. |
+| `outputs` | array | no | Exposed output bindings `{ "name", "node", "port" }`. Names unique. `node` is an internal node id and `port` an output port of that internal node. |
+| `params` | array | no | Exposed parameters `{ "name", "node", "param" }`. Names unique. `node` must be a built-in or plugin node directly inside the group; `param` must exist on that node type. Instances override them through `nodes[].params`. |
+| `nodes` | array | yes | Internal nodes (same Node schema as top-level nodes, including `type: "group"` for nested groups, with its own `group` reference). Must not be empty. |
+| `connections` | array | no | Internal connections between internal node ports. |
+
+Group rules:
+
+- Internal nodes may be built-in nodes, installed plugin nodes, or nested group nodes. Terminal/output nodes (`material`, `pbr_*` output markers, `map_splitter`) are not allowed inside a group. A node referenced as a layer's `material` cannot be grouped and a group node cannot be a layer material.
+- Group references form a DAG: self-references, missing group ids and nesting cycles are validation errors.
+- Every required input of an internal node must be connected internally or exposed in `inputs`. Group node inputs/outputs have the same type and optional flag as their bound internal ports. Exposed parameter overrides are range/type checked against the target built-in/plugin parameter spec.
+- Evaluation expands group instances deterministically before evaluating built-in/plugin nodes. Internal node ids are kept when free so a single group instance evaluates bit-identically to the equivalent ungrouped graph; colliding ids get a stable hash-derived id.
+
+### Plugin-supplied node types
+
+A node `type` may also be an installed plugin node id (see [PLUGINS.md](PLUGINS.md)). Plugin node ids are resolved from the active plugins folder (`GLAZE_PLUGINS_DIR`, or `plugins/` by default); they are not declared in the `.glaze` file. If a project uses a plugin node whose plugin is missing or was rejected as invalid, validation reports `unknown node type` with the node id. Plugin nodes cannot shadow built-in node ids; their parameter schema comes from the installed spec and is checked with the same strict rule as built-in parameters. A plugin node expands deterministically into built-in template nodes before evaluation.
+
+### Format migration (v1 to v2 to v3)
+
+- **v1 -> v2 (lossless):** a version 1 file has no `layers`; it loads with an empty layer stack, evaluates exactly as before and is written as version 2 the next time it is saved. No node, parameter or position changes. A version 1 file that declares a non-empty `layers` array fails validation (`layers require project format version 2`).
+- **v2 -> v3 (lossless):** a version 2 file has no `groups` and no `nodes[].group`. It loads with an empty `groups` array and no group fields; every existing node, parameter, position, connection and layer is preserved, and validation/evaluation are unchanged. The next save writes version 3. Version 2 files without `layers` remain valid as long as the project has one `material` node (or the fallback marker set); `layers` and `groups` are omitted on save when empty.
+- **v1 files** pass through both migrations in memory (empty layers, empty groups) and save as version 3.
+- A `.glaze` file with `version` below 3 that declares a non-empty `groups` array fails validation (`groups require project format version 3`).
+- A version 2 file read by Glaze v0.3.0 or earlier fails with `E_VERSION` and an upgrade message; a version 3 file read by Glaze v0.5.0 or earlier also fails with `E_VERSION` and an upgrade message.
+- Saving always writes the current format version (`3` in v0.6.0) regardless of the version read.
 
 ### Validation rules
 
@@ -115,7 +158,9 @@ Layer evaluation rules:
 - The graph must be acyclic. A cycle error lists node ids on the cycle.
 - A project must contain a `material` node, or the fallback set `pbr_base_color`, `pbr_height`, `pbr_roughness`, `pbr_metallic`, `pbr_ao` with their inputs connected.
 - With no layers, exactly one `material` node is allowed (the existing rule). With layers, the project needs exactly one base `material` node that no layer references, plus one valid `material` node per layer; a layer material cannot be shared, and every `material` node must be either the base or referenced by one layer.
-- Parameters must match their declared kind and range (numbers, integers, booleans, enum variants, hex colours, gradient stops, curve points). Errors name the node, node type, parameter, value and allowed range.
+- Parameters must match their declared kind and range (numbers, integers, booleans, enum variants, hex colours, gradient stops, curve points). Plugin node parameters are checked against the installed plugin's typed spec. Group exposed parameter overrides are checked against the target internal node's parameter spec. Errors name the node, node type, parameter, value and allowed range.
+- Group definitions, exposed ports/parameters, nested-group references and group-instance connections are validated as described under [Group object](#group-object-format-version-3). Unknown node types (including plugin nodes whose plugin is missing or skipped) are errors, and `group` is only allowed on `type: "group"` nodes.
+- Unknown fields at the project, node, connection, layer and group levels are rejected; unknown parameters are rejected with the valid parameter list.
 
 ### Parameter value encodings
 
@@ -127,7 +172,7 @@ Layer evaluation rules:
 
 ## Determinism
 
-Evaluation visits nodes in deterministic topological order (ready nodes are picked by ascending id), evaluates the base material, then evaluates each layer graph and blends layers in stack order. Every noise node combines the project seed, the node id and the node's `seed` parameter through a fold hash; noise functions use periodic integer-lattice hashes and wrap in both axes; there is no wall clock, threading or unordered map iteration in the evaluation path. The same file, seed, resolution and Glaze build therefore give bit-identical image buffers, PNG bytes and FNV-1a fingerprints. The test suite asserts a golden fingerprint at 128×128, checks that reversing node and connection order does not change output, and checks every post node output and layer preset for determinism and seamless tiling.
+Before the topological pass, group instances and plugin nodes are deterministically expanded into built-in nodes (group internals keep their ids when free to preserve node-id-derived seeds; plugin templates use stable ids). Evaluation then visits nodes in deterministic topological order (ready nodes are picked by ascending id), evaluates the base material, then evaluates each layer graph and blends layers in stack order. Every noise node combines the project seed, the node id and the node's `seed` parameter through a fold hash; noise functions use periodic integer-lattice hashes and wrap in both axes; there is no wall clock, threading or unordered map iteration in the evaluation path. The same file, seed, resolution and Glaze build therefore give bit-identical image buffers, PNG bytes and FNV-1a fingerprints. The test suite asserts a golden fingerprint at 128×128, checks that reversing node and connection order does not change output, and checks every post node output and layer preset for determinism and seamless tiling.
 
 ## Map set export layout
 
@@ -157,7 +202,8 @@ The legacy `glaze render` / `glaze_export` layout above is unchanged in v0.5.0. 
 ## Versioning policy
 
 - `format` stays `"glaze"`. `version` increments only for breaking file changes: renamed or removed fields, changed parameter encodings, new schema that older readers cannot safely ignore, or changed node math that alters golden outputs.
-- Version 2 was introduced in v0.4.0 for the `layers` array. Version 1 files remain readable with an empty layer stack and upgrade on save as described above. v0.5.0 adds no `.glaze` fields and keeps format version 2.
-- Additive changes (new node types, new optional parameters or fields with defaults) keep the version and are listed in [CHANGELOG.md](CHANGELOG.md).
+- Version 2 was introduced in v0.4.0 for the `layers` array. Version 1 files remain readable with an empty layer stack and upgrade on save as described above. v0.5.0 added no `.glaze` fields and kept format version 2.
+- **Version 3 was introduced in v0.6.0** for `groups` and `nodes[].group`. v1 and v2 files load losslessly and upgrade on save as described above.
+- Additive changes (new built-in node types, new optional parameters or fields with defaults) keep the version and are listed in [CHANGELOG.md](CHANGELOG.md). Plugin node types are supplied by installed plugin specs rather than the base format.
 - A newer file on an older binary must fail with `E_VERSION` and an upgrade message. This is tested.
-- Format v2 is the planned stable format for the v1.0.0 milestone (see [ROADMAP.md](ROADMAP.md)) with a compatibility guarantee.
+- Format v3 is the planned stable format for the v1.0.0 milestone (see [ROADMAP.md](ROADMAP.md)) with a compatibility guarantee, including the published v1/v2 migration paths above.

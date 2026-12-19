@@ -10,7 +10,7 @@ use std::path::PathBuf;
 
 fn usage() -> String {
     format!(
-        "glaze-app {}\n\nNative interactive editor for Glaze: node canvas, layers panel, parameter\ninspector, live lit and 2x2 tiled previews, export dialog and linked error list.\n\nUSAGE:\n  glaze-app [OPTIONS]\n\nOPTIONS:\n  --open <FILE>        Open a .glaze project\n  --preset <ID>        Start from a built-in preset (or 'starter')\n  --view <NAME>        Initial state for tests/screenshots: open, edit, export, errors, layers, post\n  --screenshot <PNG>   Save a real window screenshot to PNG and exit\n  --size <WxH>         Window size in pixels (default 1280x800)\n  --frames <N>         Close automatically after N frames (automation/smoke tests)\n  --version            Print the version and exit\n  --help               Print this help and exit\n",
+        "glaze-app {}\n\nNative interactive editor for Glaze: node canvas, layers panel, parameter\ninspector, live lit and 2x2 tiled previews, export dialog and linked error list.\n\nUSAGE:\n  glaze-app [OPTIONS]\n\nOPTIONS:\n  --open <FILE>        Open a .glaze project\n  --preset <ID>        Start from a built-in preset (or 'starter')\n  --view <NAME>        Initial state for tests/screenshots: open, edit, export, errors, layers, post, groups, plugins\n  --screenshot <PNG>   Save a real window screenshot to PNG and exit\n  --size <WxH>         Window size in pixels (default 1280x800)\n  --frames <N>         Close automatically after N frames (automation/smoke tests)\n  --version            Print the version and exit\n  --help               Print this help and exit\n",
         env!("CARGO_PKG_VERSION")
     )
 }
@@ -60,7 +60,7 @@ fn parse_args(args: &[String]) -> Result<Option<AppOptions>, String> {
                 let value = next("--view")?;
                 options.view = AppView::parse(&value).ok_or_else(|| {
                     format!(
-                        "unknown --view '{value}': use open, edit, export, errors, layers or post"
+                        "unknown --view '{value}': use open, edit, export, errors, layers, post, groups or plugins"
                     )
                 })?;
             }
