@@ -57,7 +57,7 @@ Prebuilt archives are attached to the [GitHub release](https://github.com/openco
 
 Each archive contains `glaze`, `glaze-mcp` and `glaze-app` (`.exe` on Windows), the six example `.glaze` materials, the README, the docs and the MIT licence. Verify with `sha256sum -c <asset>.sha256` or `SHA256SUMS.txt`.
 
-Linux binaries are built on Ubuntu 24.04 but need only glibc 2.35 or newer at runtime (the v0.1.0 `glaze` binary's highest symbol version is `GLIBC_2.35`, checked with `readelf --version-info` / `objdump -T`; it ran on Debian 12 with glibc 2.36). Release binaries are unsigned.
+The Linux `glaze` and `glaze-mcp` binaries are built on Ubuntu 24.04 but need only glibc 2.35 or newer at runtime (the v0.1.0 `glaze` binary's highest symbol version is `GLIBC_2.35`, checked with `readelf --version-info` / `objdump -T`; it ran on Debian 12 with glibc 2.36). The published v0.2.0 `glaze-app` binary is different: its highest symbol version is `GLIBC_2.39` (checked the same way), so `glaze-app` as published needs glibc 2.39. Release binaries are unsigned.
 
 From source (Rust stable, tested with rustc 1.100.1):
 
@@ -186,7 +186,7 @@ These are the real limits of v0.2.0. Do not assume more.
 - **Determinism is within one build.** Evaluation uses f32 math and deterministic ordering. Same binary and inputs give bit-identical results. Different CPUs, compilers or future Glaze versions may differ in the last bit of a float; the format version and changelog will mark deliberate node-math changes.
 - **Batch mode is sequential.** `glaze batch` runs jobs one after another on one machine; there is no farm or queue yet.
 - **No thumbnails in project files, no GLB/EXR export.** GLB was optional and is not implemented; EXR is v0.5.0.
-- **Linux glibc floor.** Linux binaries need glibc 2.35 or newer (highest symbol version `GLIBC_2.35` in the v0.1.0 binary; it ran on Debian 12, glibc 2.36). The v0.1.0 report's GLIBC 2.39 claim was wrong and is corrected here.
+- **Linux glibc floor.** The `glaze` and `glaze-mcp` Linux binaries need glibc 2.35 or newer (highest symbol version `GLIBC_2.35` in the v0.1.0 `glaze` binary and in the published v0.2.0 `glaze`/`glaze-mcp` binaries; the v0.1.0 `glaze` binary ran on Debian 12, glibc 2.36, so the v0.1.0 report's GLIBC 2.39 claim was wrong). `glaze-app` v0.2.0 links glibc symbols up to `GLIBC_2.39` (checked with `objdump -T`), so the editor binary as published needs glibc 2.39.
 
 ## Documentation
 

@@ -28,12 +28,13 @@ All notable changes to Glaze are documented here. The format follows Keep a Chan
 
 ### Fixed
 
-- Corrected the overstated Linux binary note from the v0.1.0 report: the published `glaze` v0.1.0 Linux binary does not require GLIBC 2.39. `readelf --version-info` and `objdump -T` show its highest symbol version is `GLIBC_2.35`, and it ran on Debian 12 (glibc 2.36). It is built on Ubuntu 24.04 (glibc 2.39) but does not need that glibc at runtime; the Linux binaries need a glibc-based x86_64 distribution with glibc 2.35 or newer.
+- Corrected the overstated Linux binary note from the v0.1.0 report: the published `glaze` v0.1.0 Linux binary does not require GLIBC 2.39. `readelf --version-info` and `objdump -T` show its highest symbol version is `GLIBC_2.35`, and it ran on Debian 12 (glibc 2.36). It is built on Ubuntu 24.04 (glibc 2.39) but does not need that glibc at runtime; the `glaze` and `glaze-mcp` Linux binaries need a glibc-based x86_64 distribution with glibc 2.35 or newer.
 
 ### Known limits
 
 - The editor was verified only under Xvfb on Linux with Mesa llvmpipe (software Vulkan, CPU). No hardware GPU was available, and there was no real macOS or Windows run; those editor binaries are built by the release workflow but were not launched on real macOS or Windows machines.
 - Release binaries are unsigned (no code signing or notarisation).
+- Linux glibc for the editor binary: in the published v0.2.0 Linux archive, `glaze` and `glaze-mcp` top out at `GLIBC_2.35`, but `glaze-app` links glibc symbols up to `GLIBC_2.39` (checked with `objdump -T` on the published archive), so `glaze-app` as published needs glibc 2.39 (for example Ubuntu 24.04). It was not rebuilt against an older glibc.
 - Editor previews evaluate at up to 256 px and the lit preview at 320 px for responsiveness. Final exports use the chosen size (up to 4096 px).
 - Editor preview evaluation and lit rendering run synchronously on the UI thread, and evaluation is still single-threaded; large graphs can lag on this VM.
 - Other v0.1.0 limits still apply: 47 node types with no mask/scatter/layer stack, CPU evaluation, no EXR/GLB, sequential batch mode.
