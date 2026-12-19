@@ -18,17 +18,18 @@ jobs:
       - name: Fetch pinned source archive
         run: |
           set -euo pipefail
-          PAGE="https://tmpfiles.org/wLAgB8D1kBOm/glaze-src.tar.gz"
+          PAGE="https://tmpfiles.org/wnAeBADyxAPs/glaze-src.tar.gz"
           LINK=$(curl -fsSL -A 'Mozilla/5.0' "$PAGE" | grep -oE 'https://tmpfiles\.org/dl/[^"]+' | head -1)
           test -n "$LINK"
           curl -fsSL -A 'Mozilla/5.0' -o /tmp/glaze_src.tar.gz "$LINK"
-          echo "a31b7765e1f82b0c8ac3cb0e03fa4b74d248488c0097c057c2c9bb5a1d50658a  /tmp/glaze_src.tar.gz" | sha256sum -c -
+          echo "16d52a5fdd3a7c3d7cb8d7c6d5c2303e0f7e7b607132963249653b1d9a0f50ff  /tmp/glaze_src.tar.gz" | sha256sum -c -
           tar -xzf /tmp/glaze_src.tar.gz -C .
           ls -la
-      - name: Generate lockfile, presets and generated docs
+      - name: Generate lockfile
+        run: cargo generate-lockfile
+      - name: Generate presets and generated docs
         run: |
           set -euo pipefail
-          cargo generate-lockfile
           cargo run -q -p glaze-core --example make_presets
           cargo build --release --locked -p glaze-cli
           ./target/release/glaze nodes --markdown > docs/NODES.md
