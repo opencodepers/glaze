@@ -44,17 +44,17 @@ jobs:
           set -euo pipefail
           n=$(find examples/renders -maxdepth 1 -name '*.png' | wc -l)
           echo "top-level showcase PNGs: $n"
-          test "$n" -ge 52
-          for id in brick_wall wood_planks rusted_metal concrete fabric_weave cobblestone worn_pavement terrazzo_tiles deco_starburst; do
+          test "$n" -ge 71
+          for id in brick_wall wood_planks rusted_metal concrete fabric_weave cobblestone worn_pavement terrazzo_tiles deco_starburst painted_metal layered_stone_wall laminated_floor; do
             test -s "examples/renders/${id}_lit.png"
             test -s "examples/renders/${id}_tiled.png"
             test -s "examples/renders/${id}_graph.png"
             test -s "examples/renders/${id}/manifest.json"
           done
-          for id in tile_generator scatter_points scatter_splines splatter starburst pavement brick_variants rounded_polygon arcs rings curve_remap histogram_scan distance slope cavity curvature edge_wear position_mask gradient_mask; do
+          for id in tile_generator scatter_points scatter_splines splatter starburst pavement brick_variants rounded_polygon arcs rings curve_remap histogram_scan distance slope cavity curvature edge_wear position_mask gradient_mask post_levels box_blur finish_sharpen normal_from_height ao_from_height color_grade tonemap map_splitter; do
             test -s "examples/renders/node_${id}.png"
           done
-          for name in editor-open editor-node-edit editor-export editor-errors editor-masks editor-scatter; do
+          for name in editor-open editor-node-edit editor-export editor-errors editor-masks editor-scatter editor-layers editor-post; do
             test -s "examples/renders/${name}.png"
           done
       - name: Commit showcase renders to main
@@ -66,7 +66,7 @@ jobs:
           if git diff --cached --quiet; then
             echo "Showcase already up to date."
           else
-            git commit -m "Build showcase renders for v0.3.0"
+            git commit -m "Build showcase renders for v0.4.0"
             git pull --rebase origin main
             git push origin HEAD:main
           fi
@@ -74,6 +74,6 @@ jobs:
       - name: Upload showcase artifact
         uses: actions/upload-artifact@v4
         with:
-          name: glaze-showcase-v0.3.0
+          name: glaze-showcase-v0.4.0
           path: examples/renders
           if-no-files-found: error
