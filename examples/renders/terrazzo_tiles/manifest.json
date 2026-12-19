@@ -1,0 +1,84 @@
+{
+  "format": "glaze-maps",
+  "version": 1,
+  "generator": "glaze 0.3.0",
+  "material": "Terrazzo Tiles",
+  "resolution": 512,
+  "seed": 203,
+  "normal_convention": "opengl",
+  "data_bit_depth": 8,
+  "files": [
+    {
+      "name": "basecolor",
+      "file": "basecolor.png",
+      "channels": "rgb",
+      "bit_depth": 8,
+      "color_space": "srgb",
+      "width": 512,
+      "height": 512,
+      "fnv1a64": "39503b379a6aa5b3"
+    },
+    {
+      "name": "height",
+      "file": "height.png",
+      "channels": "gray",
+      "bit_depth": 8,
+      "color_space": "linear",
+      "width": 512,
+      "height": 512,
+      "fnv1a64": "5acf5ece37dede65"
+    },
+    {
+      "name": "normal",
+      "file": "normal.png",
+      "channels": "rgb",
+      "bit_depth": 8,
+      "color_space": "linear",
+      "width": 512,
+      "height": 512,
+      "fnv1a64": "9fc193782d0349c4"
+    },
+    {
+      "name": "roughness",
+      "file": "roughness.png",
+      "channels": "gray",
+      "bit_depth": 8,
+      "color_space": "linear",
+      "width": 512,
+      "height": 512,
+      "fnv1a64": "0bcd4c7341af6541"
+    },
+    {
+      "name": "metallic",
+      "file": "metallic.png",
+      "channels": "gray",
+      "bit_depth": 8,
+      "color_space": "linear",
+      "width": 512,
+      "height": 512,
+      "fnv1a64": "afeef7201c22bae9"
+    },
+    {
+      "name": "ao",
+      "file": "ao.png",
+      "channels": "gray",
+      "bit_depth": 8,
+      "color_space": "linear",
+      "width": 512,
+      "height": 512,
+      "fnv1a64": "aa27db100e6f0ab7"
+    },
+    {
+      "name": "orm",
+      "file": "orm.png",
+      "channels": "rgb",
+      "bit_depth": 8,
+      "color_space": "linear",
+      "width": 512,
+      "height": 512,
+      "fnv1a64": "ba8a297db53c145a"
+    }
+  ],
+  "preview_tiled": "preview_tiled.png",
+  "notes": "basecolor is 8-bit sRGB RGB. Data maps are linear 8/16-bit PNG (grayscale for height/roughness/metallic/ao, RGB for normal/orm). normal follows normal_convention. orm packs R=AO, G=roughness, B=metallic. preview_lit.png is a wgpu lit preview written alongside this manifest when previews are enabled."
+}
