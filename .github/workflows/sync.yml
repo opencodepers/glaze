@@ -20,13 +20,14 @@ jobs:
       - name: Download and extract
         run: |
           set -euo pipefail
-          curl -fsSL -A 'Mozilla/5.0 (X11; Linux x86_64)' -e 'https://qu.ax/3c5tf' -o /tmp/sync.tar.gz "${{ inputs.url }}"
+          curl -fsSL -A 'Mozilla/5.0 (X11; Linux x86_64)' -e 'https://qu.ax/arlwx' -o /tmp/sync.tar.gz "${{ inputs.url }}"
           tar -xzf /tmp/sync.tar.gz -C .
       - name: Commit and push
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          rm -f .github/workflows/sync.yml
           git add -A
-          if git diff --cached --quiet; then echo nothing to commit; else git commit -m "Sync Glaze v0.4.0 source [skip ci]"; fi
+          if git diff --cached --quiet; then echo nothing to commit; else git commit -m "Update release and showcase workflows for v0.4.0, remove temp sync [skip ci]"; fi
           git push origin HEAD:main
