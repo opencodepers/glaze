@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing tag to release (must point at a commit on main), for example v0.4.0"
+        description: "Existing tag to release (must point at a commit on main), for example v0.7.0"
         required: true
-        default: "v0.4.0"
+        default: "v0.7.0"
 
 permissions:
   contents: write
@@ -60,7 +60,7 @@ jobs:
         with:
           name: release-body
           path: release_body.md
-          if-no-files-found: error
+          if-no-files-found: errorc
 
   build:
     name: Build ${{ matrix.target }}
@@ -95,7 +95,7 @@ jobs:
           V="${{ needs.meta.outputs.version }}"
           NAME="glaze-v${V}-${{ matrix.target }}"
           STAGE="dist/${NAME}"
-          mkdir -p "$STAGE/docs" "$STAGE/examples/materials"
+          mkdir -p "$STAGE/docs" "$STAGE/examples/materials" "$STAGE/examples/library" "$STAGE/examples/batch" "$STAGE/plugins"
           if [ "${{ runner.os }}" = "Windows" ]; then
             cp target/release/glaze.exe "$STAGE/"
             cp target/release/glaze-mcp.exe "$STAGE/"
@@ -103,6 +103,9 @@ jobs:
             cp README.md LICENSE "$STAGE/"
             cp docs/*.md "$STAGE/docs/"
             cp examples/materials/*.glaze "$STAGE/examples/materials/"
+            cp examples/library/*.glaze examples/library/README.md "$STAGE/examples/library/"
+            cp examples/batch/jobs.json "$STAGE/examples/batch/"
+            cp plugins/*.json "$STAGE/plugins/"
             7z a -tzip "dist/${NAME}.zip" "./${STAGE}" > /dev/null
           else
             cp target/release/glaze "$STAGE/"
@@ -111,6 +114,9 @@ jobs:
             cp README.md LICENSE "$STAGE/"
             cp docs/*.md "$STAGE/docs/"
             cp examples/materials/*.glaze "$STAGE/examples/materials/"
+            cp examples/library/*.glaze examples/library/README.md "$STAGE/examples/library/"
+            cp examples/batch/jobs.json "$STAGE/examples/batch/"
+            cp plugins/*.json "$STAGE/plugins/"
             tar -C dist -czf "dist/${NAME}.tar.gz" "$NAME"
           fi
           ls -lh dist/
@@ -170,7 +176,7 @@ jobs:
           cd assets
           for a in "glaze-v${V}-linux-x86_64.tar.gz" "glaze-v${V}-macos-arm64.tar.gz" "glaze-v${V}-windows-x86_64.zip" "glaze-v${V}-source.tar.gz"; do
             test -s "$a" || { echo "missing asset $a"; exit 1; }
-            sha256sum "$a" > "${a}.sha256"
+            sha256sum "$a" > "$t{a}.sha256"
           done
           sha256sum "glaze-v${V}-linux-x86_64.tar.gz" "glaze-v${V}-macos-arm64.tar.gz" "glaze-v${V}-windows-x86_64.zip" "glaze-v${V}-source.tar.gz" > SHA256SUMS.txt
           cat SHA256SUMS.txt
@@ -197,11 +203,13 @@ jobs:
           test -f "../smoke/glaze-v${V}-windows-x86_64/glaze-mcp.exe"
           test -f "../smoke/glaze-v${V}-windows-x86_64/glaze-app.exe"
           test -f "../smoke/glaze-v${V}-source/Cargo.toml"
+          test -f "../smoke/glaze-v${V}-linux-x86_64/examples/library/brick_sample.glaze"
+          test -f "../smoke/glaze-v${V}-linux-x86_64/examples/batch/jobs.json"
           "../smoke/glaze-v${V}-linux-x86_64/glaze" --version
           "../smoke/glaze-v${V}-linux-x86_64/glaze-app" --version
           "../smoke/glaze-v${V}-linux-x86_64/glaze" tile-check "../smoke/glaze-v${V}-source/examples/materials/brick_wall.glaze" --size 96 --json > /dev/null
           printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"smoke","version":"1"}}}' | ../smoke/glaze-v${V}-linux-x86_64/glaze-mcp > ../mcp_smoke.json
-          grep -q '"serverInfo"' ../mcp_smoke.json
+          grep -q '"serverInfo'
           echo "Smoke test passed: all archives extracted, all checksums verified."
       - name: Publish GitHub release
         shell: bash
