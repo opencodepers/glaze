@@ -5,7 +5,10 @@ on:
     branches: [main]
     paths:
       - "examples/materials/**"
+      - "examples/library/**"
+      - "examples/batch/**"
       - "examples/nodes/**"
+      - "plugins/**"
       - "crates/**"
       - "scripts/build-showcase.sh"
       - ".github/workflows/showcase.yml"
@@ -44,8 +47,8 @@ jobs:
           set -euo pipefail
           n=$(find examples/renders -maxdepth 1 -name '*.png' | wc -l)
           echo "top-level showcase PNGs: $n"
-          test "$n" -ge 71
-          for id in brick_wall wood_planks rusted_metal concrete fabric_weave cobblestone worn_pavement terrazzo_tiles deco_starburst painted_metal layered_stone_wall laminated_floor; do
+          test "$n" -ge 82
+          for id in brick_wall wood_planks rusted_metal concrete fabric_weave cobblestone worn_pavement terrazzo_tiles deco_starburst painted_metal engine_trim layered_stone_wall laminated_floor terrain_material; do
             test -s "examples/renders/${id}_lit.png"
             test -s "examples/renders/${id}_tiled.png"
             test -s "examples/renders/${id}_graph.png"
@@ -54,12 +57,15 @@ jobs:
           for id in tile_generator scatter_points scatter_splines splatter starburst pavement brick_variants rounded_polygon arcs rings curve_remap histogram_scan distance slope cavity curvature edge_wear position_mask gradient_mask post_levels box_blur finish_sharpen normal_from_height ao_from_height color_grade tonemap map_splitter; do
             test -s "examples/renders/node_${id}.png"
           done
-          for name in editor-open editor-node-edit editor-export editor-errors editor-masks editor-scatter editor-layers editor-post; do
+          for name in editor-open editor-node-edit editor-export editor-export-panel editor-errors editor-masks editor-scatter editor-layers editor-post editor-groups editor-plugins editor-library editor-batch; do
             test -s "examples/renders/${name}.png"
+          done
+          for f in examples/renders/library/brick_sample.png examples/renders/library/painted_metal_sample.png examples/renders/library/wood_sample.png examples/renders/library/terrain_sample.png; do
+            test -s "$f"
           done
       - name: Upload showcase artifact
         uses: actions/upload-artifact@v4
         with:
-          name: glaze-showcase-v0.4.0
+          name: glaze-showcase-v0.7.0
           path: examples/renders
           if-no-files-found: error
