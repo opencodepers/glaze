@@ -1,7 +1,7 @@
 {
   "format": "glaze-maps",
   "version": 1,
-  "generator": "glaze 0.1.0",
+  "generator": "glaze 0.2.0",
   "material": "Cobblestone",
   "resolution": 512,
   "seed": 606,
