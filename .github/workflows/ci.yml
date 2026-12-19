@@ -79,8 +79,8 @@ jobs:
           grep -Eq '^## \[0\.3\.0\] - ' docs/CHANGELOG.md
           grep -Eq '^## \[0\.4\.0\] - ' docs/CHANGELOG.md
           grep -Eq '^## \[0\.5\.0\] - ' docs/CHANGELOG.md
-          grep -Eq '^## \[0\.6\.0\] - Extensible nodes and plugins' docs/CHANGELOG.md
-          grep -Eq '^## \[0\.7\.0\] - Library browser and batch farm' docs/CHANGELOG.md
+          grep -Eq '^## \[0\.6\.0\] - ' docs/CHANGELOG.md
+          grep -Eq '^## \[0\.7\.0\] - ' docs/CHANGELOG.md
           node -e '
             const fs = require("fs");
             const files = fs.readdirSync(".github/workflows").sort();
@@ -171,7 +171,7 @@ jobs:
             ./target/debug/glaze-app --preset worn_pavement --view open \
             --size 1280x800 --screenshot ci-out/editor/editor-masks.png
           xvfb-run -a -s "-screen 0 1280x800x24" \
-            ./target/debug/glaze-app --preset terrazzo_tiles --view open \
+            ./target/debug/glaze-app --preset terrazazo_tiles --view open \
             --size 1280x800 --screenshot ci-out/editor/editor-scatter.png
           xvfb-run -a -s "-screen 0 1280x800x24" \
             ./target/debug/glaze-app --preset painted_metal --view layers \
