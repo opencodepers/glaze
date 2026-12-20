@@ -1097,7 +1097,21 @@ impl GlazeApp {
 
     fn settings_ui(&mut self, ui: &mut Ui, ctx: &egui::Context) {
         let p = primer::pal(ui);
-        primer::panel_header(ui, "gear-16", "Appearance");
+        ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+            primer::paint_icon(ui.painter(), rect, "gear-16", p.fg_muted);
+            ui.add_space(2.0);
+            ui.label(
+                RichText::new("Appearance")
+                    .font(primer::semibold_font(primer::TEXT_SM))
+                    .color(p.fg_default),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if primer::tiny_icon_button(ui, "x-16", "Close Settings").clicked() {
+                    self.show_settings = false;
+                }
+            });
+        });
         primer::caption(
             ui,
             "Glaze uses the GitHub Primer design system. Follow the system setting or pick a theme for this device.",
@@ -2547,6 +2561,9 @@ impl GlazeApp {
                     .color(p.fg_default),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if primer::tiny_icon_button(ui, "x-16", "Close Groups").clicked() {
+                    self.show_groups_panel = false;
+                }
                 primer::badge(
                     ui,
                     &format!(
@@ -2890,6 +2907,9 @@ impl GlazeApp {
                     .color(p.fg_default),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if primer::tiny_icon_button(ui, "x-16", "Close Plugins").clicked() {
+                    self.show_plugins_panel = false;
+                }
                 if primer::small_button_icon(ui, "Reload", "sync-16")
                     .on_hover_text("Reload plugin specs from the plugins folder")
                     .clicked()
@@ -3378,6 +3398,9 @@ impl GlazeApp {
                     .color(p.fg_default),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if primer::tiny_icon_button(ui, "x-16", "Close Library").clicked() {
+                    self.show_library_panel = false;
+                }
                 if primer::small_button_icon(ui, "Refresh", "sync-16")
                     .on_hover_text("Rescan the source folder and refresh thumbnails")
                     .clicked()
@@ -3893,15 +3916,20 @@ impl GlazeApp {
                     .color(p.fg_default),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if primer::tiny_icon_button(ui, "x-16", "Close Batch farm").clicked() {
+                    self.show_batch_panel = false;
+                }
                 if primer::primary_button_enabled(ui, !self.batch.running, "Start", Some("play-16"))
                     .clicked()
                 {
                     act = Some(Act::Start);
                 }
-                if primer::danger_button(ui, "Stop", Some("stop-16"))
-                    .clicked()
-                    && self.batch.running
-                {
+                let stop_resp = if self.batch.running {
+                    primer::danger_button(ui, "Stop", Some("stop-16"))
+                } else {
+                    primer::button_enabled(ui, false, "Stop", Some("stop-16"))
+                };
+                if stop_resp.clicked() && self.batch.running {
                     act = Some(Act::Stop);
                 }
                 if primer::button_enabled(ui, !self.batch.running, "Load", Some("file-directory-16"))
@@ -4519,10 +4547,13 @@ impl eframe::App for GlazeApp {
 
         if self.show_groups_panel {
             egui::Window::new("Groups")
+                .title_bar(false)
                 .frame(primer::dialog_frame(ctx))
                 .default_pos(egui::pos2(648.0, 112.0))
                 .default_size(egui::vec2(392.0, 540.0))
                 .min_width(320.0)
+                .max_height(680.0)
+                .vscroll(true)
                 .resizable(true)
                 .show(ctx, |ui| {
                     self.groups_panel_ui(ui);
@@ -4530,10 +4561,13 @@ impl eframe::App for GlazeApp {
         }
         if self.show_plugins_panel {
             egui::Window::new("Plugins")
+                .title_bar(false)
                 .frame(primer::dialog_frame(ctx))
                 .default_pos(egui::pos2(648.0, 112.0))
                 .default_size(egui::vec2(392.0, 500.0))
                 .min_width(320.0)
+                .max_height(680.0)
+                .vscroll(true)
                 .resizable(true)
                 .show(ctx, |ui| {
                     self.plugins_panel_ui(ui);
@@ -4541,10 +4575,13 @@ impl eframe::App for GlazeApp {
         }
         if self.show_library_panel {
             egui::Window::new("Library")
+                .title_bar(false)
                 .frame(primer::dialog_frame(ctx))
                 .default_pos(egui::pos2(500.0, 112.0))
                 .default_size(egui::vec2(660.0, 620.0))
                 .min_width(520.0)
+                .max_height(700.0)
+                .vscroll(true)
                 .resizable(true)
                 .show(ctx, |ui| {
                     self.library_panel_ui(ui, ctx);
@@ -4552,10 +4589,13 @@ impl eframe::App for GlazeApp {
         }
         if self.show_batch_panel {
             egui::Window::new("Batch farm")
+                .title_bar(false)
                 .frame(primer::dialog_frame(ctx))
                 .default_pos(egui::pos2(500.0, 112.0))
                 .default_size(egui::vec2(680.0, 600.0))
                 .min_width(520.0)
+                .max_height(700.0)
+                .vscroll(true)
                 .resizable(true)
                 .show(ctx, |ui| {
                     self.batch_panel_ui(ui);
@@ -4563,9 +4603,10 @@ impl eframe::App for GlazeApp {
         }
         if self.show_settings {
             egui::Window::new("Settings")
+                .title_bar(false)
                 .frame(primer::dialog_frame(ctx))
                 .default_pos(egui::pos2(470.0, 140.0))
-                .default_size(egui::vec2(420.0, 260.0))
+                .default_size(egui::vec2(420.0, 280.0))
                 .min_width(360.0)
                 .resizable(false)
                 .collapsible(false)
