@@ -1,6 +1,6 @@
 # Glaze roadmap
 
-Glaze is built milestone by milestone. Each heading has the form `## vX.Y.Z - Title`; the release workflow reads the title for the matching `vX.Y.Z` tag. v1.0.0 reached parity with the big material tools; v1.1.0 starts the 1.x follow-up line.
+Glaze is built milestone by milestone. Each heading has the form `## vX.Y.Z - Title`; the release workflow reads the title for the matching `vX.Y.Z` tag. v1.0.0 reached parity with the big material tools; v1.1.0 and v1.2.0 continue the 1.x follow-up line.
 
 ## v0.1.0 - Graph core, PBR maps and CLI/MCP
 
@@ -128,6 +128,35 @@ These items were in the v1.0.0 sketch or earlier leftovers and are **not shipped
 - Remote or headless render workers and a distributed queue (batch farm runs locally). **Still open after v1.1.0.**
 - Editor UI for star ratings, favourites and library packs, and a live per-job progress bar in the Batch panel (the CLI/core features ship; the editor panels do not expose them yet). **Shipped in v1.1.0.**
 - 4K preset coverage for heavier presets on low-memory machines (memory-aware tiling or streaming evaluation). **Still open after v1.1.0.**
+
+## v1.2.0 - GitHub Primer UI
+
+Shipped. This release.
+
+- **Primer theme module.** New `primer` module in `glaze-app` carries GitHub Primer tokens from `@primer/primitives` 11.10.1 (functional light and dark colour roles for foreground, background, border, accent, success, attention, danger and controls; type scale 12/14/16/20/32/40px; 4px spacing scale; 3/6/12px radii; 28/32/40px control heights). The editor uses Primer's system font stack (platform UI sans and monospace fonts with egui fallbacks). Tokens are pinned by unit tests against the upstream light and dark values.
+- **Every surface restyled with Primer components.** Native egui ports of Primer buttons (default, primary, danger, invisible, small, icon), underline tabs, toggle switch, checkbox, text input, badges, notices, cards, list rows, thin rules, progress bars and dialogs replace the previous ad-hoc colours and controls. The toolbar, node canvas chrome, Layers, parameter inspector, project settings, error list, Library, Batch, Groups, Plugins, Export dialog, Settings window and status bar all use the active palette and components. The canvas uses inset and muted neutrals, tinted node headers, category accent stripes, selected/error borders and muted wires.
+- **Real Octicons, no typed glyphs or emoji.** 63 real 16px Octicon SVGs from `@primer/octicons` 19.44.0 are committed under `crates/glaze-app/assets/octicons/` with the licence; white 64px PNG rasters are embedded and tinted with Primer foreground tokens at draw time. Every toolbar, panel, list, rating, favourite, dialog and status icon is an Octicon; typed glyph and emoji icon buttons are gone.
+- **Working light, dark and system appearance.** System is the default and follows the OS theme; Light and Dark override and persist to `glaze/settings.json` (`GLAZE_SETTINGS_PATH` overrides the path). The toolbar has a quick sun/moon toggle and a Settings button; the Settings window (`--view settings`) offers System/Light/Dark tabs and palette swatches. `glaze-app --theme system|light|dark` overrides the mode for one run. Both modes are contrast-checked by token tests.
+- **Real screenshots in both modes.** The editor window is captured under Xvfb with Mesa llvmpipe (software Vulkan) on the GitHub Actions Ubuntu runner as `editor-light.png` and `editor-dark.png`, inspected, and added to the Showcase inventory (15 editor screenshots). The UI smoke suite checks the light and dark screenshots and the Settings view. No timing claim is made for this release; no new performance number was measured on VM `358t8yl4um`.
+- **Docs and tests.** New [DESIGN.md](DESIGN.md) records the Primer token sources, components, Octicons pipeline, appearance behaviour, verification and limits. README, docs index, user guide, changelog and CI docs checks are updated for 1.2.0. Unit tests cover tokens, theme parsing/resolution, scales, embedded icons and checkbox/toggle helpers; UI smoke tests cover light/dark/settings. Workspace suite: 155 tests.
+
+### v1.2.0 known limits
+
+- No hardware GPU was available; the light/dark screenshots and UI tests ran only under Xvfb with Mesa llvmpipe (software Vulkan) on Linux. Hardware GPU rendering and hardware timing are not verified.
+- macOS and Windows builds are produced by CI but were not launched here. All binaries are unsigned.
+- Primer React is not embedded: this is a native Rust/egui port of Primer tokens and component visuals. Components not used by the editor are not ported. Mona Sans is not bundled; platform UI fonts with egui fallbacks are used, so glyph shapes vary slightly by OS. Native OS file dialogs do not follow Primer colours.
+- Functionality, CLI, MCP (34 tools) and `.glaze` format v3 are unchanged apart from the new `--theme` flag and `settings` view.
+
+### After v1.2.0
+
+These items remain open and are not half-built:
+
+- [ ] Optional GPU compute path for material evaluation with CPU fallback (only lit previews use wgpu; map generation is CPU-only).
+- [ ] Cross-project plugin packs / plugin registry (plugins remain folder-local declarative JSON specs; library packs carry materials, not plugins).
+- [ ] Remote or headless render workers and a distributed queue (the batch farm runs locally).
+- [ ] 4K preset coverage for heavier presets on low-memory machines (memory-aware tiling or streaming evaluation).
+- [ ] Editor Batch panel controls for resume and log folders (the editor runs all queued jobs fresh and does not expose `--resume` or `--logs` yet; the CLI and core expose them).
+- [ ] Bundle a licensed web font if Cudic wants exact Mona Sans glyphs on every OS instead of the Primer system font stack.
 
 ## v1.1.0 - Editor workflow and parallel evaluation
 

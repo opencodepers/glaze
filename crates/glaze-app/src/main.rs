@@ -5,12 +5,13 @@
 //! or `--preset brick_wall`. `--screenshot out.png`, `--frames N` and `--view` drive the
 //! same window headlessly for UI smoke tests and showcase screenshots under Xvfb.
 
-use glaze_app::{run_app, AppOptions, AppView};
+use glaze_app::{run_app, AppOptions, AppView, ThemeMode};
 use std::path::PathBuf;
 
 fn usage() -> String {
     format!(
-        "glaze-app {}\n\nNative interactive editor for Glaze: node canvas, layers panel, parameter\ninspector, live lit and 2x2 tiled previews, export dialog and linked error list.\n\nUSAGE:\n  glaze-app [OPTIONS]\n\nOPTIONS:\n  --open <FILE>        Open a .glaze project\n  --preset <ID>        Start from a built-in preset (or 'starter')\n  --view <NAME>        Initial state for tests/screenshots: open, edit, export, errors, layers, post, groups, plugins, library, batch
+        "glaze-app {}\n\nNative interactive editor for Glaze: node canvas, layers panel, parameter\ninspector, live lit and 2x2 tiled previews, export dialog and linked error list.\n\nUSAGE:\n  glaze-app [OPTIONS]\n\nOPTIONS:\n  --open <FILE>        Open a .glaze project\n  --preset <ID>        Start from a built-in preset (or 'starter')\n  --view <NAME>        Initial state for tests/screenshots: open, edit, export, errors, layers, post, groups, plugins, library, batch, settings
+  --theme <MODE>       Appearance override: system (default), light or dark
   --library-source <DIR>  Library source folder for the Library panel
   --library-dir <DIR>     Library cache folder (default .glaze-library)
   --jobs-file <FILE>      Batch job file for the Batch panel\n  --screenshot <PNG>   Save a real window screenshot to PNG and exit\n  --size <WxH>         Window size in pixels (default 1280x800)\n  --frames <N>         Close automatically after N frames (automation/smoke tests)\n  --version            Print the version and exit\n  --help               Print this help and exit\n",
@@ -63,9 +64,15 @@ fn parse_args(args: &[String]) -> Result<Option<AppOptions>, String> {
                 let value = next("--view")?;
                 options.view = AppView::parse(&value).ok_or_else(|| {
                     format!(
-                        "unknown --view '{value}': use open, edit, export, errors, layers, post, groups, plugins, library or batch"
+                        "unknown --view '{value}': use open, edit, export, errors, layers, post, groups, plugins, library, batch or settings"
                     )
                 })?;
+            }
+            "--theme" => {
+                let value = next("--theme")?;
+                options.theme = Some(ThemeMode::parse(&value).ok_or_else(|| {
+                    format!("unknown --theme '{value}': use system, light or dark")
+                })?);
             }
             "--library-source" => {
                 options.library_source = Some(PathBuf::from(next("--library-source")?))

@@ -306,6 +306,75 @@ fn window_shows_export_dialog_and_error_list() {
 }
 
 #[test]
+fn window_renders_light_dark_appearance_and_settings() {
+    if !have_display() {
+        return;
+    }
+    let mut means = Vec::new();
+    for (mode, expected_theme) in [("light", "light"), ("dark", "dark")] {
+        let shot = temp_out(&format!("editor-theme-{mode}"));
+        let stdout = run_automated(&[
+            "--preset",
+            "brick_wall",
+            "--view",
+            "open",
+            "--theme",
+            mode,
+            "--size",
+            "1280x800",
+            "--screenshot",
+            shot.to_str().unwrap(),
+        ]);
+        let fields = smoke_line(&stdout);
+        assert_eq!(fields.get("view").map(String::as_str), Some("open"));
+        assert_eq!(
+            fields.get("theme").map(String::as_str),
+            Some(expected_theme)
+        );
+        assert_eq!(
+            fields.get("settings_theme").map(String::as_str),
+            Some(expected_theme)
+        );
+        assert_real_ui_screenshot(&shot, 1280, 800);
+        let (_, _, pixels) = read_png(&shot);
+        let step = (pixels.len() / 8192).max(3);
+        let mut sum = 0u64;
+        let mut n = 0u64;
+        let mut i = 0;
+        while i + 2 < pixels.len() {
+            sum += pixels[i] as u64 + pixels[i + 1] as u64 + pixels[i + 2] as u64;
+            n += 3;
+            i += step;
+        }
+        means.push(sum as f64 / n as f64);
+        let _ = std::fs::remove_file(&shot);
+    }
+    assert!(
+        means[0] > means[1] + 40.0,
+        "light theme should be clearly brighter than dark theme: {means:?}"
+    );
+
+    let settings_shot = temp_out("editor-settings-view");
+    let stdout = run_automated(&[
+        "--preset",
+        "starter",
+        "--view",
+        "settings",
+        "--theme",
+        "light",
+        "--size",
+        "1280x800",
+        "--screenshot",
+        settings_shot.to_str().unwrap(),
+    ]);
+    let fields = smoke_line(&stdout);
+    assert_eq!(fields.get("view").map(String::as_str), Some("settings"));
+    assert_eq!(fields.get("theme").map(String::as_str), Some("light"));
+    assert_real_ui_screenshot(&settings_shot, 1280, 800);
+    let _ = std::fs::remove_file(&settings_shot);
+}
+
+#[test]
 fn window_runs_fixed_frames_without_screenshot() {
     if !have_display() {
         return;

@@ -5,8 +5,9 @@
 //! [`run_export`] is pure filesystem work over a [`Project`] and is unit tested
 //! headless; the panel in [`ExportDialog::ui`] only edits [`ExportSettings`].
 
+use crate::primer;
 use eframe::egui;
-use egui::{Color32, RichText};
+use egui::RichText;
 use glaze_core::error::{GlazeError, Result};
 use glaze_core::eval::evaluate;
 use glaze_core::export::{self, NormalConvention};
@@ -263,21 +264,42 @@ impl ExportDialog {
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
-            .default_width(500.0)
+            .title_bar(false)
+            .frame(primer::dialog_frame(ctx))
+            .default_width(520.0)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
-                ui.label(RichText::new(format!("Project: {}", project.name)).strong());
-                ui.add_space(4.0);
-                egui::Grid::new("export-grid").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
-                    ui.label("Destination");
+                let p = primer::pal(ui);
+                ui.set_width(500.0);
+                ui.horizontal(|ui| {
+                    let (rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+                    primer::paint_icon(ui.painter(), rect, "upload-16", p.fg_muted);
+                    ui.add_space(2.0);
+                    ui.label(
+                        RichText::new("Export interchange")
+                            .font(primer::semibold_font(primer::TEXT_MD))
+                            .color(p.fg_default),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if primer::icon_button(ui, "x-16", "Close").clicked() {
+                            self.show = false;
+                        }
+                    });
+                });
+                primer::caption(ui, format!("Project: {}", project.name));
+                ui.add_space(8.0);
+                primer::thin_rule(ui);
+                ui.add_space(8.0);
+                egui::Grid::new("export-grid").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
+                    ui.label(RichText::new("Destination").small().color(p.fg_muted));
                     ui.horizontal(|ui| {
-                        if ui.add(egui::TextEdit::singleline(&mut self.out_dir_text).desired_width(290.0)).changed() {
+                        if primer::text_edit(ui, &mut self.out_dir_text, "export folder", 310.0).changed() {
                             let trimmed = self.out_dir_text.trim();
                             if !trimmed.is_empty() {
                                 self.settings.out_dir = PathBuf::from(trimmed);
                             }
                         }
-                        if ui.button("Browse...").clicked() {
+                        if primer::small_button_icon(ui, "Browse...", "file-directory-16").clicked() {
                             if let Some(dir) = rfd::FileDialog::new().pick_folder() {
                                 self.settings.out_dir = dir;
                                 self.out_dir_text = self.settings.out_dir.display().to_string();
@@ -286,9 +308,10 @@ impl ExportDialog {
                     });
                     ui.end_row();
 
-                    ui.label("Target");
+                    ui.label(RichText::new("Target").small().color(p.fg_muted));
                     egui::ComboBox::from_id_salt("export-target")
                         .selected_text(self.settings.target.as_str())
+                        .width(180.0)
                         .show_ui(ui, |ui| {
                             for t in [ExportTarget::Unity, ExportTarget::Unreal, ExportTarget::Gltf, ExportTarget::Usd, ExportTarget::Generic] {
                                 ui.selectable_value(&mut self.settings.target, t, t.as_str());
@@ -296,9 +319,10 @@ impl ExportDialog {
                         });
                     ui.end_row();
 
-                    ui.label("Format");
+                    ui.label(RichText::new("Format").small().color(p.fg_muted));
                     egui::ComboBox::from_id_salt("export-format")
                         .selected_text(self.settings.format.as_str())
+                        .width(180.0)
                         .show_ui(ui, |ui| {
                             for f in [ImageFormat::Png8, ImageFormat::Png16, ImageFormat::ExrHalf, ImageFormat::ExrFloat, ImageFormat::Tiff8, ImageFormat::Tiff16] {
                                 ui.selectable_value(&mut self.settings.format, f, f.as_str());
@@ -306,9 +330,10 @@ impl ExportDialog {
                         });
                     ui.end_row();
 
-                    ui.label("Colour space");
+                    ui.label(RichText::new("Colour space").small().color(p.fg_muted));
                     egui::ComboBox::from_id_salt("export-color-space")
                         .selected_text(self.settings.color_space.as_str())
+                        .width(180.0)
                         .show_ui(ui, |ui| {
                             for c in [ColorSpaceMode::Auto, ColorSpaceMode::Linear, ColorSpaceMode::Srgb] {
                                 ui.selectable_value(&mut self.settings.color_space, c, c.as_str());
@@ -316,50 +341,53 @@ impl ExportDialog {
                         });
                     ui.end_row();
 
-                    ui.label("Map size");
+                    ui.label(RichText::new("Map size").small().color(p.fg_muted));
                     ui.horizontal(|ui| {
                         ui.add(egui::DragValue::new(&mut self.settings.size).range(64..=4096).speed(8));
-                        ui.label("px (square, 64-4096)");
+                        primer::caption(ui, "px (square, 64-4096)");
                     });
                     ui.end_row();
 
-                    ui.label("Normal map");
+                    ui.label(RichText::new("Normal map").small().color(p.fg_muted));
                     ui.horizontal(|ui| {
                         ui.radio_value(&mut self.settings.convention, NormalConvention::OpenGl, "OpenGL");
                         ui.radio_value(&mut self.settings.convention, NormalConvention::DirectX, "DirectX");
-                        ui.label("(engine targets set their convention)");
+                        primer::caption(ui, "(engine targets set their convention)");
                     });
                     ui.end_row();
 
-                    ui.label("Material");
-                    ui.checkbox(&mut self.settings.material, "Write portable material (glTF .gltf / USD .usda)");
+                    ui.label(RichText::new("Material").small().color(p.fg_muted));
+                    primer::toggle(ui, &mut self.settings.material, "Write portable material (glTF .gltf / USD .usda)");
                     ui.end_row();
 
-                    ui.label("Previews");
+                    ui.label(RichText::new("Previews").small().color(p.fg_muted));
                     ui.horizontal(|ui| {
-                        ui.checkbox(&mut self.settings.previews, "Write tiled + lit previews");
+                        primer::toggle(ui, &mut self.settings.previews, "Write tiled + lit previews");
                         ui.add_enabled_ui(self.settings.previews, |ui| {
-                            ui.label("lit size");
+                            primer::caption(ui, "lit size");
                             ui.add(egui::DragValue::new(&mut self.settings.preview_size).range(64..=2048).speed(8));
                         });
                     });
                     ui.end_row();
                 });
 
-                ui.add_space(6.0);
+                ui.add_space(8.0);
+                primer::thin_rule(ui);
+                ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Maps").strong());
-                    if ui.small_button("All").clicked() {
+                    primer::subheading(ui, "Maps");
+                    if primer::small_button(ui, "All").clicked() {
                         self.settings.maps = MAP_KEYS.iter().map(|s| s.to_string()).collect();
                     }
-                    if ui.small_button("None").clicked() {
+                    if primer::small_button(ui, "None").clicked() {
                         self.settings.maps.clear();
                     }
                 });
+                ui.add_space(4.0);
                 ui.horizontal_wrapped(|ui| {
                     for key in MAP_KEYS {
                         let mut on = self.settings.maps.iter().any(|m| m == key);
-                        if ui.checkbox(&mut on, key).changed() {
+                        if primer::toggle(ui, &mut on, key) {
                             if on {
                                 self.settings.maps.push(key.to_string());
                             } else {
@@ -369,48 +397,55 @@ impl ExportDialog {
                     }
                 });
 
-                ui.add_space(6.0);
-                ui.label(RichText::new("Files to write").strong());
+                ui.add_space(8.0);
+                primer::subheading(ui, "Files to write");
+                ui.add_space(4.0);
                 let planned = planned_files(project, &self.settings);
                 if planned.is_empty() {
-                    ui.label(RichText::new("Select at least one map.").color(Color32::from_rgb(220, 190, 120)));
+                    primer::notice(ui, primer::NoticeKind::Warning, "Select at least one map.");
                 } else {
-                    egui::ScrollArea::vertical().max_height(128.0).show(ui, |ui| {
-                        for f in &planned {
-                            ui.monospace(format!("  {f}"));
-                        }
+                    primer::card(ui).show(ui, |ui| {
+                        egui::ScrollArea::vertical().max_height(112.0).auto_shrink([false, true]).show(ui, |ui| {
+                            for f in &planned {
+                                ui.label(RichText::new(f).monospace().small().color(p.fg_muted));
+                            }
+                        });
                     });
                 }
 
                 ui.add_space(8.0);
+                primer::thin_rule(ui);
+                ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    if ui.button(RichText::new("Export").strong()).clicked() {
+                    if primer::primary_button(ui, "Export", Some("upload-16")).clicked() {
                         self.last_result = Some(run_export(project, &self.settings));
                         exported = self.last_result.as_ref().map(|r| r.is_ok()).unwrap_or(false);
                     }
-                    if ui.button("Close").clicked() {
+                    if primer::button(ui, "Close").clicked() {
                         self.show = false;
                     }
                 });
 
                 if let Some(result) = &self.last_result {
-                    ui.add_space(4.0);
+                    ui.add_space(8.0);
                     match result {
                         Ok(summary) => {
-                            ui.colored_label(Color32::from_rgb(120, 210, 140), summary.one_line());
+                            primer::notice(ui, primer::NoticeKind::Success, &summary.one_line());
+                            ui.add_space(4.0);
                             for f in &summary.files {
-                                ui.monospace(format!("  {f}"));
+                                ui.label(RichText::new(format!("  {f}")).monospace().small().color(p.fg_muted));
                             }
                             if summary.software {
-                                ui.label(
-                                    RichText::new("Note: the lit preview used a software rasteriser (no hardware GPU).")
-                                        .small()
-                                        .color(Color32::from_rgb(220, 190, 120)),
+                                ui.add_space(4.0);
+                                primer::notice(
+                                    ui,
+                                    primer::NoticeKind::Warning,
+                                    "The lit preview used a software rasteriser (no hardware GPU).",
                                 );
                             }
                         }
                         Err(e) => {
-                            ui.colored_label(Color32::from_rgb(240, 100, 100), e.one_line());
+                            primer::notice(ui, primer::NoticeKind::Danger, &e.one_line());
                         }
                     }
                 }

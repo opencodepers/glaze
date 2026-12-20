@@ -8,7 +8,7 @@ required=(
   README.md docs/README.md docs/USER_GUIDE.md docs/FORMAT.md docs/API.md
   docs/MIGRATION.md docs/TUTORIALS.md docs/PARITY.md docs/NODES.md docs/MCP.md
   docs/CLI.md docs/LIBRARY.md docs/BATCH.md docs/EXPORT.md docs/GROUPS.md
-  docs/PLUGINS.md docs/ROADMAP.md docs/CHANGELOG.md docs/PERFORMANCE.md
+  docs/PLUGINS.md docs/DESIGN.md docs/ROADMAP.md docs/CHANGELOG.md docs/PERFORMANCE.md
   docs/BENCHMARKS.md benchmarks/baseline.json benchmarks/4k.json
 )
 for f in "${required[@]}"; do

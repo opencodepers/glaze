@@ -2,6 +2,37 @@
 
 All notable changes to Glaze are documented here. The format follows Keep a Changelog and the project uses semantic versioning. The release workflow publishes the section for the tagged version as the GitHub release body.
 
+## [1.2.0] - 2026-12-20
+
+GitHub Primer UI — the editor adopts GitHub Primer as its single design standard.
+
+### Added
+
+- **Primer theme module.** `crates/glaze-app/src/primer.rs` carries real `@primer/primitives` 11.10.1 tokens: light and dark functional colour roles (foreground, background, border, accent, success, attention, danger, controls, and derived canvas roles), the 12/14/16/20/32/40px type scale, the 4px spacing scale, 3/6/12px radii, 28/32/40px control heights and Primer's system font stack with egui fallbacks. `ThemeMode` (`System`, `Light`, `Dark`) resolves the active `PrimerTheme`; `UiSettings` persists to `glaze/settings.json` (`GLAZE_SETTINGS_PATH` override).
+- **Primer component set in native egui.** Buttons (default, primary, danger, invisible, small, icon), underline tabs, toggle switch, checkbox, text input, badges, notices (info/success/warning/danger), cards, list buttons, thin rules, progress bars and a dialog frame. Every panel is restyled: two-row toolbar, node canvas chrome (inset grid, tinted headers, category stripes, selected/error borders, muted wires), Layers, parameter inspector, project settings, error list, Library, Batch, Groups, Plugins, Export interchange dialog, Settings window and status bar.
+- **Real Octicons only.** 63 `@primer/octicons` 19.44.0 16px SVGs (with the Octicons licence) are committed in `crates/glaze-app/assets/octicons/`; white 64px PNG rasters are embedded in `primer_icons.rs` and tinted at draw time. All icon buttons, list controls, rating stars, favourite hearts, notices and panel headers use Octicons; typed glyph and emoji icon buttons are removed.
+- **Light, dark and system appearance.** System follows the OS theme by default; Light and Dark override and save. A quick toolbar sun/moon icon toggles light/dark; Settings has System/Light/Dark tabs and palette swatches. New CLI flags `--theme system|light|dark` and `--view settings`. Both palettes are contrast-checked by token tests.
+- **Real light and dark screenshots.** `editor-light.png` and `editor-dark.png` are captured from the real window under Xvfb with Mesa llvmpipe (software Vulkan) on the GitHub Actions Ubuntu runner, inspected, and added to `examples/renders/` and the Showcase inventory (15 editor screenshots).
+- **Docs and tests.** New [DESIGN.md](DESIGN.md) (Primer sources, tokens, components, Octicons pipeline, appearance, verification, limits). README, docs index, [USER_GUIDE.md](USER_GUIDE.md), [ROADMAP.md](ROADMAP.md) and CI docs checks updated. Unit tests cover token values, theme parsing/resolution, type/spacing/radius scales, embedded Octicons and checkbox/toggle behaviour; UI smoke tests cover light/dark screenshots and the Settings view. Workspace suite: 155 tests.
+
+### Changed
+
+- Workspace version bumped to 1.2.0. `.glaze` format stays v3; CLI commands and the 34 MCP tools are unchanged apart from `glaze-app --theme` / `--view settings`; no new runtime crate dependency was added.
+- The editor's visual language is GitHub Primer in both modes: components, spacing, radii, type and colour roles follow Primer rather than the previous custom dark palette.
+- Showcase workflow artifact is `glaze-showcase-v1.2.0` and its inventory requires 15 editor screenshots.
+
+### Verification
+
+- Light and dark screenshots were rendered by the native `glaze-app` window under Xvfb with Mesa llvmpipe (software Vulkan) and inspected; both modes are legible and correct in the captured frames.
+- No new performance timing was measured for v1.2.0 and no speed claim is made. Existing measured numbers from v1.1.0 (VM `358t8yl4um`, software Vulkan only) are unchanged and remain in [BENCHMARKS.md](BENCHMARKS.md) and [PERFORMANCE.md](PERFORMANCE.md).
+
+### Known limits
+
+- No hardware GPU was available; UI screenshots and tests ran only under Xvfb on Linux with Mesa llvmpipe. macOS and Windows builds are built by CI but were not launched here. All binaries are unsigned.
+- Primer React is not embedded; the theme is a native port of Primer tokens and the components the editor uses. Mona Sans is not bundled (platform UI fonts with egui fallback are used, so glyph shapes vary slightly by OS). Native OS file dialogs do not follow Primer colours.
+- Still open after v1.2.0: optional GPU compute path with CPU fallback, cross-project plugin packs/registry, remote/headless render workers, memory-aware tiling for heavy presets at 4K, and editor Batch controls for resume/log folders. See [ROADMAP.md](ROADMAP.md).
+- Export targets are validated by tests and parsers, not opened in real Unity, Unreal Engine or USD tools.
+
 ## [1.1.0] - 2026-12-20
 
 Editor workflow and parallel evaluation — first 1.x follow-up release.

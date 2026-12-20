@@ -154,25 +154,11 @@ pub fn node_position(project: &Project, id: &str) -> Option<[f32; 2]> {
         .map(|(_, p)| p)
 }
 
-/// Category accent colour for a node header.
-pub fn category_color(cat: NodeCategory) -> Color32 {
-    match cat {
-        NodeCategory::Generator => Color32::from_rgb(58, 128, 132),
-        NodeCategory::Mask => Color32::from_rgb(150, 100, 56),
-        NodeCategory::Filter => Color32::from_rgb(62, 96, 158),
-        NodeCategory::Adjustment => Color32::from_rgb(150, 112, 52),
-        NodeCategory::Operation => Color32::from_rgb(112, 82, 150),
-        NodeCategory::Color => Color32::from_rgb(150, 70, 104),
-        NodeCategory::Post => Color32::from_rgb(126, 86, 164),
-        NodeCategory::Pbr => Color32::from_rgb(62, 122, 80),
-    }
-}
-
-/// Port colour by data type.
-pub fn port_color(ty: DataType) -> Color32 {
+/// Port colour by data type, using Primer foreground roles.
+pub fn port_color(pal: &crate::primer::Palette, ty: DataType) -> Color32 {
     match ty {
-        DataType::Gray => Color32::from_rgb(205, 213, 228),
-        DataType::Color => Color32::from_rgb(242, 179, 95),
+        DataType::Gray => pal.fg_muted,
+        DataType::Color => pal.fg_attention,
     }
 }
 
@@ -578,14 +564,15 @@ pub fn show(
     }
 
     // ---- Paint ------------------------------------------------------------------
+    let pal = crate::primer::palette(ui.ctx());
     let zoom = state.zoom;
-    painter.rect_filled(rect, 0.0, Color32::from_rgb(15, 19, 27));
+    painter.rect_filled(rect, 0.0, pal.canvas_bg);
 
     // Subtle world grid.
     let grid_step = if zoom < 0.6 { 80.0 } else { 48.0 };
     let world_min = screen_to_world(rect.min, origin, state.pan, zoom);
     let world_max = screen_to_world(rect.max, origin, state.pan, zoom);
-    let grid_color = Color32::from_rgba_unmultiplied(120, 140, 180, 16);
+    let grid_color = pal.canvas_grid;
     let mut gx = (world_min.x / grid_step).floor() * grid_step;
     let mut guard = 0;
     while gx <= world_max.x && guard < 300 {
@@ -619,7 +606,7 @@ pub fn show(
         .collect();
 
     // Connections.
-    let wire = Color32::from_rgb(143, 160, 187);
+    let wire = pal.wire;
     for c in &project.connections {
         let (Some(p0), Some(p3)) = (
             port_screen_pos(
@@ -669,10 +656,7 @@ pub fn show(
             } else {
                 (p1, p0)
             };
-            let stroke = Stroke::new(
-                (2.2 * zoom).clamp(1.5, 3.2),
-                Color32::from_rgb(127, 179, 255),
-            );
+            let stroke = Stroke::new((2.2 * zoom).clamp(1.5, 3.2), pal.wire_pending);
             painter.add(egui::Shape::CubicBezier(
                 egui::epaint::CubicBezierShape::from_points_stroke(
                     bezier_points(a, b, zoom),
@@ -691,17 +675,28 @@ pub fn show(
         let has_error = error_nodes.contains(&layout.id.as_str());
         let is_selected = selected.as_deref() == Some(layout.id.as_str());
         let rounding = (6.0 * zoom).clamp(3.0, 8.0);
-        painter.rect_filled(r, rounding, Color32::from_rgb(27, 34, 48));
+        let category_fg = if layout.is_group {
+            pal.fg_attention
+        } else if layout.is_plugin {
+            pal.fg_success
+        } else {
+            crate::primer::category_color(&pal, layout.category)
+        };
+        let header_color = if layout.is_group {
+            pal.bg_attention_muted
+        } else if layout.is_plugin {
+            pal.bg_success_muted
+        } else {
+            crate::primer::tint(
+                pal.node_header,
+                category_fg,
+                if pal.theme.is_dark() { 0.24 } else { 0.12 },
+            )
+        };
+        painter.rect_filled(r, rounding, pal.node_bg);
         // Header.
         let header_h = HEADER_H * zoom;
         let header_rect = Rect::from_min_size(r.min, Vec2::new(r.width(), header_h));
-        let header_color = if layout.is_group {
-            Color32::from_rgb(176, 122, 52)
-        } else if layout.is_plugin {
-            Color32::from_rgb(42, 144, 118)
-        } else {
-            category_color(layout.category)
-        };
         painter.rect_filled(header_rect, rounding, header_color);
         painter.rect_filled(
             Rect::from_min_size(
@@ -711,28 +706,34 @@ pub fn show(
             0.0,
             header_color,
         );
+        // Category accent stripe on top of the header.
+        painter.rect_filled(
+            Rect::from_min_size(r.min + Vec2::new(0.0, 0.0), Vec2::new(r.width(), (3.0 * zoom).clamp(2.0, 4.0))),
+            rounding,
+            category_fg,
+        );
 
         let border = if has_error {
-            Stroke::new(2.2_f32, Color32::from_rgb(240, 92, 92))
+            Stroke::new(2.0_f32.max(1.0 * zoom), pal.node_error)
         } else if is_selected {
-            Stroke::new(2.2_f32, Color32::from_rgb(127, 179, 255))
+            Stroke::new(2.0_f32.max(1.0 * zoom), pal.node_selected)
         } else {
-            Stroke::new(1.0_f32, Color32::from_rgb(62, 76, 100))
+            Stroke::new(1.0_f32, pal.node_border)
         };
         painter.rect_stroke(r, rounding, border);
 
         if zoom > 0.4 {
             let title_size = (11.5 * zoom).clamp(8.0, 15.0);
             let sub_size = (9.0 * zoom).clamp(7.0, 12.0);
-            let title_pos = Pos2::new(r.left() + 8.0 * zoom, r.top() + header_h * 0.5);
+            let title_pos = Pos2::new(r.left() + 8.0 * zoom, r.top() + header_h * 0.5 + 1.0);
             painter
                 .with_clip_rect(header_rect.intersect(painter.clip_rect()))
                 .text(
                     title_pos,
                     Align2::LEFT_CENTER,
                     &layout.label,
-                    FontId::proportional(title_size),
-                    Color32::from_rgb(245, 248, 252),
+                    FontId::new(title_size, crate::primer::semibold_family()),
+                    pal.fg_default,
                 );
             let sub_pos = Pos2::new(r.left() + 8.0 * zoom, r.top() + header_h + 5.0 * zoom);
             painter
@@ -742,18 +743,18 @@ pub fn show(
                     Align2::LEFT_TOP,
                     &layout.node_type,
                     FontId::monospace(sub_size),
-                    Color32::from_rgb(140, 154, 178),
+                    pal.fg_muted,
                 );
             if layout.is_group || layout.is_plugin {
                 let badge = if layout.is_group { "GROUP" } else { "PLUGIN" };
                 painter
                     .with_clip_rect(header_rect.intersect(painter.clip_rect()))
                     .text(
-                        Pos2::new(r.right() - 7.0 * zoom, r.top() + header_h * 0.5),
+                        Pos2::new(r.right() - 7.0 * zoom, r.top() + header_h * 0.5 + 1.0),
                         Align2::RIGHT_CENTER,
                         badge,
-                        FontId::monospace((7.8 * zoom).clamp(6.0, 10.5)),
-                        Color32::from_rgb(255, 248, 232),
+                        FontId::new((7.8 * zoom).clamp(6.0, 10.5), crate::primer::semibold_family()),
+                        category_fg,
                     );
             }
         }
@@ -764,11 +765,11 @@ pub fn show(
             let world = layout.pos + input_port_offset(i);
             let p = world_to_screen(world, origin, state.pan, zoom);
             let connected = project.input_connection(&layout.id, name).is_some();
-            let color = port_color(*ty);
+            let color = port_color(&pal, *ty);
             if connected {
                 painter.circle_filled(p, radius, color);
             } else {
-                painter.circle_filled(p, radius, Color32::from_rgb(20, 26, 37));
+                painter.circle_filled(p, radius, pal.node_bg);
                 painter.circle_stroke(p, radius, Stroke::new(1.4_f32, color));
             }
             let focused = state
@@ -783,7 +784,7 @@ pub fn show(
                 painter.circle_stroke(
                     p,
                     radius + 3.0,
-                    Stroke::new(2.0_f32, Color32::from_rgb(240, 92, 92)),
+                    Stroke::new(2.0_f32, pal.node_error),
                 );
             }
             if zoom > 0.55 {
@@ -795,14 +796,14 @@ pub fn show(
                         Align2::LEFT_CENTER,
                         name,
                         FontId::proportional(label_size),
-                        Color32::from_rgb(178, 190, 210),
+                        pal.fg_default,
                     );
             }
         }
         for (i, (name, ty)) in layout.output_types.iter().enumerate() {
             let world = layout.pos + output_port_offset(i);
             let p = world_to_screen(world, origin, state.pan, zoom);
-            let color = port_color(*ty);
+            let color = port_color(&pal, *ty);
             painter.circle_filled(p, radius, color);
             let focused = state
                 .focus_port
@@ -816,7 +817,7 @@ pub fn show(
                 painter.circle_stroke(
                     p,
                     radius + 3.0,
-                    Stroke::new(2.0_f32, Color32::from_rgb(240, 92, 92)),
+                    Stroke::new(2.0_f32, pal.node_error),
                 );
             }
             if zoom > 0.55 {
@@ -828,7 +829,7 @@ pub fn show(
                         Align2::RIGHT_CENTER,
                         name,
                         FontId::proportional(label_size),
-                        Color32::from_rgb(178, 190, 210),
+                        pal.fg_default,
                     );
             }
         }
@@ -842,7 +843,7 @@ pub fn show(
             painter.circle_stroke(
                 p,
                 PORT_HIT_RADIUS,
-                Stroke::new(1.5_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 150)),
+                Stroke::new(1.5_f32, pal.fg_muted.gamma_multiply(0.6)),
             );
         }
     }

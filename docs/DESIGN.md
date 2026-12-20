@@ -1,0 +1,76 @@
+# Glaze UI standard: GitHub Primer
+
+Glaze follows the GitHub Primer design system in the native editor (`glaze-app`). Primer React cannot be embedded in a Rust/egui application, so the editor ports Primer tokens and components into a native `primer` module (`crates/glaze-app/src/primer.rs`). The editor stays a single Rust binary for Linux, macOS and Windows with no web wrapper and no Python.
+
+## Sources
+
+| Package | Version | What Glaze uses |
+|---|---|---|
+| `@primer/primitives` | 11.10.1 | Functional light and dark colour roles from `dist/css/functional/themes/light.css` and `dark.css`, type scale, 4px spacing scale, border radii and control sizes from the base size/typography/radius CSS. |
+| `@primer/octicons` | 19.44.0 | Real SVG paths copied to `crates/glaze-app/assets/octicons/` (with the Octicons licence), pre-rendered locally to white 64px PNGs in `assets/octicons-png/` and embedded in `primer_icons.rs`. Icons are tinted at draw time with Primer foreground tokens. |
+
+No new runtime crate is required for the theme: the tokens are constants in `primer.rs`, and the icons are embedded PNG bytes. The SVGs are kept in the repository so the tokens and paths can be audited against the upstream packages.
+
+## Tokens
+
+- **Colour roles:** foreground (`default`, `muted`, `onEmphasis`, `accent`, `success`, `attention`, `danger`, `disabled`, `done`, `neutral`); backgrounds (`default`, `muted`, `inset`, `emphasis`, `inverse`, accent/success/attention/danger muted and emphasis, `disabled`, `neutralMuted`, `doneMuted`, `overlay`); borders (`default`, `muted`, `emphasis`, `disabled`, accent/danger/success/attention roles, `translucent`); controls (rest/hover/active/selected/disabled backgrounds, foregrounds and borders, checked backgrounds, switch track and knob); canvas roles derived from the same neutrals and accents (`canvasBg`, `canvasGrid`, `nodeBg`, `nodeHeader`, `nodeBorder`, `nodeSelected`, `nodeError`, `wire`, `wirePending`, `portMissing`, `codeBg`). Light and dark values live in `Palette::light()` and `Palette::dark()`; unit tests pin the key roles to the upstream hex values.
+- **Typography:** Primer type scale tokens 12, 14, 16, 20, 32 and 40px (`TEXT_XS` to `TEXT_DISPLAY`), with body 14px, small 12px and headings 16px semibold. Primer's system stack is used: platform UI sans and monospace fonts are loaded when present (Segoe UI on Windows, SF Pro/Helvetica on macOS, Noto/Liberation/DejaVu on Linux) with egui's bundled fonts as fallback. Mona Sans is not bundled; no font file is shipped.
+- **Spacing:** Primer 4px base scale: 4, 8, 12, 16, 20, 24 and 32px (`SPACE_1` to `SPACE_8`). Panels use 8–12px gutters, cards 16px inner padding and dialogs 16px margins.
+- **Radii:** 3px small, 6px medium/default, 12px large (dialogs and windows). Buttons and inputs use 6px, badges and small controls use 3px, popups 6px.
+- **Control heights:** 28px small, 32px medium, 40px large. The editor uses 28px small buttons and 32px default buttons, inputs and tabs.
+- **Elevation:** floating windows and dialogs use a soft dark shadow; resting cards use a 1px border instead of a shadow.
+
+## Components
+
+All components are drawn by `primer.rs` with egui's painter so they match Primer's shape, spacing and states in both themes:
+
+- **Buttons:** default (control background, border, 6px radius), primary (Primer green with semantic success text/border), danger (neutral resting, danger hover/active), invisible (toolbar icon buttons), small 28px, icon buttons (20px tiny, 28px small, 32px medium) and disabled states. Focus is shown with a Primer focus outline.
+- **Underline navigation tabs:** used for Layers/Post/Groups/Plugins/Library/Batch and for System/Light/Dark appearance selection, with Primer's active underline colour.
+- **Toggle switch and checkbox:** 32×20px switch with 16px knob and checked accent track; 16px checkbox with accent fill and an Octicon check mark.
+- **Text input:** 32px height, 6px radius, control background and border, focus accent border and focus outline, hint text in the muted foreground.
+- **Selects, sliders and drag values:** styled through the Primer `Visuals` and `Style` mapping (control surfaces, borders, selection, slider rail and handle, rounded popups and menus).
+- **Badges:** small pill labels (3px radius) with neutral, accent, success, attention or danger token pairs.
+- **Notices:** info, success, warning and danger callouts with the matching Primer icon, muted background, border and foreground.
+- **Cards, list rows and panels:** bordered cards, list buttons with hover/selected states, underline separators, muted captions, semibold subheadings and panel headers with a muted Octicon.
+- **Progress bars:** 8px tall rail with accent fill and rounded ends.
+- **Dialogs:** 12px radius overlay surface, border, floating shadow and a Primer title row with an Octicon close button.
+
+## Where Primer is applied
+
+- **Toolbar:** two Primer rows: workflow mark, project name and badges, quick appearance toggle (sun/moon Octicons) and Settings button, then New / From preset / Open / Save / Export / Undo / Redo / Fit plus underline panel tabs.
+- **Node canvas:** inset canvas background and grid, node cards with tinted headers, category accent stripe, selected and error borders, muted wires and labels. Port and category colours come from the active palette.
+- **Layers panel:** panel header, tiny Octicon controls, toggles, text inputs and token colours.
+- **Parameter inspector and project settings:** grid rows, text inputs, toggles, reset icon button, semantic notices and badges.
+- **Error list:** danger notice cards with Octicon alert, Locate button with location icon and token-coloured text.
+- **Library, Batch, Groups and Plugins panels:** panel headers, cards, badges (including Octicon star/heart ratings and favourites), toggles, progress bar, table/grid surfaces, notices and icon buttons.
+- **Export dialog and Settings window:** Primer dialog frame, title row, grid, toggles, cards, progress/notice/result states and icon buttons.
+- **Status bar:** muted info Octicon, status text and zoom/pan caption.
+
+Native OS file pickers (`rfd`) are used for Open, Save, Browse and pack import/export; their chrome belongs to the operating system.
+
+## Icons: real Octicons only
+
+Every icon in the editor is a real `@primer/octicons` 19.44.0 16px glyph from `assets/octicons/`, embedded as a white PNG at 64px and painted with the active Primer foreground colour. The UI contains no typed icon glyphs (no triangles, crosses, stars or arrows used as icons) and no emoji. Text punctuation such as middle dots and percent signs stays plain text.
+
+## Light, dark and system appearance
+
+- The default mode is **System**: the editor follows `egui`'s system theme (`ctx.system_theme()`) and switches when the OS appearance changes.
+- **Light** and **Dark** explicitly override the system setting. The choice is saved to `glaze/settings.json` in the platform config folder (`%APPDATA%` on Windows, `~/Library/Application Support` on macOS, `~/.config` on Linux). `GLAZE_SETTINGS_PATH` overrides the file path.
+- Settings are at **Settings** in the toolbar (`--view settings` on the command line): System, Light and Dark tabs plus a card with the resolved theme badge, current mode and palette swatches for foreground, muted, canvas, accent, success, attention and danger.
+- A quick toolbar icon toggles between light and dark without opening Settings.
+- `glaze-app --theme system|light|dark` overrides the saved mode for one run; automated runs never write the settings file.
+- Both palettes are contrast-checked by token tests against Primer's functional values, and the UI smoke tests capture and compare light and dark screenshots.
+
+## Verification
+
+- Unit tests in `primer.rs` pin the key light/dark tokens, theme parsing/resolution, type/spacing/radius/control scales and the embedded Octicon set.
+- `crates/glaze-app/tests/ui_smoke.rs` runs the real window under Xvfb and checks light and dark screenshots together with the Settings view.
+- The CI editor job captures `editor-light.png` and `editor-dark.png` from the real app under Xvfb with Mesa llvmpipe (software Vulkan) on the GitHub Actions Ubuntu runner. The two screenshots are added to the Showcase inventory. No hardware GPU timing is claimed, and no timing number in this release was measured on the benchmark VM `358t8yl4um` (software Vulkan only).
+
+## Limits
+
+- Primer React components themselves are not used; this is a native port of Primer tokens and component visuals to egui. Primitive components not present in the editor (for example date pickers or action menus) are not ported.
+- Mona Sans is not bundled. The editor uses the platform UI font stack with egui's bundled fallback; glyph shapes therefore vary slightly by operating system.
+- Octicons are embedded as pre-rendered 64px white PNGs rather than parsed at runtime from SVG; the source SVGs and version are committed for audit.
+- Native file dialogs are OS-provided and do not follow Primer colours.
+- Screenshots and UI verification ran only under Xvfb with llvmpipe on Linux. macOS and Windows builds are produced by CI but were not launched here.

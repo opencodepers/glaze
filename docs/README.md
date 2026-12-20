@@ -20,6 +20,10 @@ Start here, then follow the links. Every document is checked in CI for required 
 - [Node groups](GROUPS.md) — group schema, exposed ports/parameters, nesting, ungrouping and limits.
 - [Declarative plugins](PLUGINS.md) — JSON plugin spec format, expressions, validation and limits.
 
+## UI standard
+
+- [Design standard](DESIGN.md) — GitHub Primer tokens, components, Octicons, light/dark/system appearance and verification for the native editor.
+
 ## Reference
 
 - [Node reference](NODES.md) — generated full reference for all built-in and example plugin nodes.
@@ -30,8 +34,8 @@ Start here, then follow the links. Every document is checked in CI for required 
 
 ## Project
 
-- [Roadmap](ROADMAP.md) — every milestone through v1.1.0 and the "After v1.1.0" list.
-- [Changelog](CHANGELOG.md) — `[1.1.0]`, `[1.0.0]` and earlier release notes.
+- [Roadmap](ROADMAP.md) — every milestone through v1.2.0 and the "After v1.2.0" list.
+- [Changelog](CHANGELOG.md) — `[1.2.0]`, `[1.1.0]`, `[1.0.0]` and earlier release notes.
 - [Examples](../examples/) — 26 preset `.glaze` files, library samples, batch jobs and migration fixtures; real renders in [examples/renders](../examples/renders/).
 - [Plugins](../plugins/) — example declarative plugin spec.
 

@@ -64,7 +64,7 @@ for project in examples/library/*.glaze; do
   count=$((count + 1))
 done
 
-echo "Showcase built: ${count} preset/node/library top-level PNG renders plus 26 map sets in examples/renders/ (13 editor screenshots follow)."
+echo "Showcase built: ${count} preset/node/library top-level PNG renders plus 26 map sets in examples/renders/ (15 editor screenshots follow)."
 
 # Editor screenshots from the native glaze-app window (wgpu + egui). On headless
 # Linux these run under Xvfb with the Mesa llvmpipe software Vulkan adapter.
@@ -92,27 +92,34 @@ export GLAZE_BATCH_FILE="$PWD/examples/batch/jobs.json"
 
 echo "== editor screenshots (glaze-app under ${DISPLAY:-Xvfb})"
 for spec in \
-  "editor-open:brick_wall:open" \
-  "editor-node-edit:brick_wall:edit" \
-  "editor-export:brick_wall:export" \
-  "editor-export-panel:engine_trim:export" \
-  "editor-errors:starter:errors" \
-  "editor-masks:worn_pavement:open" \
-  "editor-scatter:terrazzo_tiles:open" \
-  "editor-layers:painted_metal:layers" \
-  "editor-post:painted_metal:post" \
-  "editor-groups:terrain_material:groups" \
-  "editor-plugins:terrain_material:plugins" \
-  "editor-library:brick_wall:library" \
-  "editor-batch:brick_wall:batch"; do
-  IFS=: read -r name preset view <<< "$spec"
-  echo "-- ${name}.png (preset ${preset}, view ${view})"
-  "${EDITOR_RUN[@]}" --preset "$preset" --view "$view" \
-    --size 1280x800 --screenshot "examples/renders/${name}.png"
+  "editor-open:brick_wall:open:" \
+  "editor-light:brick_wall:open:light" \
+  "editor-dark:brick_wall:open:dark" \
+  "editor-node-edit:brick_wall:edit:" \
+  "editor-export:brick_wall:export:" \
+  "editor-export-panel:engine_trim:export:" \
+  "editor-errors:starter:errors:" \
+  "editor-masks:worn_pavement:open:" \
+  "editor-scatter:terrazzo_tiles:open:" \
+  "editor-layers:painted_metal:layers:" \
+  "editor-post:painted_metal:post:" \
+  "editor-groups:terrain_material:groups:" \
+  "editor-plugins:terrain_material:plugins:" \
+  "editor-library:brick_wall:library:" \
+  "editor-batch:brick_wall:batch:"; do
+  IFS=: read -r name preset view theme <<< "$spec"
+  echo "-- ${name}.png (preset ${preset}, view ${view}${theme:+, theme ${theme}})"
+  if [ -n "$theme" ]; then
+    "${EDITOR_RUN[@]}" --preset "$preset" --view "$view" --theme "$theme" \
+      --size 1280x800 --screenshot "examples/renders/${name}.png"
+  else
+    "${EDITOR_RUN[@]}" --preset "$preset" --view "$view" \
+      --size 1280x800 --screenshot "examples/renders/${name}.png"
+  fi
   test -s "examples/renders/${name}.png"
 done
 
 # Keep the generated batch report and outputs out of the repository tree.
 rm -f examples/batch/batch-report.json
 rm -rf batch-out examples/batch/batch-logs "$LIB_CACHE"
-echo "Editor screenshots built: editor-open.png, editor-node-edit.png, editor-export.png, editor-export-panel.png, editor-errors.png, editor-masks.png, editor-scatter.png, editor-layers.png, editor-post.png, editor-groups.png, editor-plugins.png, editor-library.png, editor-batch.png"
+echo "Editor screenshots built: editor-open.png, editor-light.png, editor-dark.png, editor-node-edit.png, editor-export.png, editor-export-panel.png, editor-errors.png, editor-masks.png, editor-scatter.png, editor-layers.png, editor-post.png, editor-groups.png, editor-plugins.png, editor-library.png, editor-batch.png"

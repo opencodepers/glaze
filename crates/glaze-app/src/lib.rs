@@ -28,8 +28,11 @@ use std::collections::BTreeMap;
 pub mod app;
 pub mod canvas;
 pub mod export;
+pub mod primer;
+mod primer_icons;
 
 pub use app::{run_app, run_native_window, AppOptions, AppView, RunStatus};
+pub use primer::{PrimerTheme, ThemeMode};
 pub use canvas::{CanvasState, PendingLink};
 pub use export::{run_export, ExportSettings, ExportSummary};
 
