@@ -58,6 +58,13 @@ jobs:
           "$BIN" library list --favourite --library ci-out/library --json | grep -q 'preset:marble'
           "$BIN" library watch examples/library --library ci-out/library-watch --once --size 64 --json > /dev/null
           "$BIN" plugins validate plugins/plugin_checker_tile.json > /dev/null
+          "$BIN" pack install-starter --library ci-out/packs --json > /dev/null
+          "$BIN" pack list --library ci-out/packs --json | grep -q '"id": "starter"'
+          "$BIN" pack material starter/marble --library ci-out/packs --out ci-out/pack_marble.glaze > /dev/null
+          "$BIN" validate ci-out/pack_marble.glaze > /dev/null
+          "$BIN" pack apply starter/shallow_bricks examples/materials/brick_wall.glaze --node brick_raw --library ci-out/packs --out ci-out/packed_wall.glaze > /dev/null
+          "$BIN" validate ci-out/packed_wall.glaze > /dev/null
+          "$BIN" pack remove starter --library ci-out/packs > /dev/null
 
   docs:
     name: Docs are current
@@ -90,6 +97,7 @@ jobs:
           grep -Eq '^## v1\.1\.0 - Editor workflow and parallel evaluation$' docs/ROADMAP.md
           grep -Eq '^## v1\.2\.0 - GitHub Primer UI$' docs/ROADMAP.md
           grep -Eq '^## v1\.3\.0 - Low-memory 4K, batch controls and GLB$' docs/ROADMAP.md
+          grep -Eq '^## v1\.4\.0 - Nested groups, preset packs and headless worker$' docs/ROADMAP.md
           grep -Eq '^## \[0\.1\.0\] - ' docs/CHANGELOG.md
           grep -Eq '^## \[0\.2\.0\] - ' docs/CHANGELOG.md
           grep -Eq '^## \[0\.3\.0\] - ' docs/CHANGELOG.md
@@ -101,6 +109,8 @@ jobs:
           grep -Eq '^## \[1\.1\.0\] - 2026-12-20$' docs/CHANGELOG.md
           grep -Eq '^## \[1\.2\.0\] - 2026-12-20$' docs/CHANGELOG.md
           grep -Eq '^## \[1\.3\.0\] - 2026-12-20$' docs/CHANGELOG.md
+          grep -Eq '^## \[1\.4\.0\] - 2026-12-20$' docs/CHANGELOG.md
+          ! grep -Eq '^## \[' <(sed -n '/^## \[1\.4\.0\]/,/^## \[1\.3\.0\]/p' docs/CHANGELOG.md | sed '1d;$d')
           ! grep -Eq '^## \[' <(sed -n '/^## \[1\.3\.0\]/,/^## \[1\.2\.0\]/p' docs/CHANGELOG.md | sed '1d;$d')
           ! grep -Eq '^## \[' <(sed -n '/^## \[1\.2\.0\]/,/^## \[1\.1\.0\]/p' docs/CHANGELOG.md | sed '1d;$d')
           ! grep -Eq '^## \[' <(sed -n '/^## \[1\.1\.0\]/,/^## \[1\.0\.0\]/p' docs/CHANGELOG.md | sed '1d;$d')
@@ -243,6 +253,9 @@ jobs:
           xvfb-run -a -s "-screen 0 1280x800x24" \
             ./target/debug/glaze-app --preset brick_wall --view batch \
             --size 1280x800 --screenshot ci-out/editor/editor-batch.png
+          xvfb-run -a -s "-screen 0 1280x800x24" \
+            ./target/debug/glaze-app --preset brick_wall --view packs \
+            --size 1280x800 --screenshot ci-out/editor/editor-packs.png
           test -s ci-out/editor/editor-open.png
           test -s ci-out/editor/editor-light.png
           test -s ci-out/editor/editor-dark.png
@@ -258,6 +271,7 @@ jobs:
           test -s ci-out/editor/editor-plugins.png
           test -s ci-out/editor/editor-library.png
           test -s ci-out/editor/editor-batch.png
+          test -s ci-out/editor/editor-packs.png
           echo "Editor screenshots captured with the app under Xvfb (expected adapter: llvmpipe software Vulkan)."
       - uses: actions/upload-artifact@v4
         with:
