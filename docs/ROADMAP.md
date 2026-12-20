@@ -1,6 +1,6 @@
 # Glaze roadmap
 
-Glaze is built milestone by milestone. Each heading has the form `## vX.Y.Z - Title`; the release workflow reads the title for the matching `vX.Y.Z` tag. v1.0.0 reached parity with the big material tools; v1.1.0 and v1.2.0 continue the 1.x follow-up line.
+Glaze is built milestone by milestone. Each heading has the form `## vX.Y.Z - Title`; the release workflow reads the title for the matching `vX.Y.Z` tag. v1.0.0 reached parity with the big material tools; v1.1.0, v1.2.0 and v1.3.0 continue the 1.x follow-up line.
 
 ## v0.1.0 - Graph core, PBR maps and CLI/MCP
 
@@ -151,12 +151,31 @@ Shipped. This release.
 
 These items remain open and are not half-built:
 
+- [ ] Optional GPU compute path for material evaluation with CPU fallback (only lit previews use wgpu; map generation is CPU-only). **Still open after v1.3.0.**
+- [ ] Cross-project plugin packs / plugin registry (plugins remain folder-local declarative JSON specs; library packs carry materials, not plugins). **Still open after v1.3.0.**
+- [ ] Remote or headless render workers and a distributed queue (the batch farm runs locally). **Still open after v1.3.0.**
+- [x] 4K preset coverage for heavier presets on low-memory machines (memory-aware tiling or streaming evaluation). **Shipped in v1.3.0.**
+- [x] Editor Batch panel controls for resume and log folders (the editor runs all queued jobs fresh and does not expose `--resume` or `--logs` yet; the CLI and core expose them). **Shipped in v1.3.0.**
+- [ ] Bundle a licensed web font if Cudic wants exact Mona Sans glyphs on every OS instead of the Primer system font stack.
+
+### After v1.3.0
+
+These items remain open and are not half-built:
+
 - [ ] Optional GPU compute path for material evaluation with CPU fallback (only lit previews use wgpu; map generation is CPU-only).
 - [ ] Cross-project plugin packs / plugin registry (plugins remain folder-local declarative JSON specs; library packs carry materials, not plugins).
 - [ ] Remote or headless render workers and a distributed queue (the batch farm runs locally).
-- [ ] 4K preset coverage for heavier presets on low-memory machines (memory-aware tiling or streaming evaluation).
-- [ ] Editor Batch panel controls for resume and log folders (the editor runs all queued jobs fresh and does not expose `--resume` or `--logs` yet; the CLI and core expose them).
 - [ ] Bundle a licensed web font if Cudic wants exact Mona Sans glyphs on every OS instead of the Primer system font stack.
+- [ ] Larger graph-editor gaps: flattening a layer stack into a single material and nested group editing (layers remain a live stack; groups expand at evaluation).
+
+## v1.3.0 - Low-memory 4K, batch controls and GLB
+
+Shipped. This release.
+
+- **Memory-aware streaming evaluation.** `eval::evaluate_streaming` and `evaluate_streaming_with_threads` drop each node output after its last consumer wave; only terminal outputs and the nodes the material/layer stack reads stay in the output map. `evaluate_auto` (used by `glaze render`, `glaze export`, legacy batch, MCP evaluation and the editor Export dialog) switches to streaming at 2048 px and above; `GLAZE_EVAL_STREAMING=1` forces it and `GLAZE_EVAL_STREAMING=0` turns it off. Material maps are bit-identical to `evaluate` (tests compare every preset, and `brick_wall` retains fewer outputs). Measured 4K `brick_wall` render on VM `kfmwklmh6q` is recorded in [PERFORMANCE.md](PERFORMANCE.md) and the README; peak RSS was about 4.6 GiB, below the 7.8 GiB limit of the earlier OOM run.
+- **Editor Batch panel: resume and log controls.** The Batch panel has `Resume finished jobs` and `Write per-job logs` checkboxes plus an editable Log folder (empty means `batch-logs/` next to the job file), wired to `BatchRunOptions { resume, log_dir, progress }`. Controls are disabled while a run is active; the finished report shows the log folder. `batch::default_log_dir` is shared by the CLI and editor.
+- **Self-contained GLB export.** `glaze export --target gltf --glb` (MCP `glb=true`, editor Export dialog toggle for the glTF target) writes `<name>.glb` in addition to the PNG maps: glTF 2.0 binary container with embedded PNG textures, a single material swatch quad, and base colour, normal and ORM wired to the material. PNG8/PNG16 only; other formats return a usage error. Tests parse the GLB header, JSON chunk, image buffer views, accessors and manifest entry.
+- **CLI, MCP, docs and tests.** CLI `--glb` help, MCP tool schema and export-target listing, [EXPORT.md](EXPORT.md), [BATCH.md](BATCH.md), [API.md](API.md), [PERFORMANCE.md](PERFORMANCE.md), [USER_GUIDE.md](USER_GUIDE.md) and release notes are updated. No new hardware-GPU claim is made.
 
 ## v1.1.0 - Editor workflow and parallel evaluation
 

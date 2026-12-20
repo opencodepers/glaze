@@ -12,7 +12,7 @@
 //! tools in any order and to restart the server at any time.
 
 use glaze_core::error::{GlazeError, Result};
-use glaze_core::eval::{evaluate, MaterialMaps};
+use glaze_core::eval::{evaluate_auto, MaterialMaps};
 use glaze_core::export::{self, NormalConvention};
 use glaze_core::graph::{load_project, load_validated, save_project, Node, Project};
 use glaze_core::groups::{
@@ -410,6 +410,7 @@ pub fn tool_definitions() -> Vec<Json> {
             "maps": {"type": "array", "items": {"type": "string"}, "description": "Subset of basecolor, height, normal, roughness, metallic, ao, orm (default all)."},
             "size": {"type": "integer", "minimum": 64, "maximum": 4096},
             "material": {"type": "boolean", "default": false},
+            "glb": {"type": "boolean", "default": false, "description": "glTF target: embed PNG maps and a swatch quad in a self-contained .glb"},
             "normal_convention": {"type": "string", "enum": ["opengl", "directx"], "default": "opengl"}
         }), &["path", "out_dir"]),
     );
@@ -624,7 +625,7 @@ fn summary_json(path: &Path, project: &Project) -> Json {
 
 fn evaluate_at(path: &Path, size: Option<usize>) -> Result<(Project, MaterialMaps, usize)> {
     let project = load_validated(path)?;
-    let ev = evaluate(&project, size)?;
+    let ev = evaluate_auto(&project, size)?;
     let res = ev.resolution;
     Ok((project, ev.material, res))
 }
@@ -1458,7 +1459,7 @@ pub fn call_tool(name: &str, args: &Json) -> Result<Json> {
                 {"id": "generic", "normal_convention": "opengl|directx (argument)", "outputs": "canonical map names", "notes": "basecolor and ao default sRGB, data maps linear; ORM R=AO G=roughness B=metallic"},
                 {"id": "unity", "normal_convention": "opengl", "outputs": "T_<Name>_BaseColor, T_<Name>_Normal, T_<Name>_MaskMap (R=metallic G=AO B=detail(0) A=smoothness), T_<Name>_Height, T_<Name>_ORM, separate maps if selected", "notes": "URP/HDRP naming assumption; HDRP mask layout, height separate"},
                 {"id": "unreal", "normal_convention": "directx", "outputs": "T_<Name>_BC, T_<Name>_N, T_<Name>_ORM (R=AO G=roughness B=metallic), T_<Name>_H, separate maps if selected", "notes": "no .uasset or material instance"},
-                {"id": "gltf", "normal_convention": "opengl", "outputs": "<name>_baseColor, <name>_normal, <name>_orm, <name>_height, optional <name>.gltf", "notes": "glTF 2.0 material JSON with --material"},
+                {"id": "gltf", "normal_convention": "opengl", "outputs": "<name>_baseColor, <name>_normal, <name>_orm, <name>_height, optional <name>.gltf, optional <name>.glb", "notes": "glTF 2.0 material JSON with material=true; self-contained GLB with embedded PNG maps and a swatch quad with glb=true"},
                 {"id": "usd", "normal_convention": "opengl", "outputs": "textures plus <name>.usda UsdPreviewSurface", "notes": "USDA ASCII referencing maps in the same folder"}
             ]
         })),
@@ -1470,6 +1471,7 @@ pub fn call_tool(name: &str, args: &Json) -> Result<Json> {
             let color_space =
                 ColorSpaceMode::parse(opt_str(args, "color_space").unwrap_or("auto"))?;
             let material = opt_bool(args, "material", false)?;
+            let glb = opt_bool(args, "glb", false)?;
             let conv = convention(args)?;
             let maps: Vec<String> = match args.get("maps") {
                 None | Some(Json::Null) => {
@@ -1503,6 +1505,7 @@ pub fn call_tool(name: &str, args: &Json) -> Result<Json> {
                 normal_convention: conv,
                 selected: &refs,
                 material,
+                glb,
             };
             let report = interchange::export_target(
                 &maps_eval,

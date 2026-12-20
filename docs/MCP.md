@@ -283,6 +283,7 @@ Export engine-ready PBR maps for a target (generic, unity, unreal, gltf, usd) as
 |---|---|---|---|
 | `color_space` | string | no |  Values: auto, linear, srgb. |
 | `format` | string | no |  Values: png8, png16, exr-half, exr-float, tiff8, tiff16. |
+| `glb` | boolean | no | glTF target: embed PNG maps and a swatch quad in a self-contained .glb Default: false. |
 | `maps` | array | no | Subset of basecolor, height, normal, roughness, metallic, ao, orm (default all). |
 | `material` | boolean | no |  Default: false. |
 | `normal_convention` | string | no |  Values: opengl, directx. |

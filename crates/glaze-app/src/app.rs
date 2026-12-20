@@ -202,6 +202,9 @@ struct BatchPanelState {
     jobs: Vec<BatchJob>,
     statuses: Vec<String>,
     workers: usize,
+    resume: bool,
+    write_logs: bool,
+    log_dir: String,
     running: bool,
     progress_done: usize,
     progress_total: usize,
@@ -318,6 +321,9 @@ fn load_batch_state(job_file: PathBuf, workers: usize) -> BatchPanelState {
         jobs: Vec::new(),
         statuses: Vec::new(),
         workers: workers.max(1),
+        resume: false,
+        write_logs: true,
+        log_dir: String::new(),
         running: false,
         progress_done: 0,
         progress_total: 0,
@@ -3870,12 +3876,23 @@ impl GlazeApp {
         for s in &mut self.batch.statuses {
             *s = "queued".to_string();
         }
+        let resume = self.batch.resume;
+        let log_dir = if self.batch.write_logs {
+            let custom = self.batch.log_dir.trim();
+            Some(if custom.is_empty() {
+                batch::default_log_dir(&path)
+            } else {
+                PathBuf::from(custom)
+            })
+        } else {
+            None
+        };
         let repaint = ctx.clone();
         let repaint_progress = ctx.clone();
         let progress_tx = tx.clone();
         let options = BatchRunOptions {
-            resume: false,
-            log_dir: None,
+            resume,
+            log_dir,
             progress: Some(Arc::new(move |event: BatchProgress| {
                 let _ = progress_tx.send(BatchWorkerMsg::Progress(event));
                 repaint_progress.request_repaint();
@@ -3952,6 +3969,32 @@ impl GlazeApp {
                 !self.batch.running,
                 egui::DragValue::new(&mut self.batch.workers).range(1..=8),
             );
+        });
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.add_enabled_ui(!self.batch.running, |ui| {
+                primer::checkbox(ui, &mut self.batch.resume, "Resume finished jobs");
+                primer::checkbox(ui, &mut self.batch.write_logs, "Write per-job logs");
+            });
+        });
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Log folder").small().color(p.fg_muted));
+            let default_dir = batch::default_log_dir(&self.batch.job_file);
+            let mut text = if self.batch.log_dir.trim().is_empty() {
+                default_dir.display().to_string()
+            } else {
+                self.batch.log_dir.clone()
+            };
+            let enabled = !self.batch.running && self.batch.write_logs;
+            ui.add_enabled_ui(enabled, |ui| {
+                if primer::text_edit_enabled(ui, enabled, &mut text, "batch-logs", 330.0).changed()
+                    && text.trim() != default_dir.display().to_string()
+                {
+                    self.batch.log_dir = text.trim().to_string();
+                }
+            });
+            primer::caption(ui, "empty = batch-logs next to the job file");
         });
         ui.add_space(4.0);
         if self.batch.running {
@@ -4079,6 +4122,14 @@ impl GlazeApp {
                         batch::batch_report_path(&self.batch.job_file).display()
                     ),
                 );
+                if self.batch.write_logs {
+                    let dir = if self.batch.log_dir.trim().is_empty() {
+                        batch::default_log_dir(&self.batch.job_file)
+                    } else {
+                        PathBuf::from(self.batch.log_dir.trim())
+                    };
+                    primer::caption(ui, format!("logs: {}", dir.display()));
+                }
                 ui.add_space(4.0);
                 egui::ScrollArea::vertical()
                     .id_salt("batch-report-scroll")

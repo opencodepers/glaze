@@ -213,9 +213,12 @@ Open the **Batch** panel (or `glaze-app --view batch` for the showcase state). T
   `--jobs-file <path>`);
 - shows the queue table with job id, project, target, format, size and status;
 - has **Start** and **Stop** buttons and a **Workers** value (1–8) used for the run;
+- has **Resume finished jobs** (`resume`) and **Write per-job logs** (`log_dir`) checkboxes
+  plus an editable **Log folder** (empty means `batch-logs/` next to the job file); these
+  pass straight into `BatchRunOptions` and lock while a run is active;
 - runs the jobs in a background worker thread, so the node canvas stays responsive;
 - consumes core progress callbacks without blocking: each job row changes from `queued` to `running` to `ok`/`failed`/`cancelled`, and a live progress bar shows finished count, percentage and the running job id;
-- loads `batch-report.json` when the run finishes, showing the summary counts, per-job wall/export times, output bytes and per-file hashes;
+- loads `batch-report.json` when the run finishes, showing the summary counts, per-job wall/export times, output bytes, per-file hashes and the log folder when logs are on;
 - **Stop** sets the core cancellation flag. Jobs that have not started are marked
   `cancelled`; the job already running finishes and the core still writes a valid partial
   `batch-report.json`.
@@ -228,11 +231,11 @@ report when present so the screenshot shows a real finished report from an earli
 - A single job evaluates independent graph nodes on available CPU threads, but a serial
   node chain, layer blending and PNG encoding stay on one thread. With more than one
   worker each job uses one evaluation thread so workers do not oversubscribe.
-- Resumable batches by job id, per-job log files, CLI progress and the editor live
-  progress bar ship. The editor Batch panel does not expose `--resume` or log-folder
-  controls yet; it runs all queued jobs fresh. There is no job dependency graph, retry
-  policy, priority queue, remote/headless worker or distributed queue; those remain on
-  the after-v1.1.0 list in ROADMAP.md. Reruns without `--resume` redo all jobs.
+- Resumable batches by job id, per-job log files, CLI progress, the editor live progress
+  bar and the editor resume/log-folder controls ship. `batch::default_log_dir` is shared
+  by the CLI and editor. There is no job dependency graph, retry policy, priority queue,
+  remote/headless worker or distributed queue; those remain on the after-v1.3.0 list in
+  ROADMAP.md. Reruns with Resume off redo all jobs.
 - `--resume` matches the recorded report; deleting `batch-report.json` or changing a job's
   output settings makes that job run again.
 - Cancellation stops new jobs from starting; a job already in progress completes before

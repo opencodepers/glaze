@@ -34,8 +34,8 @@ Start here, then follow the links. Every document is checked in CI for required 
 
 ## Project
 
-- [Roadmap](ROADMAP.md) — every milestone through v1.2.0 and the "After v1.2.0" list.
-- [Changelog](CHANGELOG.md) — `[1.2.0]`, `[1.1.0]`, `[1.0.0]` and earlier release notes.
+- [Roadmap](ROADMAP.md) — every milestone through v1.3.0 and the "After v1.3.0" list.
+- [Changelog](CHANGELOG.md) — `[1.3.0]`, `[1.2.0]`, `[1.1.0]`, `[1.0.0]` and earlier release notes.
 - [Examples](../examples/) — 26 preset `.glaze` files, library samples, batch jobs and migration fixtures; real renders in [examples/renders](../examples/renders/).
 - [Plugins](../plugins/) — example declarative plugin spec.
 

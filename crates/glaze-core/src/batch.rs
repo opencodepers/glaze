@@ -199,6 +199,14 @@ pub struct BatchReport {
     pub jobs: Vec<BatchJobResult>,
 }
 
+/// Standard log folder next to a job file (`batch-logs/`).
+pub fn default_log_dir(job_file: &Path) -> PathBuf {
+    match job_file.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent.join("batch-logs"),
+        _ => PathBuf::from("batch-logs"),
+    }
+}
+
 /// Standard report path next to a job file.
 pub fn batch_report_path(job_file: &Path) -> PathBuf {
     match job_file.parent() {
@@ -470,7 +478,7 @@ fn execute_job(job: &BatchJob, id: &str, base: &Path, eval_threads: usize) -> Ba
             );
         }
     };
-    let evaluation = match crate::eval::evaluate_with_threads(
+    let evaluation = match crate::eval::evaluate_auto_with_threads(
         &project,
         Some(job.size as usize),
         eval_threads,
@@ -520,6 +528,7 @@ fn execute_job(job: &BatchJob, id: &str, base: &Path, eval_threads: usize) -> Ba
         normal_convention: crate::export::NormalConvention::OpenGl,
         selected: &selected,
         material: job.material,
+        glb: false,
     };
     let export_started = Instant::now();
     let report = match export_target(

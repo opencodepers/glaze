@@ -9,7 +9,7 @@ use crate::primer;
 use eframe::egui;
 use egui::RichText;
 use glaze_core::error::{GlazeError, Result};
-use glaze_core::eval::evaluate;
+use glaze_core::eval::evaluate_auto;
 use glaze_core::export::{self, NormalConvention};
 use glaze_core::graph::Project;
 use glaze_core::interchange::{self, ColorSpaceMode, ExportRequest, ExportTarget, ImageFormat};
@@ -30,6 +30,8 @@ pub struct ExportSettings {
     pub color_space: ColorSpaceMode,
     /// Write the portable material description (glTF JSON; USD always writes usda).
     pub material: bool,
+    /// For the glTF target: also write a self-contained `<name>.glb` with embedded PNG maps.
+    pub glb: bool,
     pub convention: NormalConvention,
     /// Selected maps, in any order (written in canonical order).
     pub maps: Vec<String>,
@@ -50,6 +52,7 @@ impl ExportSettings {
             format: ImageFormat::Png8,
             color_space: ColorSpaceMode::Auto,
             material: true,
+            glb: false,
             convention: NormalConvention::OpenGl,
             maps: MAP_KEYS.iter().map(|s| s.to_string()).collect(),
             previews: true,
@@ -74,6 +77,7 @@ impl ExportSettings {
             normal_convention: self.convention,
             selected: maps,
             material: self.material,
+            glb: self.glb,
         }
     }
 }
@@ -167,7 +171,7 @@ pub fn run_export(project: &Project, settings: &ExportSettings) -> Result<Export
     }
     project.validate_strict()?;
     let started = std::time::Instant::now();
-    let ev = evaluate(project, Some(settings.size as usize))?;
+    let ev = evaluate_auto(project, Some(settings.size as usize))?;
     let req = settings.request(&maps);
     let report = interchange::export_target(
         &ev.material,
@@ -357,7 +361,12 @@ impl ExportDialog {
                     ui.end_row();
 
                     ui.label(RichText::new("Material").small().color(p.fg_muted));
-                    primer::toggle(ui, &mut self.settings.material, "Write portable material (glTF .gltf / USD .usda)");
+                    ui.vertical(|ui| {
+                        primer::toggle(ui, &mut self.settings.material, "Write portable material (glTF .gltf / USD .usda)");
+                        ui.add_enabled_ui(self.settings.target == ExportTarget::Gltf, |ui| {
+                            primer::toggle(ui, &mut self.settings.glb, "Embed maps + swatch in a .glb (glTF target, PNG)");
+                        });
+                    });
                     ui.end_row();
 
                     ui.label(RichText::new("Previews").small().color(p.fg_muted));
@@ -479,6 +488,7 @@ mod tests {
             format: ImageFormat::Png16,
             color_space: ColorSpaceMode::Auto,
             material: false,
+            glb: false,
             convention: NormalConvention::OpenGl,
             maps: vec!["height".into(), "normal".into(), "basecolor".into()],
             previews: false,

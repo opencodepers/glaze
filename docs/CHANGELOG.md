@@ -2,6 +2,28 @@
 
 All notable changes to Glaze are documented here. The format follows Keep a Changelog and the project uses semantic versioning. The release workflow publishes the section for the tagged version as the GitHub release body.
 
+## [1.3.0] - 2026-12-20
+
+Low-memory 4K evaluation, editor Batch resume/log controls and self-contained GLB export.
+
+### Added
+
+- **Memory-aware streaming evaluation.** `glaze_core::eval::evaluate_streaming` and `evaluate_streaming_with_threads` release each intermediate node output after its last consumer wave. Terminal outputs and the nodes read by the material and layer stack stay available; material maps are bit-identical to `evaluate`. `evaluate_auto` / `evaluate_auto_with_threads` choose streaming at 2048 px and above (override with `GLAZE_EVAL_STREAMING=1` or `0`). Wired into `glaze render`, `glaze export`, `glaze preview`, `glaze tile-check`, legacy batch jobs, MCP evaluation (`evaluate_at`) and the editor Export dialog. A 4K `brick_wall` render completed on VM `kfmwklmh6q` (15 GiB visible RAM) with peak RSS about 4.6 GiB and 31.88 s evaluation; the measured result is in [PERFORMANCE.md](PERFORMANCE.md).
+- **Editor Batch resume and log controls.** The Batch panel adds `Resume finished jobs` and `Write per-job logs` checkboxes and an editable Log folder (empty uses `batch-logs/` next to the job file), passed to `BatchRunOptions` as `resume` and `log_dir`. Controls lock during a run, and the finished report shows where logs were written. `batch::default_log_dir` is the shared default for the CLI and editor.
+- **GLB export with embedded textures and swatch mesh.** `glaze export --target gltf --glb` (MCP `glaze_export_interchange` with `glb: true`, editor Export dialog toggle when the target is glTF) writes `<name>.glb`: glTF 2.0 binary container with embedded PNG textures, one material swatch quad (positions, normals, UVs, indices, accessors, buffer views) and base colour, normal and ORM wired to the material. PNG8/PNG16 only. The file is listed in `manifest.json` and batch reports.
+- **Tests.** New `crates/glaze-core/tests/v130_features.rs` covers streaming vs full evaluation on every preset, intermediate release, automatic mode selection, GLB container parsing and manifest listing, and the non-PNG rejection path.
+
+### Changed
+
+- Version bumped to 1.3.0 across the workspace, CLI, MCP server and editor.
+- CLI `export --glb`, MCP export schema/target listing, and docs ([ROADMAP.md](ROADMAP.md), [EXPORT.md](EXPORT.md), [BATCH.md](BATCH.md), [API.md](API.md), [PERFORMANCE.md](PERFORMANCE.md), [USER_GUIDE.md](USER_GUIDE.md), README) describe the new behaviour.
+
+### Known limits
+
+- No hardware GPU was available; lit previews remain on wgpu with CPU or software Vulkan fallback. No new hardware-GPU claim or timing is made.
+- Streaming evaluation still materialises the final seven maps at full resolution, so memory scales with the maps plus the live wave rather than the whole graph; layer blending and the material resolve stay serial.
+- GLB export embeds PNG maps only and its swatch is a single quad, not a subdivided preview mesh. macOS and Windows binaries remain CI-built and unsigned.
+
 ## [1.2.0] - 2026-12-20
 
 GitHub Primer UI — the editor adopts GitHub Primer as its single design standard.

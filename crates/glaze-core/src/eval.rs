@@ -111,6 +111,53 @@ pub fn evaluate(project: &Project, resolution: Option<usize>) -> Result<Evaluati
     evaluate_with_threads(project, resolution, default_eval_threads())
 }
 
+/// Output resolutions at or above this edge use memory-aware evaluation by default.
+pub const STREAMING_RESOLUTION_THRESHOLD: usize = 2048;
+
+/// Evaluate and drop each intermediate image as soon as its last consumer has run.
+/// The material maps are bit-identical to [`evaluate`]; the output map keeps only
+/// terminal outputs and the nodes pinned by the material and layer stack.
+pub fn evaluate_streaming(project: &Project, resolution: Option<usize>) -> Result<Evaluation> {
+    evaluate_with_threads_mode(project, resolution, default_eval_threads(), true)
+}
+
+/// Low-memory evaluation with an explicit CPU thread count.
+pub fn evaluate_streaming_with_threads(
+    project: &Project,
+    resolution: Option<usize>,
+    threads: usize,
+) -> Result<Evaluation> {
+    evaluate_with_threads_mode(project, resolution, threads, true)
+}
+
+/// Pick the evaluator for an output render: memory-aware at 2048 px and above,
+/// or when `GLAZE_EVAL_STREAMING=1`; `GLAZE_EVAL_STREAMING=0` forces the full
+/// retained-output evaluator at any size.
+pub fn evaluate_auto(project: &Project, resolution: Option<usize>) -> Result<Evaluation> {
+    evaluate_auto_with_threads(project, resolution, default_eval_threads())
+}
+
+/// Automatic evaluator choice with an explicit CPU thread count, for batch workers.
+pub fn evaluate_auto_with_threads(
+    project: &Project,
+    resolution: Option<usize>,
+    threads: usize,
+) -> Result<Evaluation> {
+    let size = resolution.unwrap_or(project.resolution as usize);
+    let streaming = streaming_for_resolution(size);
+    evaluate_with_threads_mode(project, resolution, threads, streaming)
+}
+
+/// True when the automatic evaluator uses the memory-aware streaming path for
+/// this output edge (`GLAZE_EVAL_STREAMING=0/1` overrides the size threshold).
+pub fn streaming_for_resolution(resolution: usize) -> bool {
+    match std::env::var("GLAZE_EVAL_STREAMING").ok().as_deref() {
+        Some("1") | Some("true") => true,
+        Some("0") | Some("false") => false,
+        _ => resolution >= STREAMING_RESOLUTION_THRESHOLD,
+    }
+}
+
 /// Evaluate a validated project with an explicit CPU thread count for independent
 /// graph nodes (`threads` is clamped to at least 1). Results are bit-identical for
 /// every thread count and match the serial evaluator.
@@ -119,12 +166,21 @@ pub fn evaluate_with_threads(
     resolution: Option<usize>,
     threads: usize,
 ) -> Result<Evaluation> {
+    evaluate_with_threads_mode(project, resolution, threads, false)
+}
+
+fn evaluate_with_threads_mode(
+    project: &Project,
+    resolution: Option<usize>,
+    threads: usize,
+    release_intermediates: bool,
+) -> Result<Evaluation> {
     let reg = crate::plugins::active_registry();
     project.validate_strict_with_registry(&reg)?;
     let grouped = crate::groups::expand_groups_with_registry(project, &reg)?;
     let flat = crate::plugins::expand_plugins(&grouped, &reg)?;
     flat.validate_strict_with_registry(&reg)?;
-    evaluate_flat(&flat, resolution, threads.max(1))
+    evaluate_flat(&flat, resolution, threads.max(1), release_intermediates)
 }
 
 struct ReadyJob<'a> {
@@ -160,7 +216,12 @@ fn eval_ready_job(job: &ReadyJob<'_>, size: usize, scale: f32, project_seed: u32
     Ok(produced)
 }
 
-fn evaluate_flat(project: &Project, resolution: Option<usize>, threads: usize) -> Result<Evaluation> {
+fn evaluate_flat(
+    project: &Project,
+    resolution: Option<usize>,
+    threads: usize,
+    release_intermediates: bool,
+) -> Result<Evaluation> {
     let size = resolution.unwrap_or(project.resolution as usize);
     if !(crate::graph::MIN_RESOLUTION as usize..=crate::graph::MAX_RESOLUTION as usize)
         .contains(&size)
@@ -201,6 +262,31 @@ fn evaluate_flat(project: &Project, resolution: Option<usize>, threads: usize) -
         .collect();
     let mut evaluated = 0usize;
     let mut outputs: BTreeMap<(String, String), Image> = BTreeMap::new();
+    // Streaming mode: count consumers per source output and pin the nodes that the
+    // material and layer stack read after graph evaluation. Other outputs are
+    // dropped after the wave that consumes them last.
+    let mut consumers: BTreeMap<(String, String), usize> = BTreeMap::new();
+    let mut pinned_nodes: BTreeSet<String> = BTreeSet::new();
+    if release_intermediates {
+        for c in &project.connections {
+            if order.contains(&c.from_node) && order.contains(&c.to_node) {
+                *consumers
+                    .entry((c.from_node.clone(), c.from_port.clone()))
+                    .or_insert(0) += 1;
+            }
+        }
+        for node in &project.nodes {
+            if node.node_type == "material" {
+                pinned_nodes.insert(node.id.clone());
+            }
+        }
+        for layer in &project.layers {
+            pinned_nodes.insert(layer.material.clone());
+            if let Some(mask) = &layer.mask {
+                pinned_nodes.insert(mask.from_node.clone());
+            }
+        }
+    }
     while !ready.is_empty() {
         let wave: Vec<String> = ready.iter().cloned().collect();
         ready.clear();
@@ -278,6 +364,25 @@ fn evaluate_flat(project: &Project, resolution: Option<usize>, threads: usize) -
                         if *d == 0 {
                             ready.insert(next.clone());
                         }
+                    }
+                }
+            }
+        }
+        if release_intermediates {
+            for node_id in &wave {
+                for c in project
+                    .connections
+                    .iter()
+                    .filter(|c| &c.to_node == node_id)
+                {
+                    if pinned_nodes.contains(&c.from_node) {
+                        continue;
+                    }
+                    let key = (c.from_node.clone(), c.from_port.clone());
+                    let remaining = consumers.entry(key.clone()).or_insert(0);
+                    *remaining = remaining.saturating_sub(1);
+                    if *remaining == 0 {
+                        outputs.remove(&key);
                     }
                 }
             }

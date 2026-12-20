@@ -550,6 +550,7 @@ fn v050_render_and_export_hashes_are_unchanged() {
         normal_convention: NormalConvention::OpenGl,
         selected: &keys,
         material: true,
+        glb: false,
     };
     export_target(&ev.material, &project.name, project.seed, &dir, &req).unwrap();
     let mut pngs: Vec<_> = std::fs::read_dir(&dir)

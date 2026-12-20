@@ -1,39 +1,39 @@
 # Glaze
 
-**Glaze v1.2.0 "GitHub Primer UI"** — a procedural PBR material studio for game and film surfaces. Build tileable materials as a node graph in a `.glaze` project, validate them, render seamless maps, inspect lit previews, manage a local material library and run a resumable batch export. One engine, three front ends: a CLI (`glaze`), a native editor (`glaze-app`) and an MCP server for AI/tool clients (34 tools). The native editor now follows the GitHub Primer design standard in light and dark modes.
+**Glaze v1.3.0 "Low-memory 4K, batch controls and GLB"** — a procedural PBR material studio for game and film surfaces. Build tileable materials as a node graph in a `.glaze` project, validate them, render seamless maps, inspect lit previews, manage a local material library and run a resumable batch export. One engine, three front ends: a CLI (`glaze`), a native editor (`glaze-app`) and an MCP server for AI/tool clients (34 tools). The native editor follows the GitHub Primer design standard in light and dark modes. v1.3.0 adds memory-aware streaming evaluation for 4K output, Batch panel resume/log-folder controls and self-contained GLB export.
 
 Everything runs locally. There is no server, no account and no telemetry.
 
 ## Download
 
-Get the 9 assets from the Releases page for `v1.2.0`:
+Get the 9 assets from the Releases page for `v1.3.0`:
 
 | Asset | What it is |
 |---|---|
-| `glaze-v1.2.0-linux-x86_64.tar.gz` | Linux x86_64 archive: `glaze`, `glaze-mcp`, `glaze-app`, docs, examples, plugins and `glaze_1.2.0_amd64.deb`. |
-| `glaze-v1.2.0-macos-arm64.tar.gz` | macOS arm64 archive (built in CI, not launched here). |
-| `glaze-v1.2.0-windows-x86_64.zip` | Windows x86_64 zip with static C runtime (built in CI, not launched here). |
+| `glaze-v1.3.0-linux-x86_64.tar.gz` | Linux x86_64 archive: `glaze`, `glaze-mcp`, `glaze-app`, docs, examples, plugins and `glaze_1.3.0_amd64.deb`. |
+| `glaze-v1.3.0-macos-arm64.tar.gz` | macOS arm64 archive (built in CI, not launched here). |
+| `glaze-v1.3.0-windows-x86_64.zip` | Windows x86_64 zip with static C runtime (built in CI, not launched here). |
 | `*.sha256` | One checksum per archive. |
-| `glaze-v1.2.0-source.tar.gz` | Source archive of the tag. |
+| `glaze-v1.3.0-source.tar.gz` | Source archive of the tag. |
 | `SHA256SUMS.txt` | Combined checksums for every asset. |
 
 Quick start on Linux:
 
 ```sh
-tar -xzf glaze-v1.2.0-linux-x86_64.tar.gz
-cd glaze-v1.2.0-linux-x86_64
-./glaze --version                 # glaze 1.2.0
+tar -xzf glaze-v1.3.0-linux-x86_64.tar.gz
+cd glaze-v1.3.0-linux-x86_64
+./glaze --version                 # glaze 1.3.0
 ./glaze presets                   # 26 built-in materials
 ./glaze render examples/materials/marble.glaze --out out/marble --size 1024 --preview-size 768
 ```
 
-Optional Debian package (inside the Linux archive): `sudo apt install ./glaze_1.2.0_amd64.deb` (package structure and metadata are checked in CI; installation is not tested here). From source: `cargo build --release -p glaze-cli -p glaze-mcp -p glaze-app --locked` with a stable Rust toolchain.
+Optional Debian package (inside the Linux archive): `sudo apt install ./glaze_1.3.0_amd64.deb` (package structure and metadata are checked in CI; installation is not tested here). From source: `cargo build --release -p glaze-cli -p glaze-mcp -p glaze-app --locked` with a stable Rust toolchain.
 
 ## What you can do
 
 - **Author** — 74 built-in tileable nodes in eight categories (generators, masks, filters, shapes, scatter, materials, post, output), typed gray/color ports, layers with blend modes and masks, reusable groups, and declarative JSON plugins. No native code loads.
-- **Render and export** — seven PBR maps (basecolour, height, normal, roughness, metallic, AO, ORM) at 64–4096 px, 8/16-bit PNG, EXR half/float, TIFF 8/16, OpenGL or DirectX normals, and engine interchange targets `generic`, `unity`, `unreal`, `gltf`, `usd` with material descriptions.
-- **Edit** — native `glaze-app` window (wgpu + egui) styled with the GitHub Primer design system: Primer tokens (light and dark colour roles, type scale, 4px spacing, radii, control heights), Primer components across every panel, dialog and menu, and real `@primer/octicons` icons with no typed glyphs or emoji. The node canvas, inspector, live lit/tiled previews, export dialog, errors list, Layers, Groups, Plugins, Library, Batch and Settings views all follow the active palette. Appearance follows the system by default; light/dark can be chosen in Settings or with the toolbar toggle, and `glaze-app --theme light|dark|system` overrides it for one run. The Library panel has Octicon star ratings, favourites, pack export/import and a watch-folder toggle; the Batch panel has worker count and a live progress bar. Real screenshots in both modes are in `examples/renders/`. See [docs/DESIGN.md](docs/DESIGN.md).
+- **Render and export** — seven PBR maps (basecolour, height, normal, roughness, metallic, AO, ORM) at 64–4096 px, 8/16-bit PNG, EXR half/float, TIFF 8/16, OpenGL or DirectX normals, and engine interchange targets `generic`, `unity`, `unreal`, `gltf`, `usd` with material descriptions and an optional self-contained `.glb` with embedded PNG maps and a swatch quad. Evaluation at 2048 px and above uses memory-aware streaming (`evaluate_streaming`/`evaluate_auto`) and stays bit-identical to full evaluation.
+- **Edit** — native `glaze-app` window (wgpu + egui) styled with the GitHub Primer design system: Primer tokens (light and dark colour roles, type scale, 4px spacing, radii, control heights), Primer components across every panel, dialog and menu, and real `@primer/octicons` icons with no typed glyphs or emoji. The node canvas, inspector, live lit/tiled previews, export dialog, errors list, Layers, Groups, Plugins, Library, Batch and Settings views all follow the active palette. Appearance follows the system by default; light/dark can be chosen in Settings or with the toolbar toggle, and `glaze-app --theme light|dark|system` overrides it for one run. The Library panel has Octicon star ratings, favourites, pack export/import and a watch-folder toggle; the Batch panel has worker count, a live progress bar, resume and per-job log-folder controls. Real screenshots in both modes are in `examples/renders/`. See [docs/DESIGN.md](docs/DESIGN.md).
 - **Library** — scan presets, projects and saved groups; search and filter; render and cache real thumbnails; rate 0–5 stars and favourite entries; export entries or portable packs; import packs into another folder; watch a folder and rescan on change (`glaze library watch`). Source files are never modified.
 - **Batch** — validate and run strict JSON job files with `--jobs N` parallel workers, `--resume` by job id, per-job log files (`--logs` / `--no-logs`), `--progress` lines and a deterministic `batch-report.json` with per-file hashes. One job evaluates independent graph nodes on available CPU threads; `GLAZE_EVAL_THREADS=1` forces serial.
 - **Migrate and integrate** — stable `.glaze` v3 spec with lossless v1/v2 migration (`glaze migrate`), 20 top-level CLI commands and 34 MCP tools over stdio.
@@ -119,15 +119,16 @@ Start at the [docs index](docs/README.md).
 | [MCP tools](docs/MCP.md) | Generated reference for the 34 MCP tools. |
 | [Parity matrix](docs/PARITY.md) | Feature comparison from published docs only, plus a site-ready table. |
 | [Benchmarks](docs/BENCHMARKS.md) and [Performance](docs/PERFORMANCE.md) | Public suite, committed baseline, CI gate, measured 4K target and limits. |
-| [Roadmap](docs/ROADMAP.md) and [Changelog](docs/CHANGELOG.md) | Milestones through v1.2.0, "After v1.2.0" list and release notes. |
+| [Roadmap](docs/ROADMAP.md) and [Changelog](docs/CHANGELOG.md) | Milestones through v1.3.0, "After v1.3.0" list and release notes. |
 
 ## Release verification and measured numbers
 
-The workspace suite has 155 passing tests and 34 MCP tools. Editor screenshots in light and dark mode were captured from the real `glaze-app` window under Xvfb with Mesa llvmpipe (software Vulkan) on the GitHub Actions Ubuntu runner. Committed benchmark results live in [`benchmarks/`](benchmarks/) and are explained in [docs/BENCHMARKS.md](docs/BENCHMARKS.md). Measured on VM `358t8yl4um` (observed 4 vCPU Intel Xeon E-2386G, 7.8 GiB RAM, no GPU, wgpu adapter llvmpipe = **software rasteriser**) in the v1.1.0 release build and carried unchanged into v1.2.0 (no new timing was measured for 1.2.0; `glaze render --no-previews`, three runs per thread count; 4K is one run):
+The workspace suite has 160 passing tests and 34 MCP tools. Editor screenshots in light and dark mode were captured from the real `glaze-app` window under Xvfb with Mesa llvmpipe (software Vulkan) on the GitHub Actions Ubuntu runner. Committed benchmark results live in [`benchmarks/`](benchmarks/) and are explained in [docs/BENCHMARKS.md](docs/BENCHMARKS.md). Earlier numbers were measured on VM `358t8yl4um` (observed 4 vCPU Intel Xeon E-2386G, 7.8 GiB RAM, no GPU, wgpu adapter llvmpipe = **software rasteriser**) in the v1.1.0 release build and carried unchanged into v1.2.0/v1.3.0 (`glaze render --no-previews`, three runs per thread count; 4K is one run):
 
 - `brick_wall` 1024 px CPU evaluation: 1,300–1,380 ms with 1 thread (median 1,310 ms), 920–1,060 ms with 4 threads (median 960 ms).
 - `engine_trim` 1024 px CPU evaluation: 3,380–3,650 ms with 1 thread (median 3,640 ms), 1,860–1,930 ms with 4 threads (median 1,890 ms).
-- `enamel_paint` 4096 px (6 nodes, mostly a serial chain): 28,810 ms CPU evaluation / 32,369 ms wall with 1 thread; 28,800 ms / 32,388 ms with 4 threads. `brick_wall` (21 nodes) at 4096 was killed by OOM on this 7.8 GiB VM in v1.0.0 and was not retried.
+- `enamel_paint` 4096 px (6 nodes, mostly a serial chain): 28,810 ms CPU evaluation / 32,369 ms wall with 1 thread; 28,800 ms / 32,388 ms with 4 threads. `brick_wall` (21 nodes) at 4096 was killed by OOM on this 7.8 GiB VM in v1.0.0 and was not retried there.
+- v1.3.0 streaming run on VM `kfmwklmh6q` (observed 4 vCPU AMD Ryzen 7 3800X, 15 GiB visible RAM, no GPU), release build, `glaze render examples/materials/brick_wall.glaze --out /tmp/bw4k --size 4096 --no-previews`: completed in **31.88 s CPU evaluation / 35,420 ms wall**, peak RSS **about 4.6 GiB** (polled `/proc/<pid>/status` `VmHWM` every 50 ms). Single run; not a head-to-head against full evaluation.
 - No speed comparison with any other tool is made. Different runs on a shared VM vary; quote only these measured values as this release's numbers.
 
 ## Known limits (stated honestly)
@@ -135,10 +136,10 @@ The workspace suite has 155 passing tests and 34 MCP tools. Editor screenshots i
 - **No hardware GPU** was available. Lit previews and editor screenshots (including light and dark Primer captures) ran only under Xvfb on Linux with Mesa llvmpipe (software Vulkan). Hardware GPU behaviour and performance are not verified.
 - **Primer UI limits:** the editor uses a native Rust/egui port of Primer tokens and the components it needs; Primer React is not embedded. Mona Sans is not bundled (platform UI fonts with egui fallbacks are used, so glyph shapes vary slightly by OS), and native OS file dialogs do not follow Primer colours.
 - **macOS and Windows builds were not launched here.** They are built by CI and all binaries are **unsigned**. The Linux `.deb` is built and metadata-checked, not installed in this environment.
-- **Still open after v1.2.0** (listed under "After v1.2.0" in [docs/ROADMAP.md](docs/ROADMAP.md)): an optional GPU compute path with CPU fallback (only lit previews use wgpu), cross-project plugin packs/registry, remote/headless render workers, memory-aware tiling for heavy presets at 4K, and editor Batch controls for resume/log folders.
-- **Evaluation limits:** parallel waves help independent graph branches. Serial chains (for example `enamel_paint` at 4K) and layer blending stay serial.
-- **4K memory:** the measured 4K target is the six-node `enamel_paint` preset; heavier presets such as `brick_wall` can exceed 7.8 GiB RAM at 4096.
-- **Export targets** are validated by tests and parsers, not opened in real Unity, Unreal Engine or USD tools.
+- **Still open after v1.3.0** (listed under "After v1.3.0" in [docs/ROADMAP.md](docs/ROADMAP.md)): an optional GPU compute path with CPU fallback (only lit previews use wgpu), cross-project plugin packs/registry, remote/headless render workers, flattening a layer stack / nested group editing, and an optional licensed Mona Sans bundle.
+- **Evaluation limits:** parallel waves help independent graph branches. Serial chains (for example `enamel_paint` at 4K) and layer blending stay serial. Streaming evaluation releases intermediates but still keeps the seven final maps at full resolution.
+- **4K memory:** a streaming 4K `brick_wall` render completed on the 15 GiB VM `kfmwklmh6q` with peak RSS about 4.6 GiB; hardware-GPU memory behaviour is not verified. GLB export embeds PNG maps only and its swatch is one quad.
+- **Export targets** are validated by tests and parsers, not opened in real Unity, Unreal Engine, USD or glTF viewer tools.
 - **Format v3** is stable for the 1.x line under the compatibility guarantee in [docs/FORMAT.md](docs/FORMAT.md); v1 and v2 are read losslessly and never written.
 
 ## Repository layout

@@ -178,6 +178,7 @@ B metallic) packing, so one texture serves both.
 | orm | `<name>_orm.<ext>` | roughness, metallic, ao or orm selected | RGB: R=occlusion, G=roughness, B=metallic | linear | — |
 | individual | `<name>_roughness`, `_metallic`, `_ao`.<ext> | each explicitly selected | gray | AO sRGB (auto), others linear | — |
 | material | `<name>.gltf` | `--material` | glTF 2.0 JSON description | — | — |
+| binary | `<name>.glb` | `--glb` | glTF 2.0 binary with embedded PNG maps and one swatch quad | — | — |
 
 With `--material`, `<name>.gltf` contains `asset` (`version: "2.0"`, generator),
 `scene`/`scenes`/`nodes` (one empty node named after the material), `materials` (one
@@ -186,6 +187,16 @@ material with name, `pbrMetallicRoughness` factors 1.0 and `baseColorTexture` /
 (relative `uri` values matching the exported files), `samplers`, and an `extras.glaze`
 block documenting the normal convention, ORM packing and colour spaces. It contains **no
 mesh geometry** and no cameras/lights.
+
+With `--glb` (MCP `glb: true`, editor Export toggle when the target is glTF), Glaze also
+writes `<name>.glb`: a glTF 2.0 binary container whose JSON chunk references one embedded
+buffer. The selected PNG maps are stored as image buffer views (`mimeType: image/png`)
+with textures wired into the material's `baseColorTexture`, `normalTexture`,
+`metallicRoughnessTexture` and `occlusionTexture`. The mesh is a single unit quad
+(`<name>_swatch`; positions, normals, UVs and six indices) so viewers show the material.
+GLB embedding supports PNG8 and PNG16 maps only; other formats return a usage error and
+write nothing. The GLB is listed in `manifest.json` and batch reports with role `glb`.
+The container is parsed by Glaze's tests; it is not opened in external glTF viewers here.
 
 ### `usd`
 
@@ -246,7 +257,7 @@ canonical keys as the legacy path).
 ## Editor Export panel
 
 `glaze-app`'s **Export interchange** panel has destination, target, format, colour space,
-map size, normal convention, material checkbox, map checkboxes and previews, plus a live
+map size, normal convention, material and GLB checkboxes (GLB only for the glTF target), map checkboxes and previews, plus a live
 **Files to write** list computed from the same naming rules as the CLI (tested against
 real exports). `--view export` opens it; `editor-export.png` (brick_wall) and
 `editor-export-panel.png` (engine_trim) are captured by the showcase script and CI under
@@ -267,10 +278,11 @@ tests and showcase.
   `ao_from_height`/`ambient_occlusion` nodes.
 - No shader graph generation, no Unity Shader Graph, no Unreal Material Graph or material
   instance/`.uasset`, no USD shading variants beyond a simple `UsdPreviewSurface`.
-- No FBX, OBJ, GLB, mesh, rig, camera, animation or scene geometry export. The glTF file
-  has an empty node and no mesh; the USD file has no geometry.
-- No channel-packing editor for arbitrary custom packed maps and no GLB material preview
-  (both were in the original v0.5.0 sketch and were not shipped; see CHANGELOG).
+- No FBX, OBJ, rig, camera, animation, multi-material or general scene geometry export.
+  The glTF JSON file has an empty node and no mesh; the optional GLB has a single swatch
+  quad only; the USD file has no geometry.
+- No channel-packing editor for arbitrary custom packed maps. GLB export covers PNG maps
+  only and has no subdivided preview mesh or glTF material-variant generator.
 - No texture import-setting automation (mipmaps, compression, sRGB flags, wrapping) in
   Unity, Unreal or USD hosts; set them manually.
 - No embedded colour profiles in PNG/TIFF/EXR and no separate occlusion-only glTF chunk:

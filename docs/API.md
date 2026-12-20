@@ -83,7 +83,17 @@ Add `glaze-core = "1.1"` and `glaze-render = "1.1"` as path or git dependencies 
 | `batch::validate_batch_file(path)` | Validate job JSON, paths, ids, targets, formats, sizes and maps without rendering. |
 | `batch::run_batch_file(jobs_path, workers, cancel)` | Run jobs with `workers` parallel jobs; writes `batch-report.json`. |
 | `batch::run_batch_file_with_options(jobs_path, workers, cancel, &BatchRunOptions)` | Same with `resume`, `log_dir` and per-job `progress` callbacks (`BatchProgress::Started` / `Finished`). |
+| `batch::default_log_dir(jobs_path)` | Default per-job log folder (`batch-logs/` next to the job file); shared by CLI and editor. |
 | `batch::load_batch_report(jobs_path)` | Read the report (`BatchJobResult` includes `resumed`). |
+
+### Evaluation (`glaze_core::eval`)
+
+| Function | Purpose |
+|---|---|
+| `evaluate(project, resolution)`, `evaluate_with_threads(project, resolution, threads)` | Parallel deterministic wave evaluation; every node output is retained. |
+| `evaluate_streaming(project, resolution)`, `evaluate_streaming_with_threads(...)` | Memory-aware evaluation: releases each intermediate output after its last consumer wave; maps are bit-identical to `evaluate`. |
+| `evaluate_auto(project, resolution)`, `evaluate_auto_with_threads(...)` | Chooses streaming at 2048 px and above (or `GLAZE_EVAL_STREAMING=1`; `0` disables). Used by CLI, batch, MCP and editor export. |
+| `streaming_for_resolution(resolution)`, `STREAMING_RESOLUTION_THRESHOLD` | Mode-selection helper and the 2048 px threshold. |
 
 ## Renderer (`glaze-render`)
 
@@ -99,6 +109,6 @@ Add `glaze-core = "1.1"` and `glaze-render = "1.1"` as path or git dependencies 
 ## Stability and limits
 
 - The public functions above are the supported integration surface for Glaze 1.x. The `.glaze` v3 compatibility guarantee is in [FORMAT.md](FORMAT.md).
-- Evaluation is deterministic. Independent graph nodes run in parallel waves on CPU threads; a serial chain and layer blending stay serial. `--jobs N` (N > 1) uses one evaluation thread per job. There is no GPU compute path for map generation in v1.1.0.
+- Evaluation is deterministic. Independent graph nodes run in parallel waves on CPU threads; a serial chain and layer blending stay serial. `--jobs N` (N > 1) uses one evaluation thread per job. Output renders at 2048 px and above use memory-aware streaming evaluation. There is no GPU compute path for map generation in v1.3.0.
 - Library, batch and migration are CPU-only. Only lit previews use wgpu.
-- Public items not listed here may change without notice; crate semver is 1.x (current release 1.1.0).
+- Public items not listed here may change without notice; crate semver is 1.x (current release 1.3.0).

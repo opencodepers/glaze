@@ -556,6 +556,9 @@ pub struct ExportRequest<'a> {
     pub selected: &'a [&'a str],
     /// Write the portable material description (glTF JSON or USD usda).
     pub material: bool,
+    /// For the glTF target: also write a self-contained `<name>.glb` with embedded
+    /// PNG textures and a single material swatch quad.
+    pub glb: bool,
 }
 
 /// One file written by [`export_target`].
@@ -637,6 +640,197 @@ fn write_pending(
     })
 }
 
+fn append_glb_view(
+    bin: &mut Vec<u8>,
+    views: &mut Vec<serde_json::Value>,
+    bytes: &[u8],
+    target: Option<u32>,
+) -> usize {
+    while !bin.len().is_multiple_of(4) {
+        bin.push(0);
+    }
+    let offset = bin.len();
+    bin.extend_from_slice(bytes);
+    let index = views.len();
+    let mut view = serde_json::Map::new();
+    view.insert("buffer".into(), serde_json::json!(0));
+    view.insert("byteOffset".into(), serde_json::json!(offset));
+    view.insert("byteLength".into(), serde_json::json!(bytes.len()));
+    if let Some(target) = target {
+        view.insert("target".into(), serde_json::json!(target));
+    }
+    views.push(serde_json::Value::Object(view));
+    index
+}
+
+/// Write a self-contained binary glTF 2.0 file: embedded PNG maps plus one unit
+/// swatch quad that displays the material. Returns the exported-file entry.
+fn write_glb_embedded(
+    out_dir: &Path,
+    stem: &str,
+    name: &str,
+    files: &[ExportedFile],
+    format: ImageFormat,
+) -> Result<ExportedFile> {
+    if !matches!(format, ImageFormat::Png8 | ImageFormat::Png16) {
+        return Err(GlazeError::usage(
+            "GLB embedding supports PNG maps only; use png8 or png16 with glb",
+        ));
+    }
+    let mut bin: Vec<u8> = Vec::new();
+    let mut views: Vec<serde_json::Value> = Vec::new();
+
+    let indices: [u16; 6] = [0, 1, 2, 0, 2, 3];
+    let mut index_bytes = Vec::with_capacity(12);
+    for i in indices {
+        index_bytes.extend_from_slice(&i.to_le_bytes());
+    }
+    let positions: [[f32; 3]; 4] = [
+        [-0.5, -0.5, 0.0],
+        [0.5, -0.5, 0.0],
+        [0.5, 0.5, 0.0],
+        [-0.5, 0.5, 0.0],
+    ];
+    let normals: [[f32; 3]; 4] = [[0.0, 0.0, 1.0]; 4];
+    let uvs: [[f32; 2]; 4] = [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]];
+    let mut pos_bytes = Vec::with_capacity(48);
+    for p in positions {
+        for v in p {
+            pos_bytes.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+    let mut normal_bytes = Vec::with_capacity(48);
+    for n in normals {
+        for v in n {
+            normal_bytes.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+    let mut uv_bytes = Vec::with_capacity(32);
+    for uv in uvs {
+        for v in uv {
+            uv_bytes.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+    let index_view = append_glb_view(&mut bin, &mut views, &index_bytes, Some(34963));
+    let pos_view = append_glb_view(&mut bin, &mut views, &pos_bytes, Some(34962));
+    let normal_view = append_glb_view(&mut bin, &mut views, &normal_bytes, Some(34962));
+    let uv_view = append_glb_view(&mut bin, &mut views, &uv_bytes, Some(34962));
+
+    let mut images = Vec::new();
+    let mut textures = Vec::new();
+    let mut role_texture: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    for f in files {
+        if f.role == "glb" {
+            continue;
+        }
+        let bytes = std::fs::read(out_dir.join(&f.file))
+            .map_err(|e| GlazeError::io(format!("cannot read '{}' for GLB: {e}", f.file)))?;
+        let view = append_glb_view(&mut bin, &mut views, &bytes, None);
+        let image_index = images.len();
+        images.push(serde_json::json!({
+            "name": f.role,
+            "mimeType": "image/png",
+            "bufferView": view
+        }));
+        let texture_index = textures.len();
+        textures.push(serde_json::json!({"source": image_index, "sampler": 0}));
+        role_texture.entry(f.role.clone()).or_insert(texture_index);
+    }
+
+    let mut pbr = serde_json::Map::new();
+    pbr.insert("baseColorFactor".into(), serde_json::json!([1.0, 1.0, 1.0, 1.0]));
+    pbr.insert("metallicFactor".into(), serde_json::json!(1.0));
+    pbr.insert("roughnessFactor".into(), serde_json::json!(1.0));
+    if let Some(&i) = role_texture.get("basecolor") {
+        pbr.insert("baseColorTexture".into(), serde_json::json!({"index": i}));
+    }
+    if let Some(&i) = role_texture.get("orm") {
+        pbr.insert("metallicRoughnessTexture".into(), serde_json::json!({"index": i}));
+    }
+    let mut mat = serde_json::Map::new();
+    mat.insert("name".into(), serde_json::json!(name));
+    mat.insert("pbrMetallicRoughness".into(), serde_json::Value::Object(pbr));
+    mat.insert("doubleSided".into(), serde_json::json!(true));
+    if let Some(&i) = role_texture.get("normal") {
+        mat.insert("normalTexture".into(), serde_json::json!({"index": i, "scale": 1.0}));
+    }
+    if let Some(&i) = role_texture.get("orm") {
+        mat.insert("occlusionTexture".into(), serde_json::json!({"index": i, "strength": 1.0}));
+    }
+    mat.insert(
+        "extras".into(),
+        serde_json::json!({
+            "glaze": {
+                "target": "gltf",
+                "normalConvention": "opengl",
+                "ormPacking": "R=occlusion,G=roughness,B=metallic",
+                "baseColorColorSpace": "srgb",
+                "dataColorSpace": "linear",
+                "mesh": "single material swatch quad"
+            }
+        }),
+    );
+
+    let mut doc = serde_json::json!({
+        "asset": {"version": "2.0", "generator": format!("glaze {}", env!("CARGO_PKG_VERSION"))},
+        "scene": 0,
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"name": name, "mesh": 0}],
+        "meshes": [{
+            "name": format!("{stem}_swatch"),
+            "primitives": [{
+                "attributes": {"POSITION": 1, "NORMAL": 2, "TEXCOORD_0": 3},
+                "indices": 0,
+                "material": 0,
+                "mode": 4
+            }]
+        }],
+        "materials": [mat],
+        "textures": textures,
+        "images": images,
+        "samplers": [{"magFilter": 9729, "minFilter": 9987, "wrapS": 10497, "wrapT": 10497}],
+        "accessors": [
+            {"bufferView": index_view, "componentType": 5123, "count": 6, "type": "SCALAR"},
+            {"bufferView": pos_view, "componentType": 5126, "count": 4, "type": "VEC3", "min": [-0.5, -0.5, 0.0], "max": [0.5, 0.5, 0.0]},
+            {"bufferView": normal_view, "componentType": 5126, "count": 4, "type": "VEC3"},
+            {"bufferView": uv_view, "componentType": 5126, "count": 4, "type": "VEC2"}
+        ],
+        "bufferViews": views
+    });
+    while !bin.len().is_multiple_of(4) {
+        bin.push(0);
+    }
+    doc["buffers"] = serde_json::json!([{"byteLength": bin.len()}]);
+    let mut json = serde_json::to_vec(&doc)
+        .map_err(|e| GlazeError::io(format!("cannot serialize GLB JSON: {e}")))?;
+    while !json.len().is_multiple_of(4) {
+        json.push(b' ');
+    }
+    let total = 12 + 8 + json.len() + 8 + bin.len();
+    let mut glb = Vec::with_capacity(total);
+    glb.extend_from_slice(b"glTF");
+    glb.extend_from_slice(&2u32.to_le_bytes());
+    glb.extend_from_slice(&(total as u32).to_le_bytes());
+    glb.extend_from_slice(&(json.len() as u32).to_le_bytes());
+    glb.extend_from_slice(b"JSON");
+    glb.extend_from_slice(&json);
+    glb.extend_from_slice(&(bin.len() as u32).to_le_bytes());
+    glb.extend_from_slice(b"BIN\0");
+    glb.extend_from_slice(&bin);
+    let file = format!("{stem}.glb");
+    write_bytes(&out_dir.join(&file), &glb)?;
+    Ok(ExportedFile {
+        role: "glb".to_string(),
+        file,
+        channels: "binary".to_string(),
+        bit_depth: 8,
+        color_space: "embedded".to_string(),
+        width: 1,
+        height: 1,
+        fnv1a64: format!("{:016x}", fnv1a64(&glb)),
+    })
+}
+
 fn selected_has(selected: &[&str], keys: &[&str]) -> bool {
     keys.iter().any(|k| selected.contains(k))
 }
@@ -679,6 +873,14 @@ pub fn export_target(
                 "unknown map '{key}'; choose basecolor, height, normal, roughness, metallic, ao or orm"
             )));
         }
+    }
+    if req.target == ExportTarget::Gltf
+        && req.glb
+        && !matches!(req.format, ImageFormat::Png8 | ImageFormat::Png16)
+    {
+        return Err(GlazeError::usage(
+            "GLB embedding supports PNG maps only; use png8 or png16 with --glb",
+        ));
     }
     let conv = req
         .target
@@ -1084,7 +1286,11 @@ pub fn export_target(
                     .map_err(|e| GlazeError::io(format!("cannot serialize glTF: {e}")))?;
                 write_bytes(&out_dir.join(&file), text.as_bytes())?;
             }
-            file
+            if req.material {
+                file
+            } else {
+                String::new()
+            }
         }
         ExportTarget::Usd => {
             let file = format!("{s}.usda");
@@ -1147,7 +1353,19 @@ pub fn export_target(
         ExportTarget::Generic | ExportTarget::Unity | ExportTarget::Unreal => String::new(),
     };
 
-    let assumptions = target_assumptions(req.target, req.format, req.color_space);
+    let mut assumptions = target_assumptions(req.target, req.format, req.color_space);
+    if req.target == ExportTarget::Gltf && req.glb {
+        let glb = write_glb_embedded(out_dir, &s, name, &files, req.format)?;
+        let summary = format!(
+            "{} embeds the exported PNG maps and one material swatch quad ({:.1} KiB); base colour, normal and ORM are wired to the material.",
+            glb.file,
+            std::fs::metadata(out_dir.join(&glb.file))
+                .map(|m| m.len() as f64 / 1024.0)
+                .unwrap_or(0.0)
+        );
+        files.push(glb);
+        assumptions.push(summary);
+    }
     let report = ExportReport {
         format: "glaze-export".to_string(),
         version: 1,
@@ -1567,7 +1785,14 @@ pub fn planned_file_names(name: &str, req: &ExportRequest) -> Result<Vec<String>
         }
     }
     match req.target {
-        ExportTarget::Gltf if req.material => files.push(format!("{s}.gltf")),
+        ExportTarget::Gltf => {
+            if req.material {
+                files.push(format!("{s}.gltf"));
+            }
+            if req.glb {
+                files.push(format!("{s}.glb"));
+            }
+        }
         ExportTarget::Usd => files.push(format!("{s}.usda")),
         _ => {}
     }

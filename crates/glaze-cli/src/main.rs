@@ -9,7 +9,7 @@
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use glaze_core::batch::{self, BatchJobStatus};
 use glaze_core::error::{GlazeError, Result};
-use glaze_core::eval::evaluate;
+use glaze_core::eval::evaluate_auto;
 use glaze_core::export::{self, NormalConvention};
 use glaze_core::graph::{load_project, load_validated, save_project, Layer, Project};
 use glaze_core::graphviz::{graph_svg, write_graph_png};
@@ -1175,12 +1175,7 @@ fn parse_batch_run_args(rest: &[String]) -> Result<Option<BatchRunArgs>> {
     } else if let Some(dir) = logs_override {
         Some(dir)
     } else {
-        let parent = jobs_path
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .map(Path::to_path_buf)
-            .unwrap_or_else(|| PathBuf::from("."));
-        Some(parent.join("batch-logs"))
+        Some(batch::default_log_dir(&jobs_path))
     };
     Ok(Some(BatchRunArgs {
         jobs_path,
@@ -2531,6 +2526,9 @@ struct ExportArgs {
     /// Write a portable material description (glTF .gltf JSON or USD .usda); USD always writes .usda
     #[arg(long)]
     material: bool,
+    /// For the glTF target: also embed the PNG maps and a swatch quad in a self-contained <name>.glb
+    #[arg(long)]
+    glb: bool,
     /// Normal convention for the generic target: opengl or directx (engine targets override this)
     #[arg(long, default_value = "opengl")]
     normal: String,
@@ -2573,7 +2571,7 @@ fn cmd_export(args: ExportArgs) -> Result<i32> {
     let selected_refs: Vec<&str> = selected.iter().map(|s| s.as_str()).collect();
     let project = load_validated(&args.file)?;
     let t0 = Instant::now();
-    let ev = evaluate(&project, args.size)?;
+    let ev = evaluate_auto(&project, args.size)?;
     let t_eval = t0.elapsed();
     let req = ExportRequest {
         target,
@@ -2582,6 +2580,7 @@ fn cmd_export(args: ExportArgs) -> Result<i32> {
         normal_convention: normal,
         selected: &selected_refs,
         material: args.material,
+        glb: args.glb,
     };
     let t1 = Instant::now();
     let report =
@@ -2646,7 +2645,7 @@ fn cmd_render(args: RenderArgs) -> Result<i32> {
     let conv = NormalConvention::parse(&args.normal)?;
     let project = load_validated(&args.file)?;
     let t0 = Instant::now();
-    let ev = evaluate(&project, args.size)?;
+    let ev = evaluate_auto(&project, args.size)?;
     let t_eval = t0.elapsed();
     let manifest = export::export_map_set(
         &ev.material,
@@ -2713,7 +2712,7 @@ fn cmd_preview(args: PreviewArgs) -> Result<i32> {
     let project = load_validated(&args.file)?;
     match args.mode {
         PreviewMode::Lit => {
-            let ev = evaluate(&project, args.size)?;
+            let ev = evaluate_auto(&project, args.size)?;
             let preview = glaze_render::write_preview_png(
                 &args.out,
                 &ev.material,
@@ -2747,7 +2746,7 @@ fn cmd_preview(args: PreviewArgs) -> Result<i32> {
             {
                 return Err(GlazeError::usage(format!("unknown map '{map}'; choose basecolor, height, normal, roughness, metallic, ao or orm")));
             }
-            let ev = evaluate(&project, args.size)?;
+            let ev = evaluate_auto(&project, args.size)?;
             let normal;
             let img = if map == "normal" {
                 normal = export::normal_for_convention(&ev.material, conv);
@@ -2773,7 +2772,7 @@ fn cmd_preview(args: PreviewArgs) -> Result<i32> {
 
 fn cmd_tile_check(args: TileCheckArgs) -> Result<i32> {
     let project = load_validated(&args.file)?;
-    let ev = evaluate(&project, args.size)?;
+    let ev = evaluate_auto(&project, args.size)?;
     let reports = tile_check_maps(&ev.material);
     let seamless = all_seamless(&reports);
     if args.json {
@@ -2953,7 +2952,7 @@ fn run_batch_job(
                 .and_then(|v| v.as_u64())
                 .unwrap_or(768) as u32;
             let project = load_validated(&project_path)?;
-            let ev = evaluate(&project, job_opt_usize(job, "size")?)?;
+            let ev = evaluate_auto(&project, job_opt_usize(job, "size")?)?;
             let manifest = export::export_map_set(
                 &ev.material,
                 &project.name,
@@ -2995,7 +2994,7 @@ fn run_batch_job(
                 .and_then(|v| v.as_u64())
                 .unwrap_or(768) as u32;
             let project = load_validated(&project_path)?;
-            let ev = evaluate(&project, job_opt_usize(job, "size")?)?;
+            let ev = evaluate_auto(&project, job_opt_usize(job, "size")?)?;
             let preview = glaze_render::write_preview_png(&out, &ev.material, conv, psize, psize)?;
             Ok(format!(
                 "{}x{} lit preview -> {} ({})",
@@ -3008,7 +3007,7 @@ fn run_batch_job(
         "tile-check" => {
             let project_path = resolve(job_str(job, "project")?);
             let project = load_validated(&project_path)?;
-            let ev = evaluate(&project, job_opt_usize(job, "size")?)?;
+            let ev = evaluate_auto(&project, job_opt_usize(job, "size")?)?;
             let reports = tile_check_maps(&ev.material);
             if all_seamless(&reports) {
                 Ok(format!(
@@ -3067,7 +3066,7 @@ fn cmd_bench(sizes: &str, presets: Option<&str>, preview_size: u32, json: bool) 
             .collect(),
     };
     // Warm up wgpu once so shader/pipeline setup is not charged to the first preview.
-    let warm = evaluate(&projects[0].1, Some(64))?;
+    let warm = evaluate_auto(&projects[0].1, Some(64))?;
     let warm_info =
         glaze_render::render_lit_preview(&warm.material, NormalConvention::OpenGl, 64, 64)?.info;
 
@@ -3075,7 +3074,7 @@ fn cmd_bench(sizes: &str, presets: Option<&str>, preview_size: u32, json: bool) 
     for (id, project) in &projects {
         for &size in &sizes {
             let t0 = Instant::now();
-            let ev = evaluate(project, Some(size))?;
+            let ev = evaluate_auto(project, Some(size))?;
             let eval_s = t0.elapsed().as_secs_f64();
             let t1 = Instant::now();
             let _ = glaze_render::render_lit_preview(

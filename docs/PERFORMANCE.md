@@ -290,3 +290,11 @@ The public benchmark suite (`scripts/benchmark.sh`, committed results in `benchm
 - 4K target: `enamel_paint` (6 nodes) at 4096x4096, seven maps plus 2x2 tiled preview, about 85 MB output: 16.40 s CPU evaluation, 20,171 ms total wall time. `brick_wall` (21 nodes) at 4096 was killed by OOM on the 7.8 GiB VM and is not reported as a completed run.
 - Multi-threaded evaluation inside one job and a GPU compute path for map generation did **not** ship in v1.0.0; both are on the after-v1.0.0 list in [ROADMAP.md](ROADMAP.md). Batch parallelism still comes from independent jobs (`--jobs N`); the v0.7.0 4-job timing table in [BATCH.md](BATCH.md) remains valid for the unchanged worker scheduler.
 - No hardware GPU, macOS or Windows timing and no comparison with another tool is claimed.
+
+## v1.3.0 memory-aware 4K run
+
+One real run of the v1.3.0 release build on VM `kfmwklmh6q` (observed 4 vCPU AMD Ryzen 7 3800X, 15 GiB visible RAM, no GPU; wgpu adapter not used because `--no-previews` was passed):
+
+- `glaze render examples/materials/brick_wall.glaze --out /tmp/bw4k --size 4096 --no-previews`: completed (exit 0) in **31.88 s CPU evaluation** / **35,420 ms wall** (wall from shell timestamps, includes process start, PNG encoding and 2x2 tiled preview). Peak RSS was **about 4.6 GiB** (polled `/proc/<pid>/status` `VmHWM` every 50 ms; 4,752,948 KiB observed), measured with memory-aware streaming active.
+- That is a single run on a different, larger VM than the 7.8 GiB v1.0.0 machine (`358t8yl4um`) where `brick_wall` 4K was killed by OOM; it is not a head-to-head comparison with the full-retention evaluator. The older v1.1.0 numbers on `358t8yl4um` above were not remeasured for v1.3.0.
+- Streaming releases intermediate node outputs, but the seven final maps, the 2x2 tiled preview and PNG encoding still materialise at 4K, so memory stays in the multi-gigabyte range for heavy presets.

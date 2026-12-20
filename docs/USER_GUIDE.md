@@ -8,9 +8,9 @@ Release archives on the Releases page contain `glaze`, `glaze-mcp`, `glaze-app`,
 
 | Platform | Archive | Notes |
 |---|---|---|
-| Linux x86_64 | `glaze-v1.2.0-linux-x86_64.tar.gz` | Extract and run `./glaze`. Contains `glaze_1.2.0_amd64.deb` for `sudo apt install ./glaze_1.2.0_amd64.deb` (package build checked, install not tested in CI). Needs glibc 2.35+ for CLI/MCP and 2.39+ for the editor; wgpu software Vulkan (`mesa-vulkan-drivers`, `libvulkan1`) for lit previews. |
-| macOS arm64 | `glaze-v1.2.0-macos-arm64.tar.gz` | Built in CI, not launched on macOS here. Unsigned. |
-| Windows x86_64 | `glaze-v1.2.0-windows-x86_64.zip` | Built in CI with the static C runtime (`+crt-static`), not launched on Windows here. No installer; unzip and run. Unsigned. |
+| Linux x86_64 | `glaze-v1.3.0-linux-x86_64.tar.gz` | Extract and run `./glaze`. Contains `glaze_1.3.0_amd64.deb` for `sudo apt install ./glaze_1.3.0_amd64.deb` (package build checked, install not tested in CI). Needs glibc 2.35+ for CLI/MCP and 2.39+ for the editor; wgpu software Vulkan (`mesa-vulkan-drivers`, `libvulkan1`) for lit previews. |
+| macOS arm64 | `glaze-v1.3.0-macos-arm64.tar.gz` | Built in CI, not launched on macOS here. Unsigned. |
+| Windows x86_64 | `glaze-v1.3.0-windows-x86_64.zip` | Built in CI with the static C runtime (`+crt-static`), not launched on Windows here. No installer; unzip and run. Unsigned. |
 
 From source: install a stable Rust toolchain, then `cargo build --release -p glaze-cli -p glaze-mcp -p glaze-app` (or `cargo test --workspace --locked`). There is no server and no account; everything runs locally.
 
@@ -96,7 +96,7 @@ glaze batch run examples/batch/jobs.json --jobs 2 --progress --logs batch-logs
 glaze batch run examples/batch/jobs.json --jobs 2 --resume --no-logs
 ```
 
-Each job has a stable `id`; `--resume` reuses an `ok` job from `batch-report.json` when its output files still exist with the same sizes. Per-job logs go to `<job file dir>/batch-logs/` by default or `--logs <dir>` (`--no-logs` disables). `--progress` prints `[start i/n]` and `[done i/n]` lines. `batch-report.json` records status, timings, byte sizes and per-file hashes. A single job (`--jobs 1`) evaluates independent graph nodes on available CPU threads (`GLAZE_EVAL_THREADS=N`, `1` forces serial); with `--jobs N` above 1 each job uses one thread. The editor Batch panel uses its Workers value and shows per-job statuses and a live progress bar. See [BATCH.md](BATCH.md).
+Each job has a stable `id`; `--resume` reuses an `ok` job from `batch-report.json` when its output files still exist with the same sizes. Per-job logs go to `<job file dir>/batch-logs/` by default or `--logs <dir>` (`--no-logs` disables). `--progress` prints `[start i/n]` and `[done i/n]` lines. `batch-report.json` records status, timings, byte sizes and per-file hashes. A single job (`--jobs 1`) evaluates independent graph nodes on available CPU threads (`GLAZE_EVAL_THREADS=N`, `1` forces serial); with `--jobs N` above 1 each job uses one thread. The editor Batch panel uses its Workers value, shows per-job statuses and a live progress bar, and exposes `Resume finished jobs`, `Write per-job logs` and a Log folder field (empty = `batch-logs/` next to the job file). Outputs at 2048 px and above use memory-aware streaming evaluation automatically (`GLAZE_EVAL_STREAMING=1` forces it, `0` disables). See [BATCH.md](BATCH.md).
 
 ## 8. Format migration
 
@@ -124,16 +124,16 @@ Measured numbers, the benchmark VM name and hardware/software labels are in [BEN
 
 - `E_RENDER: no wgpu adapter found` — lit previews need Vulkan (Linux), DX12 (Windows) or Metal (macOS). Install `libvulkan1` and `mesa-vulkan-drivers` on Linux; CPU evaluation, `render --no-previews` maps and exports still work.
 - `E_VERSION` — the project is newer than the running Glaze build; upgrade Glaze.
-- Batch leaves `ok` jobs skipped — that is `--resume`; use `--no-resume` (default) or delete `batch-report.json`.
+- Batch leaves `ok` jobs skipped — that is `--resume` or the editor **Resume finished jobs** checkbox (off by default); delete `batch-report.json` to force reruns.
 - Plugin node unknown — install the plugin spec with `glaze plugins install <file>` or point `GLAZE_PLUGINS_DIR` at the folder.
 - Editor on headless Linux — run under `xvfb-run -a` and set `XDG_RUNTIME_DIR` to a writable directory.
 
-## 12. Known limits in v1.2.0
+## 12. Known limits in v1.3.0
 
 - No hardware GPU was available on the build VM. Lit previews and editor screenshots (including the light and dark Primer captures) were run with Mesa llvmpipe (software Vulkan); no hardware GPU performance or correctness claim is made.
 - macOS and Windows builds are built by CI but not launched on those systems. All release binaries are unsigned.
 - The Primer UI is a native port of Primer tokens and the components the editor uses; Primer React is not embedded. Mona Sans is not bundled (the Primer system font stack with egui fallbacks is used, so glyph shapes vary slightly by OS), and native OS file dialogs do not follow Primer colours. See [DESIGN.md](DESIGN.md).
-- Parallel evaluation helps independent graph branches. A serial chain (for example `enamel_paint` at 4K) and layer blending stay serial; an optional GPU compute path with CPU fallback is still open. See the "After v1.2.0" list in [ROADMAP.md](ROADMAP.md).
-- Cross-project plugin packs, remote/headless render workers, memory-aware tiling for heavy 4K presets and editor Batch controls for resume/log folders are still open.
-- The whole-material 4K preset `brick_wall` ran out of memory on the 7.8 GiB VM in v1.0.0; measured 4K numbers use the six-node `enamel_paint` preset (see [BENCHMARKS.md](BENCHMARKS.md) and [PERFORMANCE.md](PERFORMANCE.md)).
+- Parallel evaluation helps independent graph branches. A serial chain (for example `enamel_paint` at 4K) and layer blending stay serial; an optional GPU compute path with CPU fallback is still open. See the "After v1.3.0" list in [ROADMAP.md](ROADMAP.md).
+- Cross-project plugin packs and remote/headless render workers are still open. Memory-aware streaming evaluation ships for 2048 px and above, and the editor Batch panel now exposes resume and log-folder controls.
+- Streaming evaluation still keeps the seven final maps at full resolution. A measured 4K `brick_wall` run with streaming completed on VM `kfmwklmh6q` (15 GiB visible RAM) in 31.88 s evaluation with peak RSS about 4.6 GiB; see [PERFORMANCE.md](PERFORMANCE.md). Older whole-graph numbers use the six-node `enamel_paint` preset (see [BENCHMARKS.md](BENCHMARKS.md)).
 - Export interchange targets are validated by tests and parsers, not inside Unity, Unreal Engine or USD tools.

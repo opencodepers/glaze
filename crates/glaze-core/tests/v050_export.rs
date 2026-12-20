@@ -48,6 +48,7 @@ fn request<'a>(
         normal_convention: NormalConvention::OpenGl,
         selected,
         material,
+        glb: false,
     }
 }
 

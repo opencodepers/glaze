@@ -248,16 +248,18 @@ glaze export [OPTIONS] --out <OUT> <FILE>
   --size <N>                     Square map size in pixels, 64..=4096 (default: project resolution)
   --maps <LIST>                  Comma separated subset of basecolor,height,normal,roughness,metallic,ao,orm [default: all]
   --material                     Write the portable material description (glTF .gltf JSON; USD always writes .usda)
+  --glb                          glTF target: also embed the PNG maps and a swatch quad in <name>.glb
   --normal <opengl|directx>      Normal convention for the generic target [default: opengl]
   --json                         Print the export report (eval/export timings and manifest) as JSON
 ```
 
-Writes the target's maps and `manifest.json` (`format: "glaze-export"`) without previews and without a GPU. `--format exr` means `exr-half`, `tiff` means `tiff8`. `--color-space auto` encodes `basecolor` and `ao` as sRGB and keeps `height`, `normal`, `roughness`, `metallic` and `orm` linear; `linear` and `srgb` force the encoding for every selected map. Target naming, channel packing, colour space, assumptions and the material descriptions are documented in [EXPORT.md](EXPORT.md).
+Writes the target's maps and `manifest.json` (`format: "glaze-export"`) without previews and without a GPU. Outputs at 2048 px and above use memory-aware streaming evaluation (`GLAZE_EVAL_STREAMING=1` forces it, `0` disables). `--format exr` means `exr-half`, `tiff` means `tiff8`. `--color-space auto` encodes `basecolor` and `ao` as sRGB and keeps `height`, `normal`, `roughness`, `metallic` and `orm` linear; `linear` and `srgb` force the encoding for every selected map. Target naming, channel packing, colour space, assumptions and the material descriptions are documented in [EXPORT.md](EXPORT.md).
 
 ```bash
 glaze export examples/materials/engine_trim.glaze --out out/unity --target unity --format png8
 glaze export examples/materials/engine_trim.glaze --out out/unreal --target unreal --format png16
 glaze export examples/materials/engine_trim.glaze --out out/gltf --target gltf --format png16 --material
+glaze export examples/materials/engine_trim.glaze --out out/gltf-glb --target gltf --format png8 --glb
 glaze export examples/materials/engine_trim.glaze --out out/usd --target usd --format png8 --material --size 512
 glaze export examples/materials/engine_trim.glaze --out out/exr --format exr-float --color-space linear --maps height,normal,roughness
 ```
