@@ -54,6 +54,7 @@ jobs:
           "$BIN" library scan examples/library --library ci-out/library --json > /dev/null
           "$BIN" library rate preset:marble --stars 5 --favourite --library ci-out/library > /dev/null
           "$BIN" library list --favourite --library ci-out/library --json | grep -q 'preset:marble'
+          "$BIN" library watch examples/library --library ci-out/library-watch --once --size 64 --json > /dev/null
           "$BIN" plugins validate plugins/plugin_checker_tile.json > /dev/null
 
   docs:
@@ -84,6 +85,7 @@ jobs:
           grep -Eq '^## v0\.6\.0 - Extensible nodes and plugins' docs/ROADMAP.md
           grep -Eq '^## v0\.7\.0 - Library browser and batch farm' docs/ROADMAP.md
           grep -Eq '^## v1\.0\.0 - Parity with the big tools$' docs/ROADMAP.md
+          grep -Eq '^## v1\.1\.0 - Editor workflow and parallel evaluation$' docs/ROADMAP.md
           grep -Eq '^## \[0\.1\.0\] - ' docs/CHANGELOG.md
           grep -Eq '^## \[0\.2\.0\] - ' docs/CHANGELOG.md
           grep -Eq '^## \[0\.3\.0\] - ' docs/CHANGELOG.md
@@ -92,6 +94,8 @@ jobs:
           grep -Eq '^## \[0\.6\.0\] - ' docs/CHANGELOG.md
           grep -Eq '^## \[0\.7\.0\] - ' docs/CHANGELOG.md
           grep -Eq '^## \[1\.0\.0\] - 2026-12-19$' docs/CHANGELOG.md
+          grep -Eq '^## \[1\.1\.0\] - 2026-12-20$' docs/CHANGELOG.md
+          ! grep -Eq '^## \[' <(sed -n '/^## \[1\.1\.0\]/,/^## \[1\.0\.0\]/p' docs/CHANGELOG.md | sed '1d;$d')
           ! grep -Eq '^## \[' <(sed -n '/^## \[1\.0\.0\]/,/^## \[0\.7\.0\]/p' docs/CHANGELOG.md | sed '1d;$d')
           node -e '
             const fs = require("fs");
