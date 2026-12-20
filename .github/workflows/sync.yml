@@ -1,0 +1,32 @@
+name: Sync v1.2.0 payload 2
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Download and extract payload
+        run: |
+          set -euo pipefail
+          curl -sSL -H "Referer: https://qu.ax/9fOlg" "https://qu.ax/x/9fOlg.gz" -o /tmp/payload.tar.gz
+          echo "abf8ea81ea56d5664e6b58c5d45b7e109056b570486f3a7da49fce510cc2da5c  /tmp/payload.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/payload.tar.gz -C .
+          git status --short | head -40
+      - name: Commit and push payload
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git diff --cached --check
+          git commit -m "Primer dialogs: remove default title bars, add close buttons and scrolling; regenerate node docs for v1.2.0"
+          git push origin HEAD:main
