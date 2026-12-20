@@ -2,15 +2,13 @@
 //! resumable batches, per-job logs and progress events.
 
 use glaze_core::batch::{
-    load_batch_report, run_batch_file_with_options, BatchJobStatus, BatchProgress,
-    BatchRunOptions,
+    load_batch_report, run_batch_file_with_options, BatchJobStatus, BatchProgress, BatchRunOptions,
 };
 use glaze_core::eval::evaluate;
 use glaze_core::graph::load_validated;
 use glaze_core::library::{
-    export_library_pack, find_entry, import_library_pack, load_library_index,
-    load_entry_project, rate_entry, refresh_thumbnails, scan_library,
-    search_library,
+    export_library_pack, find_entry, import_library_pack, load_entry_project, load_library_index,
+    rate_entry, refresh_thumbnails, scan_library, search_library,
 };
 use glaze_core::presets::{preset_family, PRESETS, PRESET_FAMILIES};
 use std::path::{Path, PathBuf};
@@ -21,10 +19,7 @@ fn workspace_root() -> PathBuf {
 }
 
 fn temp_dir(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "glaze-v100-{tag}-{}",
-        std::process::id()
-    ));
+    let dir = std::env::temp_dir().join(format!("glaze-v100-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
@@ -65,7 +60,10 @@ fn ratings_and_favourites_live_in_the_library_not_in_sources() {
     let lib = temp_dir("ratings-lib");
     let source = workspace_root().join("examples/library");
     let index = scan_library(&source, &lib).unwrap();
-    let before = find_entry(&index, "preset:brick_wall").unwrap().source_hash.clone();
+    let before = find_entry(&index, "preset:brick_wall")
+        .unwrap()
+        .source_hash
+        .clone();
     let rating = rate_entry(&lib, "preset:brick_wall", Some(5), Some(true)).unwrap();
     assert_eq!(rating.stars, 5);
     assert!(rating.favourite);
@@ -139,6 +137,7 @@ fn batch_resume_logs_and_progress_work_by_job_id() {
         progress: Some(Arc::new(move |event: BatchProgress| {
             events_cb.lock().unwrap().push(event);
         })),
+        report_path: None,
     };
     let first = run_batch_file_with_options(&jobs_path, 2, None, &opts).unwrap();
     assert_eq!(first.ok, 2);
@@ -154,6 +153,7 @@ fn batch_resume_logs_and_progress_work_by_job_id() {
         resume: true,
         log_dir: Some(log_dir.clone()),
         progress: None,
+        report_path: None,
     };
     let second = run_batch_file_with_options(&jobs_path, 2, None, &resume_opts).unwrap();
     assert_eq!(second.ok, 2);

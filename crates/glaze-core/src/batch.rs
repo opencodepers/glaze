@@ -14,9 +14,7 @@ use crate::error::{GlazeError, Result};
 use crate::eval::MAP_KEYS;
 use crate::export::fnv1a64;
 use crate::graph::{load_project, MAX_RESOLUTION, MIN_RESOLUTION};
-use crate::interchange::{
-    export_target, ColorSpaceMode, ExportRequest, ExportTarget, ImageFormat,
-};
+use crate::interchange::{export_target, ColorSpaceMode, ExportRequest, ExportTarget, ImageFormat};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -31,7 +29,8 @@ pub const REPORT_FILE_NAME: &str = "batch-report.json";
 pub const ALLOWED_TARGETS: [&str; 5] = ["generic", "unity", "unreal", "gltf", "usd"];
 
 /// Canonical image format names accepted in job files.
-pub const ALLOWED_FORMATS: [&str; 6] = ["png8", "png16", "exr-half", "exr-float", "tiff8", "tiff16"];
+pub const ALLOWED_FORMATS: [&str; 6] =
+    ["png8", "png16", "exr-half", "exr-float", "tiff8", "tiff16"];
 
 /// A batch job file. Unknown fields are rejected.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -161,8 +160,17 @@ pub struct BatchJobResult {
 /// Progress event reported while a batch runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BatchProgress {
-    Started { index: usize, total: usize, id: String },
-    Finished { index: usize, total: usize, id: String, status: BatchJobStatus },
+    Started {
+        index: usize,
+        total: usize,
+        id: String,
+    },
+    Finished {
+        index: usize,
+        total: usize,
+        id: String,
+        status: BatchJobStatus,
+    },
 }
 
 /// Extra batch run options used by the CLI and other front ends.
@@ -175,6 +183,10 @@ pub struct BatchRunOptions {
     pub log_dir: Option<PathBuf>,
     /// Optional progress callback (start and finish of each job).
     pub progress: Option<Arc<dyn Fn(BatchProgress) + Send + Sync>>,
+    /// Optional report destination. `None` writes `batch-report.json` next to
+    /// the job file. The report is written to a temporary file and renamed into
+    /// place so a farm watcher never reads a partial JSON document.
+    pub report_path: Option<PathBuf>,
 }
 
 /// Summary report written to `batch-report.json` next to the job file.
@@ -386,7 +398,10 @@ fn validate_model(model: &BatchJobFile, base: &Path) -> BatchValidation {
         // maps
         let maps = job.effective_maps();
         if maps.is_empty() {
-            issue("maps", "maps must contain at least one map name".to_string());
+            issue(
+                "maps",
+                "maps must contain at least one map name".to_string(),
+            );
         }
         let mut seen_maps = BTreeSet::new();
         for map in &maps {
@@ -644,13 +659,24 @@ pub fn run_batch_file_with_options(
         Mutex::new((0..job_count).map(|_| None).collect());
     let cancel_flag = cancel.as_deref();
 
-    let is_cancelled = || cancel_flag.map(|f| f.load(Ordering::SeqCst)).unwrap_or(false);
+    let is_cancelled = || {
+        cancel_flag
+            .map(|f| f.load(Ordering::SeqCst))
+            .unwrap_or(false)
+    };
 
     // Resume: reuse ok jobs from the existing report when the job id matches and
     // every recorded output file is still present with the same size.
     let mut resumed_count = 0usize;
     if options.resume {
-        if let Ok(previous) = load_batch_report(job_file) {
+        let previous_path = options
+            .report_path
+            .clone()
+            .unwrap_or_else(|| batch_report_path(job_file));
+        let previous = std::fs::read_to_string(&previous_path)
+            .ok()
+            .and_then(|text| serde_json::from_str::<BatchReport>(&text).ok());
+        if let Some(previous) = previous {
             for (index, job) in model.jobs.iter().enumerate() {
                 let id = job.effective_id(index);
                 let Some(prev) = previous
@@ -795,7 +821,13 @@ pub fn run_batch_file_with_options(
             let mut safe: String = job
                 .id
                 .chars()
-                .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' { c } else { '_' })
+                .map(|c| {
+                    if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' {
+                        c
+                    } else {
+                        '_'
+                    }
+                })
                 .collect();
             if safe.is_empty() {
                 safe.push_str("job");
@@ -832,16 +864,49 @@ pub fn run_batch_file_with_options(
         }
     }
     let _ = resumed_count;
-    let report_path = batch_report_path(job_file);
+    let report_path = options
+        .report_path
+        .clone()
+        .unwrap_or_else(|| batch_report_path(job_file));
     let json = serde_json::to_string_pretty(&report)
         .map_err(|e| GlazeError::io(format!("cannot serialize batch report: {e}")))?;
-    std::fs::write(&report_path, format!("{json}\n")).map_err(|e| {
+    write_text_atomic(&report_path, &format!("{json}\n"))?;
+    Ok(report)
+}
+
+/// Write a text file through a temporary sibling and rename it into place.
+/// On Unix the rename replaces the old report atomically; on Windows the old
+/// file is removed first because rename-over-existing is not supported there.
+pub fn write_text_atomic(path: &Path, text: &str) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent).map_err(|e| {
+                GlazeError::io(format!(
+                    "cannot create report folder '{}': {e}",
+                    parent.display()
+                ))
+            })?;
+        }
+    }
+    let name = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("report.json");
+    let tmp = path.with_file_name(format!(".{name}.tmp-{}", std::process::id()));
+    std::fs::write(&tmp, text).map_err(|e| {
         GlazeError::io(format!(
-            "cannot write batch report '{}': {e}",
-            report_path.display()
+            "cannot write temporary report '{}': {e}",
+            tmp.display()
         ))
     })?;
-    Ok(report)
+    if cfg!(windows) && path.exists() {
+        let _ = std::fs::remove_file(path);
+    }
+    std::fs::rename(&tmp, path).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        GlazeError::io(format!("cannot move report into '{}': {e}", path.display()))
+    })?;
+    Ok(())
 }
 
 /// Read a previously written batch report from next to a job file.
@@ -863,7 +928,10 @@ mod tests {
             batch_report_path(Path::new("/tmp/jobs/a.json")),
             PathBuf::from("/tmp/jobs/batch-report.json")
         );
-        assert_eq!(batch_report_path(Path::new("jobs.json")), PathBuf::from("batch-report.json"));
+        assert_eq!(
+            batch_report_path(Path::new("jobs.json")),
+            PathBuf::from("batch-report.json")
+        );
     }
 
     #[test]

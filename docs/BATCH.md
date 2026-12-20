@@ -205,6 +205,45 @@ The small example file (`examples/batch/jobs.json`, 3 jobs at 64 px) measured 25
 (1 worker), 16 ms (2 workers) and 10 ms (4 workers) in single release-build runs on the
 same VM.
 
+## Headless or remote worker: `glaze worker run`
+
+`glaze worker run <jobs.json>` packages the batch runner for a headless or remote machine:
+
+```bash
+glaze worker run /srv/farm/jobs.json --jobs 4 --report /srv/farm/reports/job-0042.json \
+  --logs /srv/farm/logs --worker-id farm-04 --json
+glaze worker run /srv/farm/jobs.json --resume --report /srv/farm/reports/job-0042.json --no-logs
+```
+
+Behaviour:
+
+- Validates the job file first. An invalid file prints the same issues as `batch validate` (or a JSON object with `valid: false` and `issues` under `--json`), writes no report and exits `1`.
+- Runs the job file with `--jobs N` (default `1`, range `1..=64`), `--resume`, `--logs <dir>` / `--no-logs` and `--progress`, using the same scheduler and export code as `batch run`.
+- Writes the stable [report schema](#report-batch-reportjson) to `--report <path>` (default `batch-report.json` next to the job file). `BatchRunOptions.report_path` carries the path and `batch::write_text_atomic` creates parent folders, writes a temp file in the same folder and renames it over the target, so a farm never reads a half-written report. `--resume` reads the previous report from that same path.
+- `--worker-id <id>` defaults to `GLAZE_WORKER_ID`, then `HOSTNAME`, then `worker`; it is echoed in the JSON summary.
+- `--json` prints one stable summary object to stdout:
+
+```json
+{
+  "worker_id": "farm-04",
+  "jobs": "/srv/farm/jobs.json",
+  "report": "/srv/farm/reports/job-0042.json",
+  "total_jobs": 3,
+  "ok": 3,
+  "failed": 0,
+  "cancelled": 0,
+  "total_wall_ms": 412,
+  "total_export_ms": 57,
+  "total_output_bytes": 155728,
+  "exit_code": 0
+}
+```
+
+- Exit codes for farm supervisors: `0` when every job is `ok`, `2` when at least one job is `failed` or `cancelled` (the report is still complete and records every job), `1` for usage or validation errors.
+- Per-job logs (unless `--no-logs`) use the same `<id>.log` format as `batch run` in `batch-logs/` next to the job file or the `--logs` folder.
+
+**What it does not do.** `glaze worker run` is a single job-file worker process, not a distributed system. It has no queue server, no job leasing or locking, no heartbeat, no worker registry, no retry scheduler, no authentication and no network protocol. A farm must deliver the job file and referenced projects to the machine, start the worker, and collect the report and output folders itself. Two workers pointed at the same job file and output folders will race; give each worker its own job file/outputs/report path or schedule jobs externally.
+
 ## Editor Batch panel
 
 Open the **Batch** panel (or `glaze-app --view batch` for the showcase state). The panel:

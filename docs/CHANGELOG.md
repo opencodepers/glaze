@@ -2,6 +2,27 @@
 
 All notable changes to Glaze are documented here. The format follows Keep a Changelog and the project uses semantic versioning. The release workflow publishes the section for the tagged version as the GitHub release body.
 
+## [1.4.0] - 2026-12-20
+
+Nested group enter/leave and flatten, on-disk material and node preset packs with an editor panel, and a documented headless batch worker.
+
+### Added
+
+- **Flatten groups without changing output.** `glaze_core::groups::flatten_group` bakes one group instance, including nested group instances, into plain built-in/plugin nodes, prunes unreferenced definitions, validates and returns the new ids. `Editor::open_group_node` resolves group instances inside the current nested view so nested groups can be entered and left; `Editor::flatten_group_node` records one undo step. CLI `glaze groups flatten <file> [--node ID ...] [--out FILE] [--json]`; MCP `glaze_flatten_group`. Tests compare every map before and after flatten and against fully expanded graphs.
+- **On-disk packs (`glaze-pack` v1).** `glaze_core::packs` validates pack folders (`pack.json`, material `.glaze` projects), installs them under `<library>/packs/<id>/`, lists, finds and removes them, loads material presets, and applies node presets strictly by node type and parameter spec. Bundled starter pack (`packs/starter/`, embedded in the binary) has `marble` and `copper_patina` materials plus `fine_value_noise` and `shallow_bricks` node presets. CLI `glaze pack list|install|install-starter|remove|apply|material`; MCP `glaze_list_packs`, `glaze_install_pack`, `glaze_remove_pack`, `glaze_apply_node_preset`, `glaze_pack_material` (40 tools total); editor Packs panel (`--view packs`) with install starter/folder, open material, apply node preset, remove and refresh.
+- **Headless worker.** `BatchRunOptions.report_path` and atomic report writes (`batch::write_text_atomic`), resume from the custom report path, and CLI `glaze worker run <jobs.json> [--jobs N] [--resume] [--progress] [--logs DIR | --no-logs] [--report PATH] [--worker-id ID] [--json]` with stable exit codes (`0` all ok, `2` any failed/cancelled, `1` usage or validation). Documented honestly as a single job-file worker without a queue, leasing or network protocol.
+- **Docs, screenshots and tests.** New [PACKS.md](PACKS.md); updated [GROUPS.md](GROUPS.md), [BATCH.md](BATCH.md), [CLI.md](CLI.md), [API.md](API.md), [USER_GUIDE.md](USER_GUIDE.md), [ROADMAP.md](ROADMAP.md), README, generated [MCP.md](MCP.md), `editor-packs.png` and updated `editor-groups.png`. New `crates/glaze-core/tests/v140_features.rs`; workspace suite covers flatten identity, nested group view, packs and worker report/resume.
+
+### Changed
+
+- Version bumped to 1.4.0 across the workspace, CLI, MCP server and editor.
+
+### Known limits
+
+- `glaze worker run` does not implement a distributed queue, job leasing, heartbeats, a network API or authentication; farms move job files, outputs and reports themselves.
+- Packs contain material projects and node presets only, with no plugin specs, remote registry or dependency resolution. Node presets replace one node's parameters and must match its node type.
+- Flattening a layer stack into one material and free-form editing inside group definitions remain open. No new hardware-GPU or speed claim is made.
+
 ## [1.3.0] - 2026-12-20
 
 Low-memory 4K evaluation, editor Batch resume/log controls and self-contained GLB export.

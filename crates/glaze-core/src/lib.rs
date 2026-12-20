@@ -32,6 +32,7 @@
 //! resolution always produce bit-identical buffers. GPU preview rendering lives in
 //! `glaze-render`.
 
+pub mod batch;
 pub mod color;
 pub mod error;
 pub mod eval;
@@ -40,11 +41,11 @@ pub mod graph;
 pub mod graphviz;
 pub mod groups;
 pub mod image;
-pub mod batch;
 pub mod layers;
 pub mod library;
 pub mod nodes;
 pub mod noise;
+pub mod packs;
 pub mod plugins;
 pub mod presets;
 pub mod tile;

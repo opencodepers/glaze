@@ -1,0 +1,37 @@
+{
+  "format": "glaze-pack",
+  "version": 1,
+  "id": "starter",
+  "name": "Glaze Starter Pack",
+  "description": "Bundled starter pack with two material presets and two reusable node presets.",
+  "materials": [
+    {
+      "id": "marble",
+      "name": "Marble",
+      "description": "Polished marble with soft white body and dark winding veins.",
+      "project": "materials/marble.glaze"
+    },
+    {
+      "id": "copper_patina",
+      "name": "Copper Patina",
+      "description": "Aged copper with green patina and warm exposed metal.",
+      "project": "materials/copper_patina.glaze"
+    }
+  ],
+  "node_presets": [
+    {
+      "id": "fine_value_noise",
+      "name": "Fine value noise",
+      "description": "High-frequency soft value noise for stains and grain masks.",
+      "node_type": "value_noise",
+      "params": {"scale": 24, "seed": 7, "contrast": 1.6}
+    },
+    {
+      "id": "shallow_bricks",
+      "name": "Shallow bricks",
+      "description": "Wide brick rows with a tight mortar gap and low bevel.",
+      "node_type": "bricks",
+      "params": {"rows": 6, "cols": 4, "gap": 0.04, "bevel": 0.035, "variation": 0.18, "seed": 3}
+    }
+  ]
+}

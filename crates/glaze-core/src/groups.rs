@@ -1505,6 +1505,43 @@ pub fn ungroup(project: &mut Project, node_id: &str) -> Result<Vec<String>> {
     Ok(new_ids)
 }
 
+/// Flatten one group instance into plain built-in/plugin nodes, recursively
+/// expanding any nested groups inside it. The instance is removed, its group
+/// definitions are pruned when no other instance uses them, and the graph is
+/// validated again. Returns the new top-level plain node ids. The evaluated
+/// material maps are identical to evaluating the project before flattening.
+pub fn flatten_group(project: &mut Project, node_id: &str) -> Result<Vec<String>> {
+    let mut all_ids = ungroup(project, node_id)?;
+    // `ungroup` expands nested groups recursively; this loop is a safety net for
+    // any group instance that could remain inside the spliced nodes.
+    let mut guard = 0usize;
+    loop {
+        guard += 1;
+        if guard > 64 {
+            return Err(GlazeError::validation(
+                "group nesting is too deep to flatten",
+            ));
+        }
+        let nested: Vec<String> = project
+            .nodes
+            .iter()
+            .filter(|n| n.node_type == GROUP_NODE_TYPE && all_ids.contains(&n.id))
+            .map(|n| n.id.clone())
+            .collect();
+        if nested.is_empty() {
+            break;
+        }
+        let mut next = Vec::new();
+        for id in nested {
+            let ids = ungroup(project, &id)?;
+            next.extend(ids);
+        }
+        all_ids.extend(next);
+    }
+    all_ids.retain(|id| project.nodes.iter().any(|n| &n.id == id));
+    Ok(all_ids)
+}
+
 /// List group definitions in a project.
 pub fn list_groups(project: &Project) -> Vec<&Group> {
     project.groups.iter().collect()

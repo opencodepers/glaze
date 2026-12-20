@@ -2,7 +2,7 @@
 //! # glaze-mcp
 //!
 //! Model Context Protocol (MCP) server for Glaze. It speaks newline-delimited JSON-RPC
-//! 2.0 on stdin/stdout and exposes 34 tools for browsing the node library, creating and
+//! 2.0 on stdin/stdout and exposes 40 tools for browsing the node library, creating and
 //! editing projects and layer stacks, validating graphs, rendering maps and previews,
 //! checking tiling, listing presets, exporting map sets and engine interchange materials,
 //! working with groups/plugins and scanning and using the material library.
@@ -36,7 +36,7 @@ pub const PROTOCOL_VERSION: &str = "2024-11-05";
 /// Server name reported in `initialize`.
 pub const SERVER_NAME: &str = "glaze";
 /// Number of tools exposed through `tools/list`.
-pub const TOOL_COUNT: usize = 34;
+pub const TOOL_COUNT: usize = 40;
 
 /// Run the stdio JSON-RPC loop until stdin closes.
 pub fn serve_stdio() -> std::io::Result<()> {
@@ -460,6 +460,64 @@ pub fn tool_definitions() -> Vec<Json> {
             "node": {"type": "string", "description": "Optional group node id to ungroup in place instead of expanding all groups to a flat view."},
             "overwrite": {"type": "boolean", "default": false, "description": "Allow replacing an existing out_path."}
         }), &["path"]),
+    );
+    add(
+        "glaze_flatten_group",
+        "Flatten one group instance (or every group instance when node is omitted) into plain built-in/plugin nodes, recursively expanding nested groups, pruning unused group definitions and validating the result. Material maps evaluate identically before and after flatten. Writes the project (or out_path) and returns flattened group -> plain node ids.",
+        schema(json!({
+            "path": {"type": "string", "description": "Path to a .glaze project file."},
+            "node": {"type": "string", "description": "Optional top-level group instance node id; omitted flattens every group instance."},
+            "out_path": {"type": "string", "description": "Optional output .glaze path (default: overwrite the input)."},
+            "overwrite": {"type": "boolean", "default": false, "description": "Allow replacing an existing out_path."}
+        }), &["path"]),
+    );
+    add(
+        "glaze_list_packs",
+        "List installed preset packs under <library_dir>/packs with their material and node preset entries. Packs are installed with glaze_install_pack; the bundled starter pack can be installed without a path.",
+        schema(json!({"library_dir": {"type": "string", "description": "Library folder; defaults to GLAZE_LIBRARY_DIR or .glaze-library."}}), &[]),
+    );
+    add(
+        "glaze_install_pack",
+        "Install a pack folder (pack.json plus material .glaze projects) into <library_dir>/packs/<pack-id>, or install the bundled starter pack when path is omitted. Validates every material and node preset and replaces an existing pack with the same id.",
+        schema(json!({
+            "path": {"type": "string", "description": "Pack folder containing pack.json; omit to install the bundled starter pack."},
+            "library_dir": {"type": "string", "description": "Library folder; defaults to GLAZE_LIBRARY_DIR or .glaze-library."}
+        }), &[]),
+    );
+    add(
+        "glaze_remove_pack",
+        "Remove an installed pack by id from <library_dir>/packs. Returns the removed pack id.",
+        schema(
+            json!({
+                "id": {"type": "string", "description": "Installed pack id, for example starter."},
+                "library_dir": {"type": "string", "description": "Library folder; defaults to GLAZE_LIBRARY_DIR or .glaze-library."}
+            }),
+            &["id"],
+        ),
+    );
+    add(
+        "glaze_apply_node_preset",
+        "Apply a node preset from an installed pack to a node in a .glaze project. The node type must match the preset; all preset parameters replace the node's parameters and the project is validated and saved.",
+        schema(json!({
+            "pack": {"type": "string", "description": "Installed pack id, for example starter."},
+            "preset": {"type": "string", "description": "Node preset id inside the pack, for example fine_value_noise."},
+            "path": {"type": "string", "description": "Path to a .glaze project file."},
+            "node": {"type": "string", "description": "Node id whose type matches the preset node type."},
+            "out_path": {"type": "string", "description": "Optional output .glaze path (default: overwrite the input)."},
+            "overwrite": {"type": "boolean", "default": false, "description": "Allow replacing an existing out_path."},
+            "library_dir": {"type": "string", "description": "Library folder; defaults to GLAZE_LIBRARY_DIR or .glaze-library."}
+        }), &["pack", "preset", "path", "node"]),
+    );
+    add(
+        "glaze_pack_material",
+        "Write a material preset from an installed pack as a standalone .glaze project after validating it. Fails if the output exists unless overwrite is true.",
+        schema(json!({
+            "pack": {"type": "string", "description": "Installed pack id, for example starter."},
+            "material": {"type": "string", "description": "Material preset id inside the pack, for example marble."},
+            "path": path,
+            "overwrite": {"type": "boolean", "default": false, "description": "Allow replacing an existing output file."},
+            "library_dir": {"type": "string", "description": "Library folder; defaults to GLAZE_LIBRARY_DIR or .glaze-library."}
+        }), &["pack", "material", "path"]),
     );
     add(
         "glaze_scan_library",
@@ -940,6 +998,123 @@ pub fn call_tool(name: &str, args: &Json) -> Result<Json> {
                 "node_ids": node_ids,
                 "nodes": flat.nodes.iter().map(|n| json!({"id": n.id, "type": n.node_type})).collect::<Vec<_>>(),
                 "connections": flat.connections
+            }))
+        }
+        "glaze_flatten_group" => {
+            let path = PathBuf::from(arg_str(args, "path")?);
+            let project = load_validated(&path)?;
+            let out_path = opt_str(args, "out_path").map(PathBuf::from);
+            if let Some(p) = &out_path {
+                if *p != path && p.exists() && !opt_bool(args, "overwrite", false)? {
+                    return Err(GlazeError::io(format!(
+                        "'{}' already exists; pass overwrite=true to replace it",
+                        p.display()
+                    )));
+                }
+            }
+            let mut edited = project.clone();
+            let targets: Vec<String> = match opt_str(args, "node") {
+                Some(node) => vec![node.to_string()],
+                None => edited
+                    .nodes
+                    .iter()
+                    .filter(|n| n.node_type == GROUP_NODE_TYPE)
+                    .map(|n| n.id.clone())
+                    .collect(),
+            };
+            if targets.is_empty() {
+                return Err(GlazeError::usage(
+                    "no group instances to flatten; pass node or use a project with groups",
+                ));
+            }
+            let groups_before = project.groups.len();
+            let mut flattened = Vec::new();
+            for id in &targets {
+                let plain = glaze_core::groups::flatten_group(&mut edited, id)?;
+                flattened.push(json!({"group_node": id, "plain_nodes": plain}));
+            }
+            let dest = out_path.unwrap_or_else(|| path.clone());
+            save_project(&dest, &edited)?;
+            let mut out = edit_result(&edited);
+            out["flattened"] = json!(flattened);
+            out["group_definitions_before"] = json!(groups_before);
+            out["group_definitions_after"] = json!(edited.groups.len());
+            out["path"] = json!(dest.display().to_string());
+            Ok(out)
+        }
+        "glaze_list_packs" => {
+            let dir = library_dir_from_args(args);
+            let packs = glaze_core::packs::list_packs(&dir)?;
+            Ok(json!({
+                "library_dir": dir.display().to_string(),
+                "count": packs.len(),
+                "packs": packs
+            }))
+        }
+        "glaze_install_pack" => {
+            let dir = library_dir_from_args(args);
+            let pack = match opt_str(args, "path") {
+                Some(path) => glaze_core::packs::install_pack(Path::new(path), &dir)?,
+                None => glaze_core::packs::install_bundled_pack(&dir)?,
+            };
+            Ok(json!({
+                "installed": true,
+                "library_dir": dir.display().to_string(),
+                "pack": pack
+            }))
+        }
+        "glaze_remove_pack" => {
+            let dir = library_dir_from_args(args);
+            let removed = glaze_core::packs::remove_pack(&dir, arg_str(args, "id")?)?;
+            Ok(
+                json!({"removed": true, "pack": removed.id, "library_dir": dir.display().to_string()}),
+            )
+        }
+        "glaze_apply_node_preset" => {
+            let dir = library_dir_from_args(args);
+            let pack = glaze_core::packs::find_pack(&dir, arg_str(args, "pack")?)?;
+            let path = PathBuf::from(arg_str(args, "path")?);
+            let node = arg_str(args, "node")?;
+            let out_path = opt_str(args, "out_path").map(PathBuf::from);
+            if let Some(p) = &out_path {
+                if *p != path && p.exists() && !opt_bool(args, "overwrite", false)? {
+                    return Err(GlazeError::io(format!(
+                        "'{}' already exists; pass overwrite=true to replace it",
+                        p.display()
+                    )));
+                }
+            }
+            let mut project = load_validated(&path)?;
+            let preset = arg_str(args, "preset")?;
+            glaze_core::packs::apply_node_preset(&mut project, &pack, preset, node)?;
+            let dest = out_path.unwrap_or_else(|| path.clone());
+            save_project(&dest, &project)?;
+            let mut out = edit_result(&project);
+            out["pack"] = json!(pack.id);
+            out["preset"] = json!(preset);
+            out["node"] = json!(node);
+            out["path"] = json!(dest.display().to_string());
+            Ok(out)
+        }
+        "glaze_pack_material" => {
+            let dir = library_dir_from_args(args);
+            let pack = glaze_core::packs::find_pack(&dir, arg_str(args, "pack")?)?;
+            let material_id = arg_str(args, "material")?;
+            let path = PathBuf::from(arg_str(args, "path")?);
+            if path.exists() && !opt_bool(args, "overwrite", false)? {
+                return Err(GlazeError::io(format!(
+                    "'{}' already exists; pass overwrite=true to replace it",
+                    path.display()
+                )));
+            }
+            let project = glaze_core::packs::material_project(&pack, material_id)?;
+            save_project(&path, &project)?;
+            Ok(json!({
+                "pack": pack.id,
+                "material": material_id,
+                "path": path.display().to_string(),
+                "node_count": project.nodes.len(),
+                "resolution": project.resolution
             }))
         }
         "glaze_list_presets" => {
@@ -1570,14 +1745,8 @@ pub fn call_tool(name: &str, args: &Json) -> Result<Json> {
             let category = opt_str(args, "category");
             let preset = opt_str(args, "preset");
             let group_source = opt_str(args, "group_source");
-            let matches = library::search_library(
-                &index,
-                query,
-                tag,
-                category,
-                preset,
-                group_source,
-            );
+            let matches =
+                library::search_library(&index, query, tag, category, preset, group_source);
             let entries: Vec<Json> = matches
                 .iter()
                 .map(|e| library_entry_json(e, &library_dir))
@@ -1599,8 +1768,9 @@ pub fn call_tool(name: &str, args: &Json) -> Result<Json> {
         "glaze_get_library_entry" => {
             let id = arg_str(args, "id")?;
             let (library_dir, index) = library_index_from_args(args, false)?;
-            let entry = library::find_entry(&index, id)
-                .ok_or_else(|| GlazeError::not_found(format!("library entry '{id}' does not exist")))?;
+            let entry = library::find_entry(&index, id).ok_or_else(|| {
+                GlazeError::not_found(format!("library entry '{id}' does not exist"))
+            })?;
             let meta = library_entry_json(entry, &library_dir);
             Ok(json!({
                 "library_dir": library_dir.display().to_string(),
@@ -1619,8 +1789,9 @@ pub fn call_tool(name: &str, args: &Json) -> Result<Json> {
                 )));
             }
             let (_library_dir, index) = library_index_from_args(args, false)?;
-            let entry = library::find_entry(&index, id)
-                .ok_or_else(|| GlazeError::not_found(format!("library entry '{id}' does not exist")))?;
+            let entry = library::find_entry(&index, id).ok_or_else(|| {
+                GlazeError::not_found(format!("library entry '{id}' does not exist"))
+            })?;
             let project = library::create_project_from_entry(&index, id)?;
             if let Some(parent) = path.parent() {
                 if !parent.as_os_str().is_empty() {

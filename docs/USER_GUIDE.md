@@ -88,6 +88,11 @@ glaze library watch examples/library --interval-ms 2000
 
 The library cache (default `.glaze-library/`, or `GLAZE_LIBRARY_DIR` / `--library`) stores the index, thumbnails and `ratings.json`; source `.glaze` files are never modified. Packs contain a `pack.json`, `.glaze` projects and cached thumbnails and are portable between projects. In the editor Library panel, star buttons (1–5, Clear), Add favourite, Favourites only and Min stars set and filter ratings; Add to pack / Export pack... and Import pack... manage packs; the Watch folder toggle rescans when `.glaze` files change. `glaze library watch` does the same polling from the CLI. See [LIBRARY.md](LIBRARY.md).
 
+### Preset packs and nested groups in the editor
+
+- **Packs tab** (`glaze-app --view packs`): shows the library folder, **Install starter pack**, **Install folder...**, Refresh and one card per installed pack. Material presets have an **Open** button that loads the material as the current project; node presets have an **Apply** button that is enabled when the selected node has the matching node type and writes the preset parameters with one undo step. **Remove** deletes the pack folder. See [PACKS.md](PACKS.md) and `docs/PACKS.md`.
+- **Nested groups and flatten**: open a group from the Groups panel or by double-clicking it; inside that view, double-click a nested group instance to go one level deeper. The breadcrumb/back action leaves one level at a time. **Flatten** in the Groups panel bakes an instance (nested groups included) into plain nodes and keeps the rendered maps identical; the CLI equivalent is `glaze groups flatten`.
+
 ## 7. Batch farm
 
 ```sh
@@ -118,7 +123,9 @@ Measured numbers, the benchmark VM name and hardware/software labels are in [BEN
 
 ## 10. Scripting and MCP
 
-`glaze mcp` serves 34 tools over stdio; `glaze mcp-docs` prints the reference in [MCP.md](MCP.md). Rust library entry points are in [API.md](API.md).
+`glaze mcp` serves 40 tools over stdio; `glaze mcp-docs` prints the reference in [MCP.md](MCP.md). Packs have five MCP tools (`glaze_list_packs`, `glaze_install_pack`, `glaze_remove_pack`, `glaze_apply_node_preset`, `glaze_pack_material`) and flattening has `glaze_flatten_group`. Rust library entry points are in [API.md](API.md).
+
+For a headless or remote machine, `glaze worker run <jobs.json> --report <path> --json` runs one job file and writes the stable atomic report; exit `0` means every job is ok, `2` means failed/cancelled jobs, `1` means usage or validation errors. It does not provide a queue or leasing. See [BATCH.md](BATCH.md).
 
 ## 11. Troubleshooting
 
@@ -128,12 +135,12 @@ Measured numbers, the benchmark VM name and hardware/software labels are in [BEN
 - Plugin node unknown — install the plugin spec with `glaze plugins install <file>` or point `GLAZE_PLUGINS_DIR` at the folder.
 - Editor on headless Linux — run under `xvfb-run -a` and set `XDG_RUNTIME_DIR` to a writable directory.
 
-## 12. Known limits in v1.3.0
+## 12. Known limits in v1.4.0
 
 - No hardware GPU was available on the build VM. Lit previews and editor screenshots (including the light and dark Primer captures) were run with Mesa llvmpipe (software Vulkan); no hardware GPU performance or correctness claim is made.
 - macOS and Windows builds are built by CI but not launched on those systems. All release binaries are unsigned.
 - The Primer UI is a native port of Primer tokens and the components the editor uses; Primer React is not embedded. Mona Sans is not bundled (the Primer system font stack with egui fallbacks is used, so glyph shapes vary slightly by OS), and native OS file dialogs do not follow Primer colours. See [DESIGN.md](DESIGN.md).
 - Parallel evaluation helps independent graph branches. A serial chain (for example `enamel_paint` at 4K) and layer blending stay serial; an optional GPU compute path with CPU fallback is still open. See the "After v1.3.0" list in [ROADMAP.md](ROADMAP.md).
-- Cross-project plugin packs and remote/headless render workers are still open. Memory-aware streaming evaluation ships for 2048 px and above, and the editor Batch panel now exposes resume and log-folder controls.
+- `glaze worker run` is a single job-file worker with an atomic report and stable exit codes; it has no queue server, leasing, heartbeat or network protocol. Packs hold material projects and node presets only, with no remote registry or plugin specs. Flattening a layer stack into one material and free-form editing inside group definitions remain open.
 - Streaming evaluation still keeps the seven final maps at full resolution. A measured 4K `brick_wall` run with streaming completed on VM `kfmwklmh6q` (15 GiB visible RAM) in 31.88 s evaluation with peak RSS about 4.6 GiB; see [PERFORMANCE.md](PERFORMANCE.md). Older whole-graph numbers use the six-node `enamel_paint` preset (see [BENCHMARKS.md](BENCHMARKS.md)).
 - Export interchange targets are validated by tests and parsers, not inside Unity, Unreal Engine or USD tools.

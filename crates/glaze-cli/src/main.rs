@@ -96,6 +96,8 @@ enum Command {
     Library(LibraryArgs),
     /// Run a batch of jobs: `batch run <jobs.json> [--jobs N]`, `batch validate <jobs.json>`, or legacy `<jobs.json>`
     Batch(BatchArgs),
+    /// Run a job file as a headless worker with a stable report for remote farms
+    Worker(WorkerArgs),
     /// Run the MCP server on stdio
     Mcp,
     /// Print the MCP tool reference (docs/MCP.md)
@@ -108,6 +110,8 @@ enum Command {
     Plugins(PluginsArgs),
     /// List, create and expand saved node groups
     Groups(GroupsArgs),
+    /// Install, list and remove material/node preset packs, and apply node or material presets
+    Pack(PacksArgs),
     /// List built-in material presets or write them to a folder
     Presets {
         /// Write every preset .glaze file into this folder
@@ -286,6 +290,46 @@ struct BatchArgs {
 }
 
 #[derive(Args)]
+struct WorkerArgs {
+    #[command(subcommand)]
+    command: WorkerCommand,
+}
+
+#[derive(Subcommand)]
+#[command(rename_all = "kebab-case")]
+enum WorkerCommand {
+    /// Run one job file headlessly, write a stable report and return a farm exit code
+    Run {
+        /// Batch job file (docs/BATCH.md schema)
+        jobs: PathBuf,
+        /// Parallel jobs to run at once (1..=64)
+        #[arg(long = "jobs", default_value_t = 1)]
+        workers: usize,
+        /// Reuse ok jobs from the previous report when outputs still match
+        #[arg(long)]
+        resume: bool,
+        /// Print [start]/[done] progress lines (suppressed with --json)
+        #[arg(long)]
+        progress: bool,
+        /// Log folder (default: batch-logs/ next to the job file)
+        #[arg(long)]
+        logs: Option<PathBuf>,
+        /// Disable per-job log files
+        #[arg(long)]
+        no_logs: bool,
+        /// Write the report to this path instead of batch-report.json next to the job file
+        #[arg(long)]
+        report: Option<PathBuf>,
+        /// Stable worker id echoed in the JSON summary and log prefix
+        #[arg(long)]
+        worker_id: Option<String>,
+        /// Print a machine-readable JSON summary to stdout
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Args)]
 struct PluginsArgs {
     #[command(subcommand)]
     command: PluginsCommand,
@@ -361,6 +405,104 @@ enum GroupsCommand {
         /// Output .glaze file for the expanded graph
         #[arg(long)]
         out: Option<PathBuf>,
+    },
+    /// Flatten group instances into plain nodes (nested groups included), keeping output identical
+    Flatten {
+        /// Project file (.glaze)
+        file: PathBuf,
+        /// Top-level group instance id to flatten; repeat for several. Omit to flatten every instance.
+        #[arg(long = "node")]
+        nodes: Vec<String>,
+        /// Output .glaze file (default: overwrite the input file)
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Args)]
+struct PacksArgs {
+    #[command(subcommand)]
+    command: PacksCommand,
+}
+
+#[derive(Subcommand)]
+#[command(rename_all = "kebab-case")]
+enum PacksCommand {
+    /// List installed packs and their material/node presets
+    List {
+        /// Library cache folder (default: --library, GLAZE_LIBRARY_DIR, .glaze-library)
+        #[arg(long)]
+        library: Option<PathBuf>,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Install a pack folder (pack.json plus projects) into the library
+    Install {
+        /// Pack folder containing pack.json
+        pack: PathBuf,
+        /// Library cache folder
+        #[arg(long)]
+        library: Option<PathBuf>,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Install the bundled starter pack (two material presets and two node presets)
+    InstallStarter {
+        /// Library cache folder
+        #[arg(long)]
+        library: Option<PathBuf>,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Remove an installed pack by id
+    Remove {
+        /// Pack id, for example starter
+        id: String,
+        /// Library cache folder
+        #[arg(long)]
+        library: Option<PathBuf>,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Apply a node preset (`pack-id/preset-id`) to a node in a project
+    Apply {
+        /// Preset reference, for example starter/fine_value_noise
+        preset: String,
+        /// Project file (.glaze)
+        file: PathBuf,
+        /// Node id to update; the node type must match the preset
+        #[arg(long)]
+        node: String,
+        /// Output .glaze file (default: overwrite the input file)
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Library cache folder
+        #[arg(long)]
+        library: Option<PathBuf>,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Write a material preset (`pack-id/material-id`) as a .glaze project
+    Material {
+        /// Material reference, for example starter/marble
+        material: String,
+        /// Output .glaze file
+        #[arg(long)]
+        out: PathBuf,
+        /// Library cache folder
+        #[arg(long)]
+        library: Option<PathBuf>,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -593,7 +735,12 @@ fn run(command: Command) -> Result<i32> {
         Command::New(args) => cmd_new(args),
         Command::Info { file, json } => cmd_info(&file, json),
         Command::Validate { file } => cmd_validate(&file),
-        Command::Migrate { file, out, in_place, json } => cmd_migrate(&file, out.as_deref(), in_place, json),
+        Command::Migrate {
+            file,
+            out,
+            in_place,
+            json,
+        } => cmd_migrate(&file, out.as_deref(), in_place, json),
         Command::Graph(args) => cmd_graph(args),
         Command::Nodes(args) => cmd_nodes(args),
         Command::Layer(args) => cmd_layer(args),
@@ -604,6 +751,7 @@ fn run(command: Command) -> Result<i32> {
         Command::TileCheck(args) => cmd_tile_check(args),
         Command::Library(args) => cmd_library(args),
         Command::Batch(args) => cmd_batch_command(&args),
+        Command::Worker(args) => cmd_worker(args),
         Command::Mcp => {
             glaze_mcp::serve_stdio()
                 .map_err(|e| GlazeError::io(format!("MCP stdio failed: {e}")))?;
@@ -622,6 +770,7 @@ fn run(command: Command) -> Result<i32> {
         }
         Command::Plugins(args) => cmd_plugins(args),
         Command::Groups(args) => cmd_groups(args),
+        Command::Pack(args) => cmd_packs(args),
         Command::Presets { write, json } => cmd_presets(write, json),
         Command::Bench {
             size,
@@ -634,7 +783,9 @@ fn run(command: Command) -> Result<i32> {
 
 fn cmd_migrate(file: &Path, out: Option<&Path>, in_place: bool, json: bool) -> Result<i32> {
     if out.is_some() && in_place {
-        return Err(GlazeError::usage("use either --out or --in-place, not both"));
+        return Err(GlazeError::usage(
+            "use either --out or --in-place, not both",
+        ));
     }
     if out.is_none() && !in_place {
         return Err(GlazeError::usage("give --out <file> or --in-place"));
@@ -682,11 +833,9 @@ fn cmd_migrate(file: &Path, out: Option<&Path>, in_place: bool, json: bool) -> R
 
 fn cmd_library(args: LibraryArgs) -> Result<i32> {
     match args.command {
-        LibraryCommand::Scan {
-            dir,
-            library,
-            json,
-        } => cmd_library_scan(&dir, library.as_deref(), json),
+        LibraryCommand::Scan { dir, library, json } => {
+            cmd_library_scan(&dir, library.as_deref(), json)
+        }
         LibraryCommand::List {
             library,
             query,
@@ -736,12 +885,22 @@ fn cmd_library(args: LibraryArgs) -> Result<i32> {
             json,
         } => {
             if favourite && unfavourite {
-                return Err(GlazeError::usage("use either --favourite or --unfavourite, not both"));
+                return Err(GlazeError::usage(
+                    "use either --favourite or --unfavourite, not both",
+                ));
             }
             if stars.is_none() && !favourite && !unfavourite {
-                return Err(GlazeError::usage("give --stars N, --favourite or --unfavourite"));
+                return Err(GlazeError::usage(
+                    "give --stars N, --favourite or --unfavourite",
+                ));
             }
-            let flag = if favourite { Some(true) } else if unfavourite { Some(false) } else { None };
+            let flag = if favourite {
+                Some(true)
+            } else if unfavourite {
+                Some(false)
+            } else {
+                None
+            };
             let dir = library::resolve_library_dir(library.as_deref());
             let rating = library::rate_entry(&dir, &id, stars, flag)?;
             if json {
@@ -786,7 +945,12 @@ fn cmd_library(args: LibraryArgs) -> Result<i32> {
                     serde_json::json!({"imported": written.len(), "files": written.iter().map(|p| p.display().to_string()).collect::<Vec<_>>()})
                 );
             } else {
-                println!("Imported {} project(s) from '{}' into '{}'.", written.len(), pack.display(), into.display());
+                println!(
+                    "Imported {} project(s) from '{}' into '{}'.",
+                    written.len(),
+                    pack.display(),
+                    into.display()
+                );
                 for p in &written {
                     println!("  {}", p.display());
                 }
@@ -965,7 +1129,15 @@ fn cmd_library_watch(
     let mut snapshot = library::source_snapshot(dir)?;
     let mut index = library::scan_library(dir, &library_dir)?;
     let mut report = library::refresh_thumbnails(&library_dir, &index, size)?;
-    print_library_watch_state(dir, &library_dir, &snapshot, &index, report.generated.len(), json, "Watching");
+    print_library_watch_state(
+        dir,
+        &library_dir,
+        &snapshot,
+        &index,
+        report.generated.len(),
+        json,
+        "Watching",
+    );
     if once {
         return Ok(0);
     }
@@ -979,7 +1151,15 @@ fn cmd_library_watch(
         snapshot = next;
         index = library::scan_library(dir, &library_dir)?;
         report = library::refresh_thumbnails(&library_dir, &index, size)?;
-        print_library_watch_state(dir, &library_dir, &snapshot, &index, report.generated.len(), json, "Rescanned");
+        print_library_watch_state(
+            dir,
+            &library_dir,
+            &snapshot,
+            &index,
+            report.generated.len(),
+            json,
+            "Rescanned",
+        );
     }
 }
 
@@ -1027,12 +1207,7 @@ fn cmd_library_thumbnails(
     Ok(if report.failed.is_empty() { 0 } else { 1 })
 }
 
-fn cmd_library_export(
-    library_arg: Option<&Path>,
-    id: &str,
-    out: &Path,
-    json: bool,
-) -> Result<i32> {
+fn cmd_library_export(library_arg: Option<&Path>, id: &str, out: &Path, json: bool) -> Result<i32> {
     let library_dir = library::resolve_library_dir(library_arg);
     let index = library::load_library_index(&library_dir)?;
     let entry = library::find_entry(&index, id)
@@ -1073,6 +1248,132 @@ fn cmd_library_export(
     Ok(0)
 }
 
+fn cmd_worker(args: WorkerArgs) -> Result<i32> {
+    match args.command {
+        WorkerCommand::Run {
+            jobs,
+            workers,
+            resume,
+            progress,
+            logs,
+            no_logs,
+            report,
+            worker_id,
+            json,
+        } => {
+            if workers == 0 || workers > 64 {
+                return Err(GlazeError::usage("--jobs must be between 1 and 64"));
+            }
+            if no_logs && logs.is_some() {
+                return Err(GlazeError::usage(
+                    "use either --logs or --no-logs, not both",
+                ));
+            }
+            let validation = batch::validate_batch_file(&jobs)?;
+            if !validation.valid {
+                if json {
+                    println!(
+                        "{}",
+                        serde_json::json!({
+                            "worker_id": worker_id.unwrap_or_else(default_worker_id),
+                            "jobs": jobs.display().to_string(),
+                            "valid": false,
+                            "issues": validation.issues,
+                            "exit_code": 1
+                        })
+                    );
+                } else {
+                    eprintln!(
+                        "INVALID batch job file '{}': {} validation problem(s):",
+                        jobs.display(),
+                        validation.issues.len()
+                    );
+                    print_batch_issues(&validation);
+                }
+                return Ok(1);
+            }
+            let worker = worker_id.unwrap_or_else(default_worker_id);
+            let log_dir = if no_logs {
+                None
+            } else {
+                Some(logs.unwrap_or_else(|| batch::default_log_dir(&jobs)))
+            };
+            let report_path = report.unwrap_or_else(|| batch::batch_report_path(&jobs));
+            let mut options = batch::BatchRunOptions {
+                resume,
+                log_dir,
+                progress: None,
+                report_path: Some(report_path.clone()),
+            };
+            if progress && !json {
+                options.progress = Some(Arc::new(|event: batch::BatchProgress| match event {
+                    batch::BatchProgress::Started { index, total, id } => {
+                        println!("[start {index}/{total}] {id}");
+                    }
+                    batch::BatchProgress::Finished {
+                        index,
+                        total,
+                        id,
+                        status,
+                    } => {
+                        println!("[done {index}/{total}] {id}: {}", status.as_str());
+                    }
+                }));
+            }
+            let report = batch::run_batch_file_with_options(&jobs, workers, None, &options)?;
+            let exit_code = if report.failed == 0 && report.cancelled == 0 {
+                0
+            } else {
+                2
+            };
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "worker_id": worker,
+                        "jobs": jobs.display().to_string(),
+                        "report": report_path.display().to_string(),
+                        "total_jobs": report.total_jobs,
+                        "ok": report.ok,
+                        "failed": report.failed,
+                        "cancelled": report.cancelled,
+                        "total_wall_ms": report.total_wall_ms,
+                        "total_export_ms": report.total_export_ms,
+                        "total_output_bytes": report.total_output_bytes,
+                        "exit_code": exit_code
+                    }))
+                    .unwrap()
+                );
+            } else {
+                println!(
+                    "Worker '{}' finished: {} ok, {} failed, {} cancelled, {} total; {} worker(s); wall {} ms.",
+                    worker,
+                    report.ok,
+                    report.failed,
+                    report.cancelled,
+                    report.total_jobs,
+                    report.workers,
+                    report.total_wall_ms
+                );
+                println!("Report: {}", report_path.display());
+            }
+            Ok(exit_code)
+        }
+    }
+}
+
+fn default_worker_id() -> String {
+    std::env::var("GLAZE_WORKER_ID")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .or_else(|| {
+            std::env::var("HOSTNAME")
+                .ok()
+                .filter(|v| !v.trim().is_empty())
+        })
+        .unwrap_or_else(|| "worker".to_string())
+}
+
 fn batch_help_text() -> &'static str {
     "Run and validate batch farm job files.\n\nUSAGE:\n  glaze batch run <jobs.json> [--jobs N] [--resume] [--progress] [--logs DIR|--no-logs]\n  glaze batch validate <jobs.json>\n  glaze batch <legacy-jobs.json>\n\nThe farm commands use the JSON schema in docs/BATCH.md. `--jobs N` runs up to N\nindependent jobs at once (default 1). With one worker a job evaluates independent\ngraph nodes on available CPU threads (GLAZE_EVAL_THREADS overrides); with more\nthan one worker each job stays on one thread so workers do not oversubscribe. `run`\nwrites batch-report.json next to the job file and one log file per job under\nbatch-logs/ unless --no-logs or --logs DIR is given. `--resume` reuses jobs that\nwere ok in the previous report when their output files still match. The legacy\nform runs op-based tile-check/render/preview/graph jobs."
 }
@@ -1091,7 +1392,9 @@ fn cmd_batch_command(args: &BatchArgs) -> Result<i32> {
     match items.first().map(String::as_str) {
         None => {
             eprintln!("{}", batch_help_text());
-            Err(GlazeError::usage("batch needs a job file or `run`/`validate`"))
+            Err(GlazeError::usage(
+                "batch needs a job file or `run`/`validate`",
+            ))
         }
         Some("--help") | Some("-h") => {
             println!("{}", batch_help_text());
@@ -1168,8 +1471,8 @@ fn parse_batch_run_args(rest: &[String]) -> Result<Option<BatchRunArgs>> {
         }
         i += 1;
     }
-    let jobs_path = jobs_path
-        .ok_or_else(|| GlazeError::usage("`glaze batch run` needs a jobs JSON path"))?;
+    let jobs_path =
+        jobs_path.ok_or_else(|| GlazeError::usage("`glaze batch run` needs a jobs JSON path"))?;
     let logs = if no_logs {
         None
     } else if let Some(dir) = logs_override {
@@ -1211,6 +1514,7 @@ fn cmd_batch_run(rest: &[String]) -> Result<i32> {
         resume: args.resume,
         log_dir: args.logs.clone(),
         progress: None,
+        report_path: None,
     };
     if args.progress {
         options.progress = Some(Arc::new(|event: batch::BatchProgress| match event {
@@ -1273,10 +1577,7 @@ fn cmd_batch_run(rest: &[String]) -> Result<i32> {
         report.total_wall_ms,
         report.total_output_bytes
     );
-    println!(
-        "Report: {}",
-        batch::batch_report_path(&jobs_path).display()
-    );
+    println!("Report: {}", batch::batch_report_path(&jobs_path).display());
     if let Some(dir) = &args.logs {
         println!("Job logs: {}", dir.display());
     }
@@ -2329,6 +2630,264 @@ fn cmd_groups(args: GroupsArgs) -> Result<i32> {
                 return Err(GlazeError::validation(
                     "internal error: expanded graph still contains a group node",
                 ));
+            }
+            Ok(0)
+        }
+        GroupsCommand::Flatten {
+            file,
+            nodes,
+            out,
+            json,
+        } => {
+            let mut project = load_validated(&file)?;
+            let targets: Vec<String> = if nodes.is_empty() {
+                project
+                    .nodes
+                    .iter()
+                    .filter(|n| n.node_type == GROUP_NODE_TYPE)
+                    .map(|n| n.id.clone())
+                    .collect()
+            } else {
+                nodes
+            };
+            if targets.is_empty() {
+                return Err(GlazeError::usage(
+                    "no group instances to flatten; pass --node <id> or use a project with groups",
+                ));
+            }
+            let groups_before = project.groups.len();
+            let mut flattened = Vec::new();
+            for id in &targets {
+                let ids = glaze_core::groups::flatten_group(&mut project, id)?;
+                flattened.push(serde_json::json!({
+                    "group_node": id,
+                    "plain_nodes": ids
+                }));
+            }
+            let remaining_instances = project
+                .nodes
+                .iter()
+                .filter(|n| n.node_type == GROUP_NODE_TYPE)
+                .count();
+            let dest = out.clone().unwrap_or_else(|| file.clone());
+            save_project(&dest, &project)?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "path": file.display().to_string(),
+                        "out": dest.display().to_string(),
+                        "flattened": flattened,
+                        "nodes": project.nodes.len(),
+                        "connections": project.connections.len(),
+                        "groups_before": groups_before,
+                        "groups_after": project.groups.len(),
+                        "group_instances_remaining": remaining_instances
+                    }))
+                    .unwrap()
+                );
+                return Ok(0);
+            }
+            println!(
+                "Flattened {} group instance(s) in {} into plain nodes ({} nodes, {} connections, {} group instance(s) remaining); saved {}",
+                targets.len(),
+                file.display(),
+                project.nodes.len(),
+                project.connections.len(),
+                remaining_instances,
+                dest.display()
+            );
+            Ok(0)
+        }
+    }
+}
+
+fn split_pack_ref(text: &str) -> Result<(String, String)> {
+    let (pack, entry) = text
+        .split_once('/')
+        .ok_or_else(|| GlazeError::usage(format!("expected <pack-id>/<entry-id>, got '{text}'")))?;
+    if pack.trim().is_empty() || entry.trim().is_empty() {
+        return Err(GlazeError::usage(format!(
+            "expected <pack-id>/<entry-id>, got '{text}'"
+        )));
+    }
+    Ok((pack.trim().to_string(), entry.trim().to_string()))
+}
+
+fn cmd_packs(args: PacksArgs) -> Result<i32> {
+    match args.command {
+        PacksCommand::List { library, json } => {
+            let dir = library::resolve_library_dir(library.as_deref());
+            let packs = glaze_core::packs::list_packs(&dir)?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "library": dir.display().to_string(),
+                        "packs": packs
+                    }))
+                    .unwrap()
+                );
+                return Ok(0);
+            }
+            if packs.is_empty() {
+                println!(
+                    "No packs installed in {}. Install one with `glaze pack install <dir>` or `glaze pack install-starter`.",
+                    dir.display()
+                );
+                return Ok(0);
+            }
+            for pack in &packs {
+                println!(
+                    "{}  {}  - {} material(s), {} node preset(s)  ({})",
+                    pack.id,
+                    pack.name,
+                    pack.materials.len(),
+                    pack.node_presets.len(),
+                    pack.path
+                );
+                for line in glaze_core::packs::pack_entries(pack) {
+                    println!("  {line}");
+                }
+            }
+            Ok(0)
+        }
+        PacksCommand::Install {
+            pack,
+            library,
+            json,
+        } => {
+            let dir = library::resolve_library_dir(library.as_deref());
+            let installed = glaze_core::packs::install_pack(&pack, &dir)?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "installed": true,
+                        "library": dir.display().to_string(),
+                        "pack": installed
+                    }))
+                    .unwrap()
+                );
+            } else {
+                println!(
+                    "Installed pack '{}' ({} material(s), {} node preset(s)) into {}",
+                    installed.id,
+                    installed.materials.len(),
+                    installed.node_presets.len(),
+                    installed.path
+                );
+            }
+            Ok(0)
+        }
+        PacksCommand::InstallStarter { library, json } => {
+            let dir = library::resolve_library_dir(library.as_deref());
+            let installed = glaze_core::packs::install_bundled_pack(&dir)?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "installed": true,
+                        "library": dir.display().to_string(),
+                        "pack": installed
+                    }))
+                    .unwrap()
+                );
+            } else {
+                println!(
+                    "Installed bundled starter pack '{}' ({} material(s), {} node preset(s)) into {}",
+                    installed.id,
+                    installed.materials.len(),
+                    installed.node_presets.len(),
+                    installed.path
+                );
+            }
+            Ok(0)
+        }
+        PacksCommand::Remove { id, library, json } => {
+            let dir = library::resolve_library_dir(library.as_deref());
+            let removed = glaze_core::packs::remove_pack(&dir, &id)?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "removed": true,
+                        "pack": removed.id
+                    }))
+                    .unwrap()
+                );
+            } else {
+                println!("Removed pack '{}' from {}", removed.id, dir.display());
+            }
+            Ok(0)
+        }
+        PacksCommand::Apply {
+            preset,
+            file,
+            node,
+            out,
+            library,
+            json,
+        } => {
+            let (pack_id, preset_id) = split_pack_ref(&preset)?;
+            let dir = library::resolve_library_dir(library.as_deref());
+            let pack = glaze_core::packs::find_pack(&dir, &pack_id)?;
+            let mut project = load_validated(&file)?;
+            glaze_core::packs::apply_node_preset(&mut project, &pack, &preset_id, &node)?;
+            let dest = out.unwrap_or_else(|| file.clone());
+            save_project(&dest, &project)?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "pack": pack_id,
+                        "preset": preset_id,
+                        "node": node,
+                        "out": dest.display().to_string()
+                    }))
+                    .unwrap()
+                );
+            } else {
+                println!(
+                    "Applied node preset '{}:{}' to node '{}' and saved {}",
+                    pack_id,
+                    preset_id,
+                    node,
+                    dest.display()
+                );
+            }
+            Ok(0)
+        }
+        PacksCommand::Material {
+            material,
+            out,
+            library,
+            json,
+        } => {
+            let (pack_id, material_id) = split_pack_ref(&material)?;
+            let dir = library::resolve_library_dir(library.as_deref());
+            let pack = glaze_core::packs::find_pack(&dir, &pack_id)?;
+            let project = glaze_core::packs::material_project(&pack, &material_id)?;
+            save_project(&out, &project)?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "pack": pack_id,
+                        "material": material_id,
+                        "out": out.display().to_string(),
+                        "nodes": project.nodes.len(),
+                        "resolution": project.resolution
+                    }))
+                    .unwrap()
+                );
+            } else {
+                println!(
+                    "Wrote material preset '{}:{}' to {}",
+                    pack_id,
+                    material_id,
+                    out.display()
+                );
             }
             Ok(0)
         }

@@ -59,9 +59,9 @@ Use the **Groups** panel:
 
 1. Select the nodes you want to wrap on the canvas (the panel shows the current selection; multi-select is supported for grouping).
 2. Choose **Create group**, enter a name, and confirm. Glaze replaces the selected nodes with one group node, saves the definition in the project, and keeps the graph valid.
-3. On a group node, use **Edit exposed ports** to choose which internal input/output ports are exposed, and **Open** to enter the nested view showing the group's internal nodes and connections. **Ungroup** removes the instance and splices its internal nodes back at the top level.
+3. On a group node, use **Edit exposed ports** to choose which internal input/output ports are exposed, and **Open** to enter the nested view showing the group's internal nodes and connections. **Ungroup** removes the instance and splices its internal nodes back at the top level (keeping the group definition). **Flatten** bakes the instance, including nested group instances, into plain built-in/plugin nodes and prunes unreferenced definitions (one undo step).
 
-A group node is drawn as a single node with one port pin per exposed input (left) and exposed output (right), using the group's display name. Double-clicking or using Open enters the nested view; the breadcrumb/panel returns to the top level.
+A group node is drawn as a single node with one port pin per exposed input (left) and exposed output (right), using the group's display name. Double-clicking or using Open enters the nested view; inside a nested view a group instance can be opened again to enter the next level, and the breadcrumb/back action leaves one level at a time back to the top level.
 
 ### CLI
 
@@ -102,6 +102,19 @@ A group definition's `nodes` may contain `type: "group"` nodes that reference an
 
 Group definitions live in the same `.glaze` document as their instances; groups cannot reference a group from another project file.
 
+## Entering nested groups and flattening
+
+The editor nested view is a stack. Double-click a group instance or use **Open** in the Groups panel to push its definition; inside that view, a nested group instance can be opened again, pushing the next definition. **Back** pops one level and returns to the previous view; closing the view returns to the top-level project. `Editor::open_group_node(node_id)` resolves the node in the current view, so the same call works at any nesting depth, and the canvas breadcrumb shows the open path.
+
+`groups::flatten_group(project, node_id)` is the bake operation:
+
+- It targets one top-level group instance. The instance is expanded recursively (nested group instances inside its definition are baked too) into plain built-in or plugin nodes, and all external connections are rewired to the baked nodes through the same exposed-port mapping used by evaluation.
+- Group definitions no longer referenced by any node or remaining definition are pruned from `groups`. Definitions still used by other instances stay.
+- The result is validated strictly before being returned. The returned `Vec<String>` lists the new plain node ids.
+- Because flatten uses the same deterministic expansion as evaluation, rendered maps are **identical before and after**: `crates/glaze-core/tests/v140_features.rs` builds a two-level nested group on `terrain_material`, evaluates every material map at 64 px, flattens the outer instance, evaluates again and compares every map byte-for-byte; it also compares against `expand_groups` and reloads a saved flattened file.
+- `Editor::flatten_group_node(node_id)` records one undo snapshot and clears the group view. **Flatten** is available on each instance row in the Groups panel (and on the canvas group context).
+- CLI: `glaze groups flatten <file> [--node ID ...] [--out FILE] [--json]`. With no `--node`, every top-level group instance is flattened; with `--node` (repeatable) only those instances are flattened. Writes to `--out` or overwrites the input, and prints the flattened group -> plain ids, remaining node/connection/instance/definition counts. MCP: `glaze_flatten_group` (optional `node`, optional `out_path`, `overwrite`).
+
 ## Ungrouping
 
 Ungrouping a top-level group node removes the instance and splices the group's internal nodes and internal connections into the top-level graph. External connections are rewired to the corresponding internal exposed ports. Nested groups inside the removed instance are expanded during ungrouping. The group definition is pruned from `groups` when no remaining node or group definition references it. The resulting flat graph is validated before returning; the show/hide and expansion semantics mean the resulting rendered images match the grouped graph for the same inputs.
@@ -115,7 +128,7 @@ Both evaluation and `glaze groups expand` use the same deterministic expansion:
 - The expanded node order is fixed: top-level nodes in project order, with group internals inserted at the position of the group instance in definition order, followed by deterministic topological evaluation by ascending id. The same project, seed, resolution and installed plugins therefore always produce the same buffers and PNG bytes.
 - Exposed parameter overrides are validated against the target parameter spec at both project validation and expansion; an out-of-range override is a validation error.
 
-Because evaluation expands groups before running the existing evaluator, group nodes have no effect on node math or tiling. The test suite covers: group round trip through `.glaze` v3, identical all-map evaluation between grouped, expanded and ungrouped graphs, ungrouping, nested groups, exposed port editing, exposed parameter validation, and a single-group expansion preserving seeds.
+Because evaluation expands groups before running the existing evaluator, group nodes have no effect on node math or tiling. The test suite covers: group round trip through `.glaze` v3, identical all-map evaluation between grouped, expanded and ungrouped graphs, ungrouping, nested groups, nested view enter/leave, flatten keeping every map identical, exposed port editing, exposed parameter validation, and a single-group expansion preserving seeds.
 
 ## Worked preset: `terrain_material`
 
@@ -195,5 +208,5 @@ Minimal v3 project with a group:
 - **Standalone group-only projects.** A project still needs a top-level terminal output (`material` or the marker set); a group definition on its own is not an output node.
 - **Group-local coordinate transforms.** Groups have no transform/offset parameters; internal node positions are for the nested editor view only and do not affect evaluation.
 - **Comments, frames and arbitrary graph nesting beyond groups.** Frames and comments are still not implemented.
-- **Editor nested-view editing limits.** The nested view shows the group's internal nodes and connections and allows selection/inspection; group creation, port editing and ungrouping live in the Groups panel at the top level. Nested-view layout uses the stored internal positions or automatic layout.
+- **Editor nested-view editing limits.** The nested view shows the group's internal nodes and connections, allows selection/inspection and entering further nested group instances; group creation, port editing, ungrouping and flattening live in the Groups panel at the top level. Moving or rewiring nodes inside a group definition from the nested view is still read-only; nested-view layout uses the stored internal positions or automatic layout.
 - **Group expansion is single-threaded.** Groups expand before evaluation; since v1.1.0 independent expanded nodes can evaluate in parallel waves, but expansion itself stays serial.

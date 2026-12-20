@@ -1,6 +1,6 @@
 # Glaze CLI reference
 
-Binary: `glaze` (crate `glaze-cli`). Run `glaze --help` or `glaze <command> --help` for the built-in help. `glaze --version` prints `glaze 1.1.0`.
+Binary: `glaze` (crate `glaze-cli`). Run `glaze --help` or `glaze <command> --help` for the built-in help. `glaze --version` prints `glaze 1.4.0`.
 
 The native editor binary `glaze-app` is documented in the [glaze-app section](#glaze-app-editor-binary) at the end of this file.
 
@@ -104,6 +104,7 @@ GLAZE_PLUGINS_DIR=/tmp/glaze-plugins glaze plugins remove cudic_checker_tile
 glaze groups list [<FILE>] [--json]
 glaze groups create <FILE> --select <IDS> --name <NAME> [--out <PATH>]
 glaze groups expand <FILE> [--out <PATH>]
+glaze groups flatten <FILE> [--node <ID> ...] [--out <PATH>] [--json]
 ```
 
 Saved groups are subgraphs stored inside the `.glaze` v3 document (see [GROUPS.md](GROUPS.md)). Group instances are nodes with `"type": "group"` and a `"group"` reference; evaluation expands them deterministically before running the existing engine.
@@ -112,10 +113,13 @@ Saved groups are subgraphs stored inside the `.glaze` v3 document (see [GROUPS.m
 - `create <file> --select <ids> --name <name> [--out <path>]` creates a group from selected top-level nodes. `<ids>` is a comma-separated list and `--select` may be repeated. Boundary connections become exposed ports automatically; the group replaces the selection with one instance node. Writes v3 to `--out` (default: overwrite the input after saving) and prints the group id, instance node id, exposed ports and output path. Exits non-zero for unknown/terminal nodes or invalid names.
 - `expand <file> [--out <path>]` validates the project and deterministically expands every group instance into a flat graph (no groups, no group nodes). With `--out`, saves the flat project to that path and prints counts; without `--out`, prints the flat summary and node ids without modifying the input.
 
+- `flatten <file> [--node <id> ...] [--out <path>] [--json]` bakes group instances (including nested groups) into plain nodes and prunes unreferenced group definitions. With no `--node`, every top-level group instance is flattened; repeat `--node` to choose instances. Writes `--out` or overwrites the input and prints the plain node ids and remaining counts; `--json` returns `{path, out, flattened, nodes, connections, groups_before, groups_after, group_instances_remaining}`. Rendered maps are identical before and after flatten.
+
 ```bash
 glaze groups list examples/materials/terrain_material.glaze
 glaze groups create wall.glaze --select brick_raw,bricks --name "Brick Core" --out wall_grouped.glaze
 glaze groups expand wall_grouped.glaze --out wall_flat.glaze
+glaze groups flatten wall_grouped.glaze --out wall_flattened.glaze --json
 glaze groups list wall_grouped.glaze --json
 ```
 
@@ -158,6 +162,27 @@ glaze library export group:stone_base-5d00a8b0 --out out/library
 ```
 
 See [LIBRARY.md](LIBRARY.md) for the entry fields, cache invalidation rules and limits.
+
+## `glaze pack`
+
+```
+glaze pack install-starter [--library <DIR>] [--json]
+glaze pack install <PACK_DIR> [--library <DIR>] [--json]
+glaze pack list [--library <DIR>] [--json]
+glaze pack remove <ID> [--library <DIR>] [--json]
+glaze pack material <PACK>/<MATERIAL> --out <FILE> [--library <DIR>] [--json]
+glaze pack apply <PACK>/<PRESET> <PROJECT> --node <ID> [--out <FILE>] [--library <DIR>] [--json]
+```
+
+Installs, lists, removes and applies `glaze-pack` v1 preset packs under `<library>/packs/<id>/`. The bundled starter pack has two material presets (`marble`, `copper_patina`) and two node presets (`fine_value_noise`, `shallow_bricks`). `apply` replaces the target node's parameters after checking the preset's node type and validates the project. `--library` falls back to `GLAZE_LIBRARY_DIR` or `.glaze-library`. See [PACKS.md](PACKS.md) for the manifest schema, validation and limits.
+
+## `glaze worker`
+
+```
+glaze worker run <JOBS.json> [--jobs N] [--resume] [--progress] [--logs <DIR> | --no-logs] [--report <PATH>] [--worker-id <ID>] [--json]
+```
+
+Runs one batch job file headlessly for a remote or farm machine. It validates the job file first, runs with `--jobs N` workers (default 1, range 1–64), supports `--resume`, `--logs`/`--no-logs` and `--progress` exactly like `batch run`, and writes the stable `batch-report.json` schema via an atomic temp-file + rename to `--report` (default `batch-report.json` next to the job file). `--resume` reads the previous report from the same path. `--worker-id` (default from `GLAZE_WORKER_ID`, `HOSTNAME`, or `worker`) is echoed in the JSON summary and log prefix line. With `--json`, stdout is one JSON object: `{worker_id, jobs, report, total_jobs, ok, failed, cancelled, total_wall_ms, total_export_ms, total_output_bytes, exit_code}`. Exit codes: `0` all jobs ok, `2` any job failed or was cancelled, `1` usage or validation error (invalid jobs print all issues). This is a worker process only; there is no queue server, job leasing, heartbeat or network protocol. See [BATCH.md](BATCH.md).
 
 ## `glaze graph`
 
@@ -363,7 +388,7 @@ Lists the 26 built-in materials across seven families (metal, stone, wood, fabri
 glaze mcp
 ```
 
-Runs the MCP server on stdin/stdout (newline-delimited JSON-RPC 2.0) and loads the active plugin registry at startup. Diagnostics go to stderr only. The standalone binary `glaze-mcp` does the same. It exposes 34 tools, including plugin listing/validation, group creation/expansion and library scan/search/get/create-project tools. See [MCP.md](MCP.md).
+Runs the MCP server on stdin/stdout (newline-delimited JSON-RPC 2.0) and loads the active plugin registry at startup. Diagnostics go to stderr only. The standalone binary `glaze-mcp` does the same. It exposes 40 tools, including plugin listing/validation, group creation/expansion/flatten, pack install/list/remove/apply/material, library scan/search/get/create-project tools and the editor/export helpers. See [MCP.md](MCP.md).
 
 ## `glaze mcp-docs`
 
@@ -371,7 +396,7 @@ Runs the MCP server on stdin/stdout (newline-delimited JSON-RPC 2.0) and loads t
 glaze mcp-docs [--output <FILE>]
 ```
 
-Prints the generated MCP reference (the content of `docs/MCP.md`, 34 tools).
+Prints the generated MCP reference (the content of `docs/MCP.md`, 40 tools).
 
 ## `glaze bench`
 

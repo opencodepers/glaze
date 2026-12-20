@@ -32,9 +32,9 @@ pub mod primer;
 mod primer_icons;
 
 pub use app::{run_app, run_native_window, AppOptions, AppView, RunStatus};
-pub use primer::{PrimerTheme, ThemeMode};
 pub use canvas::{CanvasState, PendingLink};
 pub use export::{run_export, ExportSettings, ExportSummary};
+pub use primer::{PrimerTheme, ThemeMode};
 
 /// A validation or evaluation error paired with the node, port and parameter it
 /// belongs to, so the editor can link the error list to the graph.
@@ -162,10 +162,7 @@ impl Editor {
 
     /// Apply an edit to the current project as one undoable step. On error the
     /// previous project is restored unchanged.
-    pub fn mutate_project<R>(
-        &mut self,
-        edit: impl FnOnce(&mut Project) -> Result<R>,
-    ) -> Result<R> {
+    pub fn mutate_project<R>(&mut self, edit: impl FnOnce(&mut Project) -> Result<R>) -> Result<R> {
         let before = self.project.clone();
         match edit(&mut self.project) {
             Ok(value) => {
@@ -777,6 +774,49 @@ impl Editor {
         }
     }
 
+    /// Flatten a group instance into plain nodes (nested groups included), recording one undo step.
+    pub fn flatten_group_node(&mut self, node_id: &str) -> Result<Vec<String>> {
+        let before = self.project.clone();
+        match groups::flatten_group(&mut self.project, node_id) {
+            Ok(ids) => {
+                self.commit_snapshot(before);
+                self.selected = ids.first().cloned();
+                self.selected_layer = None;
+                self.selected_group = None;
+                self.group_view.clear();
+                Ok(ids)
+            }
+            Err(e) => {
+                self.project = before;
+                Err(e)
+            }
+        }
+    }
+
+    /// Apply an installed pack node preset to the selected node, recording one undo step.
+    pub fn apply_node_preset(
+        &mut self,
+        pack: &glaze_core::packs::InstalledPack,
+        preset_id: &str,
+    ) -> Result<String> {
+        let Some(node_id) = self.selected.clone() else {
+            return Err(GlazeError::validation(
+                "select a node before applying a node preset",
+            ));
+        };
+        let before = self.project.clone();
+        match glaze_core::packs::apply_node_preset(&mut self.project, pack, preset_id, &node_id) {
+            Ok(()) => {
+                self.commit_snapshot(before);
+                Ok(node_id)
+            }
+            Err(e) => {
+                self.project = before;
+                Err(e)
+            }
+        }
+    }
+
     /// Internal input/output ports of a group definition and their exposure state.
     pub fn group_internal_ports(&self, group_id: &str) -> Vec<InternalGroupPort> {
         let reg = active_registry();
@@ -978,7 +1018,10 @@ impl Editor {
 
     /// Open the nested view of a group node (or of a group definition by id).
     pub fn open_group_node(&mut self, node_id: &str) -> Result<()> {
-        let Some(node) = self.project.node(node_id) else {
+        // Resolve the node in the current view so a group instance inside an
+        // already-open group definition can be entered too (nested groups).
+        let view = self.view_project();
+        let Some(node) = view.node(node_id) else {
             return Err(GlazeError::not_found(format!(
                 "node '{node_id}' does not exist"
             )));
@@ -1332,6 +1375,88 @@ mod tests {
         assert!(plain.validate().is_empty(), "{:?}", plain.validate());
         assert!(plain.project().groups.is_empty());
         let _ = infos;
+    }
+
+    #[test]
+    fn nested_group_view_and_flatten_record_undo() {
+        let mut ed = Editor::new(starter_project("Nested Groups", 64));
+        ed.select_many_for_group(&["height_noise".to_string(), "base_color".to_string()]);
+        let inner = ed.create_group_from_selection("Height Base").unwrap();
+        ed.select_many_for_group(&[inner.node_id.clone(), "roughness_value".to_string()]);
+        let outer = ed.create_group_from_selection("Outer Stack").unwrap();
+
+        // Enter the outer group, then the nested inner group instance, then leave both.
+        ed.open_group_node(&outer.node_id).unwrap();
+        assert!(ed.is_group_view());
+        let outer_view = ed.view_project();
+        assert!(outer_view
+            .nodes
+            .iter()
+            .any(|n| n.node_type == groups::GROUP_NODE_TYPE));
+        let nested_instance = outer_view
+            .nodes
+            .iter()
+            .find(|n| n.node_type == groups::GROUP_NODE_TYPE)
+            .map(|n| n.id.clone())
+            .unwrap();
+        ed.open_group_node(&nested_instance).unwrap();
+        let inner_view = ed.view_project();
+        assert!(inner_view
+            .nodes
+            .iter()
+            .all(|n| n.node_type != groups::GROUP_NODE_TYPE));
+        assert!(ed.back_group_view());
+        assert!(ed.back_group_view());
+        assert!(!ed.is_group_view());
+
+        // Flatten the outer instance recursively into plain nodes with one undo step.
+        let undo_before = ed.undo_depth();
+        let plain = ed.flatten_group_node(&outer.node_id).unwrap();
+        assert!(plain.len() >= 2, "{plain:?}");
+        assert!(ed.validate().is_empty(), "{:?}", ed.validate());
+        assert!(ed
+            .project()
+            .nodes
+            .iter()
+            .all(|n| n.node_type != groups::GROUP_NODE_TYPE));
+        assert!(ed.project().groups.is_empty());
+        assert_eq!(ed.undo_depth(), undo_before + 1);
+        assert!(ed.undo());
+        assert!(ed.project().node(&outer.node_id).is_some());
+    }
+
+    #[test]
+    fn pack_node_preset_applies_to_selected_node_with_undo() {
+        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/test-pack-library");
+        let _ = std::fs::remove_dir_all(&dir);
+        let pack = glaze_core::packs::install_bundled_pack(&dir).unwrap();
+        let mut ed = Editor::new(glaze_core::presets::load_preset("brick_wall").unwrap());
+        let bricks = ed
+            .project()
+            .nodes
+            .iter()
+            .find(|n| n.node_type == "bricks")
+            .map(|n| n.id.clone())
+            .expect("brick_wall has bricks");
+        ed.select(Some(&bricks)).unwrap();
+        let applied = ed.apply_node_preset(&pack, "shallow_bricks").unwrap();
+        assert_eq!(applied, bricks);
+        assert_eq!(
+            ed.project().node(&bricks).unwrap().params.get("rows"),
+            Some(&json!(6))
+        );
+        assert!(ed.is_dirty());
+        assert!(ed.undo());
+        assert_ne!(
+            ed.project().node(&bricks).unwrap().params.get("rows"),
+            Some(&json!(6))
+        );
+        // Wrong node type fails cleanly and leaves the project unchanged.
+        ed.select(Some("basecolor")).unwrap();
+        assert!(ed.apply_node_preset(&pack, "fine_value_noise").is_err());
+        assert!(ed.validate().is_empty(), "{:?}", ed.validate());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

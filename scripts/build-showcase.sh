@@ -64,7 +64,7 @@ for project in examples/library/*.glaze; do
   count=$((count + 1))
 done
 
-echo "Showcase built: ${count} preset/node/library top-level PNG renders plus 26 map sets in examples/renders/ (15 editor screenshots follow)."
+echo "Showcase built: ${count} preset/node/library top-level PNG renders plus 26 map sets in examples/renders/ (16 editor screenshots follow)."
 
 # Editor screenshots from the native glaze-app window (wgpu + egui). On headless
 # Linux these run under Xvfb with the Mesa llvmpipe software Vulkan adapter.
@@ -106,7 +106,8 @@ for spec in \
   "editor-groups:terrain_material:groups:" \
   "editor-plugins:terrain_material:plugins:" \
   "editor-library:brick_wall:library:" \
-  "editor-batch:brick_wall:batch:"; do
+  "editor-batch:brick_wall:batch:" \
+  "editor-packs:brick_wall:packs:"; do
   IFS=: read -r name preset view theme <<< "$spec"
   echo "-- ${name}.png (preset ${preset}, view ${view}${theme:+, theme ${theme}})"
   if [ -n "$theme" ]; then
@@ -122,4 +123,4 @@ done
 # Keep the generated batch report and outputs out of the repository tree.
 rm -f examples/batch/batch-report.json
 rm -rf batch-out examples/batch/batch-logs "$LIB_CACHE"
-echo "Editor screenshots built: editor-open.png, editor-light.png, editor-dark.png, editor-node-edit.png, editor-export.png, editor-export-panel.png, editor-errors.png, editor-masks.png, editor-scatter.png, editor-layers.png, editor-post.png, editor-groups.png, editor-plugins.png, editor-library.png, editor-batch.png"
+echo "Editor screenshots built: editor-open.png, editor-light.png, editor-dark.png, editor-node-edit.png, editor-export.png, editor-export-panel.png, editor-errors.png, editor-masks.png, editor-scatter.png, editor-layers.png, editor-post.png, editor-groups.png, editor-plugins.png, editor-library.png, editor-batch.png, editor-packs.png"

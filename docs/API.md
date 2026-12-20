@@ -6,10 +6,10 @@ Glaze is a Rust workspace with five crates. This page lists the stable public en
 
 | Crate | Role | Key modules |
 |---|---|---|
-| `glaze-core` | Project model, validation, migration, evaluation, layers, groups, plugins, export, library and batch. No GPU. | `graph`, `eval`, `export`, `library`, `batch`, `presets` |
+| `glaze-core` | Project model, validation, migration, evaluation, layers, groups, plugins, export, library, packs and batch. No GPU. | `graph`, `eval`, `export`, `library`, `packs`, `groups`, `batch`, `presets` |
 | `glaze-render` | wgpu lit preview renderer (hardware or software adapter) and preview PNG writing. | `render_lit_preview`, `write_preview_png` |
 | `glaze-cli` | The `glaze` binary and all subcommands. | `main` |
-| `glaze-mcp` | JSON-RPC stdio MCP server with 34 tools. | `serve_stdio`, `handle_line`, `call_tool`, `tool_definitions`, `tools_markdown` |
+| `glaze-mcp` | JSON-RPC stdio MCP server with 40 tools. | `serve_stdio`, `handle_line`, `call_tool`, `tool_definitions`, `tools_markdown` |
 | `glaze-app` | Native editor (wgpu + egui). | binary `glaze-app` |
 
 ## Quick start (Rust)
@@ -47,6 +47,7 @@ Add `glaze-core = "1.1"` and `glaze-render = "1.1"` as path or git dependencies 
 | `graph::save_project(path, &project)` | Write canonical v3 JSON (atomic replace). |
 | `graph::project_to_json(&project)` | Serialise canonical v3 JSON with stable ordering. |
 | `Project::validate()` / `validate_project` | Strict validation of nodes, ports, parameters, layers, groups and output markers. |
+| `groups::flatten_group(&mut project, node_id)` | Bake one group instance, including nested group instances, into plain nodes, prune unreferenced definitions, validate and return the new plain node ids. `open_group_node` in the editor resolves nested views. |
 
 ### Evaluation and export
 
@@ -82,9 +83,24 @@ Add `glaze-core = "1.1"` and `glaze-render = "1.1"` as path or git dependencies 
 |---|---|
 | `batch::validate_batch_file(path)` | Validate job JSON, paths, ids, targets, formats, sizes and maps without rendering. |
 | `batch::run_batch_file(jobs_path, workers, cancel)` | Run jobs with `workers` parallel jobs; writes `batch-report.json`. |
-| `batch::run_batch_file_with_options(jobs_path, workers, cancel, &BatchRunOptions)` | Same with `resume`, `log_dir` and per-job `progress` callbacks (`BatchProgress::Started` / `Finished`). |
+| `batch::run_batch_file_with_options(jobs_path, workers, cancel, &BatchRunOptions)` | Same with `resume`, `log_dir`, per-job `progress` callbacks (`BatchProgress::Started` / `Finished`) and `report_path` to write the report somewhere other than `batch-report.json` next to the job file. Resume reads the previous report from `report_path` when set. |
 | `batch::default_log_dir(jobs_path)` | Default per-job log folder (`batch-logs/` next to the job file); shared by CLI and editor. |
-| `batch::load_batch_report(jobs_path)` | Read the report (`BatchJobResult` includes `resumed`). |
+| `batch::write_text_atomic(path, text)` | Write a text file through a temp file in the same folder and rename, so readers never see a partial report. |
+| `batch::load_batch_report(jobs_path)` | Read the default report (`BatchJobResult` includes `resumed`). |
+
+### Packs
+
+| Function | Purpose |
+|---|---|
+| `packs::parse_manifest_text(text)` | Parse and validate a strict `glaze-pack` v1 `pack.json` manifest. |
+| `packs::validate_pack_dir(dir)` | Validate the manifest, every material project and thumbnail path, and every node preset against the active registry. |
+| `packs::install_pack(dir, library_dir)` | Validate and atomically copy a pack folder to `<library>/packs/<id>/`, replacing an existing copy with that id. |
+| `packs::install_bundled_pack(library_dir)` | Install the embedded `packs/starter/` pack (`marble`, `copper_patina`, `fine_value_noise`, `shallow_bricks`). |
+| `packs::list_packs(library_dir)`, `packs::find_pack(library_dir, id)` | Deterministic list of installed packs and lookup by id. |
+| `packs::remove_pack(library_dir, id)` | Delete `<library>/packs/<id>/` and return the removed pack summary. |
+| `packs::material_project(pack, material_id)` | Load and validate a material preset as a `Project`. |
+| `packs::apply_node_preset(project, pack, preset_id, node_id)` | Replace one node's parameters with a node preset after checking node type and parameter specs, then validate the project. |
+| `packs::packs_root(library_dir)`, `packs::pack_entries(pack)` | `<library>/packs` path helper and display lines for installed entries. |
 
 ### Evaluation (`glaze_core::eval`)
 
@@ -104,7 +120,7 @@ Add `glaze-core = "1.1"` and `glaze-render = "1.1"` as path or git dependencies 
 
 ## MCP server (`glaze-mcp`)
 
-`glaze mcp` runs `serve_stdio()`. Internally `handle_line(line)` and `call_tool(name, args)` process JSON-RPC requests; `tool_definitions()` and `tools_markdown()` expose the 34 tools. The full tool list, parameters and examples are generated in [MCP.md](MCP.md).
+`glaze mcp` runs `serve_stdio()`. Internally `handle_line(line)` and `call_tool(name, args)` process JSON-RPC requests; `tool_definitions()` and `tools_markdown()` expose the 40 tools. The full tool list, parameters and examples are generated in [MCP.md](MCP.md).
 
 ## Stability and limits
 

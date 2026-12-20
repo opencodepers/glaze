@@ -9,7 +9,8 @@ Start here, then follow the links. Every document is checked in CI for required 
 - [Tutorials](TUTORIALS.md) — four step-by-step lessons: first material, layers and export, groups/plugins/library, migration and resumable batch.
 - [CLI reference](CLI.md) — every top-level command and flag.
 - [Library](LIBRARY.md) — scanning, watch folders, thumbnails, search, ratings/favourites and portable packs.
-- [Batch farm](BATCH.md) — job schema, validation, workers, resume, logs, progress and reports.
+- [Preset packs](PACKS.md) — `glaze-pack` v1 manifest, bundled starter pack, CLI/MCP install flow and the editor Packs panel.
+- [Batch farm](BATCH.md) — job schema, validation, workers, resume, logs, progress, reports and the headless `glaze worker run`.
 
 ## Format, API and migration
 
@@ -17,7 +18,7 @@ Start here, then follow the links. Every document is checked in CI for required 
 - [Migration guide](MIGRATION.md) — v1/v2/v3 differences, `glaze migrate`, fixtures and lossless proof.
 - [API reference](API.md) — Rust crate entry points, renderer, MCP server and stability.
 - [Export interchange](EXPORT.md) — Unity, Unreal, glTF, USD and generic targets, formats and colour spaces.
-- [Node groups](GROUPS.md) — group schema, exposed ports/parameters, nesting, ungrouping and limits.
+- [Node groups](GROUPS.md) — group schema, exposed ports/parameters, nested enter/leave, flatten, ungrouping and limits.
 - [Declarative plugins](PLUGINS.md) — JSON plugin spec format, expressions, validation and limits.
 
 ## UI standard
@@ -27,7 +28,7 @@ Start here, then follow the links. Every document is checked in CI for required 
 ## Reference
 
 - [Node reference](NODES.md) — generated full reference for all built-in and example plugin nodes.
-- [MCP tool reference](MCP.md) — generated reference for the 34 MCP tools.
+- [MCP tool reference](MCP.md) — generated reference for the 40 MCP tools.
 - [Performance](PERFORMANCE.md) — evaluation model, measured timings, memory notes and limits.
 - [Benchmarks](BENCHMARKS.md) — public benchmark suite, committed baseline, CI regression gate and measured 4K target.
 - [Parity matrix](PARITY.md) — feature comparison against established tools from published documentation, plus a site-ready table.

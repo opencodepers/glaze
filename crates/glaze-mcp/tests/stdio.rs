@@ -123,7 +123,7 @@ fn stdio_server_speaks_jsonrpc_and_runs_tools() {
     assert!(init["result"]["capabilities"]["tools"].is_object());
 
     let tools = by_id(2)["result"]["tools"].as_array().unwrap().clone();
-    assert_eq!(tools.len(), 34, "MCP tool count");
+    assert_eq!(tools.len(), 40, "MCP tool count");
     let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
     for required in [
         "glaze_list_nodes",
@@ -566,7 +566,10 @@ fn mcp_scans_lists_gets_and_creates_from_library() {
     let scanned = tool_result_text(by_id(2));
     assert_eq!(scanned["counts"]["preset"], 26, "{scanned}");
     assert_eq!(scanned["counts"]["project"], 4, "{scanned}");
-    assert!(scanned["counts"]["group"].as_u64().unwrap() >= 1, "{scanned}");
+    assert!(
+        scanned["counts"]["group"].as_u64().unwrap() >= 1,
+        "{scanned}"
+    );
     assert_eq!(scanned["skipped"].as_array().unwrap().len(), 0, "{scanned}");
     assert!(scanned["entries"].as_array().unwrap().len() >= 19);
     assert!(library_dir.join("index.json").is_file());
@@ -580,7 +583,10 @@ fn mcp_scans_lists_gets_and_creates_from_library() {
         .filter_map(|e| e["id"].as_str())
         .collect();
     assert!(ids.contains(&"preset:brick_wall"), "{ids:?}");
-    assert!(ids.iter().any(|id| id.starts_with("project:brick_sample-")), "{ids:?}");
+    assert!(
+        ids.iter().any(|id| id.starts_with("project:brick_sample-")),
+        "{ids:?}"
+    );
 
     let groups = tool_result_text(by_id(4));
     assert!(groups["count"].as_u64().unwrap() >= 2, "{groups}");
@@ -597,7 +603,10 @@ fn mcp_scans_lists_gets_and_creates_from_library() {
     assert_eq!(got["entry"]["category"], "preset");
     assert!(got["entry"]["tags"].as_array().unwrap().len() > 1);
     assert!(!got["entry"]["source_hash"].as_str().unwrap().is_empty());
-    assert!(got["entry"]["thumbnail_path"].as_str().unwrap().contains("thumbnails"));
+    assert!(got["entry"]["thumbnail_path"]
+        .as_str()
+        .unwrap()
+        .contains("thumbnails"));
 
     let created = tool_result_text(by_id(6));
     assert_eq!(created["valid"], true, "{created}");
@@ -611,7 +620,11 @@ fn mcp_scans_lists_gets_and_creates_from_library() {
     assert_eq!(saved["version"], 3);
     assert!(!saved["nodes"].as_array().unwrap().is_empty());
 
-    assert_eq!(by_id(7)["result"]["isError"], true, "missing entry is a tool error");
+    assert_eq!(
+        by_id(7)["result"]["isError"],
+        true,
+        "missing entry is a tool error"
+    );
     let missing_text = by_id(7)["result"]["content"][0]["text"].as_str().unwrap();
     assert!(missing_text.contains("does not exist"), "{missing_text}");
     let _ = std::fs::remove_dir_all(&dir);

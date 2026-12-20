@@ -176,9 +176,19 @@ fn node_library_is_complete_and_documented() {
     assert!(ok);
     assert_eq!(
         out.matches("### `glaze_").count(),
-        34,
-        "34 documented MCP tools"
+        40,
+        "40 documented MCP tools"
     );
+    for tool in [
+        "glaze_flatten_group",
+        "glaze_list_packs",
+        "glaze_install_pack",
+        "glaze_remove_pack",
+        "glaze_apply_node_preset",
+        "glaze_pack_material",
+    ] {
+        assert!(out.contains(tool), "missing MCP tool {tool} in mcp-docs");
+    }
 }
 
 #[test]
@@ -877,8 +887,14 @@ fn library_scan_list_thumbnails_and_export() {
     assert!(ok, "library scan failed: {out} {err}");
     let scan: Value = serde_json::from_str(&out).unwrap();
     assert_eq!(scan["counts"]["presets"], 26);
-    assert_eq!(scan["counts"]["projects"], 5, "four flat + one nested project");
-    assert_eq!(scan["counts"]["groups"], 2, "preset and file stone_base groups");
+    assert_eq!(
+        scan["counts"]["projects"], 5,
+        "four flat + one nested project"
+    );
+    assert_eq!(
+        scan["counts"]["groups"], 2,
+        "preset and file stone_base groups"
+    );
     let skipped = scan["skipped"].as_array().unwrap();
     assert_eq!(skipped.len(), 1);
     assert!(skipped[0]["path"].as_str().unwrap().ends_with("bad.glaze"));
@@ -927,7 +943,12 @@ fn library_scan_list_thumbnails_and_export() {
 
     // Source files are never modified by scan, list or thumbnails.
     for (path, bytes) in source_files.iter().zip(before.iter()) {
-        assert_eq!(&std::fs::read(path).unwrap(), bytes, "source file changed: {}", path.display());
+        assert_eq!(
+            &std::fs::read(path).unwrap(),
+            bytes,
+            "source file changed: {}",
+            path.display()
+        );
     }
 
     // List and filters.
@@ -935,12 +956,28 @@ fn library_scan_list_thumbnails_and_export() {
     assert!(ok, "library list failed: {out} {err}");
     let list: Value = serde_json::from_str(&out).unwrap();
     assert_eq!(list["count"].as_u64().unwrap() as usize, entries.len());
-    let (ok, out, _) = run(&["library", "list", "--library", lib_s, "--preset", "brick_wall", "--json"]);
+    let (ok, out, _) = run(&[
+        "library",
+        "list",
+        "--library",
+        lib_s,
+        "--preset",
+        "brick_wall",
+        "--json",
+    ]);
     assert!(ok);
     let filtered: Value = serde_json::from_str(&out).unwrap();
     assert_eq!(filtered["count"], 1);
     assert_eq!(filtered["entries"][0]["id"], "preset:brick_wall");
-    let (ok, out, _) = run(&["library", "list", "--library", lib_s, "--category", "group", "--json"]);
+    let (ok, out, _) = run(&[
+        "library",
+        "list",
+        "--library",
+        lib_s,
+        "--category",
+        "group",
+        "--json",
+    ]);
     assert!(ok);
     let groups: Value = serde_json::from_str(&out).unwrap();
     assert_eq!(groups["count"], 2);
@@ -957,25 +994,44 @@ fn library_scan_list_thumbnails_and_export() {
     let by_group: Value = serde_json::from_str(&out).unwrap();
     assert_eq!(by_group["count"], 1);
     assert_eq!(by_group["entries"][0]["id"], group_id);
-    let (ok, out, _) = run(&["library", "list", "--library", lib_s, "--query", "terrain", "--json"]);
+    let (ok, out, _) = run(&[
+        "library",
+        "list",
+        "--library",
+        lib_s,
+        "--query",
+        "terrain",
+        "--json",
+    ]);
     assert!(ok);
     let query: Value = serde_json::from_str(&out).unwrap();
     assert!(query["count"].as_u64().unwrap() >= 2, "{out}");
-    let (ok, out, _) = run(&["library", "list", "--library", lib_s, "--tag", "stone_base", "--json"]);
+    let (ok, out, _) = run(&[
+        "library",
+        "list",
+        "--library",
+        lib_s,
+        "--tag",
+        "stone_base",
+        "--json",
+    ]);
     assert!(ok);
     let tagged: Value = serde_json::from_str(&out).unwrap();
     assert!(tagged["count"].as_u64().unwrap() >= 1, "{out}");
 
     // Thumbnails: real renders cached, then reused; env var selects the library folder.
-    let (ok, out, err) = run_env(&[
-        "library",
-        "thumbnails",
-        "--library",
-        lib_s,
-        "--size",
-        "64",
-        "--json",
-    ], &[]);
+    let (ok, out, err) = run_env(
+        &[
+            "library",
+            "thumbnails",
+            "--library",
+            lib_s,
+            "--size",
+            "64",
+            "--json",
+        ],
+        &[],
+    );
     assert!(ok, "thumbnails failed: {out} {err}");
     let thumbs: Value = serde_json::from_str(&out).unwrap();
     let generated = thumbs["generated"].as_array().unwrap();
@@ -1002,7 +1058,10 @@ fn library_scan_list_thumbnails_and_export() {
         entries.len(),
         "all entries reused"
     );
-    let (ok, out, _) = run_env(&["library", "list", "--query", "Brick Wall", "--json"], &envs);
+    let (ok, out, _) = run_env(
+        &["library", "list", "--query", "Brick Wall", "--json"],
+        &envs,
+    );
     assert!(ok);
     let env_list: Value = serde_json::from_str(&out).unwrap();
     assert!(env_list["count"].as_u64().unwrap() >= 1, "{out}");
@@ -1042,7 +1101,12 @@ fn library_scan_list_thumbnails_and_export() {
     assert!(err.contains("does not exist"), "{err}");
 
     for (path, bytes) in source_files.iter().zip(before.iter()) {
-        assert_eq!(&std::fs::read(path).unwrap(), bytes, "source file changed after thumbnail/export: {}", path.display());
+        assert_eq!(
+            &std::fs::read(path).unwrap(),
+            bytes,
+            "source file changed after thumbnail/export: {}",
+            path.display()
+        );
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -1073,15 +1137,30 @@ fn batch_farm_validate_run_parallel_and_failures() {
     assert!(!ok, "bad batch must exit non-zero");
     let text = format!("{out}{err}");
     assert!(text.contains("INVALID batch job file"), "{text}");
-    assert!(text.contains("missing.glaze") || text.contains("does not exist"), "{text}");
+    assert!(
+        text.contains("missing.glaze") || text.contains("does not exist"),
+        "{text}"
+    );
     assert!(text.contains("target"), "{text}");
     assert!(text.contains("format"), "{text}");
-    assert!(text.contains("duplicate") || text.contains("unique"), "{text}");
-    assert!(!dir.join("out").exists(), "validate must not create output directories");
+    assert!(
+        text.contains("duplicate") || text.contains("unique"),
+        "{text}"
+    );
+    assert!(
+        !dir.join("out").exists(),
+        "validate must not create output directories"
+    );
     let (ok, _, err) = run(&["batch", "run", bad.to_str().unwrap()]);
     assert!(!ok);
-    assert!(err.contains("validation") || err.contains("INVALID"), "{err}");
-    assert!(!dir.join("out").exists(), "failed validation must not render");
+    assert!(
+        err.contains("validation") || err.contains("INVALID"),
+        "{err}"
+    );
+    assert!(
+        !dir.join("out").exists(),
+        "failed validation must not render"
+    );
 
     // One deliberately failing job: other jobs still run and the report marks the failure.
     std::fs::write(dir.join("blocked"), "a file blocks this output path").unwrap();
@@ -1097,15 +1176,22 @@ fn batch_farm_validate_run_parallel_and_failures() {
     assert!(out.contains("[ok] first"), "{out} {err}");
     assert!(out.contains("[failed] blocked-job"), "{out} {err}");
     assert!(out.contains("[ok] third"), "{out} {err}");
-    assert!(out.contains("2 ok, 1 failed, 0 cancelled, 3 total"), "{out}");
+    assert!(
+        out.contains("2 ok, 1 failed, 0 cancelled, 3 total"),
+        "{out}"
+    );
     let report_path = dir.join("batch-report.json");
     assert!(report_path.exists(), "batch-report.json must exist");
-    let report: Value = serde_json::from_str(&std::fs::read_to_string(&report_path).unwrap()).unwrap();
+    let report: Value =
+        serde_json::from_str(&std::fs::read_to_string(&report_path).unwrap()).unwrap();
     assert_eq!(report["ok"], 2);
     assert_eq!(report["failed"], 1);
     assert_eq!(report["jobs"][1]["id"], "blocked-job");
     assert_eq!(report["jobs"][1]["status"], "failed");
-    assert!(report["jobs"][1]["error"].as_str().unwrap().contains("blocked"));
+    assert!(report["jobs"][1]["error"]
+        .as_str()
+        .unwrap()
+        .contains("blocked"));
     assert_eq!(report["jobs"][0]["status"], "ok");
     assert_eq!(report["jobs"][2]["status"], "ok");
     assert!(report["jobs"][0]["files"].as_array().unwrap().len() >= 7);
@@ -1122,16 +1208,24 @@ fn batch_farm_validate_run_parallel_and_failures() {
     let (ok, out, err) = run(&["batch", "run", ok_jobs.to_str().unwrap(), "--jobs", "1"]);
     assert!(ok, "jobs 1 failed: {out} {err}");
     assert!(out.contains("1 worker(s)"), "{out}");
-    let report1: Value = serde_json::from_str(&std::fs::read_to_string(&report_path).unwrap()).unwrap();
+    let report1: Value =
+        serde_json::from_str(&std::fs::read_to_string(&report_path).unwrap()).unwrap();
     let (ok, out, err) = run(&["batch", "run", ok_jobs.to_str().unwrap(), "--jobs", "2"]);
     assert!(ok, "jobs 2 failed: {out} {err}");
     assert!(out.contains("2 worker(s)"), "{out}");
-    let report2: Value = serde_json::from_str(&std::fs::read_to_string(&report_path).unwrap()).unwrap();
+    let report2: Value =
+        serde_json::from_str(&std::fs::read_to_string(&report_path).unwrap()).unwrap();
     for i in 0..2 {
         let f1 = report1["jobs"][i]["files"].as_array().unwrap();
         let f2 = report2["jobs"][i]["files"].as_array().unwrap();
-        assert_eq!(f1, f2, "per-job hashes differ between --jobs 1 and --jobs 2 for job {i}");
-        assert_eq!(report1["jobs"][i]["output_bytes"], report2["jobs"][i]["output_bytes"]);
+        assert_eq!(
+            f1, f2,
+            "per-job hashes differ between --jobs 1 and --jobs 2 for job {i}"
+        );
+        assert_eq!(
+            report1["jobs"][i]["output_bytes"],
+            report2["jobs"][i]["output_bytes"]
+        );
     }
     let (ok, _, err) = run(&["batch", "run", ok_jobs.to_str().unwrap(), "--jobs", "0"]);
     assert!(!ok);

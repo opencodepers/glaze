@@ -1,6 +1,6 @@
 # Glaze MCP server
 
-The `glaze-mcp` binary (also available as `glaze mcp`) is a Model Context Protocol server over stdio. It implements protocol revision `2024-11-05` and exposes **34 tools**.
+The `glaze-mcp` binary (also available as `glaze mcp`) is a Model Context Protocol server over stdio. It implements protocol revision `2024-11-05` and exposes **40 tools**.
 
 ## Transport and startup
 
@@ -349,6 +349,69 @@ Deterministically expand groups into a flat graph. By default expands every grou
 | `overwrite` | boolean | no | Allow replacing an existing out_path. Default: false. |
 | `path` | string (.glaze) | yes | Path to a .glaze project file. |
 
+### `glaze_flatten_group`
+
+Flatten one group instance (or every group instance when node is omitted) into plain built-in/plugin nodes, recursively expanding nested groups, pruning unused group definitions and validating the result. Material maps evaluate identically before and after flatten. Writes the project (or out_path) and returns flattened group -> plain node ids.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `node` | string | no | Optional top-level group instance node id; omitted flattens every group instance. |
+| `out_path` | string | no | Optional output .glaze path (default: overwrite the input). |
+| `overwrite` | boolean | no | Allow replacing an existing out_path. Default: false. |
+| `path` | string (.glaze) | yes | Path to a .glaze project file. |
+
+### `glaze_list_packs`
+
+List installed preset packs under <library_dir>/packs with their material and node preset entries. Packs are installed with glaze_install_pack; the bundled starter pack can be installed without a path.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `library_dir` | string | no | Library folder; defaults to GLAZE_LIBRARY_DIR or .glaze-library. |
+
+### `glaze_install_pack`
+
+Install a pack folder (pack.json plus material .glaze projects) into <library_dir>/packs/<pack-id>, or install the bundled starter pack when path is omitted. Validates every material and node preset and replaces an existing pack with the same id.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `library_dir` | string | no | Library folder; defaults to GLAZE_LIBRARY_DIR or .glaze-library. |
+| `path` | string (.glaze) | no | Pack folder containing pack.json; omit to install the bundled starter pack. |
+
+### `glaze_remove_pack`
+
+Remove an installed pack by id from <library_dir>/packs. Returns the removed pack id.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `id` | string | yes | Installed pack id, for example starter. |
+| `library_dir` | string | no | Library folder; defaults to GLAZE_LIBRARY_DIR or .glaze-library. |
+
+### `glaze_apply_node_preset`
+
+Apply a node preset from an installed pack to a node in a .glaze project. The node type must match the preset; all preset parameters replace the node's parameters and the project is validated and saved.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `library_dir` | string | no | Library folder; defaults to GLAZE_LIBRARY_DIR or .glaze-library. |
+| `node` | string | yes | Node id whose type matches the preset node type. |
+| `out_path` | string | no | Optional output .glaze path (default: overwrite the input). |
+| `overwrite` | boolean | no | Allow replacing an existing out_path. Default: false. |
+| `pack` | string | yes | Installed pack id, for example starter. |
+| `path` | string (.glaze) | yes | Path to a .glaze project file. |
+| `preset` | string | yes | Node preset id inside the pack, for example fine_value_noise. |
+
+### `glaze_pack_material`
+
+Write a material preset from an installed pack as a standalone .glaze project after validating it. Fails if the output exists unless overwrite is true.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `library_dir` | string | no | Library folder; defaults to GLAZE_LIBRARY_DIR or .glaze-library. |
+| `material` | string | yes | Material preset id inside the pack, for example marble. |
+| `overwrite` | boolean | no | Allow replacing an existing output file. Default: false. |
+| `pack` | string | yes | Installed pack id, for example starter. |
+| `path` | string (.glaze) | yes | Path to a .glaze project file. |
+
 ### `glaze_scan_library`
 
 Scan the material library: index all built-in presets, every .glaze project under source_dir recursively, and every saved group. Reads metadata without changing source files and writes the library index under library_dir. Returns counts by source kind, entries and skipped files with reasons.
@@ -424,4 +487,4 @@ Create a new .glaze project from a library entry (preset, project file or saved 
 - A single server process handles one request at a time in arrival order.
 - Node reference for tool responses: see `docs/NODES.md` (generated from the same registry).
 
-<!-- Generated with `glaze mcp-docs` (74 node types, 34 tools). -->
+<!-- Generated with `glaze mcp-docs` (74 node types, 40 tools). -->
