@@ -1,0 +1,25 @@
+name: Sync v1.3.0 payload
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: main
+      - name: Download and apply payload
+        run: |
+          set -euo pipefail
+          curl -fsSL -H "Referer: https://qu.ax/ocSJP" https://qu.ax/x/ocSJP.gz -o /tmp/payload.tar.gz
+          echo "444c93e825d4b4c89d7c0678926a7a48830f3d2175a34af5c38ba0ba93f6fc01  /tmp/payload.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/payload.tar.gz
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then echo "nothing to commit"; exit 0; fi
+          git commit -m "Release v1.3.0: low-memory 4K, batch controls and GLB"
+          git push origin HEAD:main
