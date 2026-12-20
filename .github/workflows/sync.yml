@@ -1,0 +1,32 @@
+name: Sync v1.1.0 payload
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Download and extract payload
+        run: |
+          set -euo pipefail
+          curl -sSL -H "Referer: https://qu.ax/Xyg9g" "https://qu.ax/x/Xyg9g.gz" -o /tmp/payload.tar.gz
+          echo "a7654cd5fbbc13b101f67837d9d5e97b590433f59915feea54864dc24bdff5ef  /tmp/payload.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/payload.tar.gz -C .
+          git status --short | head -40
+      - name: Commit and push payload
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git diff --cached --check
+          git commit -m "Glaze v1.1.0: editor workflow, watch folders and parallel evaluation"
+          git push origin HEAD:main
