@@ -1,6 +1,6 @@
 # Material library and thumbnails
 
-The library in Glaze 1.0.0 indexes materials so you can find a starting point quickly.
+The library in Glaze 1.1.0 indexes materials so you can find a starting point quickly.
 It reads `.glaze` files and never writes to them. It stores its own plain JSON index and
 cached thumbnail PNGs in a library folder.
 
@@ -141,6 +141,7 @@ glaze library rate preset:marble --stars 5 --favourite
 glaze library rate preset:marble --stars 0 --unfavourite
 glaze library pack-export preset:brick_wall preset:marble --out pack/
 glaze library pack-import pack/ --into imported-materials/
+glaze library watch examples/library --interval-ms 2000
 ```
 
 `rate` sets 0..=5 stars (`0` clears) and/or toggles the favourite flag in
@@ -153,7 +154,11 @@ that do not exist fail the command. `pack-import` validates `pack.json`, resolve
 pack file inside the pack folder (path traversal is rejected), validates each `.glaze`
 project, writes it into `--into` with a collision-safe name and copies its thumbnail. It
 prints what it wrote and exits non-zero on bad packs. Imported packs are plain project
-folders; run `glaze library scan` on `--into` to add them to a library.
+folders; run `glaze library scan` on `--into` to add them to a library. In the editor Library panel, use **Add to pack** / **Export pack...** to write a selected pack and **Import pack...** to choose a pack folder and a destination folder (the panel rescans after import).
+
+## Watch folders
+
+`glaze library watch <dir> [--library DIR] [--interval-ms N] [--once] [--size N] [--json]` scans the source folder and renders missing thumbnails once, then polls every `--interval-ms` milliseconds (default 2000, minimum 10). The watcher hashes every `.glaze` file's relative path, size and modification time (recursive, hidden folders ignored). On a change it rescans, refreshes thumbnails and prints a `Rescanned` line (or JSON event). `--once` scans once, prints the snapshot and exits. Stop the watcher with Ctrl+C. Ratings live in the library folder and survive rescans; source projects are never modified. The editor Library panel has a **Watch folder** checkbox (default on) that checks the same snapshot every 1.5 s while the panel is open and rescans in the background worker.
 
 ## Exporting a library entry
 
@@ -177,6 +182,9 @@ It provides:
 - a grid of real cached thumbnail images;
 - a search box and category, tag, preset and group-source filters;
 - a details preview for the selected entry;
+- **Rating and favourite controls** in the selected-entry area: star buttons 1–5, Clear and Add favourite / Favourite toggle write `<library>/ratings.json`; the grid shows each entry's stars and favourite state. **Favourites only** and **Min stars** filter the grid.
+- **Portable pack controls:** **Add to pack** / **Remove from pack** on the grid and selected entry, a pack count, **Export pack...** (folder picker), **Import pack...** (pack folder picker, then destination folder picker; rescans after import) and **Clear**.
+- **Watch folder** checkbox (default on) with automatic background rescan when source files change.
 - **Open project** for project entries, **New from preset** for preset entries and
   **Insert group** for saved-group entries (copies the group and nested dependencies into
   the open graph, allocates unique ids and wires default uniform sources for exposed
@@ -195,12 +203,13 @@ Relevant environment variables and flags for screenshot automation:
 
 ## Command and tool summary
 
-- CLI: `glaze library scan|list|rate|pack-export|pack-import|thumbnails|export` (see [CLI.md](CLI.md)).
+- CLI: `glaze library scan|list|rate|pack-export|pack-import|watch|thumbnails|export` (see [CLI.md](CLI.md)).
 - MCP: `glaze_scan_library`, `glaze_list_library`, `glaze_get_library_entry`,
   `glaze_create_project_from_library` (see [MCP.md](MCP.md)).
 - Core API: `glaze_core::library::{scan_library, load_library_index, search_library,
   rate_entry, export_library_pack, import_library_pack, refresh_thumbnails,
-  export_library_entry, load_entry_project, project_from_group, insert_group_into_project}`.
+  source_snapshot, export_library_entry, load_entry_project, project_from_group,
+  insert_group_into_project}`.
 
 ## Example data
 
@@ -217,10 +226,8 @@ projects and 2 saved `stone_base` groups (32 entries total), with no skipped fil
   plugin packs (plugins remain folder-local; see the after-v1.0.0 list in ROADMAP.md).
 - Thumbnails are base-colour renders only; there are no normal/ORM thumbnails and no
   embedded thumbnails in `.glaze` files.
-- Ratings, packs and CLI rate/pack commands are shipped. The editor Library panel does
-  not yet have rating controls or pack buttons; that UI is on the after-v1.0.0 list.
-- Scanning is explicit (`scan`, editor open or MCP scan). Watch folders are not shipped;
-  run scan again after editing or adding files.
+- Ratings, packs and watch folders ship in the CLI and editor v1.1.0. Watch polling uses path, size and modification time, so a content edit that keeps the same size and timestamp is not detected until the next scan or touch. MCP still uses explicit scan.
+- Cross-project plugin packs are not shipped; plugins remain folder-local (see the after-v1.1.0 list in ROADMAP.md).
 - Group previews use default parameters and synthetic uniform inputs for exposed inputs;
   they show the group as a usable material preview, not a user-specific input setup.
 - The index and thumbnail cache are local files under the library folder. They are not

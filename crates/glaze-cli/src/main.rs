@@ -230,6 +230,26 @@ enum LibraryCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Watch a folder for .glaze changes, rescan and refresh thumbnails
+    Watch {
+        /// Source folder to watch recursively for .glaze projects
+        dir: PathBuf,
+        /// Library cache folder (default: --library, GLAZE_LIBRARY_DIR, .glaze-library)
+        #[arg(long)]
+        library: Option<PathBuf>,
+        /// Poll interval in milliseconds (default 2000)
+        #[arg(long, default_value_t = 2000)]
+        interval_ms: u64,
+        /// Scan once, print the result and exit (useful for scripts and tests)
+        #[arg(long)]
+        once: bool,
+        /// Thumbnail edge size in pixels (minimum 64)
+        #[arg(long)]
+        size: Option<u32>,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Render and cache real thumbnails for every indexed entry
     Thumbnails {
         /// Library cache folder
@@ -688,6 +708,14 @@ fn cmd_library(args: LibraryArgs) -> Result<i32> {
             min_stars,
             json,
         ),
+        LibraryCommand::Watch {
+            dir,
+            library,
+            interval_ms,
+            once,
+            size,
+            json,
+        } => cmd_library_watch(&dir, library.as_deref(), interval_ms, once, size, json),
         LibraryCommand::Thumbnails {
             library,
             size,
@@ -886,6 +914,75 @@ fn cmd_library_list(
     Ok(0)
 }
 
+fn print_library_watch_state(
+    dir: &Path,
+    library_dir: &Path,
+    snapshot: &str,
+    index: &library::LibraryIndex,
+    generated: usize,
+    json: bool,
+    event: &str,
+) {
+    use std::io::Write;
+    let _ = std::io::stdout().flush();
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string(&serde_json::json!({
+                "event": event,
+                "source_dir": dir.display().to_string(),
+                "library_dir": library_dir.display().to_string(),
+                "snapshot": snapshot,
+                "entries": index.entries.len(),
+                "skipped": index.skipped.len(),
+                "thumbnails_generated": generated,
+            }))
+            .unwrap()
+        );
+    } else {
+        println!(
+            "{} '{}': {} entries, {} skipped, {} thumbnail(s) rendered, snapshot {}.",
+            event,
+            dir.display(),
+            index.entries.len(),
+            index.skipped.len(),
+            generated,
+            snapshot
+        );
+    }
+}
+
+fn cmd_library_watch(
+    dir: &Path,
+    library_arg: Option<&Path>,
+    interval_ms: u64,
+    once: bool,
+    size: Option<u32>,
+    json: bool,
+) -> Result<i32> {
+    let library_dir = library::resolve_library_dir(library_arg);
+    let size = size.unwrap_or(library::DEFAULT_THUMB_SIZE).max(64);
+    let mut snapshot = library::source_snapshot(dir)?;
+    let mut index = library::scan_library(dir, &library_dir)?;
+    let mut report = library::refresh_thumbnails(&library_dir, &index, size)?;
+    print_library_watch_state(dir, &library_dir, &snapshot, &index, report.generated.len(), json, "Watching");
+    if once {
+        return Ok(0);
+    }
+    let interval = std::time::Duration::from_millis(interval_ms.max(10));
+    loop {
+        std::thread::sleep(interval);
+        let next = library::source_snapshot(dir)?;
+        if next == snapshot {
+            continue;
+        }
+        snapshot = next;
+        index = library::scan_library(dir, &library_dir)?;
+        report = library::refresh_thumbnails(&library_dir, &index, size)?;
+        print_library_watch_state(dir, &library_dir, &snapshot, &index, report.generated.len(), json, "Rescanned");
+    }
+}
+
 fn cmd_library_thumbnails(
     library_arg: Option<&Path>,
     size: Option<u32>,
@@ -977,7 +1074,7 @@ fn cmd_library_export(
 }
 
 fn batch_help_text() -> &'static str {
-    "Run and validate batch farm job files.\n\nUSAGE:\n  glaze batch run <jobs.json> [--jobs N] [--resume] [--progress] [--logs DIR|--no-logs]\n  glaze batch validate <jobs.json>\n  glaze batch <legacy-jobs.json>\n\nThe farm commands use the JSON schema in docs/BATCH.md. `--jobs N` runs up to N\nindependent jobs at once (default 1); each job evaluates single-threaded. `run`\nwrites batch-report.json next to the job file and one log file per job under\nbatch-logs/ unless --no-logs or --logs DIR is given. `--resume` reuses jobs that\nwere ok in the previous report when their output files still match. The legacy\nform runs op-based tile-check/render/preview/graph jobs."
+    "Run and validate batch farm job files.\n\nUSAGE:\n  glaze batch run <jobs.json> [--jobs N] [--resume] [--progress] [--logs DIR|--no-logs]\n  glaze batch validate <jobs.json>\n  glaze batch <legacy-jobs.json>\n\nThe farm commands use the JSON schema in docs/BATCH.md. `--jobs N` runs up to N\nindependent jobs at once (default 1). With one worker a job evaluates independent\ngraph nodes on available CPU threads (GLAZE_EVAL_THREADS overrides); with more\nthan one worker each job stays on one thread so workers do not oversubscribe. `run`\nwrites batch-report.json next to the job file and one log file per job under\nbatch-logs/ unless --no-logs or --logs DIR is given. `--resume` reuses jobs that\nwere ok in the previous report when their output files still match. The legacy\nform runs op-based tile-check/render/preview/graph jobs."
 }
 
 #[derive(Debug, Clone)]

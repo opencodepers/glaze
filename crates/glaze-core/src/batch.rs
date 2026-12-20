@@ -11,7 +11,7 @@
 //! identical for `--jobs 1` and `--jobs N`.
 
 use crate::error::{GlazeError, Result};
-use crate::eval::{evaluate, MAP_KEYS};
+use crate::eval::MAP_KEYS;
 use crate::export::fnv1a64;
 use crate::graph::{load_project, MAX_RESOLUTION, MIN_RESOLUTION};
 use crate::interchange::{
@@ -455,7 +455,7 @@ fn failed_result(
     }
 }
 
-fn execute_job(job: &BatchJob, id: &str, base: &Path) -> BatchJobResult {
+fn execute_job(job: &BatchJob, id: &str, base: &Path, eval_threads: usize) -> BatchJobResult {
     let started = Instant::now();
     let project_path = resolve_path(base, &job.project);
     let project = match load_project(&project_path) {
@@ -470,7 +470,11 @@ fn execute_job(job: &BatchJob, id: &str, base: &Path) -> BatchJobResult {
             );
         }
     };
-    let evaluation = match evaluate(&project, Some(job.size as usize)) {
+    let evaluation = match crate::eval::evaluate_with_threads(
+        &project,
+        Some(job.size as usize),
+        eval_threads,
+    ) {
         Ok(evaluation) => evaluation,
         Err(e) => {
             return failed_result(
@@ -666,6 +670,13 @@ pub fn run_batch_file_with_options(
     }
 
     let progress = options.progress.clone();
+    // With more than one batch worker, each job stays on one CPU thread so the
+    // workers do not oversubscribe the machine. A single job uses all eval threads.
+    let eval_threads = if workers > 1 {
+        1
+    } else {
+        crate::eval::default_eval_threads()
+    };
     if !is_cancelled() {
         let thread_count = workers.min(job_count).max(1);
         std::thread::scope(|scope| {
@@ -698,7 +709,7 @@ pub fn run_batch_file_with_options(
                             id: id.clone(),
                         });
                     }
-                    let result = execute_job(job, &id, base);
+                    let result = execute_job(job, &id, base, eval_threads);
                     if let Some(cb) = progress {
                         cb(BatchProgress::Finished {
                             index: index + 1,

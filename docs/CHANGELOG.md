@@ -2,6 +2,41 @@
 
 All notable changes to Glaze are documented here. The format follows Keep a Changelog and the project uses semantic versioning. The release workflow publishes the section for the tagged version as the GitHub release body.
 
+## [1.1.0] - 2026-12-20
+
+Editor workflow and parallel evaluation — first 1.x follow-up release.
+
+### Added
+
+- **Multi-threaded evaluation inside one job.** `eval::evaluate` evaluates independent graph nodes in parallel waves with up to `std::thread::available_parallelism()` CPU threads; `GLAZE_EVAL_THREADS=N` sets the count (`1` forces serial) and `eval::evaluate_with_threads(project, resolution, threads)` exposes it. Outputs and node order stay bit-identical to serial evaluation. `glaze batch run --jobs 1` uses the parallel evaluator; with `--jobs N` (N > 1) each job uses one thread so workers do not oversubscribe.
+- **Editor Library panel: ratings, favourites and packs.** Each entry shows its rating and favourite state; star buttons 1–5 and Clear set `stars`, Add favourite toggles the favourite flag, and Favourites only / Min stars filter the grid. Add to pack / Remove from pack builds a selection; Export pack... writes a portable pack (`pack.json`, `.glaze` projects, thumbnails); Import pack... imports into a chosen folder and rescans. Ratings stay in `<library>/ratings.json`; source files are never modified.
+- **Watch folders.** The Library panel has a Watch folder checkbox (default on): it hashes `.glaze` paths, sizes and modification times every 1.5 s and rescans in the background worker when files change. CLI `glaze library watch <dir> [--library DIR] [--interval-ms N] [--once] [--size N] [--json]` scans and polls, printing a line on initial scan and each rescan. Core adds `library::source_snapshot(source_dir)` and the panel embeds this check.
+- **Editor Batch panel: worker count and live progress.** The panel uses its Workers value (1–8) instead of a fixed single worker and consumes `BatchRunOptions` progress callbacks to update job statuses and show a live progress bar with finished count, percentage and running job id.
+- **Docs and tests.** New `v110_features` and `v110_cli` suites cover serial/parallel bit equality for every preset and four presets at 2/4/8 threads, watch snapshot add/modify/remove and ignored files, `watch --once` and a live rescan. Workspace suite: 150 tests. [ROADMAP.md](ROADMAP.md), [LIBRARY.md](LIBRARY.md), [BATCH.md](BATCH.md), [CLI.md](CLI.md), [USER_GUIDE.md](USER_GUIDE.md), [API.md](API.md), [PERFORMANCE.md](PERFORMANCE.md), [BENCHMARKS.md](BENCHMARKS.md), [PARITY.md](PARITY.md) and README updated for 1.1.0.
+
+### Changed
+
+- Workspace version bumped to 1.1.0. `.glaze` format stays v3; all v1/v2/v3 compatibility guarantees are unchanged.
+- `glaze library list` and the editor Library panel show ratings and favourites. CLI library commands keep their existing flags; `library watch` is a new subcommand.
+- Batch farm worker behaviour: a single job uses the parallel evaluator on available CPU threads; multiple workers keep one thread per job. Per-job output hashes stay identical.
+- The Release workflow rewrites bare Markdown links in release notes to `docs/...` so release pages no longer link to missing root-level docs. The v1.0.0 release body was corrected through the GitHub integration.
+
+### Measured in v1.1.0
+
+- Benchmark VM `358t8yl4um` (observed 4 vCPU Intel Xeon E-2386G, 7.8 GiB RAM, no GPU, llvmpipe software rasteriser for lit previews), release `glaze` 1.1.0, `glaze render --no-previews`, three runs per thread count (single run for 4K):
+- `brick_wall` 1024 px: 1,300–1,380 ms CPU evaluation with `GLAZE_EVAL_THREADS=1` (median 1,310 ms), 920–1,060 ms with 4 threads (median 960 ms).
+- `engine_trim` 1024 px: 3,380–3,650 ms with 1 thread (median 3,640 ms), 1,860–1,930 ms with 4 threads (median 1,890 ms).
+- `enamel_paint` 4096 px: 28,810 ms CPU evaluation / 32,369 ms wall with 1 thread and 28,800 ms / 32,388 ms with 4 threads; this six-node graph is mostly a serial chain, so parallel waves do not shorten it.
+- No speed comparison with another tool is made. Different runs on a shared VM vary; quote only these measured values as this release's numbers.
+
+### Known limits
+
+- No hardware GPU was available. Lit previews and editor screenshots ran only under Xvfb on Linux with Mesa llvmpipe (software Vulkan); hardware GPU behaviour and performance are not verified.
+- macOS and Windows builds are built by CI but were not launched here. All release binaries are unsigned. The Linux `.deb` is built and metadata-checked, not installed in this environment.
+- Parallel evaluation helps independent graph branches; serial chains and layer blending stay serial. At 4096 px heavier presets still hit the 7.8 GiB VM memory limit.
+- Still open after v1.1.0: optional GPU compute path with CPU fallback, cross-project plugin packs/registry, remote/headless render workers, memory-aware tiling for heavy presets at 4K, and editor Batch controls for resume/log folders. See [ROADMAP.md](ROADMAP.md).
+- Export targets are validated by tests and parsers, not opened in real Unity, Unreal Engine or USD tools.
+
 ## [1.0.0] - 2026-12-19
 
 Parity with the big tools — the final roadmap milestone.

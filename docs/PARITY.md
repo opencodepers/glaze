@@ -1,6 +1,6 @@
 # Parity matrix
 
-This matrix compares Glaze 1.0.0 with established material authoring tools using **published documentation only**. `Documented` means the linked official documentation describes the capability (with the scope in the cell). `Unknown` means this review did not verify the capability in published documentation; it is **not** a claim that the tool lacks it. No speed comparison is made, and no performance numbers for other tools are reproduced.
+This matrix compares Glaze 1.1.0 with established material authoring tools using **published documentation only**. `Documented` means the linked official documentation describes the capability (with the scope in the cell). `Unknown` means this review did not verify the capability in published documentation; it is **not** a claim that the tool lacks it. No speed comparison is made, and no performance numbers for other tools are reproduced.
 
 Sources reviewed (official documentation entry points, December 2026):
 
@@ -13,7 +13,7 @@ Glaze claims are backed by this repository's docs, tests and fixtures.
 
 ## Feature matrix
 
-| Capability | Glaze 1.0.0 | Blender | Substance 3D Designer | Material Maker | ArmorPaint |
+| Capability | Glaze 1.1.0 | Blender | Substance 3D Designer | Material Maker | ArmorPaint |
 |---|---|---|---|---|---|
 | Node-graph procedural material authoring | Documented — 74 built-in tileable nodes in eight categories ([NODES.md](NODES.md)) | Documented (shader node editor) | Documented (node graphs) | Documented (node-based PBR materials) | Unknown |
 | Tileable / seamless map generation | Documented (`tile-check`, seamless eval) | Documented (procedural shader nodes; baking) | Documented (procedural graphs) | Documented (tileable textures) | Unknown |
@@ -24,7 +24,7 @@ Glaze claims are backed by this repository's docs, tests and fixtures.
 | Reusable node groups with exposed ports/parameters | Documented ([GROUPS.md](GROUPS.md)) | Documented (node groups) | Unknown | Unknown | Unknown |
 | Declarative data-only plugins (no native code) | Documented — 1 JSON node spec ([PLUGINS.md](PLUGINS.md)) | Unknown | Unknown | Unknown | Unknown |
 | Saved format with published spec and lossless version migration | Documented — stable v3, v1/v2 migration ([FORMAT.md](FORMAT.md), [MIGRATION.md](MIGRATION.md)) | Documented (`.blend` versions are documented; migration paths vary) | Unknown | Unknown | Unknown |
-| Local material library with thumbnails, search, ratings, favourites and portable packs | Documented ([LIBRARY.md](LIBRARY.md)) | Unknown | Unknown | Unknown | Unknown |
+| Local material library with thumbnails, search, ratings, favourites, portable packs and watch folders | Documented ([LIBRARY.md](LIBRARY.md)) | Unknown | Unknown | Unknown | Unknown |
 | Batch jobs with parallel workers, report, resume by job id, per-job logs and progress | Documented ([BATCH.md](BATCH.md)) | Documented (command-line batch rendering; resume/log details Unknown) | Unknown | Unknown | Unknown |
 | Native desktop editor with node canvas, layers, groups, library and batch panels | Documented; run under Xvfb + llvmpipe only ([USER_GUIDE.md](USER_GUIDE.md)) | Documented (desktop UI) | Documented (desktop UI) | Documented (desktop UI) | Documented (desktop UI) |
 | Linux editor package (`.deb` inside Linux archive) | Documented; package built/inspected, not installed here | Unknown | Unknown | Unknown | Unknown |
@@ -32,8 +32,8 @@ Glaze claims are backed by this repository's docs, tests and fixtures.
 | Built-in MCP server for AI/tool clients (34 tools) | Documented ([MCP.md](MCP.md)) | Unknown | Unknown | Unknown | Unknown |
 | Rust library API | Documented ([API.md](API.md)) | Unknown (Python API documented) | Unknown | Unknown | Unknown |
 | Headless CPU evaluation without a GPU | Documented (maps, export, library, batch, migration) | Documented (background/CPU rendering; shader evaluation details Unknown) | Unknown | Unknown | Unknown |
-| Optional GPU compute path for material evaluation | **Not shipped** (after v1.0.0) | Unknown | Unknown | Unknown | Unknown |
-| Multi-threaded evaluation inside one job | **Not shipped** (after v1.0.0; `--jobs N` parallelises jobs) | Unknown | Unknown | Unknown | Unknown |
+| Optional GPU compute path for material evaluation | **Not shipped** (after v1.1.0) | Unknown | Unknown | Unknown | Unknown |
+| Multi-threaded evaluation inside one job | Documented — independent graph nodes on CPU threads; serial chains stay serial ([API.md](API.md), [PERFORMANCE.md](PERFORMANCE.md)) | Unknown | Unknown | Unknown | Unknown |
 | macOS build | Built in CI; not launched here | Documented | Documented | Unknown | Documented |
 | Windows build | Built in CI with static CRT; not launched here | Documented | Documented | Unknown | Documented |
 | Hardware GPU verification | **Not verified** (no GPU on the VM) | Documented | Documented | Unknown | Unknown |
@@ -44,7 +44,7 @@ Glaze claims are backed by this repository's docs, tests and fixtures.
 - 26 built-in presets across metal, stone, wood, fabric, ground, paint and stylised, each with lit, tiled and graph renders and a library entry.
 - Stable `.glaze` v3 spec with lossless v1/v2 migration proven by fixtures and tests.
 - 74 built-in nodes plus installed plugin nodes; generated node reference.
-- Library scan/list/thumbnails/export plus ratings, favourites and pack import/export; batch validation/run with `--jobs N`, resume, logs and progress; 34 MCP tools; 20 top-level CLI commands.
+- Library scan/list/watch/thumbnails/export plus ratings, favourites, pack import/export and editor rating/pack/watch controls; batch validation/run with `--jobs N`, resume, logs, CLI progress and an editor live progress bar; multi-threaded inside-job evaluation for independent graph nodes; 34 MCP tools; 20 top-level CLI commands.
 - Docs set checked in CI: user guide, node reference, format spec, API, migration guide, four tutorials, this matrix, CLI/library/batch/export/groups/plugins/performance/benchmarks, docs index.
 
 ## Site-ready table
@@ -68,9 +68,10 @@ Compact HTML-ready table for the website (copy as-is; the same statuses as above
     <tr><td>CLI</td><td>Yes</td><td>Documented</td><td>Unknown</td><td>Unknown</td><td>Unknown</td></tr>
     <tr><td>MCP server</td><td>Yes (34 tools)</td><td>Unknown</td><td>Unknown</td><td>Unknown</td><td>Unknown</td></tr>
     <tr><td>Headless CPU map evaluation</td><td>Yes</td><td>Documented</td><td>Unknown</td><td>Unknown</td><td>Unknown</td></tr>
-    <tr><td>GPU compute material evaluation</td><td>Not shipped (after v1.0.0)</td><td>Unknown</td><td>Unknown</td><td>Unknown</td><td>Unknown</td></tr>
+    <tr><td>Multi-threaded inside-job evaluation</td><td>Yes (independent graph nodes; serial chains stay serial)</td><td>Unknown</td><td>Unknown</td><td>Unknown</td><td>Unknown</td></tr>
+    <tr><td>GPU compute material evaluation</td><td>Not shipped (after v1.1.0)</td><td>Unknown</td><td>Unknown</td><td>Unknown</td><td>Unknown</td></tr>
   </tbody>
 </table>
 ```
 
-`Unknown` means not verified in the official documentation reviewed, not absent. No comparison of speed, quality or price is made. See [ROADMAP.md](ROADMAP.md) for shipped and after-v1.0.0 status.
+`Unknown` means not verified in the official documentation reviewed, not absent. No comparison of speed, quality or price is made. See [ROADMAP.md](ROADMAP.md) for shipped and after-v1.1.0 status.

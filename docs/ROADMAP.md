@@ -1,6 +1,6 @@
 # Glaze roadmap
 
-Glaze is built milestone by milestone. Each heading has the form `## vX.Y.Z - Title`; the release workflow reads the title for the matching `vX.Y.Z` tag. The last milestone is v1.0.0, parity with the big material tools.
+Glaze is built milestone by milestone. Each heading has the form `## vX.Y.Z - Title`; the release workflow reads the title for the matching `vX.Y.Z` tag. v1.0.0 reached parity with the big material tools; v1.1.0 starts the 1.x follow-up line.
 
 ## v0.1.0 - Graph core, PBR maps and CLI/MCP
 
@@ -121,10 +121,37 @@ Shipped. This release.
 
 These items were in the v1.0.0 sketch or earlier leftovers and are **not shipped**; they are not half-built:
 
-- Multi-threaded evaluation inside a single job (v1.0.0 parallelises across jobs with `--jobs N`; one job uses one CPU thread).
-- Optional GPU compute path for material evaluation with CPU fallback (only lit previews use wgpu; map generation is CPU-only).
-- Watch folders for the material library (scanning stays explicit).
-- Cross-project plugin packs / plugin registry (plugins remain folder-local declarative JSON specs; library packs carry materials, not plugins).
-- Remote or headless render workers and a distributed queue (batch farm runs locally).
-- Editor UI for star ratings, favourites and library packs, and a live per-job progress bar in the Batch panel (the CLI/core features ship; the editor panels do not expose them yet).
-- 4K preset coverage for heavier presets on low-memory machines (memory-aware tiling or streaming evaluation).
+- Multi-threaded evaluation inside a single job (v1.0.0 parallelises across jobs with `--jobs N`; one job uses one CPU thread). **Shipped in v1.1.0.**
+- Optional GPU compute path for material evaluation with CPU fallback (only lit previews use wgpu; map generation is CPU-only). **Still open after v1.1.0.**
+- Watch folders for the material library (scanning stays explicit). **Shipped in v1.1.0 (CLI watch and editor auto-rescan).**
+- Cross-project plugin packs / plugin registry (plugins remain folder-local declarative JSON specs; library packs carry materials, not plugins). **Still open after v1.1.0.**
+- Remote or headless render workers and a distributed queue (batch farm runs locally). **Still open after v1.1.0.**
+- Editor UI for star ratings, favourites and library packs, and a live per-job progress bar in the Batch panel (the CLI/core features ship; the editor panels do not expose them yet). **Shipped in v1.1.0.**
+- 4K preset coverage for heavier presets on low-memory machines (memory-aware tiling or streaming evaluation). **Still open after v1.1.0.**
+
+## v1.1.0 - Editor workflow and parallel evaluation
+
+Shipped. This release.
+
+- [x] **Multi-threaded evaluation inside one job.** `evaluate` now evaluates independent graph nodes in parallel waves with up to `std::thread::available_parallelism()` CPU threads (`GLAZE_EVAL_THREADS=N` overrides; `1` forces serial). `evaluate_with_threads` exposes the thread count; node order, outputs and final maps are bit-identical to a serial run (tests compare every preset and four presets at 2, 4 and 8 threads). `glaze batch run --jobs 1` uses the parallel evaluator; with `--jobs N` (N > 1) each job stays on one thread so workers do not oversubscribe. No hardware-GPU claim is made.
+- [x] **Editor Library panel: ratings, favourites, packs and watch folder.** Star buttons (1–5, Clear) and Add favourite toggle write `<library>/ratings.json`; Favourites only and Min stars filters refine the grid; each entry shows its rating and favourite state. Add/remove entries to a portable pack selection, Export pack... writes `pack.json`, `.glaze` projects and thumbnails, and Import pack... imports into a chosen folder and rescans. Watch folder polls the source folder every 1.5 s (hash of `.glaze` path, size and modification time) and rescans with the background worker when files change.
+- [x] **Editor Batch panel: worker count and live progress.** The panel now runs with the chosen Workers value (1–8) instead of a hard-coded single worker. `BatchRunOptions` progress callbacks update each job status (`queued`/`running`/`ok`/`failed`/`cancelled`) and drive a live progress bar with finished count and running job id; the report display stays unchanged.
+- [x] **CLI and core watch folders.** `glaze library watch <dir> [--library DIR] [--interval-ms N] [--once] [--size N] [--json]` scans once and then polls for `.glaze` additions, edits and removals, rescans and refreshes thumbnails on change. `library::source_snapshot(source_dir)` is the deterministic hash helper. Tests cover snapshot add/modify/remove, ignored non-project and hidden files, `watch --once` and a live watch rescan.
+- [x] **Release notes links and docs.** The release workflow rewrites bare Markdown doc links in release notes to `docs/...`; the v1.0.0 release body was corrected with the GitHub integration. README, docs, changelog, parity matrix and generated node docs are updated for 1.1.0. Tests: 150 passing (143 in v1.0.0).
+
+### v1.1.0 known limits
+
+- No hardware GPU was available; lit previews and editor screenshots ran only with Mesa llvmpipe (software Vulkan) on Linux. No hardware-GPU timing is claimed.
+- macOS and Windows builds are built by CI but were not launched here. All binaries are unsigned. The Linux `.deb` is built and metadata-checked, not installed in this environment.
+- Parallel evaluation helps graphs with independent branches. A chain of nodes (for example the six-node `enamel_paint` 4K target) still runs mostly serially; measured numbers are in [PERFORMANCE.md](PERFORMANCE.md).
+- 4K memory limits remain for heavier presets on the 7.8 GiB VM (`brick_wall` at 4096 was OOM-killed in v1.0.0 and was not retried here).
+
+### After v1.1.0
+
+These items remain open and are not half-built:
+
+- [ ] Optional GPU compute path for material evaluation with CPU fallback (only lit previews use wgpu; map generation is CPU-only).
+- [ ] Cross-project plugin packs / plugin registry (plugins remain folder-local declarative JSON specs; library packs carry materials, not plugins).
+- [ ] Remote or headless render workers and a distributed queue (the batch farm runs locally).
+- [ ] 4K preset coverage for heavier presets on low-memory machines (memory-aware tiling or streaming evaluation).
+- [ ] Editor Batch panel controls for resume and log folders (the editor runs all queued jobs fresh and does not expose `--resume` or `--logs` yet; the CLI and core expose them).

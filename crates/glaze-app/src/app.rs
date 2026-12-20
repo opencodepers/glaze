@@ -15,7 +15,7 @@ use crate::{Editor, InternalGroupPort, Problem};
 use eframe::egui;
 use egui::{Color32, RichText, Ui};
 use glaze_core::batch::{
-    self, BatchJob, BatchJobFile, BatchJobStatus, BatchReport,
+    self, BatchJob, BatchJobFile, BatchJobStatus, BatchProgress, BatchReport, BatchRunOptions,
 };
 use glaze_core::color::{parse_hex, to_hex};
 use glaze_core::export::{normal_for_convention, NormalConvention};
@@ -35,7 +35,7 @@ use glaze_core::plugins::{
 use glaze_core::presets::{load_preset, starter_project, PRESETS};
 use glaze_core::MAP_KEYS;
 use serde_json::{json, Value as Json};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -166,6 +166,13 @@ struct LibraryPanelState {
     tag: String,
     preset: String,
     group_source: String,
+    favourites_only: bool,
+    min_stars: u8,
+    pack_selection: BTreeSet<String>,
+    pack_message: String,
+    auto_watch: bool,
+    source_snapshot: Option<String>,
+    last_watch_check: Option<std::time::Instant>,
     index: Option<LibraryIndex>,
     entries: Vec<LibraryEntry>,
     thumbnails: HashMap<String, egui::TextureHandle>,
@@ -178,17 +185,25 @@ struct LibraryPanelState {
     rx: Option<Receiver<LibraryWorkerResult>>,
 }
 
+enum BatchWorkerMsg {
+    Progress(BatchProgress),
+    Done(Result<BatchReport, String>),
+}
+
 struct BatchPanelState {
     job_file: PathBuf,
     jobs: Vec<BatchJob>,
     statuses: Vec<String>,
     workers: usize,
     running: bool,
+    progress_done: usize,
+    progress_total: usize,
+    progress_active: Option<(usize, String)>,
     report: Option<BatchReport>,
     message: String,
     error: Option<String>,
     cancel: Option<Arc<AtomicBool>>,
-    rx: Option<Receiver<Result<BatchReport, String>>>,
+    rx: Option<Receiver<BatchWorkerMsg>>,
 }
 
 struct GlazeApp {
@@ -294,6 +309,9 @@ fn load_batch_state(job_file: PathBuf, workers: usize) -> BatchPanelState {
         statuses: Vec::new(),
         workers: workers.max(1),
         running: false,
+        progress_done: 0,
+        progress_total: 0,
+        progress_active: None,
         report: None,
         message: String::new(),
         error: None,
@@ -312,6 +330,7 @@ fn load_batch_state(job_file: PathBuf, workers: usize) -> BatchPanelState {
             state.statuses = (0..model.jobs.len())
                 .map(|_| "pending".to_string())
                 .collect();
+            state.progress_total = model.jobs.len();
             state.jobs = model.jobs;
         }
         Err(e) => {
@@ -398,6 +417,13 @@ impl GlazeApp {
                 tag: String::new(),
                 preset: String::new(),
                 group_source: String::new(),
+                favourites_only: false,
+                min_stars: 0,
+                pack_selection: BTreeSet::new(),
+                pack_message: String::new(),
+                auto_watch: true,
+                source_snapshot: None,
+                last_watch_check: None,
                 index: None,
                 entries: Vec::new(),
                 thumbnails: HashMap::new(),
@@ -2913,6 +2939,8 @@ impl GlazeApp {
         self.library.worker_done = false;
         self.library.worker_started = true;
         self.library.error = None;
+        self.library.source_snapshot = library::source_snapshot(&source).ok();
+        self.library.last_watch_check = Some(std::time::Instant::now());
         self.library.message = format!("Scanning '{}' in a worker thread...", source.display());
         let repaint = ctx.clone();
         std::thread::spawn(move || {
@@ -2980,19 +3008,67 @@ impl GlazeApp {
             ctx.request_repaint();
         }
 
-        let batch_msg = self.batch.rx.as_ref().and_then(|rx| match rx.try_recv() {
-            Ok(res) => Some(res),
-            Err(TryRecvError::Empty) => None,
-            Err(TryRecvError::Disconnected) => {
-                Some(Err("batch worker stopped without a report".to_string()))
+        let mut batch_msgs: Vec<BatchWorkerMsg> = Vec::new();
+        let mut batch_disconnected = false;
+        if let Some(rx) = self.batch.rx.as_ref() {
+            loop {
+                match rx.try_recv() {
+                    Ok(msg) => batch_msgs.push(msg),
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        batch_disconnected = true;
+                        break;
+                    }
+                }
             }
-        });
-        if let Some(msg) = batch_msg {
+        }
+        let mut batch_done: Option<Result<BatchReport, String>> = None;
+        for msg in batch_msgs {
+            match msg {
+                BatchWorkerMsg::Progress(BatchProgress::Started { index, total, id }) => {
+                    if let Some(slot) = self.batch.statuses.get_mut(index.saturating_sub(1)) {
+                        *slot = "running".to_string();
+                    }
+                    self.batch.progress_total = total;
+                    self.batch.progress_active = Some((index, id.clone()));
+                    self.batch.message = format!("Running job {index}/{total}: {id}");
+                }
+                BatchWorkerMsg::Progress(BatchProgress::Finished {
+                    index,
+                    total,
+                    id: _,
+                    status,
+                }) => {
+                    if let Some(slot) = self.batch.statuses.get_mut(index.saturating_sub(1)) {
+                        *slot = status.as_str().to_string();
+                    }
+                    self.batch.progress_total = total;
+                    self.batch.progress_done = (self.batch.progress_done + 1).min(total);
+                    if self
+                        .batch
+                        .progress_active
+                        .as_ref()
+                        .map(|(active, _)| *active == index)
+                        .unwrap_or(false)
+                    {
+                        self.batch.progress_active = None;
+                    }
+                }
+                BatchWorkerMsg::Done(res) => batch_done = Some(res),
+            }
+        }
+        if batch_done.is_none() && batch_disconnected && self.batch.rx.is_some() {
+            batch_done = Some(Err("batch worker stopped without a report".to_string()));
+        }
+        if let Some(msg) = batch_done {
             self.batch.rx = None;
             self.batch.running = false;
             self.batch.cancel = None;
+            self.batch.progress_active = None;
             match msg {
                 Ok(report) => {
+                    self.batch.progress_total = report.total_jobs;
+                    self.batch.progress_done = report.total_jobs;
                     for (i, job) in self.batch.jobs.iter().enumerate() {
                         let id = job.effective_id(i);
                         if let Some(res) = report.jobs.iter().find(|r| r.id == id) {
@@ -3027,6 +3103,42 @@ impl GlazeApp {
         if self.batch.running {
             ctx.request_repaint_after(std::time::Duration::from_millis(80));
         }
+    }
+
+    /// Poll the library source folder while the Library panel is open and rescan when
+    /// project files are added, removed or changed (watch folder in the editor).
+    fn check_library_watch(&mut self, ctx: &egui::Context) {
+        if !self.show_library_panel || !self.library.auto_watch || self.library.loading {
+            return;
+        }
+        let now = std::time::Instant::now();
+        let due = self
+            .library
+            .last_watch_check
+            .map(|t| now.duration_since(t) >= std::time::Duration::from_millis(1500))
+            .unwrap_or(true);
+        if !due {
+            ctx.request_repaint_after(std::time::Duration::from_millis(1500));
+            return;
+        }
+        self.library.last_watch_check = Some(now);
+        if let Ok(snap) = library::source_snapshot(&self.library.source_dir) {
+            match &self.library.source_snapshot {
+                Some(old) if *old != snap => {
+                    self.library.worker_started = false;
+                    self.library.worker_done = false;
+                    self.library.rx = None;
+                    self.library.loading = false;
+                    self.status = "Library source changed; rescanning...".to_string();
+                    self.start_library_worker(ctx);
+                }
+                None => {
+                    self.library.source_snapshot = Some(snap);
+                }
+                _ => {}
+            }
+        }
+        ctx.request_repaint_after(std::time::Duration::from_millis(1500));
     }
 
     fn library_texture(
@@ -3136,6 +3248,12 @@ impl GlazeApp {
             Open(LibraryEntry),
             NewPreset(LibraryEntry),
             InsertGroup(LibraryEntry),
+            SetStars(String, u8),
+            SetFavourite(String, bool),
+            TogglePack(String),
+            ClearPack,
+            ExportPack,
+            ImportPack,
         }
         let mut act: Option<Act> = None;
         ui.horizontal(|ui| {
@@ -3222,7 +3340,14 @@ impl GlazeApp {
                     .desired_width(120.0),
             );
         });
-        let entries: Vec<LibraryEntry> = match &self.library.index {
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut self.library.favourites_only, "Favourites only");
+            ui.label(RichText::new("Min stars").small());
+            ui.add(egui::DragValue::new(&mut self.library.min_stars).range(0..=5));
+            ui.checkbox(&mut self.library.auto_watch, "Watch folder")
+                .on_hover_text("Rescan automatically when .glaze files change in the source folder");
+        });
+        let mut entries: Vec<LibraryEntry> = match &self.library.index {
             Some(index) => library::search_library(
                 index,
                 Some(self.library.query.as_str()),
@@ -3249,6 +3374,9 @@ impl GlazeApp {
             ),
             None => Vec::new(),
         };
+        entries.retain(|e| {
+            e.stars >= self.library.min_stars && (!self.library.favourites_only || e.favourite)
+        });
         ui.label(
             RichText::new(format!("{} matching entries", entries.len()))
                 .small()
@@ -3299,11 +3427,29 @@ impl GlazeApp {
                                 {
                                     act = Some(Act::Select(entry.id.clone()));
                                 }
+                                let rating_text = format!(
+                                    "{} · {}{}",
+                                    entry.category,
+                                    if entry.stars == 0 {
+                                        "unrated".to_string()
+                                    } else {
+                                        format!("{} star(s)", entry.stars)
+                                    },
+                                    if entry.favourite { " · favourite" } else { "" }
+                                );
                                 ui.label(
-                                    RichText::new(entry.category.clone())
+                                    RichText::new(rating_text)
                                         .small()
                                         .color(Color32::from_gray(140)),
                                 );
+                                let in_pack = self.library.pack_selection.contains(&entry.id);
+                                if ui
+                                    .small_button(if in_pack { "In pack" } else { "+ Pack" })
+                                    .on_hover_text("Add or remove this entry from the portable pack selection")
+                                    .clicked()
+                                {
+                                    act = Some(Act::TogglePack(entry.id.clone()));
+                                }
                             });
                         }
                     });
@@ -3340,6 +3486,34 @@ impl GlazeApp {
                 .color(Color32::from_gray(140)),
             );
             ui.horizontal(|ui| {
+                ui.label(RichText::new("Rating").small());
+                for n in 1..=5u8 {
+                    let selected = entry.stars == n;
+                    if ui
+                        .selectable_label(selected, RichText::new(n.to_string()).small())
+                        .on_hover_text(format!("Set {n} star(s)"))
+                        .clicked()
+                    {
+                        act = Some(Act::SetStars(entry.id.clone(), n));
+                    }
+                }
+                if ui
+                    .add_enabled(entry.stars > 0, egui::Button::new("Clear").small())
+                    .on_hover_text("Clear the star rating")
+                    .clicked()
+                {
+                    act = Some(Act::SetStars(entry.id.clone(), 0));
+                }
+                let fav_label = if entry.favourite { "Favourite" } else { "Add favourite" };
+                if ui
+                    .selectable_label(entry.favourite, RichText::new(fav_label).small())
+                    .on_hover_text("Toggle favourite")
+                    .clicked()
+                {
+                    act = Some(Act::SetFavourite(entry.id.clone(), !entry.favourite));
+                }
+            });
+            ui.horizontal(|ui| {
                 if entry.kind != LibraryKind::Group && ui.button("Open project").clicked() {
                     act = Some(Act::Open(entry.clone()));
                 }
@@ -3349,7 +3523,52 @@ impl GlazeApp {
                 if entry.kind == LibraryKind::Group && ui.button("Insert group").clicked() {
                     act = Some(Act::InsertGroup(entry.clone()));
                 }
+                let in_pack = self.library.pack_selection.contains(&entry.id);
+                if ui
+                    .button(if in_pack { "Remove from pack" } else { "Add to pack" })
+                    .clicked()
+                {
+                    act = Some(Act::TogglePack(entry.id.clone()));
+                }
             });
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(format!(
+                        "Portable pack: {} selected",
+                        self.library.pack_selection.len()
+                    ))
+                    .small()
+                    .color(Color32::from_gray(160)),
+                );
+                if ui
+                    .add_enabled(
+                        !self.library.pack_selection.is_empty(),
+                        egui::Button::new("Export pack...").small(),
+                    )
+                    .clicked()
+                {
+                    act = Some(Act::ExportPack);
+                }
+                if ui.small_button("Import pack...").clicked() {
+                    act = Some(Act::ImportPack);
+                }
+                if ui
+                    .add_enabled(
+                        !self.library.pack_selection.is_empty(),
+                        egui::Button::new("Clear").small(),
+                    )
+                    .clicked()
+                {
+                    act = Some(Act::ClearPack);
+                }
+            });
+            if !self.library.pack_message.is_empty() {
+                ui.label(
+                    RichText::new(&self.library.pack_message)
+                        .small()
+                        .color(Color32::from_rgb(140, 215, 160)),
+                );
+            }
         } else if !entries.is_empty() {
             ui.label(RichText::new("Select an entry to preview and open it.").small());
         }
@@ -3364,6 +3583,134 @@ impl GlazeApp {
             Some(Act::Select(id)) => self.library.selected = Some(id),
             Some(Act::Open(entry)) | Some(Act::NewPreset(entry)) => self.open_library_entry(&entry),
             Some(Act::InsertGroup(entry)) => self.insert_library_group(&entry),
+            Some(Act::SetStars(id, stars)) => {
+                match library::rate_entry(&self.library.library_dir, &id, Some(stars), None) {
+                    Ok(r) => {
+                        if let Some(index) = self.library.index.as_mut() {
+                            for e in &mut index.entries {
+                                if e.id == id {
+                                    e.stars = r.stars;
+                                    e.favourite = r.favourite;
+                                }
+                            }
+                            self.library.entries = index.entries.clone();
+                        }
+                        self.library.error = None;
+                        self.library.message = format!(
+                            "Rated '{}': {} star(s), favourite: {}",
+                            id, r.stars, r.favourite
+                        );
+                        self.status = format!("Library: {}", self.library.message);
+                    }
+                    Err(e) => self.library.error = Some(e.one_line()),
+                }
+            }
+            Some(Act::SetFavourite(id, favourite)) => {
+                match library::rate_entry(
+                    &self.library.library_dir,
+                    &id,
+                    None,
+                    Some(favourite),
+                ) {
+                    Ok(r) => {
+                        if let Some(index) = self.library.index.as_mut() {
+                            for e in &mut index.entries {
+                                if e.id == id {
+                                    e.stars = r.stars;
+                                    e.favourite = r.favourite;
+                                }
+                            }
+                            self.library.entries = index.entries.clone();
+                        }
+                        self.library.error = None;
+                        self.library.message = format!(
+                            "Rated '{}': {} star(s), favourite: {}",
+                            id, r.stars, r.favourite
+                        );
+                        self.status = format!("Library: {}", self.library.message);
+                    }
+                    Err(e) => self.library.error = Some(e.one_line()),
+                }
+            }
+            Some(Act::TogglePack(id)) => {
+                if !self.library.pack_selection.remove(&id) {
+                    self.library.pack_selection.insert(id);
+                }
+                self.library.pack_message = format!(
+                    "Portable pack: {} entry/entries selected",
+                    self.library.pack_selection.len()
+                );
+            }
+            Some(Act::ClearPack) => {
+                self.library.pack_selection.clear();
+                self.library.pack_message = "Portable pack selection cleared".to_string();
+            }
+            Some(Act::ExportPack) => {
+                let Some(index) = self.library.index.clone() else {
+                    self.library.error = Some("Scan the library before exporting a pack".to_string());
+                    return;
+                };
+                if let Some(out) = rfd::FileDialog::new()
+                    .set_title("Export library pack to folder")
+                    .set_directory(&self.library.library_dir)
+                    .pick_folder()
+                {
+                    let ids: Vec<String> = self.library.pack_selection.iter().cloned().collect();
+                    match library::export_library_pack(
+                        &self.library.library_dir,
+                        &index,
+                        &ids,
+                        &out,
+                    ) {
+                        Ok(pack) => {
+                            self.library.pack_message = format!(
+                                "Exported {} entry/entries into pack '{}'",
+                                pack.entries.len(),
+                                out.display()
+                            );
+                            self.library.error = None;
+                            self.status = format!("Library: {}", self.library.pack_message);
+                        }
+                        Err(e) => {
+                            self.library.error = Some(e.one_line());
+                            self.status = format!("Pack export failed: {}", e.one_line());
+                        }
+                    }
+                }
+            }
+            Some(Act::ImportPack) => {
+                let pack_dir = rfd::FileDialog::new()
+                    .set_title("Choose a library pack folder")
+                    .pick_folder();
+                if let Some(pack_dir) = pack_dir {
+                    let into = rfd::FileDialog::new()
+                        .set_title("Import pack projects into folder")
+                        .set_directory(&self.library.source_dir)
+                        .pick_folder();
+                    if let Some(into) = into {
+                        match library::import_library_pack(&pack_dir, &into) {
+                            Ok(written) => {
+                                self.library.pack_message = format!(
+                                    "Imported {} project(s) into '{}'",
+                                    written.len(),
+                                    into.display()
+                                );
+                                self.library.error = None;
+                                self.status = format!("Library: {}", self.library.pack_message);
+                                self.library.worker_done = false;
+                                self.library.worker_started = false;
+                                self.library.rx = None;
+                                self.library.loading = false;
+                                self.start_library_worker(ctx);
+                            }
+                            Err(e) => {
+                                self.library.error = Some(e.one_line());
+                                self.status = format!("Pack import failed: {}", e.one_line());
+                            }
+                        }
+                    }
+                }
+            }
             None => {}
         }
     }
@@ -3373,20 +3720,35 @@ impl GlazeApp {
             return;
         }
         let path = self.batch.job_file.clone();
-        let (tx, rx) = mpsc::channel();
+        let workers = self.batch.workers.max(1);
+        let (tx, rx) = mpsc::channel::<BatchWorkerMsg>();
         let cancel = Arc::new(AtomicBool::new(false));
         self.batch.cancel = Some(cancel.clone());
         self.batch.rx = Some(rx);
         self.batch.running = true;
         self.batch.error = None;
+        self.batch.progress_done = 0;
+        self.batch.progress_total = self.batch.jobs.len();
+        self.batch.progress_active = None;
         self.batch.message = "Running batch queue in a worker thread...".to_string();
         for s in &mut self.batch.statuses {
             *s = "queued".to_string();
         }
         let repaint = ctx.clone();
+        let repaint_progress = ctx.clone();
+        let progress_tx = tx.clone();
+        let options = BatchRunOptions {
+            resume: false,
+            log_dir: None,
+            progress: Some(Arc::new(move |event: BatchProgress| {
+                let _ = progress_tx.send(BatchWorkerMsg::Progress(event));
+                repaint_progress.request_repaint();
+            })),
+        };
         std::thread::spawn(move || {
-            let result = batch::run_batch_file(&path, 1, Some(cancel)).map_err(|e| e.one_line());
-            let _ = tx.send(result);
+            let result = batch::run_batch_file_with_options(&path, workers, Some(cancel), &options)
+                .map_err(|e| e.one_line());
+            let _ = tx.send(BatchWorkerMsg::Done(result));
             repaint.request_repaint();
         });
     }
@@ -3464,6 +3826,32 @@ impl GlazeApp {
                     .small()
                     .color(Color32::from_gray(175)),
             );
+        }
+        let progress_total = self.batch.progress_total.max(self.batch.jobs.len());
+        if self.batch.running || self.batch.progress_done > 0 || self.batch.progress_active.is_some() {
+            let fraction = if progress_total == 0 {
+                0.0
+            } else {
+                (self.batch.progress_done as f32 / progress_total as f32).min(1.0)
+            };
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::ProgressBar::new(fraction)
+                        .desired_width(260.0)
+                        .show_percentage(),
+                );
+                let detail = match &self.batch.progress_active {
+                    Some((index, id)) => format!(
+                        "{} of {} done · running job {} ({})",
+                        self.batch.progress_done, progress_total, index, id
+                    ),
+                    None => format!(
+                        "{} of {} jobs done · {} worker(s)",
+                        self.batch.progress_done, progress_total, self.batch.workers
+                    ),
+                };
+                ui.label(RichText::new(detail).small().color(Color32::from_gray(185)));
+            });
         }
         if let Some(err) = self.batch.error.clone() {
             ui.label(
@@ -3729,7 +4117,7 @@ impl GlazeApp {
             .map(|r| format!("ok{}_failed{}_cancelled{}", r.ok, r.failed, r.cancelled))
             .unwrap_or_else(|| if self.batch.running { "running".to_string() } else { "none".to_string() });
         let line = format!(
-            "glaze-app smoke: view={} frames={} avg_update_ms={:.2} project=\"{}\" nodes={} connections={} layers={} groups={} plugins={} plugin_issues={} selected={} selected_layer={} edited={} dirty={} undo_depth={} redo_depth={} valid={} errors={} preview={} screenshot={} library_entries={} library_loading={} batch_jobs={} batch_status={}",
+            "glaze-app smoke: view={} frames={} avg_update_ms={:.2} project=\"{}\" nodes={} connections={} layers={} groups={} plugins={} plugin_issues={} selected={} selected_layer={} edited={} dirty={} undo_depth={} redo_depth={} valid={} errors={} preview={} screenshot={} library_entries={} library_loading={} batch_jobs={} batch_status={} batch_progress={}/{}",
             self.options.view.as_str(),
             self.frame,
             if self.update_count == 0 { 0.0 } else { self.update_ms_total / self.update_count as f64 },
@@ -3754,6 +4142,8 @@ impl GlazeApp {
             self.library.loading,
             self.batch.jobs.len(),
             batch_status,
+            self.batch.progress_done,
+            self.batch.progress_total.max(self.batch.jobs.len()),
         );
         println!("{line}");
         self.report.lock().unwrap().smoke_line = Some(line);
@@ -3831,6 +4221,7 @@ impl eframe::App for GlazeApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let update_started = std::time::Instant::now();
         self.poll_workers(ctx);
+        self.check_library_watch(ctx);
         if self.show_library_panel
             && !self.library.loading
             && !self.library.worker_started

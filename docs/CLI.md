@@ -1,6 +1,6 @@
 # Glaze CLI reference
 
-Binary: `glaze` (crate `glaze-cli`). Run `glaze --help` or `glaze <command> --help` for the built-in help. `glaze --version` prints `glaze 1.0.0`.
+Binary: `glaze` (crate `glaze-cli`). Run `glaze --help` or `glaze <command> --help` for the built-in help. `glaze --version` prints `glaze 1.1.0`.
 
 The native editor binary `glaze-app` is documented in the [glaze-app section](#glaze-app-editor-binary) at the end of this file.
 
@@ -127,6 +127,7 @@ glaze library list [--library <DIR>] [--query <TEXT>] [--tag <TAG>] [--category 
 glaze library rate <ID> [--stars <N>] [--favourite] [--unfavourite] [--library <DIR>] [--json]
 glaze library pack-export <IDS>... --out <DIR> [--library <DIR>] [--json]
 glaze library pack-import <PACK> --into <DIR> [--json]
+glaze library watch <DIR> [--library <DIR>] [--interval-ms <N>] [--once] [--size <N>] [--json]
 glaze library thumbnails [--library <DIR>] [--size <N>] [--json]
 glaze library export <ID> --out <DIR> [--library <DIR>] [--json]
 ```
@@ -137,6 +138,7 @@ The library indexes all 26 built-in presets (tagged with their family), every va
 - `list` loads the saved index and prints deterministic rows or JSON (`{library_dir, count, entries}`). `--query` matches name, description, id, category, tags, preset and group source; `--tag`, `--category` (`preset`, `material`, `group`), `--preset` and `--group-source` (for example `preset:terrain_material` or the project path) filter exactly. `--favourite` keeps favourites and `--min-stars N` (1..=5) keeps entries rated at least N stars. Each row shows stars/favourite and whether a cached thumbnail exists.
 - `rate <id> [--stars N] [--favourite] [--unfavourite]` stores a 0..=5 star rating (`0` clears) and/or favourite flag in `<library>/ratings.json`, prints the saved rating, and never modifies source projects.
 - `pack-export <id>... --out <dir>` writes a portable library pack (`pack.json`, `.glaze` projects and cached thumbnails) for the chosen entries. `pack-import <pack> --into <dir>` validates the pack, writes its projects into `<dir>` with collision-safe names and copies thumbnails. Both print what they did; bad ids or packs exit non-zero.
+- `watch <dir> [--interval-ms N] [--once]` scans once and renders missing thumbnails, then polls every interval (default 2000 ms, minimum 10) and prints a `Rescanned` line (or JSON event) whenever a `.glaze` file is added, removed or changed (hashed from relative path, size and modification time; hidden folders ignored). `--once` scans once, prints the snapshot hash and exits. `--json` prints one JSON object per scan event. Stop with Ctrl+C.
 - `thumbnails` renders a real base-colour map thumbnail for every indexed entry at `--size` (default 128, minimum 64), writes PNGs under `<library>/thumbnails/` and records source content hashes in `thumbnails.json`. Unchanged entries are reused; changed or missing sources are rendered again. One failed entry is reported and does not stop the rest; the command exits non-zero if any entry failed.
 - `export <id> --out <dir>` writes a valid `.glaze` project for a preset, project or saved-group entry into `<dir>` and copies its cached thumbnail beside it when present. The project can be opened directly with `glaze validate`, `glaze render`, `glaze export` or the editor.
 
@@ -149,6 +151,8 @@ glaze library rate preset:marble --stars 5 --favourite
 glaze library list --favourite --min-stars 4
 glaze library pack-export preset:brick_wall preset:marble --out pack/
 glaze library pack-import pack/ --into imported/
+glaze library watch examples/library --interval-ms 2000   # Ctrl+C to stop
+glaze library watch examples/library --once --json       # one scan and exit
 glaze library export preset:brick_wall --out out/library
 glaze library export group:stone_base-5d00a8b0 --out out/library
 ```
@@ -314,7 +318,7 @@ glaze batch <LEGACY-JOBS.json>
 The batch farm runs interchange export jobs from a strict JSON job file. Each job has `project`, `out`, `target`, `format`, `size`, `maps` and optional `id` and `material`. Relative paths resolve against the folder that contains the job file.
 
 - `batch validate <jobs.json>` checks JSON shape, unknown fields, ids, project paths (loads and validates each project without rendering), output paths (not an existing regular file), target, format, size, map names and duplicates. It creates no files or folders. Valid files print `VALID batch job file ...`; invalid files print every issue and exit non-zero.
-- `batch run <jobs.json> [--jobs N]` validates first, then runs every job. `--jobs N` (default 1) runs up to N independent jobs at the same time; each job evaluates single-threaded. `run` prints per-job status, wall time, export time, file count, output bytes and output folder, then summary counts and the report path. It writes `batch-report.json` next to the job file with per-job status, timings, output sizes and FNV-1a 64 hashes of every exported file. A failed job is recorded and the other jobs still run; the command exits non-zero at the end if any job failed. Results and report order follow the job file order, and per-job output hashes are identical for `--jobs 1` and `--jobs N`.
+- `batch run <jobs.json> [--jobs N]` validates first, then runs every job. `--jobs N` (default 1) runs up to N independent jobs at the same time. With one worker a job evaluates independent graph nodes on available CPU threads (`GLAZE_EVAL_THREADS=N`, `1` forces serial); with N above 1 each job stays on one thread so workers do not oversubscribe. `run` prints per-job status, wall time, export time, file count, output bytes and output folder, then summary counts and the report path. It writes `batch-report.json` next to the job file with per-job status, timings, output sizes and FNV-1a 64 hashes of every exported file. A failed job is recorded and the other jobs still run; the command exits non-zero at the end if any job failed. Results and report order follow the job file order, and per-job output hashes are identical for `--jobs 1` and `--jobs N`.
 - `--resume` reuses an `ok` job from the recorded `batch-report.json` when its settings match and every output file still exists with the same size; reused jobs print `[ok/resumed]` and are marked `resumed: true`. `--logs <dir>` writes one log per job (default `batch-logs/` next to the job file); `--no-logs` disables logs. `--progress` prints `[start i/n] <id>` and `[done i/n] <id>` lines.
 - `batch <legacy-jobs.json>` keeps the v0.3–v0.6 op-based runner. Each legacy job has an `op` (`render`/`export`, `preview`, `tile-check`, `graph`) and runs sequentially; the summary prints `[ok]`/`[fail]` per job and `Batch finished: N ok, M failed, T total.`
 

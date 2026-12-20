@@ -32,7 +32,7 @@ let manifest = export_map_set(
 println!("{} files", manifest.files.len());
 ```
 
-Add `glaze-core = "1.0"` and `glaze-render = "1.0"` as path or git dependencies for this workspace. Formats and semantics are documented in [FORMAT.md](FORMAT.md).
+Add `glaze-core = "1.1"` and `glaze-render = "1.1"` as path or git dependencies for this workspace. Formats and semantics are documented in [FORMAT.md](FORMAT.md).
 
 ## Core functions (`glaze-core`)
 
@@ -52,7 +52,9 @@ Add `glaze-core = "1.0"` and `glaze-render = "1.0"` as path or git dependencies 
 
 | Function | Purpose |
 |---|---|
-| `eval::evaluate(&project, resolution) -> Result<Evaluation>` | Deterministic CPU evaluation of the whole graph (layers, groups and plugins expanded first) into basecolour, height, normal, roughness, metallic, AO and ORM. |
+| `eval::evaluate(&project, resolution) -> Result<Evaluation>` | Deterministic CPU evaluation of the whole graph (layers, groups and plugins expanded first) into basecolour, height, normal, roughness, metallic, AO and ORM. Independent nodes run in parallel waves on up to `default_eval_threads()` CPU threads. |
+| `eval::evaluate_with_threads(&project, resolution, threads)` | Same with an explicit CPU thread count (`1` = serial); outputs and node order are bit-identical for every thread count. |
+| `eval::default_eval_threads()` | Available CPU threads, overridden by `GLAZE_EVAL_THREADS` (`1` forces serial). |
 | `eval::compute_normal(height, strength)` | Tangent-space normal map from a height field (OpenGL convention; DirectX flips green at export). |
 | `export::export_target(...)` | Engine interchange export for `generic`, `unity`, `unreal`, `gltf` and `usd` with 8/16-bit PNG, EXR or TIFF and colour-space rules. See [EXPORT.md](EXPORT.md). |
 | `export::export_map_set(...)` | Legacy seven-map PNG set plus `manifest.json` and previews. |
@@ -71,6 +73,7 @@ Add `glaze-core = "1.0"` and `glaze-render = "1.0"` as path or git dependencies 
 | `library::export_library_entry(&index, id, out_dir)` | Export one preset/project/group as a valid `.glaze`. |
 | `library::export_library_pack(library_dir, &index, ids, out_dir)` | Write a portable pack (`pack.json`, projects, thumbnails). |
 | `library::import_library_pack(pack_dir, into_dir)` | Validate and copy a pack's projects into a materials folder. |
+| `library::source_snapshot(source_dir)` | Deterministic hash of `.glaze` paths, sizes and modification times for watch folders. |
 | `library::find_entry(&index, id)`, `library::load_entry_project(entry)` | Look up entries and load their projects. |
 
 ### Batch
@@ -96,6 +99,6 @@ Add `glaze-core = "1.0"` and `glaze-render = "1.0"` as path or git dependencies 
 ## Stability and limits
 
 - The public functions above are the supported integration surface for Glaze 1.x. The `.glaze` v3 compatibility guarantee is in [FORMAT.md](FORMAT.md).
-- Evaluation is deterministic and single-threaded per job; `--jobs N` parallelises independent jobs. There is no GPU compute path for map generation in v1.0.0.
+- Evaluation is deterministic. Independent graph nodes run in parallel waves on CPU threads; a serial chain and layer blending stay serial. `--jobs N` (N > 1) uses one evaluation thread per job. There is no GPU compute path for map generation in v1.1.0.
 - Library, batch and migration are CPU-only. Only lit previews use wgpu.
-- Public items not listed here may change without notice; crate semver is 1.x.
+- Public items not listed here may change without notice; crate semver is 1.x (current release 1.1.0).

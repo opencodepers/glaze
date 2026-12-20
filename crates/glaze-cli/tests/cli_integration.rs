@@ -57,7 +57,10 @@ fn png_header(bytes: &[u8]) -> (u8, u8) {
 fn version_and_help_cover_the_cli() {
     let (ok, out, _) = run(&["--version"]);
     assert!(ok);
-    assert!(out.contains("glaze 1.0.0"), "version output: {out}");
+    assert!(
+        out.contains(&format!("glaze {}", env!("CARGO_PKG_VERSION"))),
+        "version output: {out}"
+    );
     let (ok, out, _) = run(&["--help"]);
     assert!(ok);
     for cmd in [

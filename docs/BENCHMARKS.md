@@ -22,11 +22,11 @@ The script writes a `renderer` block from the wgpu adapter and a derived `hardwa
 - RAM: 7.8 GiB, no swap
 - OS: Ubuntu 24.04.5 LTS, Linux 7.0.0-38-generic x86_64, glibc 2.39
 - GPU: none. wgpu adapter: `llvmpipe (LLVM 17.0.6, 256 bits)`, backend Vulkan, device type Cpu, **software rasteriser**
-- Build: release, Glaze 1.0.0, single run per row (the CLI warms up wgpu once before timing)
+- Build: release, Glaze 1.0.0 baseline (kept for the CI gate), single run per row (the CLI warms up wgpu once before timing)
 
 ## Committed baseline (`benchmarks/baseline.json`)
 
-Label: **software rasteriser** (llvmpipe, CPU Vulkan). CPU evaluation is single-threaded.
+Label: **software rasteriser** (llvmpipe, CPU Vulkan). The committed baseline was measured on v1.0.0 with single-threaded CPU evaluation and stays as the regression gate; since v1.1.0 the evaluator runs independent graph nodes on available CPU threads by default.
 
 | Preset | Size | CPU eval | Lit preview 128 px |
 |---|---:|---:|---:|
@@ -36,6 +36,18 @@ Label: **software rasteriser** (llvmpipe, CPU Vulkan). CPU evaluation is single-
 | `engine_trim` | 1024 | 2,485 ms | 104 ms |
 
 These are single runs and vary with machine load. `benchmarks/latest.json` holds the full JSON from the run that produced the baseline.
+
+## v1.1.0 parallel evaluation measurements
+
+Measured separately from the committed baseline with release `glaze` 1.1.0 on VM `358t8yl4um` using `glaze render --no-previews` on 2026-12-20 (three runs per thread count; 4K one run). The script below still runs `glaze bench`, which measures single-run evaluation at the default thread count.
+
+| Preset | Size | 1 thread CPU eval | 4 threads CPU eval |
+|---|---:|---:|---:|
+| `brick_wall` | 1024 | 1,310 ms median (1,300–1,380) | 960 ms median (920–1,060) |
+| `engine_trim` | 1024 | 3,640 ms median (3,380–3,650) | 1,890 ms median (1,860–1,930) |
+| `enamel_paint` | 4096 | 28,810 ms eval / 32,369 ms wall | 28,800 ms eval / 32,388 ms wall |
+
+`GLAZE_EVAL_THREADS=1` forces serial evaluation; default uses available CPU threads. Parallel waves help graphs with independent branches; a serial chain such as the six-node `enamel_paint` graph does not get shorter. These runs vary with shared-VM load. No comparison with another tool is made.
 
 ## CI regression gate
 
@@ -57,5 +69,5 @@ Limits on this measurement, stated plainly:
 
 - This VM has no hardware GPU, so 4K evaluation ran on one CPU thread and PNG encoding on the CPU. No GPU acceleration is claimed.
 - The 21-node `brick_wall` preset at 4096×4096 was **killed by memory pressure** on this 7.8 GiB VM (exit 137, OOM) and is not reported as a completed run. The 4K target was measured on the six-node preset instead.
-- No multi-threaded inside-job evaluation or GPU compute path shipped in v1.0.0; both are on the "After v1.0.0" list in [ROADMAP.md](ROADMAP.md).
+- Multi-threaded inside-job evaluation shipped in v1.1.0 for independent graph nodes; serial chains and layer blending stay serial. An optional GPU compute path with CPU fallback is still open on the "After v1.1.0" list in [ROADMAP.md](ROADMAP.md).
 - Numbers are single runs on this VM, not a guarantee for other machines.

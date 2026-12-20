@@ -196,4 +196,4 @@ Minimal v3 project with a group:
 - **Group-local coordinate transforms.** Groups have no transform/offset parameters; internal node positions are for the nested editor view only and do not affect evaluation.
 - **Comments, frames and arbitrary graph nesting beyond groups.** Frames and comments are still not implemented.
 - **Editor nested-view editing limits.** The nested view shows the group's internal nodes and connections and allows selection/inspection; group creation, port editing and ungrouping live in the Groups panel at the top level. Nested-view layout uses the stored internal positions or automatic layout.
-- **No parallel group evaluation.** Groups expand before the single-threaded evaluator; expansion itself is single-threaded.
+- **Group expansion is single-threaded.** Groups expand before evaluation; since v1.1.0 independent expanded nodes can evaluate in parallel waves, but expansion itself stays serial.

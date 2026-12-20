@@ -8,9 +8,9 @@ Release archives on the Releases page contain `glaze`, `glaze-mcp`, `glaze-app`,
 
 | Platform | Archive | Notes |
 |---|---|---|
-| Linux x86_64 | `glaze-v1.0.0-linux-x86_64.tar.gz` | Extract and run `./glaze`. Contains `glaze_1.0.0_amd64.deb` for `sudo apt install ./glaze_1.0.0_amd64.deb` (package build checked, install not tested in CI). Needs glibc 2.35+ for CLI/MCP and 2.39+ for the editor; wgpu software Vulkan (`mesa-vulkan-drivers`, `libvulkan1`) for lit previews. |
-| macOS arm64 | `glaze-v1.0.0-macos-arm64.tar.gz` | Built in CI, not launched on macOS here. Unsigned. |
-| Windows x86_64 | `glaze-v1.0.0-windows-x86_64.zip` | Built in CI with the static C runtime (`+crt-static`), not launched on Windows here. No installer; unzip and run. Unsigned. |
+| Linux x86_64 | `glaze-v1.1.0-linux-x86_64.tar.gz` | Extract and run `./glaze`. Contains `glaze_1.1.0_amd64.deb` for `sudo apt install ./glaze_1.1.0_amd64.deb` (package build checked, install not tested in CI). Needs glibc 2.35+ for CLI/MCP and 2.39+ for the editor; wgpu software Vulkan (`mesa-vulkan-drivers`, `libvulkan1`) for lit previews. |
+| macOS arm64 | `glaze-v1.1.0-macos-arm64.tar.gz` | Built in CI, not launched on macOS here. Unsigned. |
+| Windows x86_64 | `glaze-v1.1.0-windows-x86_64.zip` | Built in CI with the static C runtime (`+crt-static`), not launched on Windows here. No installer; unzip and run. Unsigned. |
 
 From source: install a stable Rust toolchain, then `cargo build --release -p glaze-cli -p glaze-mcp -p glaze-app` (or `cargo test --workspace --locked`). There is no server and no account; everything runs locally.
 
@@ -74,9 +74,10 @@ glaze library list --favourite --min-stars 4
 glaze library thumbnails --size 128
 glaze library pack-export preset:brick_wall preset:marble --out pack/
 glaze library pack-import pack/ --into imported-materials/
+glaze library watch examples/library --interval-ms 2000
 ```
 
-The library cache (default `.glaze-library/`, or `GLAZE_LIBRARY_DIR` / `--library`) stores the index, thumbnails and `ratings.json`; source `.glaze` files are never modified. Packs contain a `pack.json`, `.glaze` projects and cached thumbnails and are portable between projects. See [LIBRARY.md](LIBRARY.md).
+The library cache (default `.glaze-library/`, or `GLAZE_LIBRARY_DIR` / `--library`) stores the index, thumbnails and `ratings.json`; source `.glaze` files are never modified. Packs contain a `pack.json`, `.glaze` projects and cached thumbnails and are portable between projects. In the editor Library panel, star buttons (1–5, Clear), Add favourite, Favourites only and Min stars set and filter ratings; Add to pack / Export pack... and Import pack... manage packs; Watch folder rescans when `.glaze` files change. `glaze library watch` does the same polling from the CLI. See [LIBRARY.md](LIBRARY.md).
 
 ## 7. Batch farm
 
@@ -86,7 +87,7 @@ glaze batch run examples/batch/jobs.json --jobs 2 --progress --logs batch-logs
 glaze batch run examples/batch/jobs.json --jobs 2 --resume --no-logs
 ```
 
-Each job has a stable `id`; `--resume` reuses an `ok` job from `batch-report.json` when its output files still exist with the same sizes. Per-job logs go to `<job file dir>/batch-logs/` by default or `--logs <dir>` (`--no-logs` disables). `--progress` prints `[start i/n]` and `[done i/n]` lines. `batch-report.json` records status, timings, byte sizes and per-file hashes. See [BATCH.md](BATCH.md).
+Each job has a stable `id`; `--resume` reuses an `ok` job from `batch-report.json` when its output files still exist with the same sizes. Per-job logs go to `<job file dir>/batch-logs/` by default or `--logs <dir>` (`--no-logs` disables). `--progress` prints `[start i/n]` and `[done i/n]` lines. `batch-report.json` records status, timings, byte sizes and per-file hashes. A single job (`--jobs 1`) evaluates independent graph nodes on available CPU threads (`GLAZE_EVAL_THREADS=N`, `1` forces serial); with `--jobs N` above 1 each job uses one thread. The editor Batch panel uses its Workers value and shows per-job statuses and a live progress bar. See [BATCH.md](BATCH.md).
 
 ## 8. Format migration
 
@@ -118,11 +119,11 @@ Measured numbers, the benchmark VM name and hardware/software labels are in [BEN
 - Plugin node unknown — install the plugin spec with `glaze plugins install <file>` or point `GLAZE_PLUGINS_DIR` at the folder.
 - Editor on headless Linux — run under `xvfb-run -a` and set `XDG_RUNTIME_DIR` to a writable directory.
 
-## 12. Known limits in v1.0.0
+## 12. Known limits in v1.1.0
 
 - No hardware GPU was available on the build VM. Lit previews and editor screenshots were run with Mesa llvmpipe (software Vulkan); no hardware GPU performance or correctness claim is made.
 - macOS and Windows builds are built by CI but not launched on those systems. All release binaries are unsigned.
-- Multi-threaded evaluation inside one job and a GPU compute path for map generation are **not shipped**; each job evaluates on one CPU thread. Parallelism is across jobs (`--jobs N`). See the "After v1.0.0" list in [ROADMAP.md](ROADMAP.md).
-- Watch folders, cross-project plugin packs, remote/headless render workers and editor UI for ratings/packs are not shipped.
-- The whole-material 4K preset `brick_wall` ran out of memory on the 7.8 GiB VM; the measured 4K target is the six-node `enamel_paint` preset (see [BENCHMARKS.md](BENCHMARKS.md)).
+- Parallel evaluation helps independent graph branches. A serial chain (for example `enamel_paint` at 4K) and layer blending stay serial; an optional GPU compute path with CPU fallback is still open. See the "After v1.1.0" list in [ROADMAP.md](ROADMAP.md).
+- Cross-project plugin packs, remote/headless render workers, memory-aware tiling for heavy 4K presets and editor Batch controls for resume/log folders are still open.
+- The whole-material 4K preset `brick_wall` ran out of memory on the 7.8 GiB VM in v1.0.0; measured 4K numbers use the six-node `enamel_paint` preset (see [BENCHMARKS.md](BENCHMARKS.md) and [PERFORMANCE.md](PERFORMANCE.md)).
 - Export interchange targets are validated by tests and parsers, not inside Unity, Unreal Engine or USD tools.

@@ -28,6 +28,18 @@ source /path/to/vkenv.sh   # sets VK_ICD_FILENAMES / VK_DRIVER_FILES for lavapip
 ./scripts/bench.sh --json  # same measurement, JSON output
 ```
 
+## v1.1.0: parallel graph evaluation inside one job (CPU; benchmark VM)
+
+Measured on benchmark VM `358t8yl4um` (observed 4 vCPU Intel Xeon E-2386G @ 3.50 GHz, 7.8 GiB RAM, no GPU) on 2026-12-20 with release `glaze` 1.1.0 (`cargo build --release -p glaze-cli --locked`) and `glaze render --no-previews` (CPU evaluation plus PNG encoding and writes; wall time is the whole process). Each row is three runs per thread count; numbers are CPU evaluation milliseconds parsed from the render report, with the range and median shown. `GLAZE_EVAL_THREADS=1` forces serial evaluation; `4` uses four CPU threads for independent graph nodes.
+
+| Preset | Size | 1 thread eval (ms) | 4 threads eval (ms) | 4-thread range (ms) |
+|---|---:|---:|---:|---:|
+| `brick_wall` | 1024 | 1,310 median (1,300–1,380) | 960 median | 920–1,060 |
+| `engine_trim` | 1024 | 3,640 median (3,380–3,650) | 1,890 median | 1,860–1,930 |
+| `enamel_paint` | 4096 | 28,810 (one run) | 28,800 (one run) | — |
+
+`engine_trim` has two independent material branches, so four threads cut its measured 1024 px CPU evaluation from a 3,640 ms median to 1,890 ms on this VM. `brick_wall` has fewer wide branches and measured 1,310 ms to 960 ms. The six-node `enamel_paint` graph is mostly a serial chain: at 4096 px four threads measured 28,800 ms CPU evaluation and 32,388 ms wall time against 28,810 ms and 32,369 ms with one thread. These are single-machine measurements on a shared VM, not a guarantee for other graphs or machines; no comparison with another tool is made.
+
 ## v0.5.0: export interchange (CPU; same VM)
 
 Measured on the same Freebuff cloud VM on 2026-12-19 with the release profile (`cargo build --release --locked`) and the same Mesa llvmpipe software Vulkan adapter `llvmpipe (LLVM 17.0.6, 256 bits)`, backend Vulkan, device type Cpu (named exactly as in the older tables; **no hardware GPU**). `glaze export` itself is CPU only and does not touch wgpu; the adapter name is recorded for continuity with the editor and lit preview numbers.

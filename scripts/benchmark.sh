@@ -39,7 +39,7 @@ result = {
     "previews": False,
     "wall_ms": wall_ms,
     "eval_seconds": float(m.group(1)) if m else None,
-    "label": "CPU evaluation (single-threaded), no GPU used",
+    "label": "CPU evaluation (parallel waves on default CPU threads; GLAZE_EVAL_THREADS overrides), no GPU used",
     "note": "6-node preset; brick_wall at 4096 was killed by memory pressure on this 7.8 GiB VM and is not reported.",
     "machine": {
         "hostname": platform.node(),

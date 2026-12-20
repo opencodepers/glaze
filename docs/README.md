@@ -8,7 +8,7 @@ Start here, then follow the links. Every document is checked in CI for required 
 - [User guide](USER_GUIDE.md) — install, concepts, authoring, export, library, batch, benchmarks and troubleshooting.
 - [Tutorials](TUTORIALS.md) — four step-by-step lessons: first material, layers and export, groups/plugins/library, migration and resumable batch.
 - [CLI reference](CLI.md) — every top-level command and flag.
-- [Library](LIBRARY.md) — scanning, thumbnails, search, ratings/favourites and portable packs.
+- [Library](LIBRARY.md) — scanning, watch folders, thumbnails, search, ratings/favourites and portable packs.
 - [Batch farm](BATCH.md) — job schema, validation, workers, resume, logs, progress and reports.
 
 ## Format, API and migration
@@ -30,8 +30,8 @@ Start here, then follow the links. Every document is checked in CI for required 
 
 ## Project
 
-- [Roadmap](ROADMAP.md) — every milestone through v1.0.0 and the "After v1.0.0" list.
-- [Changelog](CHANGELOG.md) — `[1.0.0]` and earlier release notes.
+- [Roadmap](ROADMAP.md) — every milestone through v1.1.0 and the "After v1.1.0" list.
+- [Changelog](CHANGELOG.md) — `[1.1.0]`, `[1.0.0]` and earlier release notes.
 - [Examples](../examples/) — 26 preset `.glaze` files, library samples, batch jobs and migration fixtures; real renders in [examples/renders](../examples/renders/).
 - [Plugins](../plugins/) — example declarative plugin spec.
 
@@ -41,7 +41,7 @@ Start here, then follow the links. Every document is checked in CI for required 
 |---|---|
 | make my first material | [Tutorial 1](TUTORIALS.md#tutorial-1-your-first-material-in-five-minutes) |
 | export for Unity, Unreal, glTF or USD | [EXPORT.md](EXPORT.md), [Tutorial 2](TUTORIALS.md#tutorial-2-layers-masks-and-engine-export) |
-| rate or pack materials | [LIBRARY.md](LIBRARY.md), [Tutorial 3](TUTORIALS.md#tutorial-3-groups-plugins-and-the-library) |
+| rate, pack or watch materials | [LIBRARY.md](LIBRARY.md), [Tutorial 3](TUTORIALS.md#tutorial-3-groups-plugins-and-the-library) |
 | resume a batch or read job logs | [BATCH.md](BATCH.md), [Tutorial 4](TUTORIALS.md#tutorial-4-migrate-old-projects-and-run-a-resumable-batch) |
 | upgrade an old `.glaze` file | [MIGRATION.md](MIGRATION.md) |
 | call Glaze from code or an AI client | [API.md](API.md), [MCP.md](MCP.md) |

@@ -593,6 +593,65 @@ pub fn rate_entry(
 }
 
 /// Load the saved library index and merge user ratings/favourites.
+/// Snapshot the source folder for watch-folder change detection. The snapshot is a
+/// deterministic hex hash of every `.glaze` file path, size and modification time
+/// (recursive, sorted). It changes when a project file is added, removed, resized or
+/// touched; source files are never modified.
+pub fn source_snapshot(source_dir: &Path) -> Result<String> {
+    fn walk(dir: &Path, root: &Path, out: &mut Vec<(String, u64, u128)>) -> Result<()> {
+        let entries = match fs::read_dir(dir) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => {
+                return Err(GlazeError::io(format!(
+                    "cannot read library source folder '{}': {e}",
+                    dir.display()
+                )))
+            }
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                if path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().starts_with('.'))
+                    .unwrap_or(false)
+                {
+                    continue;
+                }
+                walk(&path, root, out)?;
+            } else if path.extension().and_then(|s| s.to_str()) == Some("glaze") {
+                let rel = path
+                    .strip_prefix(root)
+                    .unwrap_or(&path)
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                let meta = match fs::metadata(&path) {
+                    Ok(meta) => meta,
+                    Err(_) => continue,
+                };
+                let modified = meta
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0);
+                out.push((rel, meta.len(), modified));
+            }
+        }
+        Ok(())
+    }
+    let mut files = Vec::new();
+    walk(source_dir, source_dir, &mut files)?;
+    files.sort();
+    let mut text = String::new();
+    for (path, len, modified) in files {
+        text.push_str(&format!("{path}\t{len}\t{modified}\n"));
+    }
+    Ok(format!("{:016x}", fnv1a64(text.as_bytes())))
+}
+
+/// Load the saved library index and merge user ratings/favourites.
 pub fn load_library_index(library_dir: &Path) -> Result<LibraryIndex> {
     let path = library_dir.join("index.json");
     let text = fs::read_to_string(&path).map_err(|e| {

@@ -2,7 +2,7 @@
 
 ## Project file
 
-A `.glaze` file is UTF-8 JSON. **Format version 3 is the stable published format for Glaze 1.x** (introduced in v0.6.0 for groups; see [Compatibility guarantee](#compatibility-guarantee)). Glaze 1.0.0 reads format versions 1, 2 and 3 and writes version 3. Group definitions live in format v3; v1 and v2 files load losslessly and migrate to v3 in memory or explicitly with `glaze migrate` (the next save writes v3). Unknown top-level, node, group or connection fields are rejected on load (`E_FORMAT` / `E_PARSE`), while missing optional fields take their defaults. A file whose `version` is newer than the running build returns `E_VERSION` telling you to upgrade Glaze, even if the rest of the document would not parse as v3.
+A `.glaze` file is UTF-8 JSON. **Format version 3 is the stable published format for Glaze 1.x** (introduced in v0.6.0 for groups; see [Compatibility guarantee](#compatibility-guarantee)). Glaze 1.0.0 and 1.1.0 read format versions 1, 2 and 3 and write version 3. Group definitions live in format v3; v1 and v2 files load losslessly and migrate to v3 in memory or explicitly with `glaze migrate` (the next save writes v3). Unknown top-level, node, group or connection fields are rejected on load (`E_FORMAT` / `E_PARSE`), while missing optional fields take their defaults. A file whose `version` is newer than the running build returns `E_VERSION` telling you to upgrade Glaze, even if the rest of the document would not parse as v3.
 
 ```json
 {

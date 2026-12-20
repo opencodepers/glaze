@@ -13,7 +13,7 @@ use crate::nodes::{node_spec, DataType, NodeCategory, NodeSpec, Params};
 use crate::noise::{
     billow, fbm, hash_cell, perlin01, perlin_signed, ridged, simplex01, turbulence, value01, worley,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::f32::consts::TAU;
 
 /// Canonical map keys of an exported material.
@@ -88,18 +88,79 @@ pub struct Evaluation {
     pub order: Vec<String>,
 }
 
+/// Default number of CPU threads for evaluating independent graph nodes in one job.
+/// `GLAZE_EVAL_THREADS=1` disables parallel evaluation; `0` or an invalid value is ignored.
+pub fn default_eval_threads() -> usize {
+    if let Ok(value) = std::env::var("GLAZE_EVAL_THREADS") {
+        if let Ok(n) = value.trim().parse::<usize>() {
+            if n > 0 {
+                return n;
+            }
+        }
+    }
+    std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+}
+
 /// Evaluate a validated project. `resolution` overrides the project resolution when set.
 /// Same project + same seed + same resolution = bit-identical images.
+/// Independent graph nodes run on up to [`default_eval_threads`] CPU threads; the
+/// deterministic node order and every output image stay identical to a serial run.
 pub fn evaluate(project: &Project, resolution: Option<usize>) -> Result<Evaluation> {
+    evaluate_with_threads(project, resolution, default_eval_threads())
+}
+
+/// Evaluate a validated project with an explicit CPU thread count for independent
+/// graph nodes (`threads` is clamped to at least 1). Results are bit-identical for
+/// every thread count and match the serial evaluator.
+pub fn evaluate_with_threads(
+    project: &Project,
+    resolution: Option<usize>,
+    threads: usize,
+) -> Result<Evaluation> {
     let reg = crate::plugins::active_registry();
     project.validate_strict_with_registry(&reg)?;
     let grouped = crate::groups::expand_groups_with_registry(project, &reg)?;
     let flat = crate::plugins::expand_plugins(&grouped, &reg)?;
     flat.validate_strict_with_registry(&reg)?;
-    evaluate_flat(&flat, resolution)
+    evaluate_flat(&flat, resolution, threads.max(1))
 }
 
-fn evaluate_flat(project: &Project, resolution: Option<usize>) -> Result<Evaluation> {
+struct ReadyJob<'a> {
+    node_id: &'a str,
+    spec: &'a NodeSpec,
+    params: &'a Params,
+    inputs: BTreeMap<String, Image>,
+}
+
+fn eval_ready_job(job: &ReadyJob<'_>, size: usize, scale: f32, project_seed: u32) -> Result<Vec<Image>> {
+    let get = |port: &str| -> Option<&Image> { job.inputs.get(port) };
+    let produced = eval_node(
+        job.spec,
+        job.node_id,
+        job.params,
+        &get,
+        size,
+        size,
+        scale,
+        project_seed,
+    )
+    .map_err(|e| e.with_node(job.node_id.to_string()))?;
+    if produced.len() != job.spec.outputs.len() {
+        return Err(GlazeError::evaluation(format!(
+            "internal error: node '{}' ({}) returned {} outputs, expected {}",
+            job.node_id,
+            job.spec.id,
+            produced.len(),
+            job.spec.outputs.len()
+        ))
+        .with_node(job.node_id.to_string()));
+    }
+    Ok(produced)
+}
+
+fn evaluate_flat(project: &Project, resolution: Option<usize>, threads: usize) -> Result<Evaluation> {
     let size = resolution.unwrap_or(project.resolution as usize);
     if !(crate::graph::MIN_RESOLUTION as usize..=crate::graph::MAX_RESOLUTION as usize)
         .contains(&size)
@@ -115,39 +176,115 @@ fn evaluate_flat(project: &Project, resolution: Option<usize>) -> Result<Evaluat
     let scale = size as f32 / 512.0;
     let project_seed = fold_seed(project.seed);
 
+    // Dependency counts for wave-based evaluation: every node whose inputs are all
+    // ready evaluates in the same wave. Ready nodes are visited in id order, so the
+    // produced images and reported node order do not depend on thread timing.
+    let mut indegree: BTreeMap<String, usize> = order.iter().map(|id| (id.clone(), 0)).collect();
+    let mut adj: BTreeMap<String, Vec<String>> = order
+        .iter()
+        .map(|id| (id.clone(), Vec::new()))
+        .collect();
+    for c in &project.connections {
+        if indegree.contains_key(&c.from_node) && indegree.contains_key(&c.to_node) {
+            if let Some(nexts) = adj.get_mut(&c.from_node) {
+                nexts.push(c.to_node.clone());
+            }
+            if let Some(d) = indegree.get_mut(&c.to_node) {
+                *d += 1;
+            }
+        }
+    }
+    let mut ready: BTreeSet<String> = indegree
+        .iter()
+        .filter(|(_, d)| **d == 0)
+        .map(|(id, _)| id.clone())
+        .collect();
+    let mut evaluated = 0usize;
     let mut outputs: BTreeMap<(String, String), Image> = BTreeMap::new();
-    for node_id in &order {
-        let (spec, params) = compiled
-            .get(node_id)
-            .ok_or_else(|| GlazeError::evaluation(format!("no compiled params for '{node_id}'")))?;
-        // Snapshot this node's inputs into an owned map. Cloning an input buffer is much
-        // cheaper than the complexity of self-referential borrows across the cache.
-        let mut inputs: BTreeMap<String, Image> = BTreeMap::new();
-        for port in spec.inputs {
-            if let Some(conn) = project.input_connection(node_id, port.name) {
-                if let Some(img) = outputs.get(&(conn.from_node.clone(), conn.from_port.clone())) {
-                    inputs.insert(port.name.to_string(), img.clone());
+    while !ready.is_empty() {
+        let wave: Vec<String> = ready.iter().cloned().collect();
+        ready.clear();
+        let mut jobs: Vec<ReadyJob<'_>> = Vec::with_capacity(wave.len());
+        for node_id in &wave {
+            let (spec, params) = compiled
+                .get(node_id)
+                .ok_or_else(|| GlazeError::evaluation(format!("no compiled params for '{node_id}'")))?;
+            // Snapshot this node's inputs into an owned map. Cloning an input buffer is
+            // much cheaper than self-referential borrows across worker threads.
+            let mut inputs: BTreeMap<String, Image> = BTreeMap::new();
+            for port in spec.inputs {
+                if let Some(conn) = project.input_connection(node_id, port.name) {
+                    if let Some(img) = outputs.get(&(conn.from_node.clone(), conn.from_port.clone())) {
+                        inputs.insert(port.name.to_string(), img.clone());
+                    }
+                }
+            }
+            jobs.push(ReadyJob {
+                node_id: node_id.as_str(),
+                spec,
+                params,
+                inputs,
+            });
+        }
+        let produced_by_node: Vec<Result<Vec<Image>>> = if jobs.len() <= 1 || threads <= 1 {
+            jobs.iter()
+                .map(|job| eval_ready_job(job, size, scale, project_seed))
+                .collect()
+        } else {
+            let worker_count = threads.min(jobs.len()).max(1);
+            let next = std::sync::atomic::AtomicUsize::new(0);
+            let slots: std::sync::Mutex<Vec<Option<Result<Vec<Image>>>>> =
+                std::sync::Mutex::new((0..jobs.len()).map(|_| None).collect());
+            std::thread::scope(|scope| {
+                for _ in 0..worker_count {
+                    let jobs = &jobs;
+                    let next = &next;
+                    let slots = &slots;
+                    scope.spawn(move || loop {
+                        let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        if index >= jobs.len() {
+                            break;
+                        }
+                        let result = eval_ready_job(&jobs[index], size, scale, project_seed);
+                        if let Ok(mut guard) = slots.lock() {
+                            guard[index] = Some(result);
+                        }
+                    });
+                }
+            });
+            let collected = slots
+                .into_inner()
+                .map_err(|_| GlazeError::evaluation("evaluation worker state lock was poisoned"))?;
+            collected
+                .into_iter()
+                .map(|slot| {
+                    slot.unwrap_or_else(|| Err(GlazeError::evaluation("evaluation worker did not return")))
+                })
+                .collect()
+        };
+        for (node_id, result) in wave.iter().zip(produced_by_node) {
+            let (spec, _) = compiled
+                .get(node_id)
+                .ok_or_else(|| GlazeError::evaluation(format!("no compiled params for '{node_id}'")))?;
+            let produced = result?;
+            for (pspec, image) in spec.outputs.iter().zip(produced) {
+                outputs.insert((node_id.clone(), pspec.name.to_string()), image);
+            }
+            evaluated += 1;
+            if let Some(nexts) = adj.get(node_id) {
+                for next in nexts {
+                    if let Some(d) = indegree.get_mut(next) {
+                        *d = d.saturating_sub(1);
+                        if *d == 0 {
+                            ready.insert(next.clone());
+                        }
+                    }
                 }
             }
         }
-        let produced = {
-            let get = |port: &str| -> Option<&Image> { inputs.get(port) };
-            eval_node(spec, node_id, params, &get, size, size, scale, project_seed)
-                .map_err(|e| e.with_node(node_id.clone()))?
-        };
-        if produced.len() != spec.outputs.len() {
-            return Err(GlazeError::evaluation(format!(
-                "internal error: node '{}' ({}) returned {} outputs, expected {}",
-                node_id,
-                spec.id,
-                produced.len(),
-                spec.outputs.len()
-            ))
-            .with_node(node_id.clone()));
-        }
-        for (pspec, image) in spec.outputs.iter().zip(produced) {
-            outputs.insert((node_id.clone(), pspec.name.to_string()), image);
-        }
+    }
+    if evaluated != order.len() {
+        return Err(GlazeError::evaluation("graph contains a cycle"));
     }
 
     let mut material = resolve_material(project, &outputs)?;

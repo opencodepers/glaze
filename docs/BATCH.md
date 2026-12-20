@@ -184,7 +184,7 @@ comparison with any other tool.
   @ 3.50 GHz, 4 cores/4 threads), 7.8 GiB RAM, no GPU used.
 - Workload: 4 independent jobs (`brick_wall`, `painted_metal`, `engine_trim`,
   `terrain_material`), glTF target, `png16`, size 512, all 7 maps with material, release
-  build of `glaze` 0.7.0 (the parallel worker scheduler is unchanged in 1.0.0), each worker count run 3 times.
+  build of `glaze` 0.7.0 (the parallel worker scheduler is unchanged through 1.1.0), each worker count run 3 times.
 - Metric: `total_wall_ms` from `batch-report.json` (median of 3 runs, individual runs in
   brackets):
 
@@ -195,9 +195,11 @@ comparison with any other tool.
 | 4 | 550 ms | 584 / 550 / 514 | identical to 1 worker |
 
 On this 4-vCPU VM the measured internal wall time drops from 1,374 ms with 1 worker to
-782 ms with 2 workers and 550 ms with 4 workers for this 4-job workload. Each job's
-evaluation remains single-threaded; parallelism comes only from running independent jobs
-at the same time. No speed win over another application is claimed.
+782 ms with 2 workers and 550 ms with 4 workers for this 4-job workload. With more than
+one worker each job stays on one CPU thread; parallelism comes from running independent
+jobs at the same time. With one worker (`--jobs 1`), a job evaluates independent graph
+nodes on available CPU threads (`GLAZE_EVAL_THREADS=N`, `1` forces serial). No speed win
+over another application is claimed.
 
 The small example file (`examples/batch/jobs.json`, 3 jobs at 64 px) measured 25 ms
 (1 worker), 16 ms (2 workers) and 10 ms (4 workers) in single release-build runs on the
@@ -210,10 +212,10 @@ Open the **Batch** panel (or `glaze-app --view batch` for the showcase state). T
 - loads a job file (default `examples/batch/jobs.json`, or `GLAZE_BATCH_FILE` /
   `--jobs-file <path>`);
 - shows the queue table with job id, project, target, format, size and status;
-- has **Start** and **Stop** buttons;
+- has **Start** and **Stop** buttons and a **Workers** value (1–8) used for the run;
 - runs the jobs in a background worker thread, so the node canvas stays responsive;
-- polls progress without blocking and loads `batch-report.json` when the run finishes,
-  showing the summary counts, per-job wall/export times, output bytes and per-file hashes;
+- consumes core progress callbacks without blocking: each job row changes from `queued` to `running` to `ok`/`failed`/`cancelled`, and a live progress bar shows finished count, percentage and the running job id;
+- loads `batch-report.json` when the run finishes, showing the summary counts, per-job wall/export times, output bytes and per-file hashes;
 - **Stop** sets the core cancellation flag. Jobs that have not started are marked
   `cancelled`; the job already running finishes and the core still writes a valid partial
   `batch-report.json`.
@@ -223,12 +225,14 @@ report when present so the screenshot shows a real finished report from an earli
 
 ## Limits
 
-- Parallelism is across independent jobs only. A single job evaluates and exports on one
-  thread.
-- Resumable batches by job id, per-job log files and per-job CLI progress shipped in
-  v1.0.0. There is no job dependency graph, retry policy, priority queue, live progress
-  bar in the editor, remote/headless worker, watch folder or distributed queue; those
-  remain on the after-v1.0.0 list in ROADMAP.md. Reruns without `--resume` redo all jobs.
+- A single job evaluates independent graph nodes on available CPU threads, but a serial
+  node chain, layer blending and PNG encoding stay on one thread. With more than one
+  worker each job uses one evaluation thread so workers do not oversubscribe.
+- Resumable batches by job id, per-job log files, CLI progress and the editor live
+  progress bar ship. The editor Batch panel does not expose `--resume` or log-folder
+  controls yet; it runs all queued jobs fresh. There is no job dependency graph, retry
+  policy, priority queue, remote/headless worker or distributed queue; those remain on
+  the after-v1.1.0 list in ROADMAP.md. Reruns without `--resume` redo all jobs.
 - `--resume` matches the recorded report; deleting `batch-report.json` or changing a job's
   output settings makes that job run again.
 - Cancellation stops new jobs from starting; a job already in progress completes before
