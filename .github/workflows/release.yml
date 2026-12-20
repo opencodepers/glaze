@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing tag to release (must point at a commit on main), for example v1.0.0"
+        description: "Existing tag to release (must point at a commit on main), for example v1.1.0"
         required: true
-        default: "v1.0.0"
+        default: "v1.1.0"
 
 permissions:
   contents: write
@@ -52,6 +52,9 @@ jobs:
             on && substr($0, 1, 1) == "[" && index($0, "]:") > 0 { exit }
             on { print }
           ' docs/CHANGELOG.md | sed -e :a -e '/^[[:space:]]*$/{$d;N;ba' -e '}' > release_body.md
+          # Release notes render at repository root; docs live in docs/, so make
+          # bare Markdown doc links resolve (for example FORMAT.md -> docs/FORMAT.md).
+          sed -E -i 's/\]\(([A-Za-z0-9_.-]+\.md)\)/](docs\/\1)/g' release_body.md
           test -s release_body.md
           echo "--- title ---"; echo "Glaze v${VERSION} \"${TITLE}\""
           echo "--- body head ---"; head -5 release_body.md
