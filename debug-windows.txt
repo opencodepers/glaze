@@ -1,0 +1,93 @@
+exit=101
+765:test toml_manifest_runs_preset_and_channel_jobs_in_parallel ... FAILED
+766:test old_json_manifest_still_validates_and_runs ... FAILED
+767:test folder_entries_expand_sorted_and_validate ... FAILED
+770:failures:
+772:---- toml_manifest_runs_preset_and_channel_jobs_in_parallel stdout ----
+774:thread 'toml_manifest_runs_preset_and_channel_jobs_in_parallel' (7468) panicked at crates\glaze-core\tests\v170_batch.rs:228:49:
+778:---- old_json_manifest_still_validates_and_runs stdout ----
+780:thread 'old_json_manifest_still_validates_and_runs' (7400) panicked at crates\glaze-core\tests\v170_batch.rs:277:40:
+783:---- folder_entries_expand_sorted_and_validate stdout ----
+785:thread 'folder_entries_expand_sorted_and_validate' (4164) panicked at crates\glaze-core\tests\v170_batch.rs:117:5:
+791:failures:
+796:test result: FAILED. 3 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test polygon_tiles_and_varies_per_cell ... ok
+test fx_map_is_tiling_and_outputs_coverage_mask ... ok
+test spline_draws_tiling_stroke_and_rejects_bad_points ... ok
+test thickness_and_bent_normals_respond_to_height ... ok
+test normal_to_height_reconstructs_relief_and_tiles ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+[1m[92m     Running[0m unittests src\lib.rs (target\debug\build\glaze-mcp/ddbf6339dbd95c31\out\glaze_mcp-ddbf6339dbd95c31.exe)
+
+running 5 tests
+test tests::initialize_and_tools_list ... ok
+test tests::notifications_get_no_response_and_bad_requests_do_not_panic ... ok
+test tests::node_tools_cover_categories_and_search ... ok
+test tests::layer_and_post_node_tools_work ... ok
+test tests::interchange_tools_round_trip_material ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+
+[1m[92m     Running[0m unittests src\main.rs (target\debug\build\glaze-mcp/191b80c61b642470\out\glaze_mcp-191b80c61b642470.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+[1m[92m     Running[0m tests\stdio.rs (target\debug\build\glaze-mcp/f5325650f8780100\out\stdio-f5325650f8780100.exe)
+
+running 4 tests
+test mcp_validates_plugins_and_creates_and_expands_groups ... ok
+test mcp_scans_lists_gets_and_creates_from_library ... ok
+test mcp_drives_new_mask_and_scatter_nodes ... ok
+test stdio_server_speaks_jsonrpc_and_runs_tools ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.27s
+
+[1m[92m     Running[0m unittests src\lib.rs (target\debug\build\glaze-render/630bc0090e64203b\out\glaze_render-630bc0090e64203b.exe)
+
+running 4 tests
+test tests::shader_is_wgsl_with_named_entries ... ok
+test tests::mesh_shader_is_wgsl_with_named_entries ... ok
+test p3d::tests::mesh_shader_parses_and_validates_as_wgsl ... ok
+test p3d::tests::mesh_preview_renders_geometry_for_every_mesh_and_environment ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.62s
+
+[1m[92m     Running[0m tests\v170_mesh.rs (target\debug\build\glaze-render/5370ce4a887ac580\out\v170_mesh-5370ce4a887ac580.exe)
+
+running 3 tests
+test density_and_displacement_change_the_mesh ... ok
+test obj_export_writes_mesh_mtl_and_maps ... ok
+test gltf_export_is_valid_json_with_material_and_buffers ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+[1m[92m   Doc-tests[0m glaze_app
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+[1m[92m   Doc-tests[0m glaze_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+[1m[92m   Doc-tests[0m glaze_mcp
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+[1m[92m   Doc-tests[0m glaze_render
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+[1m[91merror[0m: 1 target failed:
+    `-p glaze-core --test v170_batch`
