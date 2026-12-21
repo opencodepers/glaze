@@ -1467,12 +1467,18 @@ impl GlazeApp {
         }
     }
 
-    fn curve_editor_ui(&mut self, ui: &mut Ui, node_id: &str, raw: &BTreeMap<String, Json>) {
+    fn curve_editor_ui(
+        &mut self,
+        ui: &mut Ui,
+        node_id: &str,
+        raw: &BTreeMap<String, Json>,
+        default_shapes: &str,
+    ) {
         let p = primer::pal(ui);
         let text = raw
             .get("shapes")
             .and_then(|v| v.as_str())
-            .unwrap_or("")
+            .unwrap_or(default_shapes)
             .to_string();
         let mut shapes = parse_shape_anchors(&text);
         if shapes.is_empty() {
@@ -2376,7 +2382,16 @@ impl GlazeApp {
         if node.node_type == "shape_curve" {
             ui.add_space(8.0);
             primer::subheading(ui, "Bezier viewport");
-            self.curve_editor_ui(ui, &node_id, &node.params);
+            let default_shapes = spec
+                .params
+                .iter()
+                .find(|param| param.name == "shapes")
+                .and_then(|param| match param.kind {
+                    ParamKind::Text { default } => Some(default),
+                    _ => None,
+                })
+                .unwrap_or("");
+            self.curve_editor_ui(ui, &node_id, &node.params, default_shapes);
         }
 
         // Connections.
