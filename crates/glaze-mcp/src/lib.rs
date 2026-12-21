@@ -2,7 +2,7 @@
 //! # glaze-mcp
 //!
 //! Model Context Protocol (MCP) server for Glaze. It speaks newline-delimited JSON-RPC
-//! 2.0 on stdin/stdout and exposes 46 tools for browsing the node library, creating and
+//! 2.0 on stdin/stdout and exposes 50 tools for browsing the node library, creating and
 //! editing projects and layer stacks, validating graphs, rendering maps and previews,
 //! checking tiling, listing presets, exporting map sets and engine interchange materials,
 //! working with groups/plugins and scanning and using the material library.
@@ -11,6 +11,8 @@
 //! stateless: every tool reads and writes `.glaze` files by path, so it is safe to call
 //! tools in any order and to restart the server at any time.
 
+use glaze_core::animation::apply_animation;
+use glaze_core::builtin_library;
 use glaze_core::error::{GlazeError, Result};
 use glaze_core::eval::{evaluate_auto, MaterialMaps};
 use glaze_core::export::{self, ExportPreset, NormalConvention};
@@ -27,6 +29,7 @@ use glaze_core::plugins::{
 };
 use glaze_core::presets::{load_preset, starter_project, PRESETS};
 use glaze_core::tile::{all_seamless, tile_check_maps};
+use glaze_render::mesh::{export_mesh_gltf, export_mesh_obj};
 use glaze_render::{Preview3dSettings, PreviewEnvironment, PreviewMesh};
 use serde_json::{json, Value as Json};
 use std::io::{BufRead, Write};
@@ -37,7 +40,7 @@ pub const PROTOCOL_VERSION: &str = "2024-11-05";
 /// Server name reported in `initialize`.
 pub const SERVER_NAME: &str = "glaze";
 /// Number of tools exposed through `tools/list`.
-pub const TOOL_COUNT: usize = 46;
+pub const TOOL_COUNT: usize = 50;
 
 /// Run the stdio JSON-RPC loop until stdin closes.
 pub fn serve_stdio() -> std::io::Result<()> {
@@ -413,6 +416,65 @@ pub fn tool_definitions() -> Vec<Json> {
             "normal_convention": {"type": "string", "enum": ["opengl", "directx"], "default": "opengl"},
             "size": {"type": "integer", "minimum": 64, "maximum": 4096, "description": "Map resolution to evaluate at."}
         }), &["path", "out"]),
+    );
+    add(
+        "glaze_export_mesh",
+        "Export a displaced 3D mesh with its PBR material: OBJ + MTL or glTF 2.0 + BIN, plus basecolor.png, normal.png and orm.png. Sphere, plane or cube; displacement comes from the height channel with strength, midlevel and mesh density controls.",
+        schema(json!({
+            "path": path,
+            "out_dir": {"type": "string", "description": "Output folder for mesh, material and texture files."},
+            "format": {"type": "string", "enum": ["obj", "gltf", "both"], "default": "both"},
+            "mesh": {"type": "string", "enum": ["sphere", "plane", "cube"], "default": "sphere"},
+            "name": {"type": "string", "description": "Material name used for file names (default: project name)."},
+            "displacement": {"type": "number", "minimum": 0, "maximum": 2, "default": 0.08},
+            "midlevel": {"type": "number", "minimum": 0, "maximum": 1, "default": 0.5},
+            "density": {"type": "integer", "minimum": 8, "maximum": 160, "default": 48},
+            "normal_convention": {"type": "string", "enum": ["opengl", "directx"], "default": "opengl"},
+            "size": {"type": "integer", "minimum": 64, "maximum": 4096, "description": "Map resolution to evaluate at."}
+        }), &["path", "out_dir"]),
+    );
+    add(
+        "glaze_animate",
+        "Render a project's keyframed animation timeline to a PNG sequence and optionally MP4 (H.264 via ffmpeg) and a looping GIF. Animation tracks live in the project's optional `animation` object; see docs/ANIMATION.md.",
+        schema(json!({
+            "path": path,
+            "out_dir": {"type": "string", "description": "Output folder for frames/, MP4 and GIF."},
+            "format": {"type": "string", "enum": ["png", "mp4", "gif", "all"], "default": "all"},
+            "fps": {"type": "integer", "minimum": 1, "maximum": 120, "description": "Frame rate override (default: timeline fps)."},
+            "frames": {"type": "integer", "minimum": 1, "maximum": 2000, "description": "Frame count override."},
+            "preview_size": {"type": "integer", "minimum": 64, "maximum": 2048, "default": 512},
+            "mesh": {"type": "string", "enum": ["sphere", "plane", "cube"], "default": "sphere"},
+            "environment": {"type": "string", "enum": ["studio", "outdoor"], "default": "studio"},
+            "light_yaw": {"type": "number", "default": -35.0},
+            "light_pitch": {"type": "number", "default": 40.0},
+            "displacement": {"type": "number", "minimum": 0, "maximum": 2, "default": 0.0},
+            "midlevel": {"type": "number", "minimum": 0, "maximum": 1, "default": 0.5},
+            "density": {"type": "integer", "minimum": 8, "maximum": 160, "default": 32},
+            "normal_convention": {"type": "string", "enum": ["opengl", "directx"], "default": "opengl"},
+            "size": {"type": "integer", "minimum": 64, "maximum": 4096, "description": "Map resolution to evaluate at."}
+        }), &["path", "out_dir"]),
+    );
+    add(
+        "glaze_library",
+        "Browse and export the built-in v1.7.0 material library (26 finished material graphs across metals, wood, stone, fabric, terrain, glass, ceramic and organic). List or search by text/category, or export editable .glaze files to a folder.",
+        schema(json!({
+            "action": {"type": "string", "enum": ["list", "search", "export"], "default": "list"},
+            "query": {"type": "string", "description": "Case-insensitive text over name, description, tags, category and id."},
+            "category": {"type": "string", "description": "Optional category filter: metals, wood, stone, fabric, terrain, glass, ceramic or organic."},
+            "id": {"type": "string", "description": "Material id to export (default: all matched materials)."},
+            "out_dir": {"type": "string", "description": "Folder for exported editable .glaze files (export action)."}
+        }), &[]),
+    );
+    add(
+        "glaze_batch",
+        "Validate or run a Glaze batch manifest (JSON or TOML) that renders .glaze projects, folders of projects, channel/map sets or unity/unreal/gltf presets with per-entry resolution and channels, parallel workers and a progress report written to batch-report.json.",
+        schema(json!({
+            "manifest": {"type": "string", "description": "Path to batch manifest .json or .toml."},
+            "mode": {"type": "string", "enum": ["run", "validate"], "default": "run"},
+            "workers": {"type": "integer", "minimum": 1, "maximum": 64, "default": 1, "description": "Parallel jobs (0 uses the manifest workers field)."},
+            "resume": {"type": "boolean", "default": false},
+            "report_path": {"type": "string", "description": "Optional report path instead of batch-report.json next to the manifest."}
+        }), &["manifest"]),
     );
     add(
         "glaze_tile_check",
@@ -1830,11 +1892,25 @@ pub fn call_tool(name: &str, args: &Json) -> Result<Json> {
                 .map(|v| v as f32)
                 .unwrap_or(40.0);
             let (_, maps, res) = evaluate_at(&path, opt_size(args, "size")?)?;
+            let displacement = args
+                .get("displacement")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(0.0);
+            let midlevel = args
+                .get("midlevel")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(0.5);
+            let density = args.get("density").and_then(|v| v.as_u64()).unwrap_or(32) as u32;
             let settings = Preview3dSettings {
                 mesh,
                 environment,
                 light_yaw: yaw,
                 light_pitch: pitch,
+                displacement_strength: displacement,
+                displacement_midlevel: midlevel,
+                mesh_density: density,
             };
             let preview = glaze_render::write_mesh_preview_png(
                 &out_path, &maps, conv, settings, psize, psize,
@@ -1854,6 +1930,339 @@ pub fn call_tool(name: &str, args: &Json) -> Result<Json> {
                 "device_type": preview.info.device_type,
                 "software": preview.info.is_software()
             }))
+        }
+        "glaze_export_mesh" => {
+            let path = PathBuf::from(arg_str(args, "path")?);
+            let out_dir = PathBuf::from(arg_str(args, "out_dir")?);
+            let conv = convention(args)?;
+            let format = opt_str(args, "format")
+                .unwrap_or("both")
+                .to_ascii_lowercase();
+            if !matches!(format.as_str(), "obj" | "gltf" | "both") {
+                return Err(GlazeError::usage(format!(
+                    "unknown format '{format}': use obj, gltf or both"
+                )));
+            }
+            let mesh_text = opt_str(args, "mesh").unwrap_or("sphere");
+            let mesh = PreviewMesh::parse(mesh_text).ok_or_else(|| {
+                GlazeError::usage(format!(
+                    "unknown mesh '{mesh_text}': use sphere, plane or cube"
+                ))
+            })?;
+            let num = |key: &str, default: f32| -> f32 {
+                args.get(key)
+                    .and_then(|v| v.as_f64())
+                    .map(|v| v as f32)
+                    .unwrap_or(default)
+            };
+            let density = args.get("density").and_then(|v| v.as_u64()).unwrap_or(48) as u32;
+            let (project, maps, res) = evaluate_at(&path, opt_size(args, "size")?)?;
+            let name = opt_str(args, "name")
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| project.name.clone());
+            let settings = Preview3dSettings {
+                mesh,
+                environment: PreviewEnvironment::Studio,
+                light_yaw: -35.0,
+                light_pitch: 40.0,
+                displacement_strength: num("displacement", 0.08),
+                displacement_midlevel: num("midlevel", 0.5),
+                mesh_density: density,
+            };
+            let mut reports = Vec::new();
+            if format == "obj" || format == "both" {
+                reports.push(export_mesh_obj(&maps, conv, settings, &out_dir, &name)?);
+            }
+            if format == "gltf" || format == "both" {
+                reports.push(export_mesh_gltf(&maps, conv, settings, &out_dir, &name)?);
+            }
+            Ok(json!({
+                "path": path.display().to_string(),
+                "out_dir": out_dir.display().to_string(),
+                "material": name,
+                "mesh": mesh.as_str(),
+                "map_resolution": res,
+                "reports": reports
+            }))
+        }
+        "glaze_animate" => {
+            let path = PathBuf::from(arg_str(args, "path")?);
+            let out_dir = PathBuf::from(arg_str(args, "out_dir")?);
+            let format = opt_str(args, "format")
+                .unwrap_or("all")
+                .to_ascii_lowercase();
+            if !matches!(format.as_str(), "png" | "mp4" | "gif" | "all") {
+                return Err(GlazeError::usage(format!(
+                    "unknown format '{format}': use png, mp4, gif or all"
+                )));
+            }
+            let conv = convention(args)?;
+            let mesh_text = opt_str(args, "mesh").unwrap_or("sphere");
+            let mesh = PreviewMesh::parse(mesh_text).ok_or_else(|| {
+                GlazeError::usage(format!(
+                    "unknown mesh '{mesh_text}': use sphere, plane or cube"
+                ))
+            })?;
+            let env_text = opt_str(args, "environment").unwrap_or("studio");
+            let environment = PreviewEnvironment::parse(env_text).ok_or_else(|| {
+                GlazeError::usage(format!(
+                    "unknown environment '{env_text}': use studio or outdoor"
+                ))
+            })?;
+            let psize = preview_size(args)?;
+            let project = load_validated(&path)?;
+            let anim = project.animation.as_ref().ok_or_else(|| {
+                GlazeError::usage("project has no animation timeline; add keyframes to `animation`")
+            })?;
+            let fps = args
+                .get("fps")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(anim.fps as u64) as u32;
+            if !(1..=120).contains(&fps) {
+                return Err(GlazeError::usage("fps must be 1..=120"));
+            }
+            let default_frames = ((anim.duration * fps as f32).round() as usize).max(1);
+            let frames = args
+                .get("frames")
+                .and_then(|v| v.as_u64())
+                .map(|v| v as usize)
+                .unwrap_or(default_frames);
+            if frames == 0 || frames > 2000 {
+                return Err(GlazeError::usage("frames must be 1..=2000"));
+            }
+            let need_mp4 = format == "mp4" || format == "all";
+            let need_gif = format == "gif" || format == "all";
+            let ffmpeg = if need_mp4 || need_gif {
+                let ok = std::process::Command::new("ffmpeg")
+                    .arg("-version")
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .status()
+                    .map(|s| s.success())
+                    .unwrap_or(false);
+                if !ok {
+                    return Err(GlazeError::usage("ffmpeg was not found on PATH; use format png for the sequence or install ffmpeg"));
+                }
+                true
+            } else {
+                false
+            };
+            let frames_dir = out_dir.join("frames");
+            std::fs::create_dir_all(&frames_dir).map_err(|e| {
+                GlazeError::io(format!("cannot create '{}': {e}", frames_dir.display()))
+            })?;
+            let num = |key: &str, default: f32| -> f32 {
+                args.get(key)
+                    .and_then(|v| v.as_f64())
+                    .map(|v| v as f32)
+                    .unwrap_or(default)
+            };
+            let density = args.get("density").and_then(|v| v.as_u64()).unwrap_or(32) as u32;
+            let settings = Preview3dSettings {
+                mesh,
+                environment,
+                light_yaw: num("light_yaw", -35.0),
+                light_pitch: num("light_pitch", 40.0),
+                displacement_strength: num("displacement", 0.0),
+                displacement_midlevel: num("midlevel", 0.5),
+                mesh_density: density,
+            };
+            let mut adapter = String::new();
+            let mut software = false;
+            for i in 0..frames {
+                let time = if anim.looped {
+                    i as f32 / fps as f32
+                } else if frames <= 1 {
+                    0.0
+                } else {
+                    i as f32 / (frames - 1) as f32 * anim.duration
+                };
+                let frame_project = apply_animation(&project, time);
+                let maps = evaluate_auto(&frame_project, opt_size(args, "size")?)?.material;
+                let path = frames_dir.join(format!("frame_{i:04}.png"));
+                let preview = glaze_render::write_mesh_preview_png(
+                    &path, &maps, conv, settings, psize, psize,
+                )?;
+                adapter = preview.info.adapter.clone();
+                software = preview.info.is_software();
+            }
+            let slug = {
+                let mut out = String::new();
+                for c in project.name.chars() {
+                    if c.is_ascii_alphanumeric() {
+                        out.push(c.to_ascii_lowercase());
+                    } else if !out.ends_with('_') && !out.is_empty() {
+                        out.push('_');
+                    }
+                }
+                let out = out.trim_matches('_').to_string();
+                if out.is_empty() {
+                    "material".to_string()
+                } else {
+                    out
+                }
+            };
+            let pattern = frames_dir.join("frame_%04d.png");
+            let mut files: Vec<String> = Vec::new();
+            if ffmpeg {
+                if need_mp4 {
+                    let mp4 = out_dir.join(format!("{slug}.mp4"));
+                    let status = std::process::Command::new("ffmpeg")
+                        .args([
+                            "-y",
+                            "-hide_banner",
+                            "-loglevel",
+                            "error",
+                            "-framerate",
+                            &fps.to_string(),
+                            "-i",
+                            &pattern.display().to_string(),
+                            "-c:v",
+                            "libx264",
+                            "-pix_fmt",
+                            "yuv420p",
+                            "-movflags",
+                            "+faststart",
+                            &mp4.display().to_string(),
+                        ])
+                        .status()
+                        .map_err(|e| GlazeError::io(format!("cannot run ffmpeg: {e}")))?;
+                    if !status.success() {
+                        return Err(GlazeError::io(format!(
+                            "ffmpeg failed while encoding {}",
+                            mp4.display()
+                        )));
+                    }
+                    files.push(mp4.display().to_string());
+                }
+                if need_gif {
+                    let gif = out_dir.join(format!("{slug}.gif"));
+                    let vf = format!("fps={fps},scale=trunc(iw/2)*2:trunc(ih/2)*2:flags=lanczos,split[s0][s1];[s0]palettegen=max_colors=160[p];[s1][p]paletteuse=dither=bayer");
+                    let status = std::process::Command::new("ffmpeg")
+                        .args([
+                            "-y",
+                            "-hide_banner",
+                            "-loglevel",
+                            "error",
+                            "-framerate",
+                            &fps.to_string(),
+                            "-i",
+                            &pattern.display().to_string(),
+                            "-vf",
+                            &vf,
+                            "-loop",
+                            "0",
+                            &gif.display().to_string(),
+                        ])
+                        .status()
+                        .map_err(|e| GlazeError::io(format!("cannot run ffmpeg: {e}")))?;
+                    if !status.success() {
+                        return Err(GlazeError::io(format!(
+                            "ffmpeg failed while encoding {}",
+                            gif.display()
+                        )));
+                    }
+                    files.push(gif.display().to_string());
+                }
+            }
+            Ok(json!({
+                "path": path.display().to_string(),
+                "out_dir": out_dir.display().to_string(),
+                "frames": frames,
+                "fps": fps,
+                "duration": anim.duration,
+                "looped": anim.looped,
+                "tracks": anim.tracks.len(),
+                "frame_pattern": pattern.display().to_string(),
+                "files": files,
+                "adapter": adapter,
+                "software": software
+            }))
+        }
+        "glaze_library" => {
+            let action = opt_str(args, "action")
+                .unwrap_or("list")
+                .to_ascii_lowercase();
+            let query = opt_str(args, "query").unwrap_or("");
+            let category = opt_str(args, "category");
+            let items = builtin_library::search_builtin(query, category);
+            match action.as_str() {
+                "list" | "search" => Ok(json!({
+                    "library": builtin_library::BUILTIN_LIBRARY_ID,
+                    "count": items.len(),
+                    "materials": items
+                })),
+                "export" => {
+                    let out_dir = PathBuf::from(arg_str(args, "out_dir")?);
+                    std::fs::create_dir_all(&out_dir).map_err(|e| {
+                        GlazeError::io(format!("cannot create '{}': {e}", out_dir.display()))
+                    })?;
+                    let selected: Vec<_> = match opt_str(args, "id") {
+                        Some(id) => {
+                            let m = builtin_library::builtin_materials()
+                                .into_iter()
+                                .find(|m| m.id == id)
+                                .ok_or_else(|| {
+                                    GlazeError::usage(format!("unknown built-in material '{id}'"))
+                                })?;
+                            vec![m]
+                        }
+                        None => items,
+                    };
+                    let mut files = Vec::new();
+                    for m in &selected {
+                        files.push(
+                            builtin_library::export_builtin_project(&m.id, &out_dir)?
+                                .display()
+                                .to_string(),
+                        );
+                    }
+                    Ok(json!({
+                        "library": builtin_library::BUILTIN_LIBRARY_ID,
+                        "out_dir": out_dir.display().to_string(),
+                        "count": selected.len(),
+                        "files": files
+                    }))
+                }
+                other => Err(GlazeError::usage(format!(
+                    "unknown library action '{other}': use list, search or export"
+                ))),
+            }
+        }
+        "glaze_batch" => {
+            let manifest = PathBuf::from(arg_str(args, "manifest")?);
+            let mode = opt_str(args, "mode").unwrap_or("run").to_ascii_lowercase();
+            match mode.as_str() {
+                "validate" => {
+                    let validation = glaze_core::batch::validate_batch_file(&manifest)?;
+                    Ok(json!({
+                        "manifest": manifest.display().to_string(),
+                        "validation": validation
+                    }))
+                }
+                "run" => {
+                    let workers =
+                        args.get("workers").and_then(|v| v.as_u64()).unwrap_or(1) as usize;
+                    let resume = opt_bool(args, "resume", false)?;
+                    let report_path = opt_str(args, "report_path").map(PathBuf::from);
+                    let options = glaze_core::batch::BatchRunOptions {
+                        resume,
+                        log_dir: None,
+                        progress: None,
+                        report_path,
+                    };
+                    let report = glaze_core::batch::run_batch_file_with_options(
+                        &manifest, workers, None, &options,
+                    )?;
+                    Ok(json!({
+                        "manifest": manifest.display().to_string(),
+                        "report": report
+                    }))
+                }
+                other => Err(GlazeError::usage(format!(
+                    "unknown batch mode '{other}': use run or validate"
+                ))),
+            }
         }
         "glaze_tile_check" => {
             let path = PathBuf::from(arg_str(args, "path")?);
@@ -2263,7 +2672,11 @@ pub fn tools_markdown() -> String {
     s.push_str("## Channels, presets and 3D preview (v1.6.0)\n\n");
     s.push_str("- `glaze_export_channels` exports the resolved channel set (base color, roughness, metallic, height, normal plus ao and orm) as separate PNGs with `channels.json`, or as one `<name>_channels.zip` with `packed=true`. Channel nodes in the graph override the material node per channel; a missing normal is generated from height.\n");
     s.push_str("- `glaze_export_preset` writes the one-click Unity, Unreal or glTF preset at 1024, 2048 or 4096: base colour (sRGB), normal (OpenGL for Unity/glTF, DirectX for Unreal) and packed ORM (R=AO, G=roughness, B=metallic) plus `preset.json`. The material name is used for file names (`--name` equivalent: `name`).\n");
-    s.push_str("- `glaze_render_3d` rasterises the channel set on a sphere, plane or cube with the wgpu PBR shader (GGX, normal mapping, AO, studio or outdoor environment) and a light direction set by `light_yaw` and `light_pitch`.\n\n");
+    s.push_str("- `glaze_render_3d` rasterises the channel set on a sphere, plane or cube with the wgpu PBR shader (GGX, normal mapping, AO, studio or outdoor environment) and a light direction set by `light_yaw` and `light_pitch`. Displacement uses the height channel with `displacement`, `midlevel` and `density`.\n");
+    s.push_str("- `glaze_export_mesh` writes a displaced mesh as OBJ + MTL or glTF 2.0 + BIN together with `basecolor.png`, `normal.png` and `orm.png`; mesh, displacement strength, midlevel and density are arguments.\n");
+    s.push_str("- `glaze_animate` renders a project's keyframed `animation` timeline to a PNG sequence and, through ffmpeg, an H.264 MP4 and a looping GIF. Timeline tracks animate numeric node parameters with linear, ease or hold interpolation; see docs/ANIMATION.md.\n");
+    s.push_str("- `glaze_library` lists or searches the built-in 26-material library (metals, wood, stone, fabric, terrain, glass, ceramic, organic) and exports editable `.glaze` graphs.\n");
+    s.push_str("- `glaze_batch` validates or runs a JSON or TOML batch manifest with channel/map selections, per-entry resolution, unity/unreal/gltf presets, folder expansion and parallel workers, and returns the report.\n\n");
     s.push_str("## Limits\n\n");
     s.push_str("- Paths only: there is no tool that returns an image inline; render tools write PNG files and return their paths.\n");
     s.push_str("- No undo history is kept by the MCP server; the client owns rollback.\n");

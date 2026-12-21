@@ -1,0 +1,38 @@
+# Example v1.7.0 TOML batch manifest: four finished materials through the Unity
+# preset at 64 px. Run from the repository root:
+#   glaze batch validate examples/batch/jobs.toml
+#   glaze batch run examples/batch/jobs.toml --jobs 2
+description = "Four materials through the Unity preset"
+workers = 2
+
+[[jobs]]
+id = "brick_unity"
+project = "../materials/brick_wall.glaze"
+out = "../../batch-out/toml_brick_unity"
+preset = "unity"
+resolution = 64
+channels = ["basecolor", "normal", "orm"]
+
+[[jobs]]
+id = "painted_unity"
+project = "../materials/painted_metal.glaze"
+out = "../../batch-out/toml_painted_unity"
+preset = "unity"
+resolution = 64
+channels = ["basecolor", "normal", "orm"]
+
+[[jobs]]
+id = "engine_unity"
+project = "../materials/engine_trim.glaze"
+out = "../../batch-out/toml_engine_unity"
+preset = "unity"
+resolution = 64
+channels = ["basecolor", "normal", "orm"]
+
+[[jobs]]
+id = "brushed_unity"
+project = "../materials/brushed_steel.glaze"
+out = "../../batch-out/toml_brushed_unity"
+preset = "unity"
+resolution = 64
+channels = ["basecolor", "normal", "orm"]

@@ -81,7 +81,10 @@ fn new_nodes_are_registered_in_the_mask_category() {
         .iter()
         .filter(|s| s.category == NodeCategory::Generator)
         .count();
-    assert_eq!(count, 30, "generator count (27 + 3 v1.5 shape nodes)");
+    assert_eq!(
+        count, 32,
+        "generator count (27 + 3 v1.5 shape nodes + 2 v1.7.0 shape nodes)"
+    );
     for spec in specs.iter().filter(|s| s.category == NodeCategory::Mask) {
         assert_eq!(
             spec.outputs[0].ty,

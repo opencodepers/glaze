@@ -71,6 +71,12 @@ pub struct Preview3dSettings {
     pub light_yaw: f32,
     /// Light height above the horizon in degrees.
     pub light_pitch: f32,
+    /// Displacement strength along the base normal. `0.0` disables displacement.
+    pub displacement_strength: f32,
+    /// Height value that stays at the undisplaced surface (0..=1).
+    pub displacement_midlevel: f32,
+    /// Mesh tessellation: segments per side (8..=160).
+    pub mesh_density: u32,
 }
 
 impl Default for Preview3dSettings {
@@ -80,17 +86,20 @@ impl Default for Preview3dSettings {
             environment: PreviewEnvironment::Studio,
             light_yaw: -35.0,
             light_pitch: 40.0,
+            displacement_strength: 0.0,
+            displacement_midlevel: 0.5,
+            mesh_density: 32,
         }
     }
 }
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Vertex {
-    pos: [f32; 3],
-    normal: [f32; 3],
-    tangent: [f32; 3],
-    uv: [f32; 2],
+pub(crate) struct Vertex {
+    pub(crate) pos: [f32; 3],
+    pub(crate) normal: [f32; 3],
+    pub(crate) tangent: [f32; 3],
+    pub(crate) uv: [f32; 2],
 }
 
 #[repr(C)]
@@ -330,13 +339,23 @@ fn view_proj(width: u32, height: u32) -> [[f32; 4]; 4] {
     mat4_mul(proj, view)
 }
 
-fn build_mesh(mesh: PreviewMesh) -> (Vec<Vertex>, Vec<u32>, [[f32; 4]; 4]) {
+fn clamp_density(density: u32) -> usize {
+    density.clamp(8, 160) as usize
+}
+
+/// Build the upright base mesh for sphere, plane or cube and apply height displacement.
+/// The returned vertices and indices are in model space with no preview camera rotation.
+pub(crate) fn build_upright_mesh(
+    maps: &MaterialMaps,
+    settings: Preview3dSettings,
+) -> (Vec<Vertex>, Vec<u32>) {
+    let density = clamp_density(settings.mesh_density);
     let mut vertices = Vec::new();
     let mut indices = Vec::new();
-    let model = match mesh {
+    match settings.mesh {
         PreviewMesh::Sphere => {
-            let rings = 28usize;
-            let sectors = 44usize;
+            let rings = density;
+            let sectors = (density * 2).max(16);
             let radius = 0.78f32;
             for r in 0..=rings {
                 let theta = std::f32::consts::PI * r as f32 / rings as f32;
@@ -365,26 +384,31 @@ fn build_mesh(mesh: PreviewMesh) -> (Vec<Vertex>, Vec<u32>, [[f32; 4]; 4]) {
                     indices.extend_from_slice(&[a, b, d, b, c, d]);
                 }
             }
-            identity()
         }
         PreviewMesh::Plane => {
             let h = 0.95f32;
-            let corners = [
-                ([-h, -h, 0.0], [0.0, 0.0]),
-                ([h, -h, 0.0], [2.0, 0.0]),
-                ([h, h, 0.0], [2.0, 2.0]),
-                ([-h, h, 0.0], [0.0, 2.0]),
-            ];
-            for (pos, uv) in corners {
-                vertices.push(Vertex {
-                    pos,
-                    normal: [0.0, 0.0, 1.0],
-                    tangent: [1.0, 0.0, 0.0],
-                    uv,
-                });
+            let stride = density + 1;
+            for row in 0..=density {
+                let v = row as f32 / density as f32;
+                for col in 0..=density {
+                    let u = col as f32 / density as f32;
+                    vertices.push(Vertex {
+                        pos: [(u * 2.0 - 1.0) * h, (v * 2.0 - 1.0) * h, 0.0],
+                        normal: [0.0, 0.0, 1.0],
+                        tangent: [1.0, 0.0, 0.0],
+                        uv: [u * 2.0, v * 2.0],
+                    });
+                }
             }
-            indices.extend_from_slice(&[0, 1, 2, 0, 2, 3]);
-            mat4_mul(rot_y(-0.32), rot_x(0.18))
+            for row in 0..density {
+                for col in 0..density {
+                    let a = (row * stride + col) as u32;
+                    let b = (row * stride + col + 1) as u32;
+                    let c = ((row + 1) * stride + col + 1) as u32;
+                    let d = ((row + 1) * stride + col) as u32;
+                    indices.extend_from_slice(&[a, b, c, a, c, d]);
+                }
+            }
         }
         PreviewMesh::Cube => {
             let h = 0.72f32;
@@ -427,26 +451,113 @@ fn build_mesh(mesh: PreviewMesh) -> (Vec<Vertex>, Vec<u32>, [[f32; 4]; 4]) {
                     [0.0, 0.0, 1.0],
                 ),
             ];
+            let stride = density + 1;
             for (n, normal, tangent, bitangent) in faces {
                 let base = vertices.len() as u32;
-                let corners = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
-                for (cu, cv) in corners {
-                    let pos = [
-                        (n[0] + tangent[0] * cu + bitangent[0] * cv) * h,
-                        (n[1] + tangent[1] * cu + bitangent[1] * cv) * h,
-                        (n[2] + tangent[2] * cu + bitangent[2] * cv) * h,
-                    ];
-                    vertices.push(Vertex {
-                        pos,
-                        normal,
-                        tangent,
-                        uv: [(cu * 0.5 + 0.5) * 2.0, (cv * 0.5 + 0.5) * 2.0],
-                    });
+                for row in 0..=density {
+                    let cv = row as f32 / density as f32 * 2.0 - 1.0;
+                    for col in 0..=density {
+                        let cu = col as f32 / density as f32 * 2.0 - 1.0;
+                        let pos = [
+                            (n[0] + tangent[0] * cu + bitangent[0] * cv) * h,
+                            (n[1] + tangent[1] * cu + bitangent[1] * cv) * h,
+                            (n[2] + tangent[2] * cu + bitangent[2] * cv) * h,
+                        ];
+                        vertices.push(Vertex {
+                            pos,
+                            normal,
+                            tangent,
+                            uv: [(cu * 0.5 + 0.5) * 2.0, (cv * 0.5 + 0.5) * 2.0],
+                        });
+                    }
                 }
-                indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+                for row in 0..density {
+                    for col in 0..density {
+                        let a = base + (row * stride + col) as u32;
+                        let b = base + (row * stride + col + 1) as u32;
+                        let c = base + ((row + 1) * stride + col + 1) as u32;
+                        let d = base + ((row + 1) * stride + col) as u32;
+                        indices.extend_from_slice(&[a, b, c, a, c, d]);
+                    }
+                }
             }
-            mat4_mul(rot_y(-0.62), rot_x(0.32))
         }
+    }
+
+    let strength = settings.displacement_strength.clamp(0.0, 2.0);
+    if strength > 0.0 && !indices.is_empty() {
+        let mid = settings.displacement_midlevel.clamp(0.0, 1.0);
+        for v in &mut vertices {
+            let h = maps
+                .height
+                .sample_channel(v.uv[0].rem_euclid(1.0), v.uv[1].rem_euclid(1.0), 0);
+            let d = strength * (h - mid);
+            v.pos[0] += v.normal[0] * d;
+            v.pos[1] += v.normal[1] * d;
+            v.pos[2] += v.normal[2] * d;
+        }
+        // Recompute smooth normals from the displaced triangles. Faces are wound
+        // consistently (counter-clockwise from outside), so cross(b-a, c-a) points out.
+        // For the plane and cube, each face keeps its own vertices, which preserves
+        // hard edges; the sphere shares vertices inside each ring but duplicates the seam.
+        let mut normals = vec![[0.0f32; 3]; vertices.len()];
+        for tri in indices.as_chunks::<3>().0 {
+            let a = vertices[tri[0] as usize].pos;
+            let b = vertices[tri[1] as usize].pos;
+            let c = vertices[tri[2] as usize].pos;
+            let ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+            let ac = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+            let n = [
+                ab[1] * ac[2] - ab[2] * ac[1],
+                ab[2] * ac[0] - ab[0] * ac[2],
+                ab[0] * ac[1] - ab[1] * ac[0],
+            ];
+            for &idx in tri {
+                let acc = &mut normals[idx as usize];
+                acc[0] += n[0];
+                acc[1] += n[1];
+                acc[2] += n[2];
+            }
+        }
+        // Triangle cross products for the sphere are inverted because the ring/column
+        // winding faces inward in the original mesh. Keep the outward orientation by
+        // comparing the accumulated normal with the base normal.
+        for (i, v) in vertices.iter_mut().enumerate() {
+            let mut n = normals[i];
+            let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+            if len > 1e-12 {
+                n = [n[0] / len, n[1] / len, n[2] / len];
+                if settings.mesh == PreviewMesh::Sphere {
+                    n = [-n[0], -n[1], -n[2]];
+                }
+                v.normal = n;
+            }
+            let t = v.tangent;
+            let dot = t[0] * v.normal[0] + t[1] * v.normal[1] + t[2] * v.normal[2];
+            let mut tan = [
+                t[0] - v.normal[0] * dot,
+                t[1] - v.normal[1] * dot,
+                t[2] - v.normal[2] * dot,
+            ];
+            let tlen = (tan[0] * tan[0] + tan[1] * tan[1] + tan[2] * tan[2]).sqrt();
+            if tlen > 1e-12 {
+                tan = [tan[0] / tlen, tan[1] / tlen, tan[2] / tlen];
+                v.tangent = tan;
+            }
+        }
+    }
+    (vertices, indices)
+}
+
+fn build_mesh(
+    maps: &MaterialMaps,
+    settings: Preview3dSettings,
+) -> (Vec<Vertex>, Vec<u32>, [[f32; 4]; 4]) {
+    let (vertices, indices) = build_upright_mesh(maps, settings);
+    let model = match settings.mesh {
+        PreviewMesh::Sphere => identity(),
+        PreviewMesh::Plane => mat4_mul(rot_y(-0.32), rot_x(0.18)),
+        PreviewMesh::Cube => mat4_mul(rot_y(-0.62), rot_x(0.32)),
     };
     (vertices, indices, model)
 }
@@ -599,7 +710,7 @@ pub fn render_mesh_preview(
         ..Default::default()
     });
 
-    let (vertices, indices, model) = build_mesh(settings.mesh);
+    let (vertices, indices, model) = build_mesh(maps, settings);
     let vbytes = vertex_bytes(&vertices);
     let vbuf = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("glaze-3d-vertices"),
@@ -993,6 +1104,8 @@ mod tests {
                 let settings = Preview3dSettings {
                     mesh,
                     environment,
+                    displacement_strength: 0.08,
+                    mesh_density: 24,
                     ..Default::default()
                 };
                 let out =

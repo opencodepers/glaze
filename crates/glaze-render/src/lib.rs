@@ -20,7 +20,11 @@ use glaze_core::export::NormalConvention;
 use glaze_core::image::Image;
 use std::sync::mpsc;
 
+pub mod mesh;
 pub mod p3d;
+pub use mesh::{
+    build_displaced_mesh, export_mesh_gltf, export_mesh_obj, MeshData, MeshExportReport,
+};
 pub use p3d::{
     render_mesh_preview, write_mesh_preview_png, Preview3dSettings, PreviewEnvironment, PreviewMesh,
 };

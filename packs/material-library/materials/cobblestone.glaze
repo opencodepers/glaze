@@ -1,0 +1,364 @@
+{
+  "format": "glaze",
+  "version": 1,
+  "name": "Cobblestone",
+  "description": "Worn cobbles from jittered Voronoi cells with warped outlines and compressed tone.",
+  "resolution": 1024,
+  "seed": 606,
+  "nodes": [
+    {
+      "id": "warp_noise",
+      "type": "value_noise",
+      "params": {
+        "contrast": 1.3,
+        "scale": 4,
+        "seed": 81
+      }
+    },
+    {
+      "id": "cells",
+      "type": "voronoi",
+      "params": {
+        "contrast": 1.15,
+        "jitter": 0.95,
+        "mode": "f2-f1",
+        "scale": 5,
+        "seed": 83
+      }
+    },
+    {
+      "id": "cells_warp",
+      "type": "warp",
+      "params": {
+        "amount": 0.035
+      }
+    },
+    {
+      "id": "stones",
+      "type": "levels",
+      "params": {
+        "gamma": 1.9,
+        "in_high": 0.14,
+        "in_low": 0.004,
+        "out_high": 1.0,
+        "out_low": 0.0
+      }
+    },
+    {
+      "id": "cell_ids",
+      "type": "voronoi",
+      "params": {
+        "contrast": 1.0,
+        "jitter": 0.95,
+        "mode": "cell",
+        "scale": 5,
+        "seed": 83
+      }
+    },
+    {
+      "id": "cell_soft",
+      "type": "levels",
+      "params": {
+        "gamma": 1.0,
+        "in_high": 0.95,
+        "in_low": 0.05,
+        "out_high": 0.92,
+        "out_low": 0.5
+      }
+    },
+    {
+      "id": "grain",
+      "type": "fbm",
+      "params": {
+        "contrast": 1.6,
+        "gain": 0.5,
+        "octaves": 4,
+        "scale": 36,
+        "seed": 85
+      }
+    },
+    {
+      "id": "height0",
+      "type": "blend_gray",
+      "params": {
+        "mode": "overlay",
+        "opacity": 0.7
+      }
+    },
+    {
+      "id": "height",
+      "type": "blend_gray",
+      "params": {
+        "mode": "overlay",
+        "opacity": 0.3
+      }
+    },
+    {
+      "id": "stone_color",
+      "type": "color_ramp",
+      "params": {
+        "mode": "smooth",
+        "stops": "0:#1e1d19;0.12:#322e27;0.28:#4d463b;0.46:#665c4e;0.64:#7f7362;0.82:#998b76;1:#b2a48d"
+      }
+    },
+    {
+      "id": "pebble",
+      "type": "color_ramp",
+      "params": {
+        "mode": "linear",
+        "stops": "0:#433c34;0.5:#716556;1:#9d8d76"
+      }
+    },
+    {
+      "id": "moss_field",
+      "type": "fbm",
+      "params": {
+        "contrast": 1.6,
+        "gain": 0.55,
+        "octaves": 4,
+        "scale": 7,
+        "seed": 87
+      }
+    },
+    {
+      "id": "moss_color",
+      "type": "color_ramp",
+      "params": {
+        "mode": "smooth",
+        "stops": "0:#182014;0.45:#2e3f21;0.72:#4b612f;1:#738444"
+      }
+    },
+    {
+      "id": "moss_mask",
+      "type": "levels",
+      "params": {
+        "gamma": 1.8,
+        "in_high": 0.24,
+        "in_low": 0.02,
+        "out_high": 0.0,
+        "out_low": 1.0
+      }
+    },
+    {
+      "id": "pebble_mix",
+      "type": "blend",
+      "params": {
+        "mode": "soft_light",
+        "opacity": 0.25
+      }
+    },
+    {
+      "id": "basecolor",
+      "type": "blend",
+      "params": {
+        "mode": "mix",
+        "opacity": 0.55
+      }
+    },
+    {
+      "id": "rough_stone",
+      "type": "levels",
+      "params": {
+        "gamma": 1.0,
+        "in_high": 0.9,
+        "in_low": 0.1,
+        "out_high": 0.62,
+        "out_low": 0.95
+      }
+    },
+    {
+      "id": "roughness",
+      "type": "blend_gray",
+      "params": {
+        "mode": "add",
+        "opacity": 0.12
+      }
+    },
+    {
+      "id": "metallic",
+      "type": "uniform",
+      "params": {
+        "value": 0.0
+      }
+    },
+    {
+      "id": "ao",
+      "type": "ambient_occlusion",
+      "params": {
+        "intensity": 2.2,
+        "radius": 6
+      }
+    },
+    {
+      "id": "material",
+      "type": "material",
+      "params": {
+        "normal_strength": 5.5
+      }
+    }
+  ],
+  "connections": [
+    {
+      "from_node": "cells",
+      "from_port": "out",
+      "to_node": "cells_warp",
+      "to_port": "image"
+    },
+    {
+      "from_node": "warp_noise",
+      "from_port": "out",
+      "to_node": "cells_warp",
+      "to_port": "warp_x"
+    },
+    {
+      "from_node": "cells_warp",
+      "from_port": "out",
+      "to_node": "stones",
+      "to_port": "in"
+    },
+    {
+      "from_node": "cell_ids",
+      "from_port": "out",
+      "to_node": "cell_soft",
+      "to_port": "in"
+    },
+    {
+      "from_node": "cell_soft",
+      "from_port": "out",
+      "to_node": "height0",
+      "to_port": "a"
+    },
+    {
+      "from_node": "stones",
+      "from_port": "out",
+      "to_node": "height0",
+      "to_port": "b"
+    },
+    {
+      "from_node": "height0",
+      "from_port": "out",
+      "to_node": "height",
+      "to_port": "a"
+    },
+    {
+      "from_node": "grain",
+      "from_port": "out",
+      "to_node": "height",
+      "to_port": "b"
+    },
+    {
+      "from_node": "height",
+      "from_port": "out",
+      "to_node": "stone_color",
+      "to_port": "in"
+    },
+    {
+      "from_node": "cell_soft",
+      "from_port": "out",
+      "to_node": "pebble",
+      "to_port": "in"
+    },
+    {
+      "from_node": "moss_field",
+      "from_port": "out",
+      "to_node": "moss_color",
+      "to_port": "in"
+    },
+    {
+      "from_node": "stones",
+      "from_port": "out",
+      "to_node": "moss_mask",
+      "to_port": "in"
+    },
+    {
+      "from_node": "stone_color",
+      "from_port": "out",
+      "to_node": "pebble_mix",
+      "to_port": "a"
+    },
+    {
+      "from_node": "pebble",
+      "from_port": "out",
+      "to_node": "pebble_mix",
+      "to_port": "b"
+    },
+    {
+      "from_node": "stones",
+      "from_port": "out",
+      "to_node": "pebble_mix",
+      "to_port": "mask"
+    },
+    {
+      "from_node": "pebble_mix",
+      "from_port": "out",
+      "to_node": "basecolor",
+      "to_port": "a"
+    },
+    {
+      "from_node": "moss_color",
+      "from_port": "out",
+      "to_node": "basecolor",
+      "to_port": "b"
+    },
+    {
+      "from_node": "moss_mask",
+      "from_port": "out",
+      "to_node": "basecolor",
+      "to_port": "mask"
+    },
+    {
+      "from_node": "height",
+      "from_port": "out",
+      "to_node": "rough_stone",
+      "to_port": "in"
+    },
+    {
+      "from_node": "rough_stone",
+      "from_port": "out",
+      "to_node": "roughness",
+      "to_port": "a"
+    },
+    {
+      "from_node": "grain",
+      "from_port": "out",
+      "to_node": "roughness",
+      "to_port": "b"
+    },
+    {
+      "from_node": "height",
+      "from_port": "out",
+      "to_node": "ao",
+      "to_port": "height"
+    },
+    {
+      "from_node": "basecolor",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "base_color"
+    },
+    {
+      "from_node": "height",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "height"
+    },
+    {
+      "from_node": "roughness",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "roughness"
+    },
+    {
+      "from_node": "metallic",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "metallic"
+    },
+    {
+      "from_node": "ao",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "ao"
+    }
+  ]
+}

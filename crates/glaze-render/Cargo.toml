@@ -12,6 +12,8 @@ description = "wgpu offscreen renderer for Glaze: lit PBR previews and thumbnail
 glaze-core.workspace = true
 png.workspace = true
 pollster = "0.3"
+serde.workspace = true
+serde_json.workspace = true
 wgpu = "22"
 
 [dev-dependencies]

@@ -7,11 +7,15 @@
 //! `glaze`: command line interface for the Glaze procedural material studio.
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
+use glaze_core::animation::apply_animation;
 use glaze_core::batch::{self, BatchJobStatus};
+use glaze_core::builtin_library;
 use glaze_core::error::{GlazeError, Result};
 use glaze_core::eval::{evaluate_auto, IncrementalEvaluator};
 use glaze_core::export::{self, ExportPreset, NormalConvention};
-use glaze_core::graph::{load_project, load_validated, save_project, Layer, Project};
+use glaze_core::graph::{
+    load_project, load_validated, project_to_json, save_project, Layer, Project,
+};
 use glaze_core::graphviz::{graph_svg, write_graph_png};
 use glaze_core::groups::{create_group, expand_groups, GROUP_NODE_TYPE};
 use glaze_core::interchange::{self, ColorSpaceMode, ExportRequest, ExportTarget, ImageFormat};
@@ -26,6 +30,7 @@ use glaze_core::plugins::{
 };
 use glaze_core::presets::{load_preset, starter_project, PRESETS};
 use glaze_core::tile::{all_seamless, tile_check_maps};
+use glaze_render::mesh::{export_mesh_gltf, export_mesh_obj, MeshExportReport};
 use glaze_render::{Preview3dSettings, PreviewEnvironment, PreviewMesh};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -95,8 +100,12 @@ enum Command {
     Channels(ChannelsArgs),
     /// One-click engine preset export: unity, unreal or gltf with base colour, normal and packed ORM (1024/2048/4096)
     Preset(PresetArgs),
-    /// Render the channel set on a 3D mesh (sphere, plane, cube) with wgpu PBR shading
+    /// Render the channel set on a 3D mesh (sphere, plane, cube) with wgpu PBR shading and displacement
     Preview3d(Preview3dArgs),
+    /// Export a displaced 3D mesh (OBJ + MTL or glTF 2.0) with its PBR material and textures
+    Mesh(MeshArgs),
+    /// Render a keyframed timeline animation to a PNG sequence, MP4 and looping GIF, or play frames in 3D
+    Animate(AnimateArgs),
     /// Check that all PBR maps tile seamlessly across their edges
     TileCheck(TileCheckArgs),
     /// Scan, list, search, render thumbnails and export material library entries
@@ -286,6 +295,24 @@ enum LibraryCommand {
         /// Thumbnail edge size in pixels (minimum 64)
         #[arg(long)]
         size: Option<u32>,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Browse, search and export the built-in v1.7.0 material library (26 finished graphs)
+    Builtin {
+        /// Search text over name, description, tags, category and id
+        #[arg(long)]
+        query: Option<String>,
+        /// Filter by category: metals, wood, stone, fabric, terrain, glass, ceramic or organic
+        #[arg(long)]
+        category: Option<String>,
+        /// Export one material id, or all matched materials when used without --id
+        #[arg(long)]
+        id: Option<String>,
+        /// Write editable .glaze files into this folder
+        #[arg(long)]
+        out: Option<PathBuf>,
         /// Print JSON
         #[arg(long)]
         json: bool,
@@ -835,6 +862,102 @@ struct Preview3dArgs {
     /// Normal map convention: opengl or directx
     #[arg(long, default_value = "opengl")]
     normal: String,
+    /// Displacement strength in model units (0 disables displacement)
+    #[arg(long, default_value_t = 0.0)]
+    displacement: f32,
+    /// Displacement midlevel in 0..=1 (height value that stays on the base surface)
+    #[arg(long, default_value_t = 0.5)]
+    midlevel: f32,
+    /// Mesh density: segments per side (8..=160)
+    #[arg(long, default_value_t = 32)]
+    density: u32,
+    /// Square map size in pixels (default: project resolution)
+    #[arg(long)]
+    size: Option<usize>,
+    /// Print JSON
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Args)]
+struct MeshArgs {
+    /// Project file (.glaze)
+    file: PathBuf,
+    /// Output folder for the mesh, material and texture files
+    #[arg(long)]
+    out: PathBuf,
+    /// Mesh format: obj, gltf or both
+    #[arg(long, default_value = "both")]
+    format: String,
+    /// Material name used for file names (default: project name)
+    #[arg(long)]
+    name: Option<String>,
+    /// Mesh: sphere, plane or cube
+    #[arg(long, default_value = "sphere")]
+    mesh: String,
+    /// Displacement strength in model units (0 disables displacement)
+    #[arg(long, default_value_t = 0.08)]
+    displacement: f32,
+    /// Displacement midlevel in 0..=1
+    #[arg(long, default_value_t = 0.5)]
+    midlevel: f32,
+    /// Mesh density: segments per side (8..=160)
+    #[arg(long, default_value_t = 48)]
+    density: u32,
+    /// Normal map convention: opengl or directx (glTF output always converts to OpenGL)
+    #[arg(long, default_value = "opengl")]
+    normal: String,
+    /// Square map size in pixels (default: project resolution)
+    #[arg(long)]
+    size: Option<usize>,
+    /// Print JSON
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Args)]
+struct AnimateArgs {
+    /// Project file (.glaze) with an animation timeline
+    file: PathBuf,
+    /// Output folder for frames, MP4 and GIF
+    #[arg(long)]
+    out: PathBuf,
+    /// Output: png (sequence only), mp4, gif or all (default: all; mp4/gif need ffmpeg)
+    #[arg(long, default_value = "all")]
+    format: String,
+    /// Frame rate override (default: timeline fps)
+    #[arg(long)]
+    fps: Option<u32>,
+    /// Frame count override (default: duration * fps)
+    #[arg(long)]
+    frames: Option<usize>,
+    /// 3D preview image size in pixels
+    #[arg(long, default_value_t = 512)]
+    preview_size: u32,
+    /// Mesh: sphere, plane or cube
+    #[arg(long, default_value = "sphere")]
+    mesh: String,
+    /// Environment: studio or outdoor
+    #[arg(long, default_value = "studio")]
+    env: String,
+    /// Light yaw around the vertical axis in degrees
+    #[arg(long, default_value_t = -35.0)]
+    light_yaw: f32,
+    /// Light height above the horizon in degrees
+    #[arg(long, default_value_t = 40.0)]
+    light_pitch: f32,
+    /// Displacement strength in model units (0 disables displacement)
+    #[arg(long, default_value_t = 0.0)]
+    displacement: f32,
+    /// Displacement midlevel in 0..=1
+    #[arg(long, default_value_t = 0.5)]
+    midlevel: f32,
+    /// Mesh density: segments per side (8..=160)
+    #[arg(long, default_value_t = 32)]
+    density: u32,
+    /// Normal map convention: opengl or directx
+    #[arg(long, default_value = "opengl")]
+    normal: String,
     /// Square map size in pixels (default: project resolution)
     #[arg(long)]
     size: Option<usize>,
@@ -895,6 +1018,8 @@ fn run(command: Command) -> Result<i32> {
         Command::Channels(args) => cmd_channels(args),
         Command::Preset(args) => cmd_preset(args),
         Command::Preview3d(args) => cmd_preview3d(args),
+        Command::Mesh(args) => cmd_mesh(args),
+        Command::Animate(args) => cmd_animate(args),
         Command::TileCheck(args) => cmd_tile_check(args),
         Command::Library(args) => cmd_library(args),
         Command::Batch(args) => cmd_batch_command(&args),
@@ -1024,6 +1149,19 @@ fn cmd_library(args: LibraryArgs) -> Result<i32> {
             size,
             json,
         } => cmd_library_thumbnails(library.as_deref(), size, json),
+        LibraryCommand::Builtin {
+            query,
+            category,
+            id,
+            out,
+            json,
+        } => cmd_library_builtin(
+            query.as_deref(),
+            category.as_deref(),
+            id.as_deref(),
+            out.as_deref(),
+            json,
+        ),
         LibraryCommand::Export {
             id,
             out,
@@ -1529,7 +1667,7 @@ fn default_worker_id() -> String {
 }
 
 fn batch_help_text() -> &'static str {
-    "Run and validate batch farm job files.\n\nUSAGE:\n  glaze batch run <jobs.json> [--jobs N] [--resume] [--progress] [--logs DIR|--no-logs]\n  glaze batch validate <jobs.json>\n  glaze batch <legacy-jobs.json>\n\nThe farm commands use the JSON schema in docs/BATCH.md. `--jobs N` runs up to N\nindependent jobs at once (default 1). With one worker a job evaluates independent\ngraph nodes on available CPU threads (GLAZE_EVAL_THREADS overrides); with more\nthan one worker each job stays on one thread so workers do not oversubscribe. `run`\nwrites batch-report.json next to the job file and one log file per job under\nbatch-logs/ unless --no-logs or --logs DIR is given. `--resume` reuses jobs that\nwere ok in the previous report when their output files still match. The legacy\nform runs op-based tile-check/render/preview/graph jobs."
+    "Run and validate batch farm job files.\n\nUSAGE:\n  glaze batch run <manifest.json|manifest.toml> [--jobs N] [--resume] [--progress] [--logs DIR|--no-logs]\n  glaze batch render <manifest.json|manifest.toml>   (alias of run)\n  glaze batch validate <manifest.json|manifest.toml>\n  glaze batch <legacy-jobs.json>\n\nThe farm commands use the JSON or TOML schema in docs/BATCH.md; a job can export\nchannels/maps, target/format, resolution, or a unity/unreal/gltf preset, and a\nfolder project entry expands to one job per .glaze file. `--jobs N` runs up to N\nindependent jobs at once (default 1). With one worker a job evaluates independent\ngraph nodes on available CPU threads (GLAZE_EVAL_THREADS overrides); with more\nthan one worker each job stays on one thread so workers do not oversubscribe. `run`\nwrites batch-report.json next to the job file and one log file per job under\nbatch-logs/ unless --no-logs or --logs DIR is given. `--resume` reuses jobs that\nwere ok in the previous report when their output files still match. The legacy\nform runs op-based tile-check/render/preview/graph jobs."
 }
 
 #[derive(Debug, Clone)]
@@ -1554,7 +1692,7 @@ fn cmd_batch_command(args: &BatchArgs) -> Result<i32> {
             println!("{}", batch_help_text());
             Ok(0)
         }
-        Some("run") => cmd_batch_run(&items[1..]),
+        Some("run") | Some("render") => cmd_batch_run(&items[1..]),
         Some("validate") => cmd_batch_validate(&items[1..]),
         Some(_) => {
             if items.len() != 1 {
@@ -1625,8 +1763,8 @@ fn parse_batch_run_args(rest: &[String]) -> Result<Option<BatchRunArgs>> {
         }
         i += 1;
     }
-    let jobs_path =
-        jobs_path.ok_or_else(|| GlazeError::usage("`glaze batch run` needs a jobs JSON path"))?;
+    let jobs_path = jobs_path
+        .ok_or_else(|| GlazeError::usage("`glaze batch run` needs a manifest JSON or TOML path"))?;
     let logs = if no_logs {
         None
     } else if let Some(dir) = logs_override {
@@ -3709,6 +3847,9 @@ fn cmd_preview3d(args: Preview3dArgs) -> Result<i32> {
         environment,
         light_yaw: args.light_yaw,
         light_pitch: args.light_pitch,
+        displacement_strength: args.displacement,
+        displacement_midlevel: args.midlevel,
+        mesh_density: args.density,
     };
     let t1 = Instant::now();
     let preview = glaze_render::write_mesh_preview_png(
@@ -3731,13 +3872,18 @@ fn cmd_preview3d(args: Preview3dArgs) -> Result<i32> {
             "render_seconds": t_render.as_secs_f64(),
             "adapter": preview.info.summary(),
             "software": preview.info.is_software(),
+            "displacement": {
+                "strength": settings.displacement_strength,
+                "midlevel": settings.displacement_midlevel,
+                "density": settings.mesh_density,
+            },
             "channels": ev.channels,
         });
         println!("{}", serde_json::to_string_pretty(&out).unwrap());
         return Ok(0);
     }
     println!(
-        "wrote {} ({}x{}, 3D PBR preview: {} / {}, light yaw {:.0} pitch {:.0}) in {:.2}s (eval) + {:.2}s (render) ({})",
+        "wrote {} ({}x{}, 3D PBR preview: {} / {}, light yaw {:.0} pitch {:.0}, displacement {:.3} midlevel {:.2} density {}) in {:.2}s (eval) + {:.2}s (render) ({})",
         args.out.display(),
         args.preview_size,
         args.preview_size,
@@ -3745,11 +3891,449 @@ fn cmd_preview3d(args: Preview3dArgs) -> Result<i32> {
         environment.as_str(),
         args.light_yaw,
         args.light_pitch,
+        settings.displacement_strength,
+        settings.displacement_midlevel,
+        settings.mesh_density,
         t_eval.as_secs_f32(),
         t_render.as_secs_f32(),
         preview.info.summary()
     );
     if preview.info.is_software() {
+        println!("note: the wgpu adapter is a software rasteriser; no hardware GPU acceleration was used.");
+    }
+    Ok(0)
+}
+
+fn cmd_library_builtin(
+    query: Option<&str>,
+    category: Option<&str>,
+    id: Option<&str>,
+    out: Option<&Path>,
+    json: bool,
+) -> Result<i32> {
+    if let Some(id) = id {
+        let project = builtin_library::load_builtin_project(id)?;
+        if let Some(dir) = out {
+            let path = builtin_library::export_builtin_project(id, dir)?;
+            if json {
+                let out = serde_json::json!({
+                    "id": id,
+                    "out": path.display().to_string(),
+                    "nodes": project.nodes.len(),
+                    "connections": project.connections.len(),
+                });
+                println!("{}", serde_json::to_string_pretty(&out).unwrap());
+            } else {
+                println!(
+                    "exported built-in material '{}' ({} nodes) -> {}",
+                    id,
+                    project.nodes.len(),
+                    path.display()
+                );
+            }
+        } else {
+            let text = project_to_json(&project)?;
+            print!("{text}");
+        }
+        return Ok(0);
+    }
+    let mut items = builtin_library::search_builtin(query.unwrap_or(""), category);
+    if let Some(cat) = category {
+        // An explicit category with no matches is a usage error so typos are visible.
+        let valid = items.iter().any(|m| m.category == cat.to_ascii_lowercase());
+        let known = builtin_library::builtin_materials()
+            .iter()
+            .any(|m| m.category == cat.to_ascii_lowercase());
+        if !valid && !known {
+            return Err(GlazeError::usage(format!(
+                "unknown material category '{cat}': use metals, wood, stone, fabric, terrain, glass, ceramic or organic"
+            )));
+        }
+        items.retain(|m| m.category == cat.to_ascii_lowercase());
+    }
+    if let Some(dir) = out {
+        std::fs::create_dir_all(dir)
+            .map_err(|e| GlazeError::io(format!("cannot create '{}': {e}", dir.display())))?;
+        let mut written = Vec::new();
+        for m in &items {
+            written.push(builtin_library::export_builtin_project(&m.id, dir)?);
+        }
+        if json {
+            let out = serde_json::json!({
+                "count": items.len(),
+                "out": dir.display().to_string(),
+                "files": written.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
+            });
+            println!("{}", serde_json::to_string_pretty(&out).unwrap());
+        } else {
+            for p in &written {
+                println!("wrote {}", p.display());
+            }
+            println!(
+                "Exported {} built-in material(s) to {}",
+                items.len(),
+                dir.display()
+            );
+        }
+        return Ok(0);
+    }
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "library": builtin_library::BUILTIN_LIBRARY_ID,
+                "pack_dir": builtin_library::builtin_pack_dir().display().to_string(),
+                "count": items.len(),
+                "materials": items,
+            }))
+            .unwrap()
+        );
+    } else {
+        println!(
+            "Built-in material library: {} material(s) (pack {})",
+            items.len(),
+            builtin_library::BUILTIN_LIBRARY_ID
+        );
+        for m in &items {
+            println!(
+                "  {:<20} {:<8} {}  [{}]",
+                m.id,
+                m.category,
+                m.name,
+                m.tags.join(", ")
+            );
+            println!("      {}", m.description);
+        }
+        if items.is_empty() {
+            println!("  no materials matched.");
+        }
+        println!(
+            "Open with `glaze library builtin --id <id> --out DIR` to get an editable .glaze file."
+        );
+    }
+    Ok(0)
+}
+
+fn cmd_mesh(args: MeshArgs) -> Result<i32> {
+    let format = args.format.trim().to_ascii_lowercase();
+    if !matches!(format.as_str(), "obj" | "gltf" | "both") {
+        return Err(GlazeError::usage(format!(
+            "unknown mesh format '{}': use obj, gltf or both",
+            args.format
+        )));
+    }
+    let mesh = PreviewMesh::parse(&args.mesh).ok_or_else(|| {
+        GlazeError::usage(format!(
+            "unknown mesh '{}': use sphere, plane or cube",
+            args.mesh
+        ))
+    })?;
+    let conv = NormalConvention::parse(&args.normal)?;
+    let project = load_validated(&args.file)?;
+    let ev = evaluate_auto(&project, args.size)?;
+    let settings = Preview3dSettings {
+        mesh,
+        environment: PreviewEnvironment::Studio,
+        light_yaw: -35.0,
+        light_pitch: 40.0,
+        displacement_strength: args.displacement,
+        displacement_midlevel: args.midlevel,
+        mesh_density: args.density,
+    };
+    let name = args.name.clone().unwrap_or_else(|| project.name.clone());
+    let mut reports: Vec<MeshExportReport> = Vec::new();
+    if format == "obj" || format == "both" {
+        reports.push(export_mesh_obj(
+            &ev.material,
+            conv,
+            settings,
+            &args.out,
+            &name,
+        )?);
+    }
+    if format == "gltf" || format == "both" {
+        reports.push(export_mesh_gltf(
+            &ev.material,
+            conv,
+            settings,
+            &args.out,
+            &name,
+        )?);
+    }
+    if args.json {
+        let out = serde_json::json!({
+            "out_dir": args.out.display().to_string(),
+            "material": name,
+            "mesh": mesh.as_str(),
+            "displacement": {
+                "strength": settings.displacement_strength,
+                "midlevel": settings.displacement_midlevel,
+                "density": settings.mesh_density,
+            },
+            "normal_convention": conv.as_str(),
+            "reports": reports,
+        });
+        println!("{}", serde_json::to_string_pretty(&out).unwrap());
+        return Ok(0);
+    }
+    for r in &reports {
+        println!(
+            "wrote {} ({}, {} vertices, {} triangles, displaced: {}) -> {}",
+            r.format,
+            r.mesh,
+            r.vertices,
+            r.triangles,
+            r.displaced,
+            args.out.display()
+        );
+        println!("  files: {}", r.files.join(", "));
+        println!("  {}", r.notes);
+    }
+    Ok(0)
+}
+
+fn ffmpeg_bin() -> Result<std::path::PathBuf> {
+    let candidate = std::env::var("GLAZE_FFMPEG").unwrap_or_else(|_| "ffmpeg".to_string());
+    let output = std::process::Command::new(&candidate)
+        .arg("-version")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+    match output {
+        Ok(s) if s.success() => Ok(std::path::PathBuf::from(candidate)),
+        Ok(_) => Err(GlazeError::usage(format!(
+            "ffmpeg at '{candidate}' failed to run; set GLAZE_FFMPEG to a working ffmpeg binary"
+        ))),
+        Err(_) => Err(GlazeError::usage(
+            "ffmpeg was not found on PATH; install ffmpeg (or set GLAZE_FFMPEG) to encode MP4/GIF, or use --format png for the PNG sequence",
+        )),
+    }
+}
+
+fn run_ffmpeg(bin: &Path, args: &[String]) -> Result<()> {
+    let output = std::process::Command::new(bin)
+        .args(args)
+        .output()
+        .map_err(|e| GlazeError::io(format!("cannot run ffmpeg: {e}")))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let tail: Vec<&str> = stderr.lines().rev().take(8).collect();
+        let tail: Vec<&str> = tail.into_iter().rev().collect();
+        return Err(GlazeError::io(format!(
+            "ffmpeg failed ({}): {}",
+            output.status,
+            tail.join(" | ")
+        )));
+    }
+    Ok(())
+}
+
+fn slug_name(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.chars() {
+        if c.is_ascii_alphanumeric() {
+            out.push(c.to_ascii_lowercase());
+        } else if !out.ends_with('_') && !out.is_empty() {
+            out.push('_');
+        }
+    }
+    let out = out.trim_matches('_').to_string();
+    if out.is_empty() {
+        "material".to_string()
+    } else {
+        out
+    }
+}
+
+fn cmd_animate(args: AnimateArgs) -> Result<i32> {
+    let format = args.format.trim().to_ascii_lowercase();
+    if !matches!(format.as_str(), "png" | "mp4" | "gif" | "all") {
+        return Err(GlazeError::usage(format!(
+            "unknown animation format '{}': use png, mp4, gif or all",
+            args.format
+        )));
+    }
+    let mesh = PreviewMesh::parse(&args.mesh).ok_or_else(|| {
+        GlazeError::usage(format!(
+            "unknown mesh '{}': use sphere, plane or cube",
+            args.mesh
+        ))
+    })?;
+    let environment = PreviewEnvironment::parse(&args.env).ok_or_else(|| {
+        GlazeError::usage(format!(
+            "unknown environment '{}': use studio or outdoor",
+            args.env
+        ))
+    })?;
+    let conv = NormalConvention::parse(&args.normal)?;
+    let project = load_validated(&args.file)?;
+    let anim = project.animation.as_ref().ok_or_else(|| {
+        GlazeError::usage(
+            "project has no animation timeline; add keyframes in the editor Timeline or the project `animation` field",
+        )
+    })?;
+    let fps = args.fps.unwrap_or(anim.fps);
+    if !(1..=120).contains(&fps) {
+        return Err(GlazeError::usage(format!(
+            "fps {fps} is outside the allowed range 1..=120"
+        )));
+    }
+    let frames = args
+        .frames
+        .unwrap_or_else(|| ((anim.duration * fps as f32).round() as usize).max(1));
+    if frames == 0 || frames > 2000 {
+        return Err(GlazeError::usage(format!(
+            "frame count {frames} is outside the allowed range 1..=2000"
+        )));
+    }
+    let need_mp4 = format == "mp4" || format == "all";
+    let need_gif = format == "gif" || format == "all";
+    let ffmpeg = if need_mp4 || need_gif {
+        Some(ffmpeg_bin()?)
+    } else {
+        None
+    };
+    let frames_dir = args.out.join("frames");
+    std::fs::create_dir_all(&frames_dir)
+        .map_err(|e| GlazeError::io(format!("cannot create '{}': {e}", frames_dir.display())))?;
+    let settings = Preview3dSettings {
+        mesh,
+        environment,
+        light_yaw: args.light_yaw,
+        light_pitch: args.light_pitch,
+        displacement_strength: args.displacement,
+        displacement_midlevel: args.midlevel,
+        mesh_density: args.density,
+    };
+    let t0 = Instant::now();
+    let mut eval_total = 0.0f64;
+    let mut render_total = 0.0f64;
+    let mut adapter = String::new();
+    let mut software = false;
+    let mut frame_files = Vec::new();
+    for i in 0..frames {
+        let time = if anim.looped {
+            i as f32 / fps as f32
+        } else if frames <= 1 {
+            0.0
+        } else {
+            i as f32 / (frames - 1) as f32 * anim.duration
+        };
+        let frame_project = apply_animation(&project, time);
+        let te = Instant::now();
+        let ev = evaluate_auto(&frame_project, args.size)?;
+        eval_total += te.elapsed().as_secs_f64();
+        let path = frames_dir.join(format!("frame_{i:04}.png"));
+        let tr = Instant::now();
+        let preview = glaze_render::write_mesh_preview_png(
+            &path,
+            &ev.material,
+            conv,
+            settings,
+            args.preview_size,
+            args.preview_size,
+        )?;
+        render_total += tr.elapsed().as_secs_f64();
+        adapter = preview.info.summary();
+        software = preview.info.is_software();
+        frame_files.push(path.display().to_string());
+    }
+    let slug = slug_name(&project.name);
+    let pattern = frames_dir.join("frame_%04d.png");
+    let mut outputs: Vec<String> = Vec::new();
+    let mut mp4_path: Option<PathBuf> = None;
+    let mut gif_path: Option<PathBuf> = None;
+    if let Some(bin) = &ffmpeg {
+        if need_mp4 {
+            let mp4 = args.out.join(format!("{slug}.mp4"));
+            let ffargs = vec![
+                "-y".to_string(),
+                "-hide_banner".to_string(),
+                "-loglevel".to_string(),
+                "error".to_string(),
+                "-framerate".to_string(),
+                fps.to_string(),
+                "-i".to_string(),
+                pattern.display().to_string(),
+                "-c:v".to_string(),
+                "libx264".to_string(),
+                "-pix_fmt".to_string(),
+                "yuv420p".to_string(),
+                "-movflags".to_string(),
+                "+faststart".to_string(),
+                mp4.display().to_string(),
+            ];
+            run_ffmpeg(bin, &ffargs)?;
+            outputs.push(mp4.display().to_string());
+            mp4_path = Some(mp4);
+        }
+        if need_gif {
+            let gif = args.out.join(format!("{slug}.gif"));
+            let vf = format!(
+                "fps={fps},scale=trunc(iw/2)*2:trunc(ih/2)*2:flags=lanczos,split[s0][s1];[s0]palettegen=max_colors=160[p];[s1][p]paletteuse=dither=bayer"
+            );
+            let ffargs = vec![
+                "-y".to_string(),
+                "-hide_banner".to_string(),
+                "-loglevel".to_string(),
+                "error".to_string(),
+                "-framerate".to_string(),
+                fps.to_string(),
+                "-i".to_string(),
+                pattern.display().to_string(),
+                "-vf".to_string(),
+                vf,
+                "-loop".to_string(),
+                "0".to_string(),
+                gif.display().to_string(),
+            ];
+            run_ffmpeg(bin, &ffargs)?;
+            outputs.push(gif.display().to_string());
+            gif_path = Some(gif);
+        }
+    }
+    let total = t0.elapsed().as_secs_f64();
+    if args.json {
+        let out = serde_json::json!({
+            "out_dir": args.out.display().to_string(),
+            "project": args.file.display().to_string(),
+            "frames": frames,
+            "fps": fps,
+            "duration": anim.duration,
+            "looped": anim.looped,
+            "tracks": anim.tracks.len(),
+            "preview_size": args.preview_size,
+            "frame_pattern": pattern.display().to_string(),
+            "frames_dir": frames_dir.display().to_string(),
+            "mp4": mp4_path.as_ref().map(|p| p.display().to_string()),
+            "gif": gif_path.as_ref().map(|p| p.display().to_string()),
+            "files": outputs,
+            "eval_seconds": eval_total,
+            "render_seconds": render_total,
+            "total_seconds": total,
+            "adapter": adapter,
+            "software": software,
+        });
+        println!("{}", serde_json::to_string_pretty(&out).unwrap());
+        return Ok(0);
+    }
+    println!(
+        "rendered {} frame(s) at {} fps to {} ({}x{}, {} tracks) in {:.2}s (eval {:.2}s, render {:.2}s)",
+        frames,
+        fps,
+        frames_dir.display(),
+        args.preview_size,
+        args.preview_size,
+        anim.tracks.len(),
+        total,
+        eval_total,
+        render_total
+    );
+    for f in &outputs {
+        println!("  wrote {f}");
+    }
+    println!("  adapter: {adapter}");
+    if software {
         println!("note: the wgpu adapter is a software rasteriser; no hardware GPU acceleration was used.");
     }
     Ok(0)

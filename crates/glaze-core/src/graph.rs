@@ -213,6 +213,9 @@ pub struct Project {
     /// Saved group definitions (format version 3+).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub groups: Vec<Group>,
+    /// Optional timeline animation of numeric node parameters (v1.7.0+).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub animation: Option<crate::animation::Animation>,
 }
 
 impl Project {
@@ -229,6 +232,7 @@ impl Project {
             connections: Vec::new(),
             layers: Vec::new(),
             groups: Vec::new(),
+            animation: None,
         }
     }
 
@@ -788,6 +792,10 @@ impl Project {
             }
         }
         errors.extend(cycle_errors);
+
+        if let Some(animation) = &self.animation {
+            errors.extend(animation.validate(self));
+        }
 
         errors
     }

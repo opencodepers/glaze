@@ -1,0 +1,165 @@
+{
+  "format": "glaze",
+  "version": 3,
+  "name": "Cork",
+  "description": "Natural cork with warm tan granules, small lenticel pores and a soft matte surface.",
+  "resolution": 512,
+  "seed": 151,
+  "nodes": [
+    {
+      "id": "grain",
+      "type": "fbm",
+      "params": {
+        "scale": 9,
+        "octaves": 5,
+        "gain": 0.55,
+        "seed": 151,
+        "contrast": 1.4
+      }
+    },
+    {
+      "id": "cells",
+      "type": "voronoi",
+      "params": {
+        "scale": 22,
+        "seed": 152,
+        "jitter": 0.95,
+        "mode": "cell",
+        "contrast": 1.15
+      }
+    },
+    {
+      "id": "cork_height",
+      "type": "blend_gray",
+      "params": {
+        "mode": "overlay",
+        "opacity": 0.5
+      }
+    },
+    {
+      "id": "color_ramp",
+      "type": "color_ramp",
+      "params": {
+        "stops": "0:#8a5f3c;0.35:#b48456;0.65:#d0a574;0.85:#e2bf91;1:#f0d7ad",
+        "mode": "smooth"
+      }
+    },
+    {
+      "id": "pores",
+      "type": "voronoi",
+      "params": {
+        "scale": 36,
+        "seed": 153,
+        "jitter": 1.0,
+        "mode": "f1",
+        "contrast": 1.3
+      }
+    },
+    {
+      "id": "rough_noise",
+      "type": "fbm",
+      "params": {
+        "scale": 14,
+        "octaves": 3,
+        "gain": 0.5,
+        "seed": 154,
+        "contrast": 1.0
+      }
+    },
+    {
+      "id": "rough_levels",
+      "type": "levels",
+      "params": {
+        "in_low": 0.1,
+        "in_high": 0.9,
+        "gamma": 1.0,
+        "out_low": 0.76,
+        "out_high": 0.94
+      }
+    },
+    {
+      "id": "metal",
+      "type": "uniform",
+      "params": {
+        "value": 0.0
+      }
+    },
+    {
+      "id": "ao_gen",
+      "type": "ambient_occlusion",
+      "params": {
+        "radius": 5.0,
+        "intensity": 2.0
+      }
+    },
+    {
+      "id": "material",
+      "type": "material",
+      "params": {
+        "normal_strength": 3.2
+      }
+    }
+  ],
+  "connections": [
+    {
+      "from_node": "grain",
+      "from_port": "out",
+      "to_node": "cork_height",
+      "to_port": "a"
+    },
+    {
+      "from_node": "cells",
+      "from_port": "out",
+      "to_node": "cork_height",
+      "to_port": "b"
+    },
+    {
+      "from_node": "cork_height",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "height"
+    },
+    {
+      "from_node": "cells",
+      "from_port": "out",
+      "to_node": "color_ramp",
+      "to_port": "in"
+    },
+    {
+      "from_node": "color_ramp",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "base_color"
+    },
+    {
+      "from_node": "rough_noise",
+      "from_port": "out",
+      "to_node": "rough_levels",
+      "to_port": "in"
+    },
+    {
+      "from_node": "rough_levels",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "roughness"
+    },
+    {
+      "from_node": "metal",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "metallic"
+    },
+    {
+      "from_node": "cork_height",
+      "from_port": "out",
+      "to_node": "ao_gen",
+      "to_port": "height"
+    },
+    {
+      "from_node": "ao_gen",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "ao"
+    }
+  ]
+}

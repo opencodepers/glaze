@@ -1,0 +1,507 @@
+{
+  "format": "glaze",
+  "version": 1,
+  "name": "Rusted Metal",
+  "description": "Dark steel plates with brushed scratches and spreading ragged corrosion.",
+  "resolution": 1024,
+  "seed": 303,
+  "nodes": [
+    {
+      "id": "dent_warp",
+      "type": "value_noise",
+      "params": {
+        "contrast": 1.2,
+        "scale": 2,
+        "seed": 41
+      }
+    },
+    {
+      "id": "panel_raw",
+      "type": "tiles",
+      "params": {
+        "bevel": 0.018,
+        "cols": 2,
+        "gap": 0.008,
+        "roundness": 0.035,
+        "rows": 2,
+        "seed": 43,
+        "variation": 0.05
+      }
+    },
+    {
+      "id": "panels",
+      "type": "warp",
+      "params": {
+        "amount": 0.003
+      }
+    },
+    {
+      "id": "rust_field",
+      "type": "fbm",
+      "params": {
+        "contrast": 1.7,
+        "gain": 0.58,
+        "octaves": 6,
+        "scale": 3,
+        "seed": 45
+      }
+    },
+    {
+      "id": "rust_warp_raw",
+      "type": "turbulence",
+      "params": {
+        "contrast": 1.6,
+        "gain": 0.55,
+        "octaves": 4,
+        "scale": 8,
+        "seed": 46
+      }
+    },
+    {
+      "id": "rust_field_warped",
+      "type": "warp",
+      "params": {
+        "amount": 0.03
+      }
+    },
+    {
+      "id": "rust_mask",
+      "type": "levels",
+      "params": {
+        "gamma": 1.3,
+        "in_high": 0.69,
+        "in_low": 0.55,
+        "out_high": 1.0,
+        "out_low": 0.0
+      }
+    },
+    {
+      "id": "rust_fine",
+      "type": "turbulence",
+      "params": {
+        "contrast": 1.6,
+        "gain": 0.55,
+        "octaves": 4,
+        "scale": 20,
+        "seed": 47
+      }
+    },
+    {
+      "id": "rust_texture",
+      "type": "voronoi",
+      "params": {
+        "contrast": 1.3,
+        "jitter": 1.0,
+        "mode": "f2-f1",
+        "scale": 14,
+        "seed": 49
+      }
+    },
+    {
+      "id": "rust_blend",
+      "type": "blend_gray",
+      "params": {
+        "mode": "overlay",
+        "opacity": 0.35
+      }
+    },
+    {
+      "id": "height_rust",
+      "type": "blend_gray",
+      "params": {
+        "mode": "add",
+        "opacity": 0.1
+      }
+    },
+    {
+      "id": "height",
+      "type": "blend_gray",
+      "params": {
+        "mode": "overlay",
+        "opacity": 0.45
+      }
+    },
+    {
+      "id": "steel_base",
+      "type": "color_ramp",
+      "params": {
+        "mode": "smooth",
+        "stops": "0:#1b1e22;0.45:#343a41;0.72:#566069;0.9:#7b858f;1:#939da7"
+      }
+    },
+    {
+      "id": "brush_raw",
+      "type": "turbulence",
+      "params": {
+        "contrast": 2.0,
+        "gain": 0.5,
+        "octaves": 3,
+        "scale": 26,
+        "seed": 51
+      }
+    },
+    {
+      "id": "brush",
+      "type": "directional_blur",
+      "params": {
+        "angle": 0,
+        "radius": 8,
+        "samples": 21
+      }
+    },
+    {
+      "id": "brush_color",
+      "type": "color_ramp",
+      "params": {
+        "mode": "linear",
+        "stops": "0:#2a3036;0.5:#77818b;1:#d3dae0"
+      }
+    },
+    {
+      "id": "steel_final",
+      "type": "blend",
+      "params": {
+        "mode": "soft_light",
+        "opacity": 0.5
+      }
+    },
+    {
+      "id": "rust_color",
+      "type": "color_ramp",
+      "params": {
+        "mode": "smooth",
+        "stops": "0:#2a140c;0.25:#542813;0.45:#7c3b1c;0.62:#9a4b23;0.78:#b15f30;0.9:#bf7441;1:#cc8851"
+      }
+    },
+    {
+      "id": "rust_rim",
+      "type": "color_ramp",
+      "params": {
+        "mode": "smooth",
+        "stops": "0:#2a130c;0.35:#5c2815;0.65:#8a421f;0.85:#aa572b;1:#c4733b"
+      }
+    },
+    {
+      "id": "rust_mix",
+      "type": "blend",
+      "params": {
+        "mode": "soft_light",
+        "opacity": 0.5
+      }
+    },
+    {
+      "id": "basecolor",
+      "type": "blend",
+      "params": {
+        "mode": "mix",
+        "opacity": 1.0
+      }
+    },
+    {
+      "id": "steel_rough0",
+      "type": "levels",
+      "params": {
+        "gamma": 0.9,
+        "in_high": 0.9,
+        "in_low": 0.2,
+        "out_high": 0.28,
+        "out_low": 0.58
+      }
+    },
+    {
+      "id": "steel_rough",
+      "type": "blend_gray",
+      "params": {
+        "mode": "add",
+        "opacity": 0.12
+      }
+    },
+    {
+      "id": "rust_rough",
+      "type": "levels",
+      "params": {
+        "gamma": 1.0,
+        "in_high": 0.85,
+        "in_low": 0.15,
+        "out_high": 0.97,
+        "out_low": 0.78
+      }
+    },
+    {
+      "id": "roughness",
+      "type": "blend_gray",
+      "params": {
+        "mode": "mix",
+        "opacity": 1.0
+      }
+    },
+    {
+      "id": "metallic",
+      "type": "invert",
+      "params": {}
+    },
+    {
+      "id": "ao",
+      "type": "ambient_occlusion",
+      "params": {
+        "intensity": 3.0,
+        "radius": 8
+      }
+    },
+    {
+      "id": "material",
+      "type": "material",
+      "params": {
+        "normal_strength": 7.0
+      }
+    }
+  ],
+  "connections": [
+    {
+      "from_node": "panel_raw",
+      "from_port": "out",
+      "to_node": "panels",
+      "to_port": "image"
+    },
+    {
+      "from_node": "dent_warp",
+      "from_port": "out",
+      "to_node": "panels",
+      "to_port": "warp_x"
+    },
+    {
+      "from_node": "rust_field",
+      "from_port": "out",
+      "to_node": "rust_field_warped",
+      "to_port": "image"
+    },
+    {
+      "from_node": "rust_warp_raw",
+      "from_port": "out",
+      "to_node": "rust_field_warped",
+      "to_port": "warp_x"
+    },
+    {
+      "from_node": "rust_field_warped",
+      "from_port": "out",
+      "to_node": "rust_mask",
+      "to_port": "in"
+    },
+    {
+      "from_node": "rust_fine",
+      "from_port": "out",
+      "to_node": "rust_blend",
+      "to_port": "a"
+    },
+    {
+      "from_node": "rust_texture",
+      "from_port": "out",
+      "to_node": "rust_blend",
+      "to_port": "b"
+    },
+    {
+      "from_node": "panels",
+      "from_port": "out",
+      "to_node": "height_rust",
+      "to_port": "a"
+    },
+    {
+      "from_node": "rust_mask",
+      "from_port": "out",
+      "to_node": "height_rust",
+      "to_port": "b"
+    },
+    {
+      "from_node": "rust_mask",
+      "from_port": "out",
+      "to_node": "height_rust",
+      "to_port": "mask"
+    },
+    {
+      "from_node": "height_rust",
+      "from_port": "out",
+      "to_node": "height",
+      "to_port": "a"
+    },
+    {
+      "from_node": "rust_blend",
+      "from_port": "out",
+      "to_node": "height",
+      "to_port": "b"
+    },
+    {
+      "from_node": "rust_mask",
+      "from_port": "out",
+      "to_node": "height",
+      "to_port": "mask"
+    },
+    {
+      "from_node": "panels",
+      "from_port": "out",
+      "to_node": "steel_base",
+      "to_port": "in"
+    },
+    {
+      "from_node": "brush_raw",
+      "from_port": "out",
+      "to_node": "brush",
+      "to_port": "in"
+    },
+    {
+      "from_node": "brush",
+      "from_port": "out",
+      "to_node": "brush_color",
+      "to_port": "in"
+    },
+    {
+      "from_node": "steel_base",
+      "from_port": "out",
+      "to_node": "steel_final",
+      "to_port": "a"
+    },
+    {
+      "from_node": "brush_color",
+      "from_port": "out",
+      "to_node": "steel_final",
+      "to_port": "b"
+    },
+    {
+      "from_node": "rust_fine",
+      "from_port": "out",
+      "to_node": "rust_color",
+      "to_port": "in"
+    },
+    {
+      "from_node": "rust_mask",
+      "from_port": "out",
+      "to_node": "rust_rim",
+      "to_port": "in"
+    },
+    {
+      "from_node": "rust_color",
+      "from_port": "out",
+      "to_node": "rust_mix",
+      "to_port": "a"
+    },
+    {
+      "from_node": "rust_rim",
+      "from_port": "out",
+      "to_node": "rust_mix",
+      "to_port": "b"
+    },
+    {
+      "from_node": "rust_mask",
+      "from_port": "out",
+      "to_node": "rust_mix",
+      "to_port": "mask"
+    },
+    {
+      "from_node": "steel_final",
+      "from_port": "out",
+      "to_node": "basecolor",
+      "to_port": "a"
+    },
+    {
+      "from_node": "rust_mix",
+      "from_port": "out",
+      "to_node": "basecolor",
+      "to_port": "b"
+    },
+    {
+      "from_node": "rust_mask",
+      "from_port": "out",
+      "to_node": "basecolor",
+      "to_port": "mask"
+    },
+    {
+      "from_node": "panels",
+      "from_port": "out",
+      "to_node": "steel_rough0",
+      "to_port": "in"
+    },
+    {
+      "from_node": "steel_rough0",
+      "from_port": "out",
+      "to_node": "steel_rough",
+      "to_port": "a"
+    },
+    {
+      "from_node": "brush",
+      "from_port": "out",
+      "to_node": "steel_rough",
+      "to_port": "b"
+    },
+    {
+      "from_node": "panels",
+      "from_port": "out",
+      "to_node": "steel_rough",
+      "to_port": "mask"
+    },
+    {
+      "from_node": "rust_fine",
+      "from_port": "out",
+      "to_node": "rust_rough",
+      "to_port": "in"
+    },
+    {
+      "from_node": "steel_rough",
+      "from_port": "out",
+      "to_node": "roughness",
+      "to_port": "a"
+    },
+    {
+      "from_node": "rust_rough",
+      "from_port": "out",
+      "to_node": "roughness",
+      "to_port": "b"
+    },
+    {
+      "from_node": "rust_mask",
+      "from_port": "out",
+      "to_node": "roughness",
+      "to_port": "mask"
+    },
+    {
+      "from_node": "rust_mask",
+      "from_port": "out",
+      "to_node": "metallic",
+      "to_port": "in"
+    },
+    {
+      "from_node": "height",
+      "from_port": "out",
+      "to_node": "ao",
+      "to_port": "height"
+    },
+    {
+      "from_node": "basecolor",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "base_color"
+    },
+    {
+      "from_node": "height",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "height"
+    },
+    {
+      "from_node": "roughness",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "roughness"
+    },
+    {
+      "from_node": "metallic",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "metallic"
+    },
+    {
+      "from_node": "ao",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "ao"
+    }
+  ]
+}

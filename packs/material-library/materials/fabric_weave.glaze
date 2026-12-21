@@ -1,0 +1,287 @@
+{
+  "format": "glaze",
+  "version": 1,
+  "name": "Fabric Weave",
+  "description": "Indigo denim cloth in a diagonal twill weave with fibre fuzz.",
+  "resolution": 1024,
+  "seed": 505,
+  "nodes": [
+    {
+      "id": "twill",
+      "type": "wave",
+      "params": {
+        "angle": 45,
+        "frequency": 16,
+        "phase": 0.0,
+        "seed": 71,
+        "warp": 0.4,
+        "warp_scale": 4,
+        "wave_type": "sine"
+      }
+    },
+    {
+      "id": "warp_ribs",
+      "type": "wave",
+      "params": {
+        "angle": 0,
+        "frequency": 24,
+        "phase": 0.0,
+        "seed": 73,
+        "warp": 0.1,
+        "warp_scale": 7,
+        "wave_type": "sine"
+      }
+    },
+    {
+      "id": "weft_ribs",
+      "type": "wave",
+      "params": {
+        "angle": 90,
+        "frequency": 24,
+        "phase": 0.0,
+        "seed": 75,
+        "warp": 0.1,
+        "warp_scale": 7,
+        "wave_type": "sine"
+      }
+    },
+    {
+      "id": "threads",
+      "type": "blend_gray",
+      "params": {
+        "mode": "add",
+        "opacity": 0.55
+      }
+    },
+    {
+      "id": "cloth_hard",
+      "type": "blend_gray",
+      "params": {
+        "mode": "overlay",
+        "opacity": 0.4
+      }
+    },
+    {
+      "id": "cloth",
+      "type": "blur",
+      "params": {
+        "radius": 1.2
+      }
+    },
+    {
+      "id": "fiber",
+      "type": "fbm",
+      "params": {
+        "contrast": 1.9,
+        "gain": 0.6,
+        "octaves": 3,
+        "scale": 64,
+        "seed": 77
+      }
+    },
+    {
+      "id": "weave_tex",
+      "type": "blend_gray",
+      "params": {
+        "mode": "overlay",
+        "opacity": 0.45
+      }
+    },
+    {
+      "id": "slub",
+      "type": "value_noise",
+      "params": {
+        "contrast": 1.6,
+        "scale": 3,
+        "seed": 79
+      }
+    },
+    {
+      "id": "height",
+      "type": "blend_gray",
+      "params": {
+        "mode": "add",
+        "opacity": 0.08
+      }
+    },
+    {
+      "id": "fabric_ramp",
+      "type": "color_ramp",
+      "params": {
+        "mode": "smooth",
+        "stops": "0:#1a2638;0.25:#2a3c55;0.45:#3d5372;0.62:#536b8d;0.8:#6f88aa;1:#9fb4cf"
+      }
+    },
+    {
+      "id": "slub_color",
+      "type": "color_ramp",
+      "params": {
+        "mode": "linear",
+        "stops": "0:#182234;0.5:#44597a;1:#9eb1cc"
+      }
+    },
+    {
+      "id": "basecolor",
+      "type": "blend",
+      "params": {
+        "mode": "soft_light",
+        "opacity": 0.3
+      }
+    },
+    {
+      "id": "roughness",
+      "type": "levels",
+      "params": {
+        "gamma": 1.1,
+        "in_high": 0.9,
+        "in_low": 0.1,
+        "out_high": 0.74,
+        "out_low": 0.96
+      }
+    },
+    {
+      "id": "metallic",
+      "type": "uniform",
+      "params": {
+        "value": 0.0
+      }
+    },
+    {
+      "id": "ao",
+      "type": "ambient_occlusion",
+      "params": {
+        "intensity": 2.2,
+        "radius": 4
+      }
+    },
+    {
+      "id": "material",
+      "type": "material",
+      "params": {
+        "normal_strength": 3.5
+      }
+    }
+  ],
+  "connections": [
+    {
+      "from_node": "warp_ribs",
+      "from_port": "out",
+      "to_node": "threads",
+      "to_port": "a"
+    },
+    {
+      "from_node": "weft_ribs",
+      "from_port": "out",
+      "to_node": "threads",
+      "to_port": "b"
+    },
+    {
+      "from_node": "twill",
+      "from_port": "out",
+      "to_node": "cloth_hard",
+      "to_port": "a"
+    },
+    {
+      "from_node": "threads",
+      "from_port": "out",
+      "to_node": "cloth_hard",
+      "to_port": "b"
+    },
+    {
+      "from_node": "cloth_hard",
+      "from_port": "out",
+      "to_node": "cloth",
+      "to_port": "in"
+    },
+    {
+      "from_node": "cloth",
+      "from_port": "out",
+      "to_node": "weave_tex",
+      "to_port": "a"
+    },
+    {
+      "from_node": "fiber",
+      "from_port": "out",
+      "to_node": "weave_tex",
+      "to_port": "b"
+    },
+    {
+      "from_node": "weave_tex",
+      "from_port": "out",
+      "to_node": "height",
+      "to_port": "a"
+    },
+    {
+      "from_node": "slub",
+      "from_port": "out",
+      "to_node": "height",
+      "to_port": "b"
+    },
+    {
+      "from_node": "weave_tex",
+      "from_port": "out",
+      "to_node": "fabric_ramp",
+      "to_port": "in"
+    },
+    {
+      "from_node": "slub",
+      "from_port": "out",
+      "to_node": "slub_color",
+      "to_port": "in"
+    },
+    {
+      "from_node": "fabric_ramp",
+      "from_port": "out",
+      "to_node": "basecolor",
+      "to_port": "a"
+    },
+    {
+      "from_node": "slub_color",
+      "from_port": "out",
+      "to_node": "basecolor",
+      "to_port": "b"
+    },
+    {
+      "from_node": "weave_tex",
+      "from_port": "out",
+      "to_node": "roughness",
+      "to_port": "in"
+    },
+    {
+      "from_node": "height",
+      "from_port": "out",
+      "to_node": "ao",
+      "to_port": "height"
+    },
+    {
+      "from_node": "basecolor",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "base_color"
+    },
+    {
+      "from_node": "height",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "height"
+    },
+    {
+      "from_node": "roughness",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "roughness"
+    },
+    {
+      "from_node": "metallic",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "metallic"
+    },
+    {
+      "from_node": "ao",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "ao"
+    }
+  ]
+}

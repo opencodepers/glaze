@@ -1,0 +1,164 @@
+{
+  "format": "glaze",
+  "version": 3,
+  "name": "Tree Bark",
+  "description": "Deeply furrowed tree bark with vertical ridges, mossy crevices and a dry matte surface.",
+  "resolution": 512,
+  "seed": 141,
+  "nodes": [
+    {
+      "id": "ridge_wave",
+      "type": "wave",
+      "params": {
+        "frequency": 14,
+        "angle": 90,
+        "phase": 0.0,
+        "wave_type": "sine",
+        "warp": 0.7,
+        "warp_scale": 5
+      }
+    },
+    {
+      "id": "crevice_noise",
+      "type": "fbm",
+      "params": {
+        "scale": 16,
+        "octaves": 5,
+        "gain": 0.58,
+        "seed": 141,
+        "contrast": 1.5
+      }
+    },
+    {
+      "id": "bark_height",
+      "type": "blend_gray",
+      "params": {
+        "mode": "overlay",
+        "opacity": 0.6
+      }
+    },
+    {
+      "id": "color_noise",
+      "type": "turbulence",
+      "params": {
+        "scale": 7,
+        "octaves": 5,
+        "gain": 0.55,
+        "seed": 142,
+        "contrast": 1.4
+      }
+    },
+    {
+      "id": "color_ramp",
+      "type": "color_ramp",
+      "params": {
+        "stops": "0:#2a1d14;0.3:#4a3524;0.6:#6e5036;0.85:#8f6d4a;1:#b58d62",
+        "mode": "smooth"
+      }
+    },
+    {
+      "id": "rough_noise",
+      "type": "value_noise",
+      "params": {
+        "scale": 12,
+        "seed": 143,
+        "contrast": 1.2
+      }
+    },
+    {
+      "id": "rough_levels",
+      "type": "levels",
+      "params": {
+        "in_low": 0.1,
+        "in_high": 0.9,
+        "gamma": 1.0,
+        "out_low": 0.82,
+        "out_high": 0.97
+      }
+    },
+    {
+      "id": "metal",
+      "type": "uniform",
+      "params": {
+        "value": 0.0
+      }
+    },
+    {
+      "id": "ao_gen",
+      "type": "ambient_occlusion",
+      "params": {
+        "radius": 10.0,
+        "intensity": 3.2
+      }
+    },
+    {
+      "id": "material",
+      "type": "material",
+      "params": {
+        "normal_strength": 6.0
+      }
+    }
+  ],
+  "connections": [
+    {
+      "from_node": "ridge_wave",
+      "from_port": "out",
+      "to_node": "bark_height",
+      "to_port": "a"
+    },
+    {
+      "from_node": "crevice_noise",
+      "from_port": "out",
+      "to_node": "bark_height",
+      "to_port": "b"
+    },
+    {
+      "from_node": "bark_height",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "height"
+    },
+    {
+      "from_node": "color_noise",
+      "from_port": "out",
+      "to_node": "color_ramp",
+      "to_port": "in"
+    },
+    {
+      "from_node": "color_ramp",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "base_color"
+    },
+    {
+      "from_node": "rough_noise",
+      "from_port": "out",
+      "to_node": "rough_levels",
+      "to_port": "in"
+    },
+    {
+      "from_node": "rough_levels",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "roughness"
+    },
+    {
+      "from_node": "metal",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "metallic"
+    },
+    {
+      "from_node": "bark_height",
+      "from_port": "out",
+      "to_node": "ao_gen",
+      "to_port": "height"
+    },
+    {
+      "from_node": "ao_gen",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "ao"
+    }
+  ]
+}

@@ -965,6 +965,30 @@ fn parse_pair(text: &str) -> Option<(f32, f32)> {
     }
 }
 
+/// Parse spline control points `x,y;x,y;...`. Returns an evaluation error when fewer
+/// than two points are present or a pair is malformed.
+fn parse_spline_points(text: &str) -> Result<Vec<(f32, f32)>> {
+    let mut pts = Vec::new();
+    for part in text.split(';') {
+        let trimmed = part.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Some((x, y)) = parse_pair(trimmed) else {
+            return Err(GlazeError::evaluation(format!(
+                "spline points must be x,y pairs separated by ';', got '{trimmed}'"
+            )));
+        };
+        pts.push((x, y));
+    }
+    if pts.len() < 2 {
+        return Err(GlazeError::evaluation(
+            "spline needs at least two control points in 'points' (format x,y;x,y)".to_string(),
+        ));
+    }
+    Ok(pts)
+}
+
 /// Parse closed cubic bezier shapes and flatten them into polygons.
 /// Shapes are separated by `|`; each shape is a loop of `x,y` anchors separated by `;`.
 /// Every segment is a cubic bezier with Catmull-Rom style tangents.
@@ -3067,6 +3091,314 @@ fn eval_node<'a>(
                 out.rgba_data_mut()[i] = [rgb[0], rgb[1], rgb[2], 1.0];
             }
             out
+        }
+        "spline" => {
+            let pts = parse_spline_points(p.text("points"))?;
+            let width = p.float("width");
+            let soft = p.float("softness");
+            let samples = p.int("samples").max(2) as usize;
+            let segs = pts.len() - 1;
+            let steps = (samples / segs).max(2);
+            let mut poly: Vec<(f32, f32)> = Vec::with_capacity(segs * steps + 1);
+            for i in 0..segs {
+                let p0 = if i == 0 { pts[0] } else { pts[i - 1] };
+                let p1 = pts[i];
+                let p2 = pts[i + 1];
+                let p3 = if i + 2 < pts.len() {
+                    pts[i + 2]
+                } else {
+                    pts[segs]
+                };
+                for s_i in 0..steps {
+                    let t = s_i as f32 / steps as f32;
+                    let t2 = t * t;
+                    let t3 = t2 * t;
+                    let x = 0.5
+                        * ((2.0 * p1.0)
+                            + (-p0.0 + p2.0) * t
+                            + (2.0 * p0.0 - 5.0 * p1.0 + 4.0 * p2.0 - p3.0) * t2
+                            + (-p0.0 + 3.0 * p1.0 - 3.0 * p2.0 + p3.0) * t3);
+                    let y = 0.5
+                        * ((2.0 * p1.1)
+                            + (-p0.1 + p2.1) * t
+                            + (2.0 * p0.1 - 5.0 * p1.1 + 4.0 * p2.1 - p3.1) * t2
+                            + (-p0.1 + 3.0 * p1.1 - 3.0 * p2.1 + p3.1) * t3);
+                    poly.push((x.rem_euclid(1.0), y.rem_euclid(1.0)));
+                }
+            }
+            poly.push(pts[segs]);
+            let mut img = Image::new_gray(w, h, 0.0);
+            let data = img.gray_data_mut();
+            let mut idx = 0usize;
+            for y in 0..h {
+                let v = (y as f32 + 0.5) / h as f32;
+                for x in 0..w {
+                    let u = (x as f32 + 0.5) / w as f32;
+                    let mut best = f32::MAX;
+                    for seg in poly.windows(2) {
+                        let ax = seg[0].0;
+                        let ay = seg[0].1;
+                        let mut bx = seg[1].0 - ax;
+                        let mut by = seg[1].1 - ay;
+                        bx -= bx.round();
+                        by -= by.round();
+                        let mut px = u - ax;
+                        let mut py = v - ay;
+                        px -= px.round();
+                        py -= py.round();
+                        let len2 = bx * bx + by * by;
+                        let t = if len2 > 1e-12 {
+                            ((px * bx + py * by) / len2).clamp(0.0, 1.0)
+                        } else {
+                            0.0
+                        };
+                        let dx = px - bx * t;
+                        let dy = py - by * t;
+                        let d = dx.hypot(dy);
+                        if d < best {
+                            best = d;
+                        }
+                    }
+                    let m = if best <= width {
+                        1.0
+                    } else if best >= width + soft {
+                        0.0
+                    } else {
+                        smoothstep(width + soft, width, best)
+                    };
+                    data[idx] = m;
+                    idx += 1;
+                }
+            }
+            return Ok(vec![img]);
+        }
+        "polygon" => {
+            let cols = p.int("cols") as f32;
+            let rows = p.int("rows") as f32;
+            let sides = p.int("sides") as i32;
+            let radius = p.float("radius");
+            let base_rot = p.float("rotation").to_radians();
+            let soft = p.float("softness");
+            let variation = p.float("variation");
+            let s0 = seed(p.int("seed"));
+            let apothem = radius * (std::f32::consts::PI / sides as f32).cos();
+            let sector = TAU / sides as f32;
+            gray(&|u, v| {
+                let cx = (u * cols).floor() as i32;
+                let cy = (v * rows).floor() as i32;
+                let fx = frac(u * cols) - 0.5;
+                let fy = frac(v * rows) - 0.5;
+                let r1 = (hash_cell(cx, cy, 4096, s0) & 0xffff) as f32 / 65535.0;
+                let r2 = ((hash_cell(cx, cy, 4096, s0 ^ 0x51ed) >> 16) & 0xffff) as f32 / 65535.0;
+                let rot = base_rot + variation * (r1 - 0.5) * TAU;
+                let sc = 1.0 - variation * 0.5 * r2;
+                let (sr, cr) = rot.sin_cos();
+                let rx = fx * cr - fy * sr;
+                let ry = fx * sr + fy * cr;
+                let ang = ry.atan2(rx);
+                let local = (ang + sector * 0.5).rem_euclid(sector) - sector * 0.5;
+                let d = (rx.hypot(ry) * local.cos() - apothem * sc) / cols.max(rows);
+                let sft = soft.max(1e-5);
+                smoothstep(sft, -sft, d)
+            })
+        }
+        "normal_to_height" => {
+            let normal = req("normal")?.to_rgba();
+            let strength = p.float("strength");
+            let iterations = p.int("iterations").max(1) as usize;
+            let n = w * h;
+            let mut gx = vec![0.0f32; n];
+            let mut gy = vec![0.0f32; n];
+            for i in 0..n {
+                let c = normal.rgba_data()[i];
+                let nx = c[0] * 2.0 - 1.0;
+                let ny = c[1] * 2.0 - 1.0;
+                let nz = (c[2] * 2.0 - 1.0).max(0.05);
+                gx[i] = -nx / nz;
+                gy[i] = ny / nz;
+            }
+            let mut div = vec![0.0f32; n];
+            for y in 0..h {
+                for x in 0..w {
+                    let xm = (x + w - 1) % w;
+                    let xp = (x + 1) % w;
+                    let ym = (y + h - 1) % h;
+                    let yp = (y + 1) % h;
+                    let ddx = (gx[y * w + xp] - gx[y * w + xm]) * 0.5;
+                    let ddy = (gy[yp * w + x] - gy[ym * w + x]) * 0.5;
+                    div[y * w + x] = ddx + ddy;
+                }
+            }
+            let mut cur = vec![0.0f32; n];
+            let mut next = vec![0.0f32; n];
+            for _ in 0..iterations {
+                for y in 0..h {
+                    let ym = (y + h - 1) % h;
+                    let yp = (y + 1) % h;
+                    for x in 0..w {
+                        let xm = (x + w - 1) % w;
+                        let xp = (x + 1) % w;
+                        let sum =
+                            cur[y * w + xm] + cur[y * w + xp] + cur[ym * w + x] + cur[yp * w + x];
+                        next[y * w + x] = (sum - div[y * w + x]) * 0.25;
+                    }
+                }
+                std::mem::swap(&mut cur, &mut next);
+            }
+            let mut min = f32::MAX;
+            let mut max = f32::MIN;
+            for v in &cur {
+                min = min.min(*v);
+                max = max.max(*v);
+            }
+            let span = (max - min).max(1e-6);
+            let mut img = Image::new_gray(w, h, 0.5);
+            for i in 0..n {
+                let norm = (cur[i] - min) / span;
+                img.gray_data_mut()[i] = clamp01(0.5 + (norm - 0.5) * strength);
+            }
+            img
+        }
+        "thickness" => {
+            let img = req("height")?;
+            let radius = (p.int("radius") as f32 * scale).round().max(1.0) as isize;
+            let depth = p.float("depth");
+            let mut offsets: Vec<(isize, isize)> = Vec::new();
+            let stride = ((radius as f32 / 10.0).ceil().max(1.0)) as isize;
+            for dy in (-radius..=radius).step_by(stride as usize) {
+                for dx in (-radius..=radius).step_by(stride as usize) {
+                    if dx * dx + dy * dy <= radius * radius {
+                        offsets.push((dx, dy));
+                    }
+                }
+            }
+            let mut out = Image::new_gray(w, h, 0.0);
+            for y in 0..h {
+                for x in 0..w {
+                    let mut lo = 1.0f32;
+                    for (dx, dy) in &offsets {
+                        let nx = (x as isize + dx).rem_euclid(w as isize) as usize;
+                        let ny = (y as isize + dy).rem_euclid(h as isize) as usize;
+                        let inv = 1.0 - img.gray_data()[ny * w + nx];
+                        if inv < lo {
+                            lo = inv;
+                        }
+                    }
+                    out.gray_data_mut()[y * w + x] = clamp01(lo * depth);
+                }
+            }
+            out
+        }
+        "bent_normals" => {
+            let height_img = req("height")?.clone();
+            let strength = p.float("strength");
+            let blur = p.int("blur") as f32 * scale;
+            let normal = compute_normal(&height_img, strength);
+            let mut chans: [Image; 3] = [
+                Image::new_gray(w, h, 0.5),
+                Image::new_gray(w, h, 0.5),
+                Image::new_gray(w, h, 1.0),
+            ];
+            for i in 0..w * h {
+                let c = normal.rgba_data()[i];
+                for k in 0..3 {
+                    chans[k].gray_data_mut()[i] = c[k];
+                }
+            }
+            let blurred: Vec<Image> = chans.iter().map(|c| blur_gray(c, blur)).collect();
+            let hblur = blur_gray(&height_img, blur);
+            let mut out = Image::new_rgba(w, h, [0.5, 0.5, 1.0, 1.0]);
+            for i in 0..w * h {
+                let nx = blurred[0].gray_data()[i] * 2.0 - 1.0;
+                let ny = blurred[1].gray_data()[i] * 2.0 - 1.0;
+                let nz = (blurred[2].gray_data()[i] * 2.0 - 1.0).max(0.05);
+                let inv = 1.0 / (nx * nx + ny * ny + nz * nz).sqrt();
+                let (mut bx, mut by, mut bz) = (nx * inv, ny * inv, nz * inv);
+                let cavity = clamp01((hblur.gray_data()[i] - height_img.gray_data()[i]) * 4.0);
+                let bend = 0.75 * cavity;
+                bx *= 1.0 - bend;
+                by *= 1.0 - bend;
+                bz = bz * (1.0 - bend) + bend;
+                let inv2 = 1.0 / (bx * bx + by * by + bz * bz).sqrt();
+                out.rgba_data_mut()[i] = [
+                    clamp01(bx * inv2 * 0.5 + 0.5),
+                    clamp01(by * inv2 * 0.5 + 0.5),
+                    clamp01(bz * inv2 * 0.5 + 0.5),
+                    1.0,
+                ];
+            }
+            out
+        }
+        "fx_map" => {
+            let src = req("in")?.to_rgba();
+            let iterations = p.int("iterations").max(2) as usize;
+            let scale_f = p.float("scale");
+            let rot = p.float("rotation").to_radians();
+            let ox = p.float("offset_x");
+            let oy = p.float("offset_y");
+            let mode = p.text("mode").to_string();
+            let mut out = Image::new_rgba(w, h, [0.0, 0.0, 0.0, 1.0]);
+            let mut mask = Image::new_gray(w, h, 0.0);
+            for y in 0..h {
+                let v = (y as f32 + 0.5) / h as f32;
+                for x in 0..w {
+                    let u = (x as f32 + 0.5) / w as f32;
+                    let mut acc = [0.0f32; 3];
+                    let mut covered = 0usize;
+                    let mut last = [0.0f32; 3];
+                    for k in 0..iterations {
+                        let sk = scale_f.powi(k as i32);
+                        let ang = -rot * k as f32;
+                        let (sa, ca) = ang.sin_cos();
+                        let dx = u - 0.5 - ox * k as f32;
+                        let dy = v - 0.5 - oy * k as f32;
+                        let qx = (dx * ca - dy * sa) / sk;
+                        let qy = (dx * sa + dy * ca) / sk;
+                        if qx.abs() <= 0.5 && qy.abs() <= 0.5 {
+                            let c = src.sample(qx + 0.5, qy + 0.5);
+                            let rgb = [c[0], c[1], c[2]];
+                            last = rgb;
+                            match mode.as_str() {
+                                "max" => {
+                                    for j in 0..3 {
+                                        acc[j] = acc[j].max(rgb[j]);
+                                    }
+                                }
+                                "sum" => {
+                                    for j in 0..3 {
+                                        acc[j] += rgb[j];
+                                    }
+                                }
+                                _ => {
+                                    for j in 0..3 {
+                                        acc[j] += rgb[j];
+                                    }
+                                }
+                            }
+                            covered += 1;
+                        }
+                    }
+                    let rgb = if covered == 0 {
+                        [0.0, 0.0, 0.0]
+                    } else {
+                        match mode.as_str() {
+                            "max" => acc,
+                            "sum" => [clamp01(acc[0]), clamp01(acc[1]), clamp01(acc[2])],
+                            "last" => last,
+                            _ => [
+                                acc[0] / covered as f32,
+                                acc[1] / covered as f32,
+                                acc[2] / covered as f32,
+                            ],
+                        }
+                    };
+                    let i = y * w + x;
+                    out.rgba_data_mut()[i] =
+                        [clamp01(rgb[0]), clamp01(rgb[1]), clamp01(rgb[2]), 1.0];
+                    mask.gray_data_mut()[i] = covered as f32 / iterations as f32;
+                }
+            }
+            return Ok(vec![out, mask]);
         }
         "map_splitter" => {
             let base_color = req("base_color")?.to_rgba();

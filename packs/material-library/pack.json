@@ -1,0 +1,165 @@
+{
+  "format": "glaze-pack",
+  "version": 1,
+  "id": "material-library",
+  "name": "Glaze Material Library",
+  "description": "26 finished, editable materials across metals, wood, stone, fabric, terrain, glass, ceramic and organic surfaces.",
+  "materials": [
+    {
+      "id": "brushed_steel",
+      "name": "Brushed Steel",
+      "description": "Directional brushed stainless steel with fine streaks, bright metallic response and low roughness.",
+      "project": "materials/brushed_steel.glaze"
+    },
+    {
+      "id": "cast_iron",
+      "name": "Cast Iron",
+      "description": "Dark cast iron with pitted cellular grain, high metallic value and satin roughness.",
+      "project": "materials/cast_iron.glaze"
+    },
+    {
+      "id": "copper_patina",
+      "name": "Copper Patina",
+      "description": "Aged copper with warm metal highlights and irregular verdigris patches.",
+      "project": "materials/copper_patina.glaze"
+    },
+    {
+      "id": "rusted_metal",
+      "name": "Rusted Metal",
+      "description": "Dark steel plates with brushed scratches and spreading ragged corrosion.",
+      "project": "materials/rusted_metal.glaze"
+    },
+    {
+      "id": "painted_metal",
+      "name": "Painted Metal",
+      "description": "Layered painted steel: brushed dark steel base, a teal paint coat chipped at edges.",
+      "project": "materials/painted_metal.glaze"
+    },
+    {
+      "id": "oak_parquet",
+      "name": "Oak Parquet",
+      "description": "Warm oak parquet panels with linear grain, subtle gaps and satin finish.",
+      "project": "materials/oak_parquet.glaze"
+    },
+    {
+      "id": "wood_planks",
+      "name": "Wood Planks",
+      "description": "Weathered timber boards with staggered butt joints and wavy ring grain.",
+      "project": "materials/wood_planks.glaze"
+    },
+    {
+      "id": "laminated_floor",
+      "name": "Laminated Floor",
+      "description": "Laminated timber floor with semi-gloss lacquer and soft grain variation.",
+      "project": "materials/laminated_floor.glaze"
+    },
+    {
+      "id": "marble",
+      "name": "Marble",
+      "description": "Polished marble with soft white body and dark winding veins.",
+      "project": "materials/marble.glaze"
+    },
+    {
+      "id": "sandstone",
+      "name": "Sandstone",
+      "description": "Layered warm sandstone with fine sediment bands and soft pores.",
+      "project": "materials/sandstone.glaze"
+    },
+    {
+      "id": "cobblestone",
+      "name": "Cobblestone",
+      "description": "Worn cobbles from jittered Voronoi cells with warped outlines and compressed tone.",
+      "project": "materials/cobblestone.glaze"
+    },
+    {
+      "id": "concrete",
+      "name": "Concrete",
+      "description": "Cast concrete slab with layered fBm mottling, trowel grain and small pores.",
+      "project": "materials/concrete.glaze"
+    },
+    {
+      "id": "terrazzo_tiles",
+      "name": "Terrazzo Tiles",
+      "description": "Terrazzo tile floor with per-tile colour, rotation and scale variation.",
+      "project": "materials/terrazzo_tiles.glaze"
+    },
+    {
+      "id": "brick_wall",
+      "name": "Brick Wall",
+      "description": "Running-bond clay bricks with worn mortar and per-brick colour variation.",
+      "project": "materials/brick_wall.glaze"
+    },
+    {
+      "id": "fabric_weave",
+      "name": "Fabric Weave",
+      "description": "Indigo denim cloth in a diagonal twill weave with fibre fuzz.",
+      "project": "materials/fabric_weave.glaze"
+    },
+    {
+      "id": "burlap",
+      "name": "Burlap",
+      "description": "Woven burlap cloth with coarse crossing threads and fibrous variation.",
+      "project": "materials/burlap.glaze"
+    },
+    {
+      "id": "velvet",
+      "name": "Velvet",
+      "description": "Deep burgundy velvet with soft folded texture and high roughness.",
+      "project": "materials/velvet.glaze"
+    },
+    {
+      "id": "mossy_ground",
+      "name": "Mossy Ground",
+      "description": "Forest floor with moss patches over dark damp earth.",
+      "project": "materials/mossy_ground.glaze"
+    },
+    {
+      "id": "terrain_material",
+      "name": "Terrain Material",
+      "description": "Terrain material built from one reusable Stone Base group used twice.",
+      "project": "materials/terrain_material.glaze"
+    },
+    {
+      "id": "asphalt",
+      "name": "Asphalt",
+      "description": "Dark rough asphalt with aggregate stones, fine pores and matte surface.",
+      "project": "materials/asphalt.glaze"
+    },
+    {
+      "id": "frosted_glass",
+      "name": "Frosted Glass",
+      "description": "Etched frosted glass with cool blue-white body, fine sandblasted micro-roughness and soft cloud variation.",
+      "project": "materials/frosted_glass.glaze"
+    },
+    {
+      "id": "stained_glass",
+      "name": "Stained Glass",
+      "description": "Leaded stained glass with jewel-toned panes and dark came lines between the pieces.",
+      "project": "materials/stained_glass.glaze"
+    },
+    {
+      "id": "glazed_ceramic",
+      "name": "Glazed Ceramic",
+      "description": "Glossy glazed ceramic with a soft celadon body, pooled glaze variation and low roughness.",
+      "project": "materials/glazed_ceramic.glaze"
+    },
+    {
+      "id": "terracotta",
+      "name": "Terracotta",
+      "description": "Warm unglazed terracotta clay with matte granular surface, mottled firing colour and fine pores.",
+      "project": "materials/terracotta.glaze"
+    },
+    {
+      "id": "tree_bark",
+      "name": "Tree Bark",
+      "description": "Deeply furrowed tree bark with vertical ridges, mossy crevices and a dry matte surface.",
+      "project": "materials/tree_bark.glaze"
+    },
+    {
+      "id": "cork",
+      "name": "Cork",
+      "description": "Natural cork with warm tan granules, small lenticel pores and a soft matte surface.",
+      "project": "materials/cork.glaze"
+    }
+  ]
+}

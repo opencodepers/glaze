@@ -1,0 +1,113 @@
+{
+  "format": "glaze",
+  "version": 3,
+  "name": "Velvet",
+  "description": "Deep burgundy velvet with soft folded texture and high roughness.",
+  "resolution": 512,
+  "seed": 3,
+  "nodes": [
+    {
+      "id": "height_src",
+      "type": "clouds",
+      "params": {
+        "scale": 6,
+        "octaves": 5,
+        "gain": 0.55,
+        "seed": 47,
+        "contrast": 1.1
+      }
+    },
+    {
+      "id": "soft",
+      "type": "fbm",
+      "params": {
+        "scale": 14,
+        "octaves": 3,
+        "gain": 0.5,
+        "seed": 53,
+        "contrast": 1.0
+      }
+    },
+    {
+      "id": "ramp",
+      "type": "color_ramp",
+      "params": {
+        "stops": "0:#320b18;0.4:#64142b;0.75:#8f2540;1:#c35a70",
+        "mode": "smooth"
+      }
+    },
+    {
+      "id": "rough",
+      "type": "uniform",
+      "params": {
+        "value": 0.82
+      }
+    },
+    {
+      "id": "metal",
+      "type": "uniform",
+      "params": {
+        "value": 0.0
+      }
+    },
+    {
+      "id": "ao_gen",
+      "type": "ambient_occlusion",
+      "params": {
+        "radius": 8.0,
+        "intensity": 2.0
+      }
+    },
+    {
+      "id": "material",
+      "type": "material",
+      "params": {
+        "normal_strength": 2.5
+      }
+    }
+  ],
+  "connections": [
+    {
+      "from_node": "ramp",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "base_color"
+    },
+    {
+      "from_node": "height_src",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "height"
+    },
+    {
+      "from_node": "rough",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "roughness"
+    },
+    {
+      "from_node": "metal",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "metallic"
+    },
+    {
+      "from_node": "height_src",
+      "from_port": "out",
+      "to_node": "ao_gen",
+      "to_port": "height"
+    },
+    {
+      "from_node": "ao_gen",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "ao"
+    },
+    {
+      "from_node": "height_src",
+      "from_port": "out",
+      "to_node": "ramp",
+      "to_port": "in"
+    }
+  ]
+}

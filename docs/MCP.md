@@ -1,6 +1,6 @@
 # Glaze MCP server
 
-The `glaze-mcp` binary (also available as `glaze mcp`) is a Model Context Protocol server over stdio. It implements protocol revision `2024-11-05` and exposes **46 tools**.
+The `glaze-mcp` binary (also available as `glaze mcp`) is a Model Context Protocol server over stdio. It implements protocol revision `2024-11-05` and exposes **50 tools**.
 
 ## Transport and startup
 
@@ -287,6 +287,69 @@ Render the channel set on a 3D mesh (sphere, plane, cube) with the wgpu PBR shad
 | `preview_size` | integer | no |  Default: 768. |
 | `size` | integer | no | Map resolution to evaluate at. |
 
+### `glaze_export_mesh`
+
+Export a displaced 3D mesh with its PBR material: OBJ + MTL or glTF 2.0 + BIN, plus basecolor.png, normal.png and orm.png. Sphere, plane or cube; displacement comes from the height channel with strength, midlevel and mesh density controls.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `density` | integer | no |  Default: 48. |
+| `displacement` | number | no |  Default: 0.08. |
+| `format` | string | no |  Values: obj, gltf, both. |
+| `mesh` | string | no |  Values: sphere, plane, cube. |
+| `midlevel` | number | no |  Default: 0.5. |
+| `name` | string | no | Material name used for file names (default: project name). |
+| `normal_convention` | string | no |  Values: opengl, directx. |
+| `out_dir` | string | yes | Output folder for mesh, material and texture files. |
+| `path` | string (.glaze) | yes | Path to a .glaze project file. |
+| `size` | integer | no | Map resolution to evaluate at. |
+
+### `glaze_animate`
+
+Render a project's keyframed animation timeline to a PNG sequence and optionally MP4 (H.264 via ffmpeg) and a looping GIF. Animation tracks live in the project's optional `animation` object; see docs/ANIMATION.md.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `density` | integer | no |  Default: 32. |
+| `displacement` | number | no |  Default: 0.0. |
+| `environment` | string | no |  Values: studio, outdoor. |
+| `format` | string | no |  Values: png, mp4, gif, all. |
+| `fps` | integer | no | Frame rate override (default: timeline fps). |
+| `frames` | integer | no | Frame count override. |
+| `light_pitch` | number | no |  Default: 40.0. |
+| `light_yaw` | number | no |  Default: -35.0. |
+| `mesh` | string | no |  Values: sphere, plane, cube. |
+| `midlevel` | number | no |  Default: 0.5. |
+| `normal_convention` | string | no |  Values: opengl, directx. |
+| `out_dir` | string | yes | Output folder for frames/, MP4 and GIF. |
+| `path` | string (.glaze) | yes | Path to a .glaze project file. |
+| `preview_size` | integer | no |  Default: 512. |
+| `size` | integer | no | Map resolution to evaluate at. |
+
+### `glaze_library`
+
+Browse and export the built-in v1.7.0 material library (26 finished material graphs across metals, wood, stone, fabric, terrain, glass, ceramic and organic). List or search by text/category, or export editable .glaze files to a folder.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `action` | string | no |  Values: list, search, export. |
+| `category` | string | no | Optional category filter: metals, wood, stone, fabric, terrain, glass, ceramic or organic. |
+| `id` | string | no | Material id to export (default: all matched materials). |
+| `out_dir` | string | no | Folder for exported editable .glaze files (export action). |
+| `query` | string | no | Case-insensitive text over name, description, tags, category and id. |
+
+### `glaze_batch`
+
+Validate or run a Glaze batch manifest (JSON or TOML) that renders .glaze projects, folders of projects, channel/map sets or unity/unreal/gltf presets with per-entry resolution and channels, parallel workers and a progress report written to batch-report.json.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `manifest` | string | yes | Path to batch manifest .json or .toml. |
+| `mode` | string | no |  Values: run, validate. |
+| `report_path` | string | no | Optional report path instead of batch-report.json next to the manifest. |
+| `resume` | boolean | no |  Default: false. |
+| `workers` | integer | no | Parallel jobs (0 uses the manifest workers field). Default: 1. |
+
 ### `glaze_tile_check`
 
 Check seamless tiling of all PBR maps by comparing wrap-seam jumps with the worst interior neighbour jumps.
@@ -563,7 +626,11 @@ Evaluate a project with the incremental evaluator. Run one or more passes over t
 
 - `glaze_export_channels` exports the resolved channel set (base color, roughness, metallic, height, normal plus ao and orm) as separate PNGs with `channels.json`, or as one `<name>_channels.zip` with `packed=true`. Channel nodes in the graph override the material node per channel; a missing normal is generated from height.
 - `glaze_export_preset` writes the one-click Unity, Unreal or glTF preset at 1024, 2048 or 4096: base colour (sRGB), normal (OpenGL for Unity/glTF, DirectX for Unreal) and packed ORM (R=AO, G=roughness, B=metallic) plus `preset.json`. The material name is used for file names (`--name` equivalent: `name`).
-- `glaze_render_3d` rasterises the channel set on a sphere, plane or cube with the wgpu PBR shader (GGX, normal mapping, AO, studio or outdoor environment) and a light direction set by `light_yaw` and `light_pitch`.
+- `glaze_render_3d` rasterises the channel set on a sphere, plane or cube with the wgpu PBR shader (GGX, normal mapping, AO, studio or outdoor environment) and a light direction set by `light_yaw` and `light_pitch`. Displacement uses the height channel with `displacement`, `midlevel` and `density`.
+- `glaze_export_mesh` writes a displaced mesh as OBJ + MTL or glTF 2.0 + BIN together with `basecolor.png`, `normal.png` and `orm.png`; mesh, displacement strength, midlevel and density are arguments.
+- `glaze_animate` renders a project's keyframed `animation` timeline to a PNG sequence and, through ffmpeg, an H.264 MP4 and a looping GIF. Timeline tracks animate numeric node parameters with linear, ease or hold interpolation; see docs/ANIMATION.md.
+- `glaze_library` lists or searches the built-in 26-material library (metals, wood, stone, fabric, terrain, glass, ceramic, organic) and exports editable `.glaze` graphs.
+- `glaze_batch` validates or runs a JSON or TOML batch manifest with channel/map selections, per-entry resolution, unity/unreal/gltf presets, folder expansion and parallel workers, and returns the report.
 
 ## Limits
 
@@ -573,4 +640,4 @@ Evaluate a project with the incremental evaluator. Run one or more passes over t
 - A single server process handles one request at a time in arrival order.
 - Node reference for tool responses: see `docs/NODES.md` (generated from the same registry).
 
-<!-- Generated with `glaze mcp-docs` (82 node types, 46 tools). -->
+<!-- Generated with `glaze mcp-docs` (88 node types, 50 tools). -->

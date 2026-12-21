@@ -32,7 +32,9 @@
 //! resolution always produce bit-identical buffers. GPU preview rendering lives in
 //! `glaze-render`.
 
+pub mod animation;
 pub mod batch;
+pub mod builtin_library;
 pub mod color;
 pub mod error;
 pub mod eval;
@@ -54,6 +56,10 @@ pub mod tile;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Convenience re-exports of the most used types.
+pub use animation::{
+    apply_animation, evaluate_animated, sample_track, Animation, AnimationTrack, Keyframe,
+    INTERPOLATIONS,
+};
 pub use error::{ErrorKind, GlazeError, Result};
 pub use eval::{evaluate, ChannelInfo, Evaluation, MaterialMaps, CHANNEL_NAMES, MAP_KEYS};
 pub use export::{
@@ -70,6 +76,11 @@ pub use plugins::{
     active_registry, expand_plugins, validate_plugin_file, PluginRegistry, PluginSpec,
 };
 pub mod interchange;
+pub use builtin_library::{
+    builtin_library_dir, builtin_materials, builtin_pack_dir, export_builtin_project,
+    load_builtin_project, search_builtin, validate_builtin_pack, BuiltinMaterial,
+    BUILTIN_LIBRARY_ID,
+};
 pub use interchange::{
     default_encoding, encode_raster, export_target, image_to_raster, import_material,
     linear_to_srgb, pack_raster, planned_file_names, raster_for_map, read_material_description,

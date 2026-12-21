@@ -16,9 +16,13 @@ use crate::workspace::{self, RecentEntry, RecoveryMeta};
 use crate::{Editor, InternalGroupPort, Problem};
 use eframe::egui;
 use egui::{RichText, Ui};
+use glaze_core::animation::{
+    apply_animation, Animation, DEFAULT_DURATION, DEFAULT_FPS, INTERPOLATIONS,
+};
 use glaze_core::batch::{
     self, BatchJob, BatchJobFile, BatchJobStatus, BatchProgress, BatchReport, BatchRunOptions,
 };
+use glaze_core::builtin_library;
 use glaze_core::color::{parse_hex, to_hex};
 use glaze_core::eval::{evaluate_auto, EvalStats, IncrementalEvaluator};
 use glaze_core::export::{normal_for_convention, NormalConvention};
@@ -36,6 +40,7 @@ use glaze_core::plugins::{
 };
 use glaze_core::presets::{load_preset, starter_project, PRESETS};
 use glaze_core::MAP_KEYS;
+use glaze_render::mesh::{export_mesh_gltf, export_mesh_obj};
 use glaze_render::{Preview3dSettings, PreviewEnvironment, PreviewMesh};
 use serde_json::{json, Value as Json};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -63,6 +68,7 @@ pub enum AppView {
     Settings,
     Preview3d,
     Channels,
+    Timeline,
 }
 
 impl AppView {
@@ -84,6 +90,7 @@ impl AppView {
             "settings" | "appearance" => Some(AppView::Settings),
             "preview3d" | "preview-3d" | "3d" | "3d-preview" => Some(AppView::Preview3d),
             "channels" | "channel-set" => Some(AppView::Channels),
+            "timeline" | "animate" | "animation" => Some(AppView::Timeline),
             _ => None,
         }
     }
@@ -106,6 +113,7 @@ impl AppView {
             AppView::Settings => "settings",
             AppView::Preview3d => "preview3d",
             AppView::Channels => "channels",
+            AppView::Timeline => "timeline",
         }
     }
 }
@@ -201,6 +209,10 @@ struct Preview3dKey {
     environment: PreviewEnvironment,
     yaw_tenths: i32,
     pitch_tenths: i32,
+    disp_tenths: i32,
+    mid_tenths: i32,
+    density: u32,
+    time_tenths: i32,
 }
 
 struct Preview3dJob {
@@ -238,6 +250,9 @@ struct Preview3dState {
     error: Option<String>,
     info: Option<String>,
     software: bool,
+    time: f32,
+    playing: bool,
+    last_tick: Option<std::time::Instant>,
 }
 
 impl Preview3dState {
@@ -253,6 +268,9 @@ impl Preview3dState {
             error: None,
             info: None,
             software: false,
+            time: 0.0,
+            playing: false,
+            last_tick: None,
         }
     }
 }
@@ -305,6 +323,7 @@ struct PacksPanelState {
 struct LibraryPanelState {
     source_dir: PathBuf,
     library_dir: PathBuf,
+    builtin: bool,
     query: String,
     category: String,
     tag: String,
@@ -363,6 +382,11 @@ struct GlazeApp {
     preview: PreviewState,
     preview3d: Preview3dState,
     show_3d_center: bool,
+    show_timeline: bool,
+    timeline_track_node: String,
+    timeline_track_param: String,
+    timeline_message: String,
+    timeline_add_open: bool,
     preview_map: usize,
     /// Layer blend preview scope: None = all active layers, Some(k) = base plus the
     /// first k layers in the stack.
@@ -553,6 +577,11 @@ impl GlazeApp {
             preview: PreviewState::default(),
             preview3d: Preview3dState::new(),
             show_3d_center: false,
+            show_timeline: false,
+            timeline_track_node: String::new(),
+            timeline_track_param: String::new(),
+            timeline_message: String::new(),
+            timeline_add_open: false,
             preview_map: 0,
             preview_layers: None,
             preview_convention: NormalConvention::OpenGl,
@@ -602,6 +631,7 @@ impl GlazeApp {
             library: LibraryPanelState {
                 source_dir: library_source,
                 library_dir,
+                builtin: false,
                 query: String::new(),
                 category: String::new(),
                 tag: String::new(),
@@ -877,6 +907,8 @@ impl GlazeApp {
             }
             AppView::Library => {
                 self.show_library_panel = true;
+                self.library.builtin = true;
+                self.show_timeline = false;
                 self.show_groups_panel = false;
                 self.show_plugins_panel = false;
                 self.show_packs_panel = false;
@@ -943,9 +975,27 @@ impl GlazeApp {
             }
             AppView::Preview3d => {
                 self.show_3d_center = true;
+                self.show_timeline = false;
                 self.preview3d.settings = Preview3dSettings::default();
+                self.preview3d.settings.displacement_strength = 0.08;
+                self.preview3d.settings.mesh_density = 64;
+                self.preview3d.settings.mesh = PreviewMesh::Plane;
                 let _ = self.editor.select(None);
-                self.status = "3D preview: sphere in a studio environment. Drag the viewport to move the light.".to_string();
+                self.status = "3D preview: plane displaced by the height channel (strength 0.08, density 64). Drag the viewport to move the light.".to_string();
+            }
+            AppView::Timeline => {
+                self.show_3d_center = true;
+                self.show_timeline = true;
+                self.preview3d.settings = Preview3dSettings::default();
+                self.preview3d.settings.displacement_strength = 0.08;
+                self.preview3d.settings.mesh_density = 64;
+                self.preview3d.settings.mesh = PreviewMesh::Sphere;
+                if self.editor.project().animation.is_none() {
+                    self.seed_demo_animation();
+                }
+                self.preview3d.time = 0.8;
+                self.preview3d.playing = false;
+                self.status = "Timeline: add tracks, key node parameters, scrub or play. The 3D preview plays the animation in real time.".to_string();
             }
             AppView::Channels => {
                 self.show_3d_center = false;
@@ -1204,15 +1254,99 @@ impl GlazeApp {
         project
     }
 
+    fn preview3d_project(&self) -> Project {
+        let project = self.preview_project();
+        if project.animation.is_some() {
+            apply_animation(&project, self.preview3d.time)
+        } else {
+            project
+        }
+    }
+
     fn preview3d_key(&self) -> Preview3dKey {
         Preview3dKey {
-            project: self.preview_project(),
+            project: self.preview3d_project(),
             convention: self.preview_convention,
             mesh: self.preview3d.settings.mesh,
             environment: self.preview3d.settings.environment,
             yaw_tenths: (self.preview3d.settings.light_yaw * 10.0).round() as i32,
             pitch_tenths: (self.preview3d.settings.light_pitch * 10.0).round() as i32,
+            disp_tenths: (self.preview3d.settings.displacement_strength * 100.0).round() as i32,
+            mid_tenths: (self.preview3d.settings.displacement_midlevel * 100.0).round() as i32,
+            density: self.preview3d.settings.mesh_density,
+            time_tenths: (self.preview3d.time * 100.0).round() as i32,
         }
+    }
+
+    /// Seed a demonstrative two-track animation on the current project (first numeric
+    /// parameters found) when the Timeline view is opened on a static project.
+    fn seed_demo_animation(&mut self) {
+        let project = self.editor.project().clone();
+        let mut picked: Vec<(String, String, f32, f32, f32)> = Vec::new();
+        for node in &project.nodes {
+            let Some(spec) = node_spec(&node.node_type) else {
+                continue;
+            };
+            for p in spec.params {
+                if let ParamKind::Float { min, max, .. } = p.kind {
+                    if picked.len() < 2 && node.node_type != "material" {
+                        let value = node
+                            .params
+                            .get(p.name)
+                            .and_then(|v| v.as_f64())
+                            .map(|v| v as f32)
+                            .unwrap_or((min + max) * 0.5);
+                        picked.push((node.id.clone(), p.name.to_string(), value, min, max));
+                    }
+                }
+            }
+            if picked.len() >= 2 {
+                break;
+            }
+        }
+        if picked.is_empty() {
+            self.timeline_message = "No numeric node parameters to animate".to_string();
+            return;
+        }
+        let mut anim = Animation {
+            duration: DEFAULT_DURATION,
+            fps: DEFAULT_FPS,
+            looped: true,
+            tracks: Vec::new(),
+        };
+        for (i, (node, param, value, min, max)) in picked.iter().enumerate() {
+            let span = (max - min) * 0.35;
+            let other = if *value + span <= *max {
+                value + span
+            } else {
+                (value - span).max(*min)
+            };
+            let keys: Vec<(f32, f32, &str)> = if i == 0 {
+                vec![
+                    (0.0, (value - span * 0.5).max(*min), "ease"),
+                    (1.0, *value, "ease"),
+                    (2.0, other, "ease"),
+                    (4.0, (value - span * 0.5).max(*min), "ease"),
+                ]
+            } else {
+                vec![
+                    (0.0, *value, "linear"),
+                    (2.0, other, "linear"),
+                    (4.0, *value, "linear"),
+                ]
+            };
+            for (t, v, interp) in keys {
+                let _ = anim.set_key(node, param, t, json!((v * 1000.0).round() / 1000.0), interp);
+            }
+            self.timeline_add_open = true;
+        }
+        self.timeline_track_node = picked[0].0.clone();
+        self.timeline_track_param = picked[0].1.clone();
+        let _ = self.editor.mutate_project(|p| {
+            p.animation = Some(anim);
+            Ok(())
+        });
+        self.timeline_message = format!("Seeded {} animation track(s)", picked.len());
     }
 
     fn channel_label(name: &str) -> &'static str {
@@ -1322,6 +1456,33 @@ impl GlazeApp {
     /// Collect a finished 3D render and queue a new one when the graph, convention or
     /// light/mesh/environment settings changed. Runs every frame; never blocks.
     fn poll_preview3d(&mut self, ctx: &egui::Context) {
+        // Advance real-time animation playback while the timeline is playing.
+        if self.preview3d.playing {
+            if let Some(anim) = self.editor.project().animation.clone() {
+                let now = std::time::Instant::now();
+                let dt = self
+                    .preview3d
+                    .last_tick
+                    .map(|t| now.duration_since(t).as_secs_f32().min(0.25))
+                    .unwrap_or(0.0);
+                self.preview3d.last_tick = Some(now);
+                let mut t = self.preview3d.time + dt;
+                if anim.looped && anim.duration > 0.0 {
+                    t %= anim.duration;
+                } else if t >= anim.duration {
+                    t = anim.duration;
+                    self.preview3d.playing = false;
+                    self.preview3d.last_tick = None;
+                }
+                self.preview3d.time = t.clamp(0.0, anim.duration.max(0.0));
+                ctx.request_repaint();
+            } else {
+                self.preview3d.playing = false;
+                self.preview3d.last_tick = None;
+            }
+        } else {
+            self.preview3d.last_tick = None;
+        }
         let current = self.preview3d_key();
         let result = self.preview3d.shared.result.lock().unwrap().take();
         if let Some(res) = result {
@@ -1355,7 +1516,7 @@ impl GlazeApp {
             if self.preview3d.submitted_key.as_ref() != Some(&current) {
                 let job = Preview3dJob {
                     key: current.clone(),
-                    project: self.preview_project(),
+                    project: self.preview3d_project(),
                     convention: self.preview_convention,
                     settings: self.preview3d.settings,
                     size: 256,
@@ -2517,6 +2678,500 @@ impl GlazeApp {
         }
     }
 
+    /// Export the displaced mesh for the current 3D preview settings. Opens a save
+    /// dialog for the mesh file and writes the mesh, material and maps next to it.
+    fn export_mesh_interactive(&mut self, gltf: bool) {
+        let ext = if gltf { "gltf" } else { "obj" };
+        let name = slug_name(&self.editor.project().name);
+        let Some(path) = rfd::FileDialog::new()
+            .set_title(if gltf {
+                "Export displaced mesh as glTF"
+            } else {
+                "Export displaced mesh as OBJ"
+            })
+            .set_file_name(format!("{name}.{ext}"))
+            .add_filter(if gltf { "glTF 2.0" } else { "Wavefront OBJ" }, &[ext])
+            .save_file()
+        else {
+            return;
+        };
+        let out_dir = path
+            .parent()
+            .map(|p| p.to_path_buf())
+            .unwrap_or_else(|| PathBuf::from("."));
+        let stem = path
+            .file_stem()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| name.clone());
+        let project = self.preview3d_project();
+        let size = (project.resolution as usize).clamp(64, 1024).min(1024);
+        let result = evaluate_auto(&project, Some(size))
+            .map_err(|e| e.one_line())
+            .and_then(|ev| {
+                if gltf {
+                    export_mesh_gltf(
+                        &ev.material,
+                        self.preview_convention,
+                        self.preview3d.settings,
+                        &out_dir,
+                        &stem,
+                    )
+                    .map_err(|e| e.one_line())
+                } else {
+                    export_mesh_obj(
+                        &ev.material,
+                        self.preview_convention,
+                        self.preview3d.settings,
+                        &out_dir,
+                        &stem,
+                    )
+                    .map_err(|e| e.one_line())
+                }
+            });
+        match result {
+            Ok(report) => {
+                self.status = format!(
+                    "Exported {} ({} vertices, {} triangles) to {}",
+                    report.format,
+                    report.vertices,
+                    report.triangles,
+                    out_dir.display()
+                );
+            }
+            Err(e) => {
+                self.status = format!("Mesh export failed: {e}");
+            }
+        }
+    }
+
+    /// Timeline editor: transport, scrub bar with keyframe ticks, track list with
+    /// per-key time/value/interpolation editing and an add-track picker.
+    fn timeline_ui(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        let p = primer::pal(ui);
+        let Some(project) = Some(self.editor.project().clone()) else {
+            return;
+        };
+        let mut anim = project.animation.clone();
+        let mut changed = false;
+        ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+            primer::paint_icon(ui.painter(), rect, "play-16", p.fg_muted);
+            ui.add_space(2.0);
+            ui.label(
+                RichText::new("Timeline")
+                    .font(primer::semibold_font(primer::TEXT_MD))
+                    .color(p.fg_default),
+            );
+            match &anim {
+                Some(a) => {
+                    primer::badge(
+                        ui,
+                        &format!("{} track(s)", a.tracks.len()),
+                        p.fg_accent,
+                        p.bg_accent_muted,
+                    );
+                    primer::badge(
+                        ui,
+                        &format!("{:.0} fps", a.fps),
+                        p.fg_muted,
+                        p.bg_neutral_muted,
+                    );
+                    if a.looped {
+                        primer::badge(ui, "Loop", p.fg_success, p.bg_success_muted);
+                    }
+                }
+                None => {
+                    primer::badge(ui, "No animation", p.fg_muted, p.bg_neutral_muted);
+                }
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if primer::small_button_icon(ui, "Seed demo", "play-16")
+                    .on_hover_text("Create two example tracks on numeric node parameters")
+                    .clicked()
+                {
+                    self.seed_demo_animation();
+                    changed = true;
+                }
+            });
+        });
+        if anim.is_none() {
+            ui.add_space(6.0);
+            primer::caption(ui, "This project has no animation timeline yet. Add a track below to keyframe a node parameter.");
+            ui.add_space(4.0);
+            if primer::primary_button(ui, "Start timeline", Some("plus-16")).clicked() {
+                anim = Some(Animation {
+                    duration: DEFAULT_DURATION,
+                    fps: DEFAULT_FPS,
+                    looped: true,
+                    tracks: Vec::new(),
+                });
+                changed = true;
+            }
+        }
+        let duration = anim
+            .as_ref()
+            .map(|a| a.duration)
+            .unwrap_or(DEFAULT_DURATION)
+            .max(0.1);
+        let mut fps = anim.as_ref().map(|a| a.fps).unwrap_or(DEFAULT_FPS);
+        let mut looped = anim.as_ref().map(|a| a.looped).unwrap_or(true);
+        let mut time = self.preview3d.time.clamp(0.0, duration);
+        if anim.is_some() {
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                let playing = self.preview3d.playing;
+                let label = if playing { "Pause" } else { "Play" };
+                if primer::primary_button(ui, label, Some("play-16")).clicked() {
+                    self.preview3d.playing = !playing;
+                    if self.preview3d.playing && self.preview3d.time >= duration - 0.001 && looped {
+                        self.preview3d.time = 0.0;
+                    }
+                    if self.preview3d.playing {
+                        self.preview3d.last_tick = Some(std::time::Instant::now());
+                    }
+                    ctx.request_repaint();
+                }
+                if primer::small_button_icon(ui, "Stop", "sync-16").clicked() {
+                    self.preview3d.playing = false;
+                    self.preview3d.time = 0.0;
+                    self.preview3d.last_tick = None;
+                }
+                if primer::toggle(ui, &mut looped, "Loop range") {
+                    changed = true;
+                }
+                ui.label(RichText::new("Duration").small().color(p.fg_muted));
+                if ui
+                    .add(
+                        egui::DragValue::new(&mut time)
+                            .range(0.0..=duration)
+                            .speed(0.01)
+                            .suffix(" s"),
+                    )
+                    .changed()
+                {
+                    self.preview3d.time = time;
+                    self.preview3d.last_tick = Some(std::time::Instant::now());
+                }
+                let mut dur = duration;
+                ui.label(RichText::new("Range").small().color(p.fg_muted));
+                if ui
+                    .add(
+                        egui::DragValue::new(&mut dur)
+                            .range(1.0..=60.0)
+                            .speed(0.1)
+                            .suffix(" s"),
+                    )
+                    .changed()
+                {
+                    if let Some(a) = anim.as_mut() {
+                        a.duration = dur;
+                    }
+                    self.preview3d.time = self.preview3d.time.min(dur);
+                    changed = true;
+                }
+                ui.label(RichText::new("FPS").small().color(p.fg_muted));
+                if ui
+                    .add(egui::DragValue::new(&mut fps).range(1..=120))
+                    .changed()
+                {
+                    if let Some(a) = anim.as_mut() {
+                        a.fps = fps;
+                    }
+                    changed = true;
+                }
+                let f = (self.preview3d.time * fps as f32).round() as usize;
+                primer::badge(
+                    ui,
+                    &format!("Frame {f} / {}", (duration * fps as f32).round() as usize),
+                    p.fg_muted,
+                    p.bg_neutral_muted,
+                );
+            });
+            // Scrub bar with keyframe ticks and a draggable playhead.
+            ui.add_space(4.0);
+            let (bar, bar_resp) = ui.allocate_exact_size(
+                egui::vec2(ui.available_width(), 24.0),
+                egui::Sense::click_and_drag(),
+            );
+            ui.painter()
+                .rect_filled(bar, egui::Rounding::same(4.0), p.bg_inset);
+            ui.painter().rect_stroke(
+                bar,
+                egui::Rounding::same(4.0),
+                egui::Stroke::new(1.0_f32, p.border_default),
+            );
+            if let Some(a) = &anim {
+                for t in &a.tracks {
+                    for k in &t.keys {
+                        let x = bar.left() + (k.time / duration).clamp(0.0, 1.0) * bar.width();
+                        let color = match k.interpolation.as_str() {
+                            "ease" => p.fg_accent,
+                            "hold" => p.fg_attention,
+                            _ => p.fg_success,
+                        };
+                        ui.painter().rect_filled(
+                            egui::Rect::from_center_size(
+                                egui::pos2(x, bar.center().y),
+                                egui::vec2(3.0, 12.0),
+                            ),
+                            egui::Rounding::same(1.0),
+                            color,
+                        );
+                    }
+                }
+            }
+            let px = bar.left() + (self.preview3d.time / duration).clamp(0.0, 1.0) * bar.width();
+            ui.painter().line_segment(
+                [
+                    egui::pos2(px, bar.top() + 1.0),
+                    egui::pos2(px, bar.bottom() - 1.0),
+                ],
+                egui::Stroke::new(2.0_f32, p.fg_default),
+            );
+            if bar_resp.clicked() || bar_resp.dragged() {
+                if let Some(pos) = bar_resp.interact_pointer_pos() {
+                    let t = ((pos.x - bar.left()) / bar.width()).clamp(0.0, 1.0) * duration;
+                    self.preview3d.time = t;
+                    self.preview3d.last_tick = Some(std::time::Instant::now());
+                }
+            }
+        }
+        // Track list.
+        let node_choices: Vec<(String, String)> = project
+            .nodes
+            .iter()
+            .map(|n| (n.id.clone(), n.node_type.clone()))
+            .collect();
+        if self.timeline_track_node.is_empty() || project.node(&self.timeline_track_node).is_none()
+        {
+            if let Some((id, _)) = node_choices.first() {
+                self.timeline_track_node = id.clone();
+            }
+        }
+        let params_for_node = |node_id: &str| -> Vec<(String, Json)> {
+            let Some(node) = project.node(node_id) else {
+                return Vec::new();
+            };
+            let Some(spec) = node_spec(&node.node_type) else {
+                return Vec::new();
+            };
+            spec.params
+                .iter()
+                .filter_map(|ps| match ps.kind {
+                    ParamKind::Float { default, .. } => Some((
+                        ps.name.to_string(),
+                        node.params.get(ps.name).cloned().unwrap_or(json!(default)),
+                    )),
+                    ParamKind::Int { default, .. } => Some((
+                        ps.name.to_string(),
+                        node.params.get(ps.name).cloned().unwrap_or(json!(default)),
+                    )),
+                    _ => None,
+                })
+                .collect()
+        };
+        let param_choices = params_for_node(&self.timeline_track_node);
+        if !param_choices
+            .iter()
+            .any(|(n, _)| n == &self.timeline_track_param)
+        {
+            self.timeline_track_param = param_choices
+                .first()
+                .map(|(n, _)| n.clone())
+                .unwrap_or_default();
+        }
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            primer::caption(ui, "ADD TRACK");
+            egui::ComboBox::from_id_salt("timeline-node")
+                .selected_text(self.timeline_track_node.clone())
+                .width(130.0)
+                .show_ui(ui, |ui| {
+                    for (id, ty) in &node_choices {
+                        ui.selectable_value(
+                            &mut self.timeline_track_node,
+                            id.clone(),
+                            format!("{id} ({ty})"),
+                        );
+                    }
+                });
+            egui::ComboBox::from_id_salt("timeline-param")
+                .selected_text(self.timeline_track_param.clone())
+                .width(130.0)
+                .show_ui(ui, |ui| {
+                    for (name, _) in &param_choices {
+                        ui.selectable_value(
+                            &mut self.timeline_track_param,
+                            name.clone(),
+                            name.clone(),
+                        );
+                    }
+                });
+            let can_add =
+                !self.timeline_track_node.is_empty() && !self.timeline_track_param.is_empty();
+            if primer::small_button_enabled(ui, can_add, "Key at playhead", Some("plus-16"))
+                .clicked()
+            {
+                if anim.is_none() {
+                    anim = Some(Animation {
+                        duration: DEFAULT_DURATION,
+                        fps: DEFAULT_FPS,
+                        looped: true,
+                        tracks: Vec::new(),
+                    });
+                }
+                let value = param_choices
+                    .iter()
+                    .find(|(n, _)| n == &self.timeline_track_param)
+                    .map(|(_, v)| v.clone())
+                    .unwrap_or(json!(0.0));
+                if let Some(a) = anim.as_mut() {
+                    let _ = a.set_key(
+                        &self.timeline_track_node,
+                        &self.timeline_track_param,
+                        self.preview3d.time,
+                        value,
+                        "ease",
+                    );
+                    changed = true;
+                }
+            }
+        });
+        ui.add_space(4.0);
+        if let Some(a) = anim.as_mut() {
+            let mut remove_track: Option<usize> = None;
+            egui::ScrollArea::vertical()
+                .id_salt("timeline-tracks")
+                .max_height(112.0)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    for (ti, track) in a.tracks.iter_mut().enumerate() {
+                        ui.horizontal(|ui| {
+                            primer::badge(
+                                ui,
+                                &format!("{}.{}", track.node, track.param),
+                                p.fg_default,
+                                p.bg_neutral_muted,
+                            );
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if primer::tiny_icon_button(ui, "trash-16", "Remove track")
+                                        .clicked()
+                                    {
+                                        remove_track = Some(ti);
+                                    }
+                                },
+                            );
+                        });
+                        let mut remove_key: Option<usize> = None;
+                        for (ki, key) in track.keys.iter_mut().enumerate() {
+                            ui.horizontal(|ui| {
+                                ui.add(
+                                    egui::DragValue::new(&mut key.time)
+                                        .range(0.0..=a.duration)
+                                        .speed(0.01)
+                                        .fixed_decimals(2)
+                                        .suffix(" s"),
+                                );
+                                match key.value.as_f64() {
+                                    Some(v) => {
+                                        let mut v = v;
+                                        if ui
+                                            .add(
+                                                egui::DragValue::new(&mut v)
+                                                    .speed(0.005)
+                                                    .fixed_decimals(3),
+                                            )
+                                            .changed()
+                                        {
+                                            key.value = json!((v * 10000.0).round() / 10000.0);
+                                        }
+                                    }
+                                    None => {
+                                        ui.label(
+                                            RichText::new(key.value.to_string())
+                                                .small()
+                                                .color(p.fg_muted),
+                                        );
+                                    }
+                                }
+                                let current = key.interpolation.clone();
+                                egui::ComboBox::from_id_salt(("timeline-interp", ti, ki))
+                                    .selected_text(current.clone())
+                                    .width(72.0)
+                                    .show_ui(ui, |ui| {
+                                        for mode in INTERPOLATIONS {
+                                            ui.selectable_value(
+                                                &mut key.interpolation,
+                                                mode.to_string(),
+                                                mode,
+                                            );
+                                        }
+                                    });
+                                if key.interpolation != current {
+                                    changed = true;
+                                }
+                                if primer::tiny_icon_button(ui, "x-16", "Remove keyframe").clicked()
+                                {
+                                    remove_key = Some(ki);
+                                }
+                            });
+                        }
+                        if let Some(ki) = remove_key {
+                            track.keys.remove(ki);
+                            changed = true;
+                        }
+                        track.keys.sort_by(|x, y| {
+                            x.time
+                                .partial_cmp(&y.time)
+                                .unwrap_or(std::cmp::Ordering::Equal)
+                        });
+                        ui.add_space(2.0);
+                    }
+                });
+            if let Some(ti) = remove_track {
+                a.tracks.remove(ti);
+                changed = true;
+            }
+            if a.tracks.is_empty() {
+                primer::caption(
+                    ui,
+                    "No tracks yet. Pick a node and parameter above and press Key at playhead.",
+                );
+            }
+        }
+        if changed {
+            let next = anim.clone();
+            let _ = self.editor.mutate_project(|proj| {
+                proj.animation = next;
+                Ok(())
+            });
+            ctx.request_repaint();
+        }
+        if !self.timeline_message.is_empty() {
+            primer::caption(ui, &self.timeline_message);
+        }
+    }
+
+    fn timeline_center_ui(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        let p = primer::pal(ui);
+        egui::Frame::none()
+            .fill(p.bg_default)
+            .stroke(egui::Stroke::new(1.0_f32, p.border_default))
+            .inner_margin(egui::Margin::same(10.0))
+            .show(ui, |ui| {
+                self.timeline_ui(ui, ctx);
+            });
+        ui.add_space(8.0);
+        egui::Frame::none()
+            .fill(p.canvas_bg)
+            .inner_margin(egui::Margin::same(8.0))
+            .show(ui, |ui| {
+                self.preview3d_center_ui(ui);
+            });
+    }
+
     // ---- UI: 3D preview viewport ---------------------------------------------
     fn preview3d_center_ui(&mut self, ui: &mut Ui) {
         let p = primer::pal(ui);
@@ -2593,9 +3248,87 @@ impl GlazeApp {
             }
         });
         ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            primer::caption(ui, "DISPLACEMENT");
+            ui.label(RichText::new("Strength").small().color(p.fg_muted));
+            if ui
+                .add(
+                    egui::DragValue::new(&mut self.preview3d.settings.displacement_strength)
+                        .range(0.0..=2.0)
+                        .speed(0.005)
+                        .fixed_decimals(3),
+                )
+                .on_hover_text("Height displacement in mesh radius units (0 = flat surface)")
+                .changed()
+            {
+                settings_changed = true;
+            }
+            ui.label(RichText::new("Midlevel").small().color(p.fg_muted));
+            if ui
+                .add(
+                    egui::DragValue::new(&mut self.preview3d.settings.displacement_midlevel)
+                        .range(0.0..=1.0)
+                        .speed(0.01)
+                        .fixed_decimals(2),
+                )
+                .on_hover_text("Height value that maps to the undisplaced surface")
+                .changed()
+            {
+                settings_changed = true;
+            }
+            ui.label(RichText::new("Mesh density").small().color(p.fg_muted));
+            if ui
+                .add(
+                    egui::DragValue::new(&mut self.preview3d.settings.mesh_density)
+                        .range(8..=160)
+                        .speed(1),
+                )
+                .on_hover_text("Subdivisions along the densest axis of the displaced mesh")
+                .changed()
+            {
+                settings_changed = true;
+            }
+            if primer::small_button_icon(ui, "Reset", "sync-16")
+                .on_hover_text("Reset displacement to strength 0, midlevel 0.5, density 32")
+                .clicked()
+            {
+                let defaults = Preview3dSettings::default();
+                self.preview3d.settings.displacement_strength = defaults.displacement_strength;
+                self.preview3d.settings.displacement_midlevel = defaults.displacement_midlevel;
+                self.preview3d.settings.mesh_density = defaults.mesh_density;
+                settings_changed = true;
+            }
+            primer::hspace(ui, 8.0);
+            primer::caption(ui, "EXPORT MESH");
+            if primer::small_button_icon(ui, "OBJ", "upload-16")
+                .on_hover_text("Export the displaced mesh as OBJ + MTL + texture maps")
+                .clicked()
+            {
+                self.export_mesh_interactive(false);
+            }
+            if primer::small_button_icon(ui, "glTF", "upload-16")
+                .on_hover_text("Export the displaced mesh as glTF 2.0 + BIN + texture maps")
+                .clicked()
+            {
+                self.export_mesh_interactive(true);
+            }
+        });
+        ui.add_space(4.0);
+        let relief = if self.preview3d.settings.displacement_strength > 0.0 {
+            format!(
+                "Height-channel displacement active: strength {:.3}, midlevel {:.2}, {} mesh. ",
+                self.preview3d.settings.displacement_strength,
+                self.preview3d.settings.displacement_midlevel,
+                self.preview3d.settings.mesh.as_str()
+            )
+        } else {
+            "Displacement is off (strength 0); raise Strength to displace the mesh with the height channel. ".to_string()
+        };
         primer::caption(
             ui,
-            "Drag inside the viewport to move the light around the model. The channel set is evaluated at 256 px; the normal convention follows the Live preview control.",
+            format!(
+                "{relief}Drag inside the viewport to move the light around the model. The channel set is evaluated at 256 px; the normal convention follows the Live preview control."
+            ),
         );
         ui.add_space(8.0);
         let avail = ui.available_size();
@@ -4975,7 +5708,209 @@ impl GlazeApp {
         }
     }
 
+    /// Built-in material library browser: 26 finished materials with search, category
+    /// chips, tags, description and Open / Export actions. Opened projects are fully
+    /// editable graph packs.
+    fn builtin_library_ui(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        let p = primer::pal(ui);
+        enum Act {
+            Open(String),
+            Export(String),
+            Folder,
+        }
+        let mut act: Option<Act> = None;
+        ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+            primer::paint_icon(ui.painter(), rect, "book-16", p.fg_muted);
+            ui.add_space(2.0);
+            ui.label(
+                RichText::new("Material library")
+                    .font(primer::semibold_font(primer::TEXT_MD))
+                    .color(p.fg_default),
+            );
+            let _ = primer::tab(ui, true, "Built-in", "book-16");
+            if primer::tab(ui, false, "Folder", "file-directory-16").clicked() {
+                act = Some(Act::Folder);
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if primer::tiny_icon_button(ui, "x-16", "Close Library").clicked() {
+                    self.show_library_panel = false;
+                }
+            });
+        });
+        ui.add_space(2.0);
+        primer::caption(
+            ui,
+            format!(
+                "{} finished materials in editable packs · {} · search by name, tag or description",
+                builtin_library::MIN_BUILTIN_MATERIALS,
+                builtin_library::BUILTIN_LIBRARY_ID
+            ),
+        );
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Search").small().color(p.fg_muted));
+            primer::text_edit(
+                ui,
+                &mut self.library.query,
+                "steel, wood, rough, tiles...",
+                220.0,
+            );
+            if primer::small_button(ui, "Clear").clicked() {
+                self.library.query.clear();
+            }
+        });
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            primer::caption(ui, "CATEGORY");
+            for cat in [
+                "", "metals", "wood", "stone", "fabric", "terrain", "glass", "ceramic", "organic",
+            ] {
+                let label = if cat.is_empty() { "All" } else { cat };
+                let selected = if cat.is_empty() {
+                    self.library.category.is_empty()
+                } else {
+                    self.library.category == cat
+                };
+                if primer::tab(ui, selected, label, "bookmark-16").clicked() {
+                    self.library.category = cat.to_string();
+                }
+            }
+        });
+        let items = builtin_library::search_builtin(
+            &self.library.query,
+            if self.library.category.is_empty() {
+                None
+            } else {
+                Some(self.library.category.as_str())
+            },
+        );
+        ui.add_space(4.0);
+        primer::caption(
+            ui,
+            format!(
+                "{} of {} materials",
+                items.len(),
+                builtin_library::builtin_materials().len()
+            ),
+        );
+        primer::thin_rule(ui);
+        ui.add_space(4.0);
+        egui::ScrollArea::vertical()
+            .id_salt("builtin-library-scroll")
+            .max_height(430.0)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                for m in &items {
+                    egui::Frame::none()
+                        .fill(p.bg_default)
+                        .stroke(egui::Stroke::new(1.0_f32, p.border_default))
+                        .rounding(egui::Rounding::same(6.0))
+                        .inner_margin(egui::Margin::symmetric(10.0, 8.0))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(&m.name)
+                                        .font(primer::semibold_font(primer::TEXT_SM))
+                                        .color(p.fg_default),
+                                );
+                                primer::badge(ui, &m.category, p.fg_accent, p.bg_accent_muted);
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if primer::small_button(ui, "Export .glaze").clicked() {
+                                            act = Some(Act::Export(m.id.clone()));
+                                        }
+                                        if primer::primary_button(ui, "Open", Some("pencil-16"))
+                                            .clicked()
+                                        {
+                                            act = Some(Act::Open(m.id.clone()));
+                                        }
+                                    },
+                                );
+                            });
+                            ui.label(RichText::new(&m.description).small().color(p.fg_muted));
+                            ui.horizontal_wrapped(|ui| {
+                                for tag in &m.tags {
+                                    primer::badge(
+                                        ui,
+                                        &format!("#{tag}"),
+                                        p.fg_muted,
+                                        p.bg_neutral_muted,
+                                    );
+                                }
+                            });
+                        });
+                    ui.add_space(4.0);
+                }
+                if items.is_empty() {
+                    primer::notice(
+                        ui,
+                        primer::NoticeKind::Info,
+                        "No built-in materials match this search.",
+                    );
+                }
+            });
+        match act {
+            Some(Act::Folder) => {
+                self.library.builtin = false;
+                self.library.worker_done = false;
+                self.library.worker_started = false;
+            }
+            Some(Act::Open(id)) => match builtin_library::load_builtin_project(&id) {
+                Ok(project) => {
+                    let name = project.name.clone();
+                    self.editor.replace_project(project);
+                    self.path = None;
+                    self.file_error = None;
+                    self.preview.key = None;
+                    self.preview3d.time = 0.0;
+                    self.preview3d.playing = false;
+                    self.param_drag_before = None;
+                    self.param_text_before.clear();
+                    self.param_text_buffers.clear();
+                    self.canvas.request_fit();
+                    self.show_library_panel = false;
+                    self.show_3d_center = false;
+                    self.show_timeline = false;
+                    self.status = format!("Opened built-in material '{name}' as an editable graph pack (save a copy with Save As)");
+                }
+                Err(e) => {
+                    self.library.error = Some(e.one_line());
+                }
+            },
+            Some(Act::Export(id)) => {
+                let dir = rfd::FileDialog::new()
+                    .set_title("Export built-in material into folder")
+                    .set_directory(&self.library.source_dir)
+                    .pick_folder();
+                if let Some(dir) = dir {
+                    match builtin_library::export_builtin_project(&id, &dir) {
+                        Ok(path) => {
+                            self.library.message =
+                                format!("Exported editable pack to {}", path.display());
+                            self.status = self.library.message.clone();
+                            self.library.worker_done = false;
+                            self.library.worker_started = false;
+                            if !self.library.builtin {
+                                let _ = ctx;
+                            }
+                        }
+                        Err(e) => {
+                            self.library.error = Some(e.one_line());
+                        }
+                    }
+                }
+            }
+            None => {}
+        }
+    }
+
     fn library_panel_ui(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        if self.library.builtin {
+            self.builtin_library_ui(ui, ctx);
+            return;
+        }
         let p = primer::pal(ui);
         enum Act {
             Refresh,
@@ -5000,6 +5935,10 @@ impl GlazeApp {
                     .font(primer::semibold_font(primer::TEXT_MD))
                     .color(p.fg_default),
             );
+            if primer::tab(ui, false, "Built-in", "book-16").clicked() {
+                self.library.builtin = true;
+            }
+            let _ = primer::tab(ui, true, "Folder", "file-directory-16");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if primer::tiny_icon_button(ui, "x-16", "Close Library").clicked() {
                     self.show_library_panel = false;
@@ -6022,7 +6961,7 @@ impl GlazeApp {
         };
 
         if let Some(path) = self.options.screenshot.clone() {
-            let p3d_ready = self.options.view != AppView::Preview3d
+            let p3d_ready = !matches!(self.options.view, AppView::Preview3d | AppView::Timeline)
                 || (self.preview3d.texture.is_some()
                     && self.preview3d.applied_key.as_ref() == Some(&self.preview3d_key()));
             if !self.screenshot_requested
@@ -6250,19 +7189,37 @@ impl eframe::App for GlazeApp {
                                 .clicked()
                             {
                                 self.show_3d_center = false;
+                                self.show_timeline = false;
                             }
-                            if primer::tab(ui, self.show_3d_center, "3D preview", "apps-16")
+                            if primer::tab(ui, self.show_3d_center && !self.show_timeline, "3D preview", "apps-16")
                                 .clicked()
                             {
                                 self.show_3d_center = true;
+                                self.show_timeline = false;
+                            }
+                            if primer::tab(ui, self.show_timeline, "Timeline", "play-16")
+                                .clicked()
+                            {
+                                self.show_3d_center = true;
+                                self.show_timeline = true;
+                                let has_anim = self.editor.project().animation.is_some();
+                                if !has_anim {
+                                    self.seed_demo_animation();
+                                }
+                                self.preview3d.playing = false;
                             }
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    if self.show_3d_center {
+                                    if self.show_timeline {
                                         primer::caption(
                                             ui,
-                                            "Sphere, plane and cube - draggable light",
+                                            "Keyframes - play, pause and scrub - 3D preview plays in real time",
+                                        );
+                                    } else if self.show_3d_center {
+                                        primer::caption(
+                                            ui,
+                                            "Displaced sphere, plane and cube - draggable light",
                                         );
                                     } else {
                                         primer::caption(ui, "Node graph");
@@ -6271,6 +7228,15 @@ impl eframe::App for GlazeApp {
                             );
                         });
                     });
+                if self.show_timeline {
+                    egui::Frame::none()
+                        .fill(p.canvas_bg)
+                        .inner_margin(egui::Margin::same(10.0))
+                        .show(ui, |ui| {
+                            self.timeline_center_ui(ui, ctx);
+                        });
+                    return;
+                }
                 if self.show_3d_center {
                     egui::Frame::none()
                         .fill(p.canvas_bg)

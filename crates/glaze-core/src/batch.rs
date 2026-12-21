@@ -12,10 +12,11 @@
 
 use crate::error::{GlazeError, Result};
 use crate::eval::MAP_KEYS;
-use crate::export::fnv1a64;
+use crate::export::{export_preset, fnv1a64, ExportPreset};
 use crate::graph::{load_project, MAX_RESOLUTION, MIN_RESOLUTION};
 use crate::interchange::{export_target, ColorSpaceMode, ExportRequest, ExportTarget, ImageFormat};
 use serde::{Deserialize, Serialize};
+use serde_json::Value as Json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -36,6 +37,12 @@ pub const ALLOWED_FORMATS: [&str; 6] =
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BatchJobFile {
+    /// Optional human description of the manifest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// Optional worker count hint, 1..=64. Used by callers when they pass 0 workers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workers: Option<usize>,
     pub jobs: Vec<BatchJob>,
 }
 
@@ -50,15 +57,27 @@ pub struct BatchJob {
     pub project: String,
     /// Output folder, relative to the job file folder.
     pub out: String,
-    /// Export target: generic, unity, unreal, gltf or usd.
+    /// Export target: generic, unity, unreal, gltf or usd. May be omitted for preset jobs.
+    #[serde(default)]
     pub target: String,
-    /// Image format: png8, png16, exr-half, exr-float, tiff8 or tiff16.
+    /// Image format: png8, png16, exr-half, exr-float, tiff8 or tiff16. May be omitted for preset jobs.
+    #[serde(default)]
     pub format: String,
-    /// Square output resolution in pixels, 64..=4096.
+    /// Square output resolution in pixels, 64..=4096. Use `resolution` instead if preferred.
+    #[serde(default)]
     pub size: u32,
+    /// Alias for `size` in v1.7 manifests. When both are set they must agree.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolution: Option<u32>,
     /// Selected maps. Missing means all seven maps.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub maps: Option<Vec<String>>,
+    /// Selected channels (v1.7 alias for `maps`; same valid names).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channels: Option<Vec<String>>,
+    /// One-click engine preset: unity, unreal or gltf.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset: Option<String>,
     /// Write the portable material description (glTF JSON or USD usda).
     #[serde(default)]
     pub material: bool,
@@ -73,12 +92,38 @@ impl BatchJob {
         }
     }
 
-    /// Effective map selection: explicit maps, or all seven maps.
+    /// Effective map selection: explicit channels/maps, or all seven maps.
     pub fn effective_maps(&self) -> Vec<String> {
-        match &self.maps {
+        match self.channels.as_ref().or(self.maps.as_ref()) {
             Some(maps) => maps.clone(),
             None => MAP_KEYS.iter().map(|k| k.to_string()).collect(),
         }
+    }
+
+    /// Output resolution: `resolution` when present, otherwise `size`.
+    pub fn effective_size(&self) -> u32 {
+        self.resolution.unwrap_or(self.size)
+    }
+
+    /// Effective export target for reports: the preset name for preset jobs.
+    pub fn effective_target(&self) -> String {
+        match &self.preset {
+            Some(preset) if !preset.trim().is_empty() => preset.clone(),
+            _ => self.target.clone(),
+        }
+    }
+
+    /// Effective image format for reports: preset jobs write 8-bit PNG.
+    pub fn effective_format(&self) -> String {
+        match &self.preset {
+            Some(preset) if !preset.trim().is_empty() => "png8".to_string(),
+            _ => self.format.clone(),
+        }
+    }
+
+    /// True when this job writes an engine preset.
+    pub fn is_preset(&self) -> bool {
+        self.preset.as_ref().is_some_and(|p| !p.trim().is_empty())
     }
 }
 
@@ -243,16 +288,371 @@ fn resolve_path(base: &Path, value: &str) -> PathBuf {
     }
 }
 
-fn read_job_file(job_file: &Path) -> Result<BatchJobFile> {
+fn strip_toml_comment(line: &str) -> &str {
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for (i, ch) in line.char_indices() {
+        if let Some(q) = quote {
+            if q == '"' && ch == '\\' && !escaped {
+                escaped = true;
+                continue;
+            }
+            if ch == q && !escaped {
+                quote = None;
+            }
+            escaped = false;
+        } else if ch == '"' || ch == '\'' {
+            quote = Some(ch);
+        } else if ch == '#' {
+            return &line[..i];
+        }
+    }
+    line
+}
+
+fn toml_bracket_depth(text: &str) -> i32 {
+    let mut depth = 0i32;
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for ch in text.chars() {
+        if let Some(q) = quote {
+            if q == '"' && ch == '\\' && !escaped {
+                escaped = true;
+                continue;
+            }
+            if ch == q && !escaped {
+                quote = None;
+            }
+            escaped = false;
+        } else if ch == '"' || ch == '\'' {
+            quote = Some(ch);
+        } else if ch == '[' {
+            depth += 1;
+        } else if ch == ']' {
+            depth -= 1;
+        }
+    }
+    depth
+}
+
+fn toml_split_top_level(text: &str, sep: char) -> Vec<String> {
+    let mut parts = Vec::new();
+    let mut current = String::new();
+    let mut depth = 0i32;
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for ch in text.chars() {
+        if let Some(q) = quote {
+            current.push(ch);
+            if q == '"' && ch == '\\' && !escaped {
+                escaped = true;
+                continue;
+            }
+            if ch == q && !escaped {
+                quote = None;
+            }
+            escaped = false;
+            continue;
+        }
+        match ch {
+            '"' | '\'' => {
+                quote = Some(ch);
+                current.push(ch);
+            }
+            '[' | '{' => {
+                depth += 1;
+                current.push(ch);
+            }
+            ']' | '}' => {
+                depth -= 1;
+                current.push(ch);
+            }
+            c if c == sep && depth == 0 => {
+                parts.push(current.trim().to_string());
+                current.clear();
+            }
+            _ => current.push(ch),
+        }
+    }
+    if !current.trim().is_empty() {
+        parts.push(current.trim().to_string());
+    }
+    parts
+}
+
+fn toml_parse_string(text: &str, line: usize) -> Result<String> {
+    let t = text.trim();
+    if t.len() >= 2 && t.starts_with('\'') && t.ends_with('\'') {
+        return Ok(t[1..t.len() - 1].to_string());
+    }
+    if t.len() < 2 || !t.starts_with('"') || !t.ends_with('"') {
+        return Err(GlazeError::parse(format!(
+            "TOML line {line}: expected a quoted string, got `{t}`"
+        )));
+    }
+    let inner = &t[1..t.len() - 1];
+    let mut out = String::new();
+    let mut chars = inner.chars();
+    while let Some(ch) = chars.next() {
+        if ch != '\\' {
+            out.push(ch);
+            continue;
+        }
+        match chars.next() {
+            Some('n') => out.push('\n'),
+            Some('t') => out.push('\t'),
+            Some('r') => out.push('\r'),
+            Some('"') => out.push('"'),
+            Some('\\') => out.push('\\'),
+            Some(other) => {
+                return Err(GlazeError::parse(format!(
+                    "TOML line {line}: unsupported escape `\\{other}` in string"
+                )))
+            }
+            None => {
+                return Err(GlazeError::parse(format!(
+                    "TOML line {line}: unterminated escape in string"
+                )))
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn toml_parse_value(text: &str, line: usize) -> Result<Json> {
+    let t = text.trim();
+    if t.is_empty() {
+        return Err(GlazeError::parse(format!(
+            "TOML line {line}: missing value"
+        )));
+    }
+    if t.starts_with('"') || t.starts_with('\'') {
+        return Ok(Json::String(toml_parse_string(t, line)?));
+    }
+    if t == "true" {
+        return Ok(Json::Bool(true));
+    }
+    if t == "false" {
+        return Ok(Json::Bool(false));
+    }
+    if t.starts_with('[') {
+        if !t.ends_with(']') {
+            return Err(GlazeError::parse(format!(
+                "TOML line {line}: array is missing its closing `]`"
+            )));
+        }
+        let inner = &t[1..t.len() - 1];
+        let mut arr = Vec::new();
+        if !inner.trim().is_empty() {
+            for part in toml_split_top_level(inner, ',') {
+                if part.trim().is_empty() {
+                    continue;
+                }
+                arr.push(toml_parse_value(&part, line)?);
+            }
+        }
+        return Ok(Json::Array(arr));
+    }
+    if let Ok(i) = t.parse::<i64>() {
+        return Ok(Json::Number(i.into()));
+    }
+    if let Ok(f) = t.parse::<f64>() {
+        if f.is_finite() {
+            return Ok(Json::Number(serde_json::Number::from_f64(f).unwrap()));
+        }
+    }
+    Err(GlazeError::parse(format!(
+        "TOML line {line}: cannot parse value `{t}` (use a string, integer, boolean or array)"
+    )))
+}
+
+fn toml_parse_to_json(text: &str) -> Result<Json> {
+    let raw_lines: Vec<&str> = text.lines().collect();
+    let mut root = serde_json::Map::new();
+    let mut jobs: Vec<Json> = Vec::new();
+    let mut current: Option<serde_json::Map<String, Json>> = None;
+    let mut i = 0usize;
+    while i < raw_lines.len() {
+        let line_no = i + 1;
+        let stripped = strip_toml_comment(raw_lines[i]);
+        let line = stripped.trim();
+        i += 1;
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with("[[") {
+            if !line.ends_with("]]") {
+                return Err(GlazeError::parse(format!(
+                    "TOML line {line_no}: malformed array-of-tables header `{line}`"
+                )));
+            }
+            let name = line[2..line.len() - 2].trim();
+            if name != "jobs" {
+                return Err(GlazeError::parse(format!(
+                    "TOML line {line_no}: unknown array-of-tables `{name}`; only `[[jobs]]` is supported"
+                )));
+            }
+            if let Some(table) = current.take() {
+                jobs.push(Json::Object(table));
+            }
+            current = Some(serde_json::Map::new());
+            continue;
+        }
+        if line.starts_with('[') {
+            return Err(GlazeError::parse(format!(
+                "TOML line {line_no}: table headers other than `[[jobs]]` are not supported"
+            )));
+        }
+        let Some(eq) = line.find('=') else {
+            return Err(GlazeError::parse(format!(
+                "TOML line {line_no}: expected `key = value`, got `{line}`"
+            )));
+        };
+        let key = line[..eq].trim();
+        if key.is_empty()
+            || !key
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        {
+            return Err(GlazeError::parse(format!(
+                "TOML line {line_no}: invalid key `{key}`"
+            )));
+        }
+        let mut value_text = line[eq + 1..].trim().to_string();
+        // Multi-line arrays: keep reading until brackets balance.
+        while value_text.starts_with('[') && toml_bracket_depth(&value_text) > 0 {
+            if i >= raw_lines.len() {
+                return Err(GlazeError::parse(format!(
+                    "TOML line {line_no}: unterminated array"
+                )));
+            }
+            let next = strip_toml_comment(raw_lines[i]).trim();
+            i += 1;
+            if !next.is_empty() {
+                value_text.push(' ');
+                value_text.push_str(next);
+            }
+        }
+        let value = toml_parse_value(&value_text, line_no)?;
+        let table = current.as_mut().unwrap_or(&mut root);
+        if table.contains_key(key) {
+            return Err(GlazeError::parse(format!(
+                "TOML line {line_no}: duplicate key `{key}`"
+            )));
+        }
+        table.insert(key.to_string(), value);
+    }
+    if let Some(table) = current.take() {
+        jobs.push(Json::Object(table));
+    }
+    root.insert("jobs".to_string(), Json::Array(jobs));
+    Ok(Json::Object(root))
+}
+
+/// Parse a batch manifest from text. `extension_hint` is `Some("toml")` or
+/// `Some("json")` when the caller knows the file type; otherwise JSON is tried
+/// first and TOML second. Unknown fields are rejected in both formats.
+pub fn parse_batch_str(text: &str, extension_hint: Option<&str>) -> Result<BatchJobFile> {
+    let hint = extension_hint
+        .unwrap_or("")
+        .trim_start_matches('.')
+        .to_ascii_lowercase();
+    let parse_json = || -> std::result::Result<BatchJobFile, serde_json::Error> {
+        serde_json::from_str::<BatchJobFile>(text)
+    };
+    let parse_toml = || -> Result<BatchJobFile> {
+        let value = toml_parse_to_json(text)?;
+        serde_json::from_value::<BatchJobFile>(value).map_err(|e| {
+            GlazeError::parse(format!("TOML manifest does not match the job schema: {e}"))
+        })
+    };
+    match hint.as_str() {
+        "toml" => parse_toml(),
+        "json" => parse_json()
+            .map_err(|e| GlazeError::parse(format!("invalid JSON or job schema mismatch: {e}"))),
+        _ => match parse_json() {
+            Ok(model) => Ok(model),
+            Err(json_err) => match parse_toml() {
+                Ok(model) => Ok(model),
+                Err(toml_err) => Err(GlazeError::parse(format!(
+                    "not valid JSON ({json_err}) and not valid TOML ({})",
+                    toml_err.one_line()
+                ))),
+            },
+        },
+    }
+}
+
+fn expand_directory_jobs(model: &mut BatchJobFile, base: &Path) -> Result<()> {
+    let mut expanded = Vec::new();
+    for job in &model.jobs {
+        let path = resolve_path(base, &job.project);
+        if path.is_dir() {
+            let mut files: Vec<PathBuf> = std::fs::read_dir(&path)
+                .map_err(|e| {
+                    GlazeError::io(format!(
+                        "cannot read project folder '{}': {e}",
+                        path.display()
+                    ))
+                })?
+                .filter_map(|entry| entry.ok().map(|e| e.path()))
+                .filter(|p| {
+                    p.is_file()
+                        && p.extension()
+                            .and_then(|s| s.to_str())
+                            .is_some_and(|s| s.eq_ignore_ascii_case("glaze"))
+                })
+                .collect();
+            files.sort();
+            if files.is_empty() {
+                expanded.push(job.clone());
+                continue;
+            }
+            for file in files {
+                let stem = file
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("material")
+                    .to_string();
+                let mut child = job.clone();
+                child.id = Some(match job.id.as_deref().map(str::trim) {
+                    Some(prefix) if !prefix.is_empty() => format!("{prefix}__{stem}"),
+                    _ => stem.clone(),
+                });
+                child.project = Path::new(&job.project)
+                    .join(file.file_name().unwrap_or_default())
+                    .to_string_lossy()
+                    .to_string();
+                child.out = Path::new(&job.out)
+                    .join(&stem)
+                    .to_string_lossy()
+                    .to_string();
+                expanded.push(child);
+            }
+        } else {
+            expanded.push(job.clone());
+        }
+    }
+    model.jobs = expanded;
+    Ok(())
+}
+
+/// Load, parse and folder-expand a batch manifest (JSON or TOML). Directory
+/// `project` entries expand into one job per direct `.glaze` file, sorted by
+/// file name, with id `<prefix>__<stem>` (or `<stem>` when no id was given) and
+/// out `<out>/<stem>`.
+pub fn load_batch_file(job_file: &Path) -> Result<BatchJobFile> {
     let text = std::fs::read_to_string(job_file)
         .map_err(|e| GlazeError::io(format!("cannot read '{}': {e}", job_file.display())))?;
-    serde_json::from_str(&text).map_err(|e| {
-        GlazeError::parse(format!(
-            "batch job file '{}' is not valid JSON or does not match the job schema: {e}",
-            job_file.display()
-        ))
-        .with_subject(job_file.display().to_string())
-    })
+    let ext = job_file
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_string());
+    let mut model = parse_batch_str(&text, ext.as_deref())
+        .map_err(|e| e.with_subject(job_file.display().to_string()))?;
+    expand_directory_jobs(&mut model, &base_dir(job_file))
+        .map_err(|e| e.with_subject(job_file.display().to_string()))?;
+    Ok(model)
 }
 
 fn validate_model(model: &BatchJobFile, base: &Path) -> BatchValidation {
@@ -263,6 +663,15 @@ fn validate_model(model: &BatchJobFile, base: &Path) -> BatchValidation {
             field: "jobs".to_string(),
             message: "job file has no jobs".to_string(),
         });
+    }
+    if let Some(workers) = model.workers {
+        if !(1..=64).contains(&workers) {
+            issues.push(BatchIssue {
+                job: "*".to_string(),
+                field: "workers".to_string(),
+                message: format!("workers {workers} is outside the allowed range 1..=64"),
+            });
+        }
     }
     let mut seen_ids: BTreeMap<String, usize> = BTreeMap::new();
     for (index, job) in model.jobs.iter().enumerate() {
@@ -308,6 +717,15 @@ fn validate_model(model: &BatchJobFile, base: &Path) -> BatchValidation {
                     "project",
                     format!(
                         "project file '{}' does not exist (resolved to '{}')",
+                        job.project,
+                        path.display()
+                    ),
+                );
+            } else if path.is_dir() {
+                issue(
+                    "project",
+                    format!(
+                        "project folder '{}' contains no .glaze files (resolved to '{}')",
                         job.project,
                         path.display()
                     ),
@@ -358,63 +776,116 @@ fn validate_model(model: &BatchJobFile, base: &Path) -> BatchValidation {
             }
         }
 
-        // target
-        if job.target.trim().is_empty() {
-            issue("target", "target must not be empty".to_string());
-        } else if !ALLOWED_TARGETS.contains(&job.target.as_str()) {
-            issue(
-                "target",
-                format!(
-                    "unknown export target '{}'; use generic, unity, unreal, gltf or usd",
-                    job.target
-                ),
-            );
+        // preset / target / format
+        let preset = job
+            .preset
+            .as_deref()
+            .map(str::trim)
+            .filter(|p| !p.is_empty());
+        if let Some(preset) = preset {
+            if let Err(e) = ExportPreset::parse(preset) {
+                issue("preset", e.one_line());
+            }
+        } else {
+            if job.target.trim().is_empty() {
+                issue("target", "target must not be empty".to_string());
+            } else if !ALLOWED_TARGETS.contains(&job.target.as_str()) {
+                issue(
+                    "target",
+                    format!(
+                        "unknown export target '{}'; use generic, unity, unreal, gltf or usd",
+                        job.target
+                    ),
+                );
+            }
+            if job.format.trim().is_empty() {
+                issue("format", "format must not be empty".to_string());
+            } else if !ALLOWED_FORMATS.contains(&job.format.as_str()) {
+                issue(
+                    "format",
+                    format!(
+                        "unknown image format '{}'; use png8, png16, exr-half, exr-float, tiff8 or tiff16",
+                        job.format
+                    ),
+                );
+            }
         }
 
-        // format
-        if job.format.trim().is_empty() {
-            issue("format", "format must not be empty".to_string());
-        } else if !ALLOWED_FORMATS.contains(&job.format.as_str()) {
-            issue(
-                "format",
-                format!(
-                    "unknown image format '{}'; use png8, png16, exr-half, exr-float, tiff8 or tiff16",
-                    job.format
-                ),
-            );
+        // size / resolution alias
+        if job.size != 0 {
+            if let Some(res) = job.resolution {
+                if res != job.size {
+                    issue(
+                        "size",
+                        format!(
+                            "size {} and resolution {} are both set and differ; set only one",
+                            job.size, res
+                        ),
+                    );
+                }
+            }
         }
-
-        // size
-        if !(MIN_RESOLUTION..=MAX_RESOLUTION).contains(&job.size) {
+        let size = job.effective_size();
+        if !(MIN_RESOLUTION..=MAX_RESOLUTION).contains(&size) {
             issue(
                 "size",
                 format!(
                     "size {} is outside the allowed range {}..={}",
-                    job.size, MIN_RESOLUTION, MAX_RESOLUTION
+                    size, MIN_RESOLUTION, MAX_RESOLUTION
                 ),
             );
         }
 
-        // maps
-        let maps = job.effective_maps();
-        if maps.is_empty() {
+        // maps / channels
+        if job.maps.is_some() && job.channels.is_some() {
             issue(
-                "maps",
-                "maps must contain at least one map name".to_string(),
+                "channels",
+                "set either maps or channels, not both".to_string(),
             );
         }
-        let mut seen_maps = BTreeSet::new();
-        for map in &maps {
-            if !MAP_KEYS.contains(&map.as_str()) {
+        let maps_field = if job.channels.is_some() {
+            "channels"
+        } else {
+            "maps"
+        };
+        if preset.is_some() {
+            for source in [job.maps.as_ref(), job.channels.as_ref()]
+                .into_iter()
+                .flatten()
+            {
+                for map in source {
+                    if !matches!(map.as_str(), "basecolor" | "normal" | "orm") {
+                        issue("channels", format!("preset jobs write basecolor, normal and orm only; '{map}' is not valid here"));
+                    }
+                }
+                if source.is_empty() {
+                    issue(
+                        maps_field,
+                        format!("{maps_field} must contain at least one map name"),
+                    );
+                }
+            }
+        } else {
+            let maps = job.effective_maps();
+            if maps.is_empty() {
                 issue(
-                    "maps",
-                    format!(
-                        "unknown map '{}'; choose basecolor, height, normal, roughness, metallic, ao or orm",
-                        map
-                    ),
+                    maps_field,
+                    "maps must contain at least one map name".to_string(),
                 );
-            } else if !seen_maps.insert(map.clone()) {
-                issue("maps", format!("duplicate map '{map}'"));
+            }
+            let mut seen_maps = BTreeSet::new();
+            for map in &maps {
+                if !MAP_KEYS.contains(&map.as_str()) {
+                    issue(
+                        maps_field,
+                        format!(
+                            "unknown map '{}'; choose basecolor, height, normal, roughness, metallic, ao or orm",
+                            map
+                        ),
+                    );
+                } else if !seen_maps.insert(map.clone()) {
+                    issue(maps_field, format!("duplicate map '{map}'"));
+                }
             }
         }
     }
@@ -426,7 +897,7 @@ fn validate_model(model: &BatchJobFile, base: &Path) -> BatchValidation {
 }
 
 fn parse_and_validate(job_file: &Path) -> Result<(BatchJobFile, BatchValidation)> {
-    let model = read_job_file(job_file)?;
+    let model = load_batch_file(job_file)?;
     let validation = validate_model(&model, &base_dir(job_file));
     Ok((model, validation))
 }
@@ -465,9 +936,9 @@ fn failed_result(
         id,
         project: job.project.clone(),
         out: job.out.clone(),
-        target: job.target.clone(),
-        format: job.format.clone(),
-        size: job.size,
+        target: job.effective_target(),
+        format: job.effective_format(),
+        size: job.effective_size(),
         status: BatchJobStatus::Failed,
         wall_ms,
         export_ms,
@@ -478,8 +949,64 @@ fn failed_result(
     }
 }
 
+fn collect_result_files(
+    job: &BatchJob,
+    id: &str,
+    started: Instant,
+    export_started: Instant,
+    export_ms: u64,
+    out_dir: &Path,
+    names: BTreeSet<String>,
+) -> BatchJobResult {
+    let mut files = Vec::new();
+    let mut output_bytes = 0u64;
+    for name in names {
+        let path = out_dir.join(&name);
+        match std::fs::read(&path) {
+            Ok(bytes) => {
+                output_bytes += bytes.len() as u64;
+                files.push(BatchFile {
+                    name,
+                    size: bytes.len() as u64,
+                    fnv1a64: format!("{:016x}", fnv1a64(&bytes)),
+                });
+            }
+            Err(e) => {
+                return failed_result(
+                    job,
+                    id.to_string(),
+                    started.elapsed().as_millis() as u64,
+                    export_ms,
+                    format!(
+                        "{}: cannot read exported file '{}': {e}",
+                        GlazeError::io("").code(),
+                        path.display()
+                    ),
+                );
+            }
+        }
+    }
+    let _ = export_started;
+    BatchJobResult {
+        id: id.to_string(),
+        project: job.project.clone(),
+        out: job.out.clone(),
+        target: job.effective_target(),
+        format: job.effective_format(),
+        size: job.effective_size(),
+        status: BatchJobStatus::Ok,
+        wall_ms: started.elapsed().as_millis() as u64,
+        export_ms,
+        output_bytes,
+        files,
+        error: None,
+        resumed: false,
+    }
+}
+
 fn execute_job(job: &BatchJob, id: &str, base: &Path, eval_threads: usize) -> BatchJobResult {
     let started = Instant::now();
+    let size = job.effective_size();
     let project_path = resolve_path(base, &job.project);
     let project = match load_project(&project_path) {
         Ok(project) => project,
@@ -495,7 +1022,7 @@ fn execute_job(job: &BatchJob, id: &str, base: &Path, eval_threads: usize) -> Ba
     };
     let evaluation = match crate::eval::evaluate_auto_with_threads(
         &project,
-        Some(job.size as usize),
+        Some(size as usize),
         eval_threads,
     ) {
         Ok(evaluation) => evaluation,
@@ -509,6 +1036,43 @@ fn execute_job(job: &BatchJob, id: &str, base: &Path, eval_threads: usize) -> Ba
             );
         }
     };
+    let out_dir = resolve_path(base, &job.out);
+    if let Some(preset_text) = job
+        .preset
+        .as_deref()
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+    {
+        let preset = match ExportPreset::parse(preset_text) {
+            Ok(preset) => preset,
+            Err(e) => {
+                return failed_result(
+                    job,
+                    id.to_string(),
+                    started.elapsed().as_millis() as u64,
+                    0,
+                    e.one_line(),
+                );
+            }
+        };
+        let export_started = Instant::now();
+        let report = match export_preset(&evaluation.material, &project.name, preset, &out_dir) {
+            Ok(report) => report,
+            Err(e) => {
+                return failed_result(
+                    job,
+                    id.to_string(),
+                    started.elapsed().as_millis() as u64,
+                    export_started.elapsed().as_millis() as u64,
+                    e.one_line(),
+                );
+            }
+        };
+        let export_ms = export_started.elapsed().as_millis() as u64;
+        let mut names: BTreeSet<String> = report.files.iter().map(|f| f.file.clone()).collect();
+        names.insert("preset.json".to_string());
+        return collect_result_files(job, id, started, export_started, export_ms, &out_dir, names);
+    }
     let maps = job.effective_maps();
     let selected: Vec<&str> = maps.iter().map(|s| s.as_str()).collect();
     let target = match ExportTarget::parse(&job.target) {
@@ -535,7 +1099,6 @@ fn execute_job(job: &BatchJob, id: &str, base: &Path, eval_threads: usize) -> Ba
             );
         }
     };
-    let out_dir = resolve_path(base, &job.out);
     let request = ExportRequest {
         target,
         format,
@@ -573,49 +1136,7 @@ fn execute_job(job: &BatchJob, id: &str, base: &Path, eval_threads: usize) -> Ba
     if !report.material_file.is_empty() {
         names.insert(report.material_file.clone());
     }
-    let mut files = Vec::new();
-    let mut output_bytes = 0u64;
-    for name in names {
-        let path = out_dir.join(&name);
-        match std::fs::read(&path) {
-            Ok(bytes) => {
-                output_bytes += bytes.len() as u64;
-                files.push(BatchFile {
-                    name,
-                    size: bytes.len() as u64,
-                    fnv1a64: format!("{:016x}", fnv1a64(&bytes)),
-                });
-            }
-            Err(e) => {
-                return failed_result(
-                    job,
-                    id.to_string(),
-                    started.elapsed().as_millis() as u64,
-                    export_ms,
-                    format!(
-                        "{}: cannot read exported file '{}': {e}",
-                        GlazeError::io("").code(),
-                        path.display()
-                    ),
-                );
-            }
-        }
-    }
-    BatchJobResult {
-        id: id.to_string(),
-        project: job.project.clone(),
-        out: job.out.clone(),
-        target: job.target.clone(),
-        format: job.format.clone(),
-        size: job.size,
-        status: BatchJobStatus::Ok,
-        wall_ms: started.elapsed().as_millis() as u64,
-        export_ms,
-        output_bytes,
-        files,
-        error: None,
-        resumed: false,
-    }
+    collect_result_files(job, id, started, export_started, export_ms, &out_dir, names)
 }
 
 /// Run every job in a batch job file and write `batch-report.json` next to it.
@@ -651,7 +1172,13 @@ pub fn run_batch_file_with_options(
     if !validation.valid {
         return Err(invalid_batch_error(job_file, &validation));
     }
-    let workers = workers.max(1);
+    // `workers == 0` asks the runner to use the manifest's `workers` hint.
+    let workers = if workers == 0 {
+        model.workers.unwrap_or(1)
+    } else {
+        workers
+    }
+    .clamp(1, 64);
     let base = base_dir(job_file);
     let job_count = model.jobs.len();
     let next = AtomicUsize::new(0);
@@ -686,6 +1213,14 @@ pub fn run_batch_file_with_options(
                 else {
                     continue;
                 };
+                if prev.project != job.project
+                    || prev.out != job.out
+                    || prev.target != job.effective_target()
+                    || prev.format != job.effective_format()
+                    || prev.size != job.effective_size()
+                {
+                    continue;
+                }
                 let out_dir = resolve_path(&base, &job.out);
                 let files_ok = prev.files.iter().all(|f| {
                     std::fs::metadata(out_dir.join(&f.name))
@@ -771,9 +1306,9 @@ pub fn run_batch_file_with_options(
                 id: job.effective_id(index),
                 project: job.project.clone(),
                 out: job.out.clone(),
-                target: job.target.clone(),
-                format: job.format.clone(),
-                size: job.size,
+                target: job.effective_target(),
+                format: job.effective_format(),
+                size: job.effective_size(),
                 status: BatchJobStatus::Cancelled,
                 wall_ms: 0,
                 export_ms: 0,
@@ -943,7 +1478,10 @@ mod tests {
             target: "generic".into(),
             format: "png8".into(),
             size: 64,
+            resolution: None,
             maps: None,
+            channels: None,
+            preset: None,
             material: false,
         };
         assert_eq!(job.effective_id(0), "job_1");

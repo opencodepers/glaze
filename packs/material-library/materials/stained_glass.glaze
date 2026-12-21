@@ -1,0 +1,115 @@
+{
+  "format": "glaze",
+  "version": 3,
+  "name": "Stained Glass",
+  "description": "Leaded stained glass with jewel-toned panes and dark came lines between the pieces.",
+  "resolution": 512,
+  "seed": 111,
+  "nodes": [
+    {
+      "id": "panes",
+      "type": "voronoi",
+      "params": {
+        "scale": 5,
+        "seed": 111,
+        "jitter": 0.8,
+        "mode": "cell",
+        "contrast": 1.0
+      }
+    },
+    {
+      "id": "jewel_ramp",
+      "type": "color_ramp",
+      "params": {
+        "stops": "0:#7a1020;0.2:#c9991a;0.4:#137a7f;0.6:#24448f;0.8:#6b2a88;1:#c23b22",
+        "mode": "smooth"
+      }
+    },
+    {
+      "id": "lead_grid",
+      "type": "bricks",
+      "params": {
+        "rows": 5,
+        "cols": 5,
+        "offset": 0.0,
+        "gap": 0.035,
+        "bevel": 0.05,
+        "variation": 0.12,
+        "seed": 112
+      }
+    },
+    {
+      "id": "metal",
+      "type": "uniform",
+      "params": {
+        "value": 0.0
+      }
+    },
+    {
+      "id": "rough",
+      "type": "uniform",
+      "params": {
+        "value": 0.16
+      }
+    },
+    {
+      "id": "ao_gen",
+      "type": "ambient_occlusion",
+      "params": {
+        "radius": 6.0,
+        "intensity": 2.2
+      }
+    },
+    {
+      "id": "material",
+      "type": "material",
+      "params": {
+        "normal_strength": 3.2
+      }
+    }
+  ],
+  "connections": [
+    {
+      "from_node": "panes",
+      "from_port": "out",
+      "to_node": "jewel_ramp",
+      "to_port": "in"
+    },
+    {
+      "from_node": "jewel_ramp",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "base_color"
+    },
+    {
+      "from_node": "lead_grid",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "height"
+    },
+    {
+      "from_node": "rough",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "roughness"
+    },
+    {
+      "from_node": "metal",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "metallic"
+    },
+    {
+      "from_node": "lead_grid",
+      "from_port": "out",
+      "to_node": "ao_gen",
+      "to_port": "height"
+    },
+    {
+      "from_node": "ao_gen",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "ao"
+    }
+  ]
+}

@@ -1,8 +1,8 @@
 # Glaze node reference
 
-Generated from the `glaze-core` node registry for Glaze v1.6.0. Do not edit by hand; run `scripts/gen-nodes-doc.sh`.
+Generated from the `glaze-core` node registry for Glaze v1.7.0. Do not edit by hand; run `scripts/gen-nodes-doc.sh`.
 
-The library has **82 node types** in eight categories. Port types are `gray` (single channel linear data) and `color` (RGB). A `gray` output can connect to a `color` input (it is promoted by replication); a `color` output cannot connect to a `gray` input.
+The library has **88 node types** in eight categories. Port types are `gray` (single channel linear data) and `color` (RGB). A `gray` output can connect to a `color` input (it is promoted by replication); a `color` output cannot connect to a `gray` input.
 
 All generators tile on the unit square. Pixel-sized parameters (blur radii, AO radius) are specified at 512 px and scaled to the render resolution.
 
@@ -705,6 +705,52 @@ Repeating grid of concentric rings. Outputs all rings, and splits them into even
 
 **Example:** `{"id":"rings","type":"rings","params":{"repeat_x":3,"repeat_y":3,"rings":3,"thickness":0.42}}`
 
+### `spline`
+
+Spline stroke generator: draws a smooth periodic Catmull-Rom curve through the given points and outputs a soft grayscale stroke mask. Distance wraps in both axes, so the stroke tiles seamlessly across the edges.
+
+**Inputs:** none
+
+**Outputs:**
+
+- `out` (`gray`) - Spline stroke mask, 1 on the stroke.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `points` | text | `0.10,0.50;0.35,0.18;0.66,0.80;0.90,0.42` | text | Curve control points as x,y pairs separated by semicolons (at least two points). |
+| `width` | float | 0.06 | 0.005..=0.5 | Stroke half-width in tile units. |
+| `softness` | float | 0.03 | 0.001..=0.5 | Soft edge falloff beyond the stroke half-width. |
+| `samples` | int | 64 | 8..=256 | Polyline samples used to approximate the curve. |
+
+**Example:** `{"id":"stroke","type":"spline","params":{"points":"0.10,0.50;0.35,0.18;0.66,0.80;0.90,0.42","width":0.06,"softness":0.03,"samples":64}}`
+
+### `polygon`
+
+Repeating grid of regular n-gon shapes with per-cell random rotation and scale variation. Outputs a soft filled polygon mask and tiles seamlessly.
+
+**Inputs:** none
+
+**Outputs:**
+
+- `out` (`gray`) - Filled polygon mask, 1 inside.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `cols` | int | 4 | 1..=32 | Polygon columns per tile. |
+| `rows` | int | 4 | 1..=32 | Polygon rows per tile. |
+| `sides` | int | 6 | 3..=16 | Number of polygon sides. |
+| `radius` | float | 0.38 | 0.05..=0.5 | Polygon radius as a fraction of the cell. |
+| `rotation` | float | 0 | 0..=360 | Base rotation in degrees. |
+| `softness` | float | 0.02 | 0.001..=0.5 | Edge softness in tile units. |
+| `variation` | float | 0 | 0..=0.5 | Per-cell random rotation and scale variation. |
+| `seed` | int | 1 | 0..=1000000 | Seed for per-cell random rotation and scale. |
+
+**Example:** `{"id":"hexes","type":"polygon","params":{"cols":4,"rows":4,"sides":6,"radius":0.38,"rotation":0,"softness":0.02,"variation":0.15}}`
+
 ## Masks
 
 ### `curve_remap`
@@ -1394,6 +1440,32 @@ Colour image transform with wrapped sampling: scale, rotate and offset. Because 
 | `offset_y` | float | 0 | 0..=1 | Vertical offset in tile units. |
 | `angle` | float | 0 | -180..=180 | Rotation in degrees. |
 
+### `fx_map`
+
+FX-Map-style iterator: repeatedly transforms the input (scale, rotate around the centre, translate), samples it periodically and combines the iterations. Modes: average, max, sum or last. Outputs the combined colour and an average coverage mask.
+
+**Inputs:**
+
+- `in` (`color`) - Input colour or grayscale image to iterate.
+
+**Outputs:**
+
+- `out` (`color`) - Combined colour of the iterated transforms.
+- `mask` (`gray`) - Average coverage of the transformed copies.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `iterations` | int | 4 | 2..=8 | Number of transformed copies (iterations). |
+| `scale` | float | 0.75 | 0.1..=1 | Scale factor of each successive iteration. |
+| `rotation` | float | 35 | -360..=360 | Rotation in degrees of each successive iteration. |
+| `offset_x` | float | 0.08 | -0.5..=0.5 | Horizontal offset of each successive iteration in tile units. |
+| `offset_y` | float | 0.04 | -0.5..=0.5 | Vertical offset of each successive iteration in tile units. |
+| `mode` | enum | average | average, max, sum, last | How iteration colours are combined. |
+
+**Example:** `{"id":"echo","type":"fx_map","params":{"iterations":4,"scale":0.75,"rotation":35,"offset_x":0.08,"offset_y":0.04,"mode":"average"}}`
+
 ## Color
 
 ### `hsv`
@@ -1723,6 +1795,69 @@ Derives ambient occlusion from a height field: concave areas where a wrapped blu
 | `radius` | float | 8 | 1..=128 | Blur radius in pixels at 512 px. |
 | `intensity` | float | 3 | 0.1..=16 | Darkening strength in concave areas. |
 
+### `normal_to_height`
+
+Reconstructs a periodic height field from a tangent-space normal map (OpenGL convention) by solving the periodic Poisson equation with Jacobi integration. Strength scales the reconstructed relief around mid-grey.
+
+**Inputs:**
+
+- `normal` (`color`) - Tangent-space normal map encoded in RGB 0..1 (OpenGL convention).
+
+**Outputs:**
+
+- `out` (`gray`) - Reconstructed height field normalised to 0..1.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `strength` | float | 1 | 0.1..=8 | Relief contrast multiplier around 0.5. |
+| `iterations` | int | 64 | 1..=256 | Number of periodic Jacobi integration iterations. |
+
+**Example:** `{"id":"height_from_normal","type":"normal_to_height","params":{"strength":1.0,"iterations":64}}`
+
+### `thickness`
+
+Thickness map from height: inverts height, takes the minimum over a periodic radial neighbourhood and scales by depth, so high peaks read thin and cavities read thick.
+
+**Inputs:**
+
+- `height` (`gray`) - Height field.
+
+**Outputs:**
+
+- `out` (`gray`) - Thickness map, thin at peaks and thick in cavities.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `radius` | int | 16 | 1..=128 | Neighbourhood radius in pixels at 512 px. |
+| `depth` | float | 1 | 0.1..=8 | Thickness contrast multiplier. |
+
+**Example:** `{"id":"thin","type":"thickness","params":{"radius":16,"depth":1.0}}`
+
+### `bent_normals`
+
+Bent normal map from height: builds a normal from height, blurs it periodically and bends normals in cavities toward world up. Output is RGB 0.5+0.5*n in the OpenGL convention.
+
+**Inputs:**
+
+- `height` (`gray`) - Height field.
+
+**Outputs:**
+
+- `out` (`color`) - Bent tangent-space normal map encoded in RGB 0..1.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `strength` | float | 4 | 0.1..=16 | Normal strength from height slope. |
+| `blur` | int | 8 | 1..=64 | Normal blur radius in pixels at 512 px. |
+
+**Example:** `{"id":"bent","type":"bent_normals","params":{"strength":4.0,"blur":8}}`
+
 ### `channel`
 
 Channel output: writes its input into a named material channel (base colour, roughness, metallic, height or normal). Use several Channel nodes to build a multi-channel graph without a material node. An explicit material node still supplies channels that no Channel node overrides. Missing normal is generated from the final height.
@@ -1774,14 +1909,16 @@ Master PBR output. Gathers base colour, height, roughness, metallic and ambient 
 
 This section is generated with the node reference so the gaps stay next to the library. It compares the built-in node set with Adobe Substance 3D Designer's node list using published documentation only; no Substance graph format or `.sbs` file is imported.
 
-Delivered Designer-style nodes in this library: `curve`, `warp` and `warp_color`, `slope_blur`, `non_uniform_blur`, `histogram_scan`, `quantize`, `custom_function`, `normal_from_height`, `blur`, `directional_blur`, `sharpen`, `levels`, `threshold`, `gradient_map`, `blend`, `invert`, `transform`, `tile_generator`, `shape_curve`, `flood_fill`, `flood_fill_random`, `map_splitter` and the PBR outputs including `channel`.
+Delivered Designer-style nodes in this library: `curve`, `warp` and `warp_color`, `slope_blur`, `non_uniform_blur`, `histogram_scan`, `quantize`, `custom_function`, `normal_from_height`, `normal_to_height`, `thickness`, `bent_normals`, `spline`, `polygon`, `fx_map`, `blur`, `directional_blur`, `sharpen`, `levels`, `threshold`, `gradient_map`, `blend`, `invert`, `transform`, `tile_generator`, `shape_curve`, `flood_fill`, `flood_fill_random`, `map_splitter` and the PBR outputs including `channel`.
 
-Remaining gaps after v1.6.0 (open, not stubs):
+Closed in v1.7.0: `spline` and `polygon` cover curve-stroke and regular-polygon shape primitives; `fx_map` covers FX-Map-style iterated transforms; `normal_to_height`, `thickness` and `bent_normals` cover the core PBR utility gaps alongside the existing `curvature` and `ambient_occlusion` nodes.
 
-- FX-Map-style iterator graphs (repeat/while maps), spline and polygon tooling beyond the current shape and scatter nodes, and the full Designer shape primitive library.
-- Dedicated PBR utility nodes such as bent normals, curvature baking, thickness maps, ambient occlusion from arbitrary meshes and normal-to-height conversion.
+Remaining gaps after v1.7.0 (open, not stubs):
+
+- Full arbitrary graph iterators (nested repeat/while FX-Map graphs) and the complete Designer shape-primitive library beyond `spline`, `polygon`, `shape_curve` and the scatter nodes.
+- Ambient occlusion from arbitrary 3D meshes and mesh-aware baking; the built-in PBR utilities operate on 2D height and normal maps.
 - Pixel-processor scripting: `custom_function` evaluates one scalar expression per pixel over its two inputs at the current pixel, without loops, vector/matrix types, neighbour lookups, texture sampling or derivatives.
-- Procedural 3D/volumetric nodes, mesh/height-to-normal baking beyond `normal_from_height` and `ao_from_height`, and Substance's built-in graph/asset library (Glaze ships 26 presets and preset packs instead).
+- Procedural 3D/volumetric nodes, and Substance's built-in graph/asset library (Glaze ships its own built-in material library and preset packs).
 - Substance's `.sbs`/`.sbsar` formats are proprietary and not supported; Glaze uses its documented `.glaze` v3 format.
 
 ## Plugin-supplied nodes
@@ -1810,4 +1947,4 @@ Seamless checker-style tile height and mask. Composes the built-in tiles generat
 | `bevel` | float | 0.06 | 0.01..=0.25 | Bevel width from the mortar edge to the tile top. |
 | `variation` | float | 0.25 | 0..=0.8 | Per-tile height variation. |
 
-Generated from the active registry for Glaze v1.6.0.
+Generated from the active registry for Glaze v1.7.0.

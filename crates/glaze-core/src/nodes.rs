@@ -874,6 +874,36 @@ const GENERATORS: &[NodeSpec] = &[
             pf("rotation", 0.0, 360.0, 0.0, "Rotation in degrees inside each cell."),
         ],
     },
+    NodeSpec {
+        id: "spline",
+        category: NodeCategory::Generator,
+        doc: "Spline stroke generator: draws a smooth periodic Catmull-Rom curve through the given points and outputs a soft grayscale stroke mask. Distance wraps in both axes, so the stroke tiles seamlessly across the edges.",
+        inputs: &[],
+        outputs: &[output("out", DataType::Gray, "Spline stroke mask, 1 on the stroke.")],
+        params: &[
+            pt("points", "0.10,0.50;0.35,0.18;0.66,0.80;0.90,0.42", "Curve control points as x,y pairs separated by semicolons (at least two points)."),
+            pf("width", 0.005, 0.5, 0.06, "Stroke half-width in tile units."),
+            pf("softness", 0.001, 0.5, 0.03, "Soft edge falloff beyond the stroke half-width."),
+            pi("samples", 8, 256, 64, "Polyline samples used to approximate the curve."),
+        ],
+    },
+    NodeSpec {
+        id: "polygon",
+        category: NodeCategory::Generator,
+        doc: "Repeating grid of regular n-gon shapes with per-cell random rotation and scale variation. Outputs a soft filled polygon mask and tiles seamlessly.",
+        inputs: &[],
+        outputs: &[output("out", DataType::Gray, "Filled polygon mask, 1 inside.")],
+        params: &[
+            pi("cols", 1, 32, 4, "Polygon columns per tile."),
+            pi("rows", 1, 32, 4, "Polygon rows per tile."),
+            pi("sides", 3, 16, 6, "Number of polygon sides."),
+            pf("radius", 0.05, 0.5, 0.38, "Polygon radius as a fraction of the cell."),
+            pf("rotation", 0.0, 360.0, 0.0, "Base rotation in degrees."),
+            pf("softness", 0.001, 0.5, 0.02, "Edge softness in tile units."),
+            pf("variation", 0.0, 0.5, 0.0, "Per-cell random rotation and scale variation."),
+            pi("seed", 0, 1_000_000, 1, "Seed for per-cell random rotation and scale."),
+        ],
+    },
 ];
 
 const MASKS: &[NodeSpec] = &[
@@ -1287,6 +1317,24 @@ const OPERATIONS: &[NodeSpec] = &[
             pf("angle", -180.0, 180.0, 0.0, "Rotation in degrees."),
         ],
     },
+    NodeSpec {
+        id: "fx_map",
+        category: NodeCategory::Operation,
+        doc: "FX-Map-style iterator: repeatedly transforms the input (scale, rotate around the centre, translate), samples it periodically and combines the iterations. Modes: average, max, sum or last. Outputs the combined colour and an average coverage mask.",
+        inputs: &[input("in", DataType::Color, false, "Input colour or grayscale image to iterate.")],
+        outputs: &[
+            output("out", DataType::Color, "Combined colour of the iterated transforms."),
+            output("mask", DataType::Gray, "Average coverage of the transformed copies."),
+        ],
+        params: &[
+            pi("iterations", 2, 8, 4, "Number of transformed copies (iterations)."),
+            pf("scale", 0.1, 1.0, 0.75, "Scale factor of each successive iteration."),
+            pf("rotation", -360.0, 360.0, 35.0, "Rotation in degrees of each successive iteration."),
+            pf("offset_x", -0.5, 0.5, 0.08, "Horizontal offset of each successive iteration in tile units."),
+            pf("offset_y", -0.5, 0.5, 0.04, "Vertical offset of each successive iteration in tile units."),
+            pe("mode", &["average", "max", "sum", "last"], "average", "How iteration colours are combined."),
+        ],
+    },
 ];
 
 const COLOR_NODES: &[NodeSpec] = &[
@@ -1485,6 +1533,39 @@ const PBR: &[NodeSpec] = &[
         params: &[
             pf("radius", 1.0, 128.0, 8.0, "Blur radius in pixels at 512 px."),
             pf("intensity", 0.1, 16.0, 3.0, "Darkening strength in concave areas."),
+        ],
+    },
+    NodeSpec {
+        id: "normal_to_height",
+        category: NodeCategory::Pbr,
+        doc: "Reconstructs a periodic height field from a tangent-space normal map (OpenGL convention) by solving the periodic Poisson equation with Jacobi integration. Strength scales the reconstructed relief around mid-grey.",
+        inputs: &[input("normal", DataType::Color, false, "Tangent-space normal map encoded in RGB 0..1 (OpenGL convention).")],
+        outputs: &[output("out", DataType::Gray, "Reconstructed height field normalised to 0..1.")],
+        params: &[
+            pf("strength", 0.1, 8.0, 1.0, "Relief contrast multiplier around 0.5."),
+            pi("iterations", 1, 256, 64, "Number of periodic Jacobi integration iterations."),
+        ],
+    },
+    NodeSpec {
+        id: "thickness",
+        category: NodeCategory::Pbr,
+        doc: "Thickness map from height: inverts height, takes the minimum over a periodic radial neighbourhood and scales by depth, so high peaks read thin and cavities read thick.",
+        inputs: &[input("height", DataType::Gray, false, "Height field.")],
+        outputs: &[output("out", DataType::Gray, "Thickness map, thin at peaks and thick in cavities.")],
+        params: &[
+            pi("radius", 1, 128, 16, "Neighbourhood radius in pixels at 512 px."),
+            pf("depth", 0.1, 8.0, 1.0, "Thickness contrast multiplier."),
+        ],
+    },
+    NodeSpec {
+        id: "bent_normals",
+        category: NodeCategory::Pbr,
+        doc: "Bent normal map from height: builds a normal from height, blurs it periodically and bends normals in cavities toward world up. Output is RGB 0.5+0.5*n in the OpenGL convention.",
+        inputs: &[input("height", DataType::Gray, false, "Height field.")],
+        outputs: &[output("out", DataType::Color, "Bent tangent-space normal map encoded in RGB 0..1.")],
+        params: &[
+            pf("strength", 0.1, 16.0, 4.0, "Normal strength from height slope."),
+            pi("blur", 1, 64, 8, "Normal blur radius in pixels at 512 px."),
         ],
     },
     NodeSpec {
@@ -1967,6 +2048,22 @@ pub fn node_example(id: &str) -> Option<&'static str> {
             r##"{"id":"custom","type":"custom_function","params":{"expression":"clamp(x * 1.15 + 0.1 * sin(x * 12.566), 0, 1)"}}"##
         }
         "channel" => r##"{"id":"base_channel","type":"channel","params":{"channel":"basecolor"}}"##,
+        "spline" => {
+            r##"{"id":"stroke","type":"spline","params":{"points":"0.10,0.50;0.35,0.18;0.66,0.80;0.90,0.42","width":0.06,"softness":0.03,"samples":64}}"##
+        }
+        "polygon" => {
+            r##"{"id":"hexes","type":"polygon","params":{"cols":4,"rows":4,"sides":6,"radius":0.38,"rotation":0,"softness":0.02,"variation":0.15}}"##
+        }
+        "fx_map" => {
+            r##"{"id":"echo","type":"fx_map","params":{"iterations":4,"scale":0.75,"rotation":35,"offset_x":0.08,"offset_y":0.04,"mode":"average"}}"##
+        }
+        "normal_to_height" => {
+            r##"{"id":"height_from_normal","type":"normal_to_height","params":{"strength":1.0,"iterations":64}}"##
+        }
+        "thickness" => r##"{"id":"thin","type":"thickness","params":{"radius":16,"depth":1.0}}"##,
+        "bent_normals" => {
+            r##"{"id":"bent","type":"bent_normals","params":{"strength":4.0,"blur":8}}"##
+        }
         _ => return None,
     })
 }
@@ -2081,12 +2178,13 @@ pub fn node_reference_markdown(version: &str) -> String {
     }
     out.push_str("\n## Substance Designer parity and remaining gaps\n\n");
     out.push_str("This section is generated with the node reference so the gaps stay next to the library. It compares the built-in node set with Adobe Substance 3D Designer's node list using published documentation only; no Substance graph format or `.sbs` file is imported.\n\n");
-    out.push_str("Delivered Designer-style nodes in this library: `curve`, `warp` and `warp_color`, `slope_blur`, `non_uniform_blur`, `histogram_scan`, `quantize`, `custom_function`, `normal_from_height`, `blur`, `directional_blur`, `sharpen`, `levels`, `threshold`, `gradient_map`, `blend`, `invert`, `transform`, `tile_generator`, `shape_curve`, `flood_fill`, `flood_fill_random`, `map_splitter` and the PBR outputs including `channel`.\n\n");
-    out.push_str("Remaining gaps after v1.6.0 (open, not stubs):\n\n");
-    out.push_str("- FX-Map-style iterator graphs (repeat/while maps), spline and polygon tooling beyond the current shape and scatter nodes, and the full Designer shape primitive library.\n");
-    out.push_str("- Dedicated PBR utility nodes such as bent normals, curvature baking, thickness maps, ambient occlusion from arbitrary meshes and normal-to-height conversion.\n");
+    out.push_str("Delivered Designer-style nodes in this library: `curve`, `warp` and `warp_color`, `slope_blur`, `non_uniform_blur`, `histogram_scan`, `quantize`, `custom_function`, `normal_from_height`, `normal_to_height`, `thickness`, `bent_normals`, `spline`, `polygon`, `fx_map`, `blur`, `directional_blur`, `sharpen`, `levels`, `threshold`, `gradient_map`, `blend`, `invert`, `transform`, `tile_generator`, `shape_curve`, `flood_fill`, `flood_fill_random`, `map_splitter` and the PBR outputs including `channel`.\n\n");
+    out.push_str("Closed in v1.7.0: `spline` and `polygon` cover curve-stroke and regular-polygon shape primitives; `fx_map` covers FX-Map-style iterated transforms; `normal_to_height`, `thickness` and `bent_normals` cover the core PBR utility gaps alongside the existing `curvature` and `ambient_occlusion` nodes.\n\n");
+    out.push_str("Remaining gaps after v1.7.0 (open, not stubs):\n\n");
+    out.push_str("- Full arbitrary graph iterators (nested repeat/while FX-Map graphs) and the complete Designer shape-primitive library beyond `spline`, `polygon`, `shape_curve` and the scatter nodes.\n");
+    out.push_str("- Ambient occlusion from arbitrary 3D meshes and mesh-aware baking; the built-in PBR utilities operate on 2D height and normal maps.\n");
     out.push_str("- Pixel-processor scripting: `custom_function` evaluates one scalar expression per pixel over its two inputs at the current pixel, without loops, vector/matrix types, neighbour lookups, texture sampling or derivatives.\n");
-    out.push_str("- Procedural 3D/volumetric nodes, mesh/height-to-normal baking beyond `normal_from_height` and `ao_from_height`, and Substance's built-in graph/asset library (Glaze ships 26 presets and preset packs instead).\n");
+    out.push_str("- Procedural 3D/volumetric nodes, and Substance's built-in graph/asset library (Glaze ships its own built-in material library and preset packs).\n");
     out.push_str("- Substance's `.sbs`/`.sbsar` formats are proprietary and not supported; Glaze uses its documented `.glaze` v3 format.\n");
     out
 }
@@ -2147,6 +2245,12 @@ mod tests {
                 "quantize",
                 "custom_function",
                 "channel",
+                "spline",
+                "polygon",
+                "fx_map",
+                "normal_to_height",
+                "thickness",
+                "bent_normals",
             ]
             .contains(&s.id)
             {
@@ -2157,7 +2261,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(specs.len(), 82, "node count");
+        assert_eq!(specs.len(), 88, "node count");
     }
 
     #[test]
@@ -2242,6 +2346,12 @@ mod tests {
             "quantize",
             "custom_function",
             "channel",
+            "spline",
+            "polygon",
+            "fx_map",
+            "normal_to_height",
+            "thickness",
+            "bent_normals",
         ] {
             assert!(node_spec(id).is_some(), "missing node type {id}");
         }
