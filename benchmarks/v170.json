@@ -1,9 +1,9 @@
 {
   "release": "1.7.0",
-  "measured_utc": "2026-12-21T07:37:08Z",
+  "measured_utc": "2026-12-21T07:48:19Z",
   "machine": {
     "host": "runnervmee2he",
-    "cpu_model": "AMD EPYC 9V45 96-Core Processor",
+    "cpu_model": "AMD EPYC 9V74 80-Core Processor",
     "logical_cpus": 4,
     "platform": "Linux-7.0.0-1024-azure-x86_64-with-glibc2.43",
     "wgpu_adapter": "llvmpipe (LLVM 22.1.2, 256 bits) (Vulkan, Cpu)",
@@ -23,23 +23,23 @@
     "preview_size": 512,
     "runs": 3,
     "total_seconds": [
-      1.155,
-      0.1062,
-      0.1062
+      1.2367,
+      0.1532,
+      0.152
     ],
     "eval_seconds": [
-      0.0363,
-      0.0365,
-      0.0366
+      0.0534,
+      0.0537,
+      0.0535
     ],
     "render_seconds": [
-      1.1187,
-      0.0697,
-      0.0696
+      1.1833,
+      0.0996,
+      0.0985
     ],
-    "median_total_seconds": 0.1062,
-    "median_eval_seconds": 0.0365,
-    "median_render_seconds": 0.0697
+    "median_total_seconds": 0.1532,
+    "median_eval_seconds": 0.0535,
+    "median_render_seconds": 0.0996
   },
   "reference_preview": {
     "graph": "examples/materials/engine_trim.glaze",
@@ -50,20 +50,20 @@
     "preview_size": 768,
     "runs": 2,
     "total_seconds": [
-      0.139,
-      0.1466
+      0.2115,
+      0.218
     ],
-    "median_total_seconds": 0.1428
+    "median_total_seconds": 0.2147
   },
   "animation_png_only": {
     "frames": 12,
     "fps": 24,
     "duration": 4.0,
     "preview_size": 384,
-    "eval_seconds": 0.1817,
-    "render_seconds": 0.5723,
-    "total_seconds": 0.757,
-    "per_frame_seconds": 0.0631,
+    "eval_seconds": 0.2949,
+    "render_seconds": 0.7572,
+    "total_seconds": 1.056,
+    "per_frame_seconds": 0.088,
     "output_bytes": {},
     "files": 0
   },
@@ -72,10 +72,10 @@
     "fps": 24,
     "duration": 4.0,
     "preview_size": 384,
-    "eval_seconds": 0.3499,
-    "render_seconds": 1.0537,
-    "total_seconds": 1.6013,
-    "per_frame_seconds": 0.0667,
+    "eval_seconds": 0.5955,
+    "render_seconds": 1.494,
+    "total_seconds": 2.3771,
+    "per_frame_seconds": 0.099,
     "output_bytes": {
       "mp4": 13012,
       "gif": 308838
@@ -101,14 +101,14 @@
       9216,
       9216
     ],
-    "wall_seconds": 0.3089,
+    "wall_seconds": 0.4563,
     "output_bytes": 2097540,
     "files": 7
   },
   "batch": {
     "manifest": "TOML, 4 materials, unity preset, 512 px, basecolor/normal/orm",
     "workers": 2,
-    "wall_seconds": 0.6571,
+    "wall_seconds": 1.1365,
     "report": {
       "total_jobs": 4,
       "ok": 4,
