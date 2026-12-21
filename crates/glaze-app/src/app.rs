@@ -5620,14 +5620,28 @@ impl eframe::App for GlazeApp {
                     .inner_margin(egui::Margin::symmetric(12.0, 10.0)),
             )
             .show(ctx, |ui| {
+                let shape_curve_selected = self
+                    .editor
+                    .selected()
+                    .and_then(|id| self.editor.project().node(id))
+                    .map(|node| node.node_type == "shape_curve")
+                    .unwrap_or(false);
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        self.preview_ui(ui);
-                        ui.add_space(8.0);
-                        primer::thin_rule(ui);
-                        ui.add_space(8.0);
-                        self.inspector_ui(ui);
+                        if shape_curve_selected {
+                            self.inspector_ui(ui);
+                            ui.add_space(8.0);
+                            primer::thin_rule(ui);
+                            ui.add_space(8.0);
+                            self.preview_ui(ui);
+                        } else {
+                            self.preview_ui(ui);
+                            ui.add_space(8.0);
+                            primer::thin_rule(ui);
+                            ui.add_space(8.0);
+                            self.inspector_ui(ui);
+                        }
                     });
             });
 
