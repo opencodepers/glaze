@@ -9,18 +9,20 @@ on:
       - "examples/batch/**"
       - "examples/migrations/**"
       - "examples/nodes/**"
+      - "packs/**"
       - "plugins/**"
       - "crates/**"
       - "scripts/build-showcase.sh"
+      - "scripts/bench_v170.sh"
       - ".github/workflows/showcase.yml"
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   showcase:
-    name: Build showcase renders (llvmpipe) and check inventory
+    name: Build showcase renders (llvmpipe), v1.7.0 screenshots and animation
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -28,14 +30,14 @@ jobs:
           fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Install Xvfb, X11 libraries and software Vulkan (lavapipe)
+      - name: Install Xvfb, ffmpeg, X11 libraries and software Vulkan (lavapipe)
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             xvfb xauth x11-xkb-utils xkb-data libx11-6 libx11-xcb1 libxcb1 \
             libxkbcommon0 libxkbcommon-x11-0 libgl1 libegl1 libxcursor1 libxrandr2 \
             libxi6 libxext6 libxfixes3 libxrender1 libwayland-client0 \
-            mesa-vulkan-drivers libvulkan1
+            mesa-vulkan-drivers libvulkan1 ffmpeg
       - name: Build release CLI and editor
         run: cargo build --release -p glaze-cli -p glaze-app --locked
       - name: Build showcase
@@ -52,6 +54,34 @@ jobs:
           SHOT editor-channels-dark channels dark
           SHOT editor-channels-light channels light
           for n in editor-preview3d-dark editor-preview3d-light editor-channels-dark editor-channels-light; do test -s "examples/renders/${n}.png"; done
+      - name: Capture v1.7.0 Primer dark and light screenshots (timeline, material library, displaced preview)
+        run: |
+          set -euo pipefail
+          mkdir -p assets/screenshots
+          SHOT17() {
+            name="$1"; shift
+            xvfb-run -a -s "-screen 0 1440x900x24" ./target/release/glaze-app "$@" \
+              --size 1440x900 --screenshot "assets/screenshots/${name}.png"
+            test -s "assets/screenshots/${name}.png"
+          }
+          for theme in dark light; do
+            SHOT17 "timeline-${theme}" --open examples/materials/animated_ceramic.glaze --view timeline --theme "$theme"
+            SHOT17 "material-library-${theme}" --preset brick_wall --view library --theme "$theme"
+            SHOT17 "displaced-preview-${theme}" --open examples/materials/brick_wall.glaze --view preview3d --theme "$theme"
+          done
+          ls -l assets/screenshots
+      - name: Render the animation example to PNG, MP4 and looping GIF
+        run: |
+          set -euo pipefail
+          ./target/release/glaze animate examples/materials/animated_ceramic.glaze \
+            --out examples/renders/animation --format all --frames 24 --preview-size 384 --size 256 --json > animation.json
+          cat animation.json
+          test -s examples/renders/animation/frames/frame_0000.png
+          test -s examples/renders/animation/frames/frame_0023.png
+          ls -l examples/renders/animation
+          test -n "$(find examples/renders/animation -maxdepth 1 -name '*.mp4' -size +0c)"
+          test -n "$(find examples/renders/animation -maxdepth 1 -name '*.gif' -size +0c)"
+          grep -q '"software": true' animation.json && echo "Animation frames rendered with software Vulkan (llvmpipe)." || true
       - name: Check showcase inventory
         run: |
           set -euo pipefail
@@ -73,30 +103,70 @@ jobs:
           for f in examples/renders/library/brick_sample.png examples/renders/library/painted_metal_sample.png examples/renders/library/wood_sample.png examples/renders/library/terrain_sample.png; do
             test -s "$f"
           done
+          for name in timeline-dark timeline-light material-library-dark material-library-light displaced-preview-dark displaced-preview-light; do
+            test -s "assets/screenshots/${name}.png"
+          done
       - name: Upload showcase artifact
         uses: actions/upload-artifact@v4
         with:
-          name: glaze-showcase-v1.6.0
-          path: examples/renders
+          name: glaze-showcase-v1.7.0
+          path: |
+            examples/renders
+            assets/screenshots
+            animation.json
           if-no-files-found: error
 
-  benchmark-v160:
-    name: Benchmark 3D preview and 4096 preset (Linux, llvmpipe)
+  benchmark-v170:
+    name: Benchmark v1.7.0 features (Linux, llvmpipe)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Install software Vulkan (lavapipe)
+      - name: Install software Vulkan (lavapipe) and ffmpeg
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 ffmpeg
       - name: Build release CLI
         run: cargo build --release -p glaze-cli --locked
-      - name: Measure 3D preview and 4096 preset export
-        run: bash scripts/bench_v160.sh
+      - name: Measure displaced preview, animation, mesh export and batch
+        run: bash scripts/bench_v170.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: bench-v160
-          path: benchmarks/preview3d-v1.6.0.json
+          name: bench-v170
+          path: benchmarks/v170.json
           if-no-files-found: error
+
+  publish-v170:
+    name: Commit v1.7.0 screenshots and benchmark to main
+    needs: [showcase, benchmark-v170]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: glaze-showcase-v1.7.0
+          path: incoming-showcase
+      - uses: actions/download-artifact@v4
+        with:
+          name: bench-v170
+          path: incoming-bench
+      - name: Copy evidence and commit
+        run: |
+          set -euo pipefail
+          mkdir -p assets/screenshots benchmarks
+          cp incoming-showcase/assets/screenshots/*.png assets/screenshots/
+          cp incoming-bench/v170.json benchmarks/v170.json
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add assets/screenshots benchmarks/v170.json
+          if git diff --cached --quiet; then
+            echo "No screenshot or benchmark changes to commit."
+          else
+            git commit -m "chore: v1.7.0 screenshots and measured benchmark"
+            git push origin main
+          fi
+          git log -1 --stat
