@@ -111,9 +111,19 @@ fn write_json_atomic<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
     std::fs::write(&tmp, text)
         .map_err(|e| glaze_core::error::GlazeError::io(format!("write state file: {e}")))?;
-    std::fs::rename(&tmp, path)
+    replace_file(&tmp, path)
         .map_err(|e| glaze_core::error::GlazeError::io(format!("replace state file: {e}")))?;
     Ok(())
+}
+
+/// Rename a temp file over its destination. Windows cannot rename onto an
+/// existing file, so remove the destination first there.
+fn replace_file(tmp: &Path, path: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    if path.exists() {
+        let _ = std::fs::remove_file(path);
+    }
+    std::fs::rename(tmp, path)
 }
 
 /// Write the crash recovery project and its metadata atomically.
@@ -127,7 +137,7 @@ pub fn write_recovery(
     let project_path = recovery_project_path(dir);
     let tmp = dir.join(format!("recovery.{}.glaze.tmp", std::process::id()));
     save_project(&tmp, project)?;
-    std::fs::rename(&tmp, &project_path)
+    replace_file(&tmp, &project_path)
         .map_err(|e| glaze_core::error::GlazeError::io(format!("replace recovery file: {e}")))?;
     let meta = RecoveryMeta {
         original_path: original_path.map(|p| p.to_string_lossy().to_string()),
