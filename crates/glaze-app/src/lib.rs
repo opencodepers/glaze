@@ -817,6 +817,28 @@ impl Editor {
         }
     }
 
+    /// Insert a group preset from an installed pack as a new group instance, recording one undo step.
+    pub fn insert_group_preset(
+        &mut self,
+        pack: &glaze_core::packs::InstalledPack,
+        preset_id: &str,
+    ) -> Result<(String, String)> {
+        let before = self.project.clone();
+        match glaze_core::packs::insert_group_preset(&mut self.project, pack, preset_id, None) {
+            Ok((group_id, node_id)) => {
+                self.commit_snapshot(before);
+                self.selected = Some(node_id.clone());
+                self.selected_group = Some(group_id.clone());
+                self.selected_layer = None;
+                Ok((group_id, node_id))
+            }
+            Err(e) => {
+                self.project = before;
+                Err(e)
+            }
+        }
+    }
+
     /// Internal input/output ports of a group definition and their exposure state.
     pub fn group_internal_ports(&self, group_id: &str) -> Vec<InternalGroupPort> {
         let reg = active_registry();
@@ -1456,6 +1478,15 @@ mod tests {
         ed.select(Some("basecolor")).unwrap();
         assert!(ed.apply_node_preset(&pack, "fine_value_noise").is_err());
         assert!(ed.validate().is_empty(), "{:?}", ed.validate());
+        // Insert a group preset from the same pack with one undo step.
+        let undo_before = ed.undo_depth();
+        let (gid, nid) = ed.insert_group_preset(&pack, "stone_base").unwrap();
+        assert_eq!(gid, "stone_base");
+        assert!(ed.project().node(&nid).is_some());
+        assert!(ed.validate().is_empty(), "{:?}", ed.validate());
+        assert_eq!(ed.undo_depth(), undo_before + 1);
+        assert!(ed.undo());
+        assert!(ed.project().node(&nid).is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

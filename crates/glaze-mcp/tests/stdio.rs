@@ -123,7 +123,7 @@ fn stdio_server_speaks_jsonrpc_and_runs_tools() {
     assert!(init["result"]["capabilities"]["tools"].is_object());
 
     let tools = by_id(2)["result"]["tools"].as_array().unwrap().clone();
-    assert_eq!(tools.len(), 40, "MCP tool count");
+    assert_eq!(tools.len(), 42, "MCP tool count");
     let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
     for required in [
         "glaze_list_nodes",

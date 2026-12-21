@@ -176,8 +176,8 @@ fn node_library_is_complete_and_documented() {
     assert!(ok);
     assert_eq!(
         out.matches("### `glaze_").count(),
-        40,
-        "40 documented MCP tools"
+        42,
+        "42 documented MCP tools"
     );
     for tool in [
         "glaze_flatten_group",
@@ -186,6 +186,8 @@ fn node_library_is_complete_and_documented() {
         "glaze_remove_pack",
         "glaze_apply_node_preset",
         "glaze_pack_material",
+        "glaze_export_pack",
+        "glaze_insert_group_preset",
     ] {
         assert!(out.contains(tool), "missing MCP tool {tool} in mcp-docs");
     }

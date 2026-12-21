@@ -1,0 +1,17 @@
+{
+  "format": "glaze-pack",
+  "version": 1,
+  "id": "groups",
+  "name": "Group Presets Pack",
+  "description": "Reusable saved group presets that can be inserted into any graph with their exposed parameters intact.",
+  "groups": [
+    {
+      "id": "stone_base",
+      "name": "Stone Base",
+      "description": "Reusable stone wall group with exposed rows, gap, variation and tone parameters.",
+      "group": "stone_base",
+      "project": "groups/stone_base.glaze",
+      "thumbnail": "thumbs/stone_base.png"
+    }
+  ]
+}

@@ -1,0 +1,383 @@
+{
+  "format": "glaze",
+  "version": 3,
+  "name": "Terrain Material",
+  "description": "Terrain material built from one reusable 'Stone Base' group used twice with different row, gap, variation and colour-ramp parameters, blended by a directional gradient mask and gathered into a material node.",
+  "resolution": 1024,
+  "seed": 606,
+  "nodes": [
+    {
+      "id": "lower_stone",
+      "type": "group",
+      "name": "Lower Stone Base",
+      "group": "stone_base",
+      "position": [
+        120,
+        160
+      ],
+      "params": {
+        "rows": 8,
+        "gap": 0.07,
+        "variation": 0.45,
+        "tone": "0:#2b2825;0.5:#6e665b;1:#a89f8f"
+      }
+    },
+    {
+      "id": "upper_stone",
+      "type": "group",
+      "name": "Upper Stone Base",
+      "group": "stone_base",
+      "position": [
+        120,
+        360
+      ],
+      "params": {
+        "rows": 5,
+        "gap": 0.1,
+        "variation": 0.25,
+        "tone": "0:#4a4037;0.55:#9b876f;1:#e0d2bb"
+      }
+    },
+    {
+      "id": "blend_mask",
+      "type": "gradient_mask",
+      "position": [
+        120,
+        560
+      ],
+      "params": {
+        "angle": 90,
+        "repeat": 1,
+        "offset": 0.1,
+        "profile": "smooth",
+        "invert": false
+      }
+    },
+    {
+      "id": "color",
+      "type": "blend",
+      "position": [
+        440,
+        180
+      ],
+      "params": {
+        "mode": "mix",
+        "opacity": 0.85
+      }
+    },
+    {
+      "id": "height",
+      "type": "blend_gray",
+      "position": [
+        440,
+        320
+      ],
+      "params": {
+        "mode": "overlay",
+        "opacity": 0.6
+      }
+    },
+    {
+      "id": "roughness",
+      "type": "blend_gray",
+      "position": [
+        440,
+        440
+      ],
+      "params": {
+        "mode": "mix",
+        "opacity": 0.8
+      }
+    },
+    {
+      "id": "ao",
+      "type": "blend_gray",
+      "position": [
+        440,
+        560
+      ],
+      "params": {
+        "mode": "multiply",
+        "opacity": 0.7
+      }
+    },
+    {
+      "id": "metallic",
+      "type": "uniform",
+      "position": [
+        440,
+        680
+      ],
+      "params": {
+        "value": 0.0
+      }
+    },
+    {
+      "id": "material",
+      "type": "material",
+      "position": [
+        760,
+        360
+      ],
+      "params": {
+        "normal_strength": 4.5
+      }
+    }
+  ],
+  "connections": [
+    {
+      "from_node": "lower_stone",
+      "from_port": "base_color",
+      "to_node": "color",
+      "to_port": "a"
+    },
+    {
+      "from_node": "upper_stone",
+      "from_port": "base_color",
+      "to_node": "color",
+      "to_port": "b"
+    },
+    {
+      "from_node": "blend_mask",
+      "from_port": "out",
+      "to_node": "color",
+      "to_port": "mask"
+    },
+    {
+      "from_node": "lower_stone",
+      "from_port": "height",
+      "to_node": "height",
+      "to_port": "a"
+    },
+    {
+      "from_node": "upper_stone",
+      "from_port": "height",
+      "to_node": "height",
+      "to_port": "b"
+    },
+    {
+      "from_node": "blend_mask",
+      "from_port": "out",
+      "to_node": "height",
+      "to_port": "mask"
+    },
+    {
+      "from_node": "lower_stone",
+      "from_port": "roughness",
+      "to_node": "roughness",
+      "to_port": "a"
+    },
+    {
+      "from_node": "upper_stone",
+      "from_port": "roughness",
+      "to_node": "roughness",
+      "to_port": "b"
+    },
+    {
+      "from_node": "blend_mask",
+      "from_port": "out",
+      "to_node": "roughness",
+      "to_port": "mask"
+    },
+    {
+      "from_node": "lower_stone",
+      "from_port": "ao",
+      "to_node": "ao",
+      "to_port": "a"
+    },
+    {
+      "from_node": "upper_stone",
+      "from_port": "ao",
+      "to_node": "ao",
+      "to_port": "b"
+    },
+    {
+      "from_node": "blend_mask",
+      "from_port": "out",
+      "to_node": "ao",
+      "to_port": "mask"
+    },
+    {
+      "from_node": "color",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "base_color"
+    },
+    {
+      "from_node": "height",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "height"
+    },
+    {
+      "from_node": "roughness",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "roughness"
+    },
+    {
+      "from_node": "metallic",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "metallic"
+    },
+    {
+      "from_node": "ao",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "ao"
+    }
+  ],
+  "groups": [
+    {
+      "id": "stone_base",
+      "name": "Stone Base",
+      "description": "Reusable stone block generator: brick relief broken up by fBm grain and mapped to a warm stone ramp.",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "base_color",
+          "node": "ramp",
+          "port": "out"
+        },
+        {
+          "name": "height",
+          "node": "height",
+          "port": "out"
+        },
+        {
+          "name": "roughness",
+          "node": "rough",
+          "port": "out"
+        },
+        {
+          "name": "ao",
+          "node": "ao",
+          "port": "out"
+        }
+      ],
+      "params": [
+        {
+          "name": "rows",
+          "node": "bricks",
+          "param": "rows"
+        },
+        {
+          "name": "gap",
+          "node": "bricks",
+          "param": "gap"
+        },
+        {
+          "name": "variation",
+          "node": "bricks",
+          "param": "variation"
+        },
+        {
+          "name": "tone",
+          "node": "ramp",
+          "param": "stops"
+        }
+      ],
+      "nodes": [
+        {
+          "id": "bricks",
+          "type": "bricks",
+          "position": [
+            80,
+            120
+          ],
+          "params": {
+            "rows": 6,
+            "cols": 3,
+            "offset": 0.5,
+            "gap": 0.06,
+            "bevel": 0.08,
+            "variation": 0.3,
+            "seed": 4
+          }
+        },
+        {
+          "id": "grain",
+          "type": "fbm",
+          "position": [
+            80,
+            300
+          ],
+          "params": {
+            "scale": 24,
+            "octaves": 4,
+            "gain": 0.55,
+            "contrast": 1.3,
+            "seed": 7
+          }
+        },
+        {
+          "id": "height",
+          "type": "blend_gray",
+          "position": [
+            300,
+            180
+          ],
+          "params": {
+            "mode": "overlay",
+            "opacity": 0.35
+          }
+        },
+        {
+          "id": "ramp",
+          "type": "color_ramp",
+          "position": [
+            500,
+            120
+          ],
+          "params": {
+            "stops": "0:#3a3632;0.55:#8c8478;1:#d7d0c2",
+            "mode": "smooth"
+          }
+        },
+        {
+          "id": "rough",
+          "type": "uniform",
+          "position": [
+            500,
+            300
+          ],
+          "params": {
+            "value": 0.78
+          }
+        },
+        {
+          "id": "ao",
+          "type": "uniform",
+          "position": [
+            500,
+            420
+          ],
+          "params": {
+            "value": 0.88
+          }
+        }
+      ],
+      "connections": [
+        {
+          "from_node": "bricks",
+          "from_port": "out",
+          "to_node": "height",
+          "to_port": "a"
+        },
+        {
+          "from_node": "grain",
+          "from_port": "out",
+          "to_node": "height",
+          "to_port": "b"
+        },
+        {
+          "from_node": "height",
+          "from_port": "out",
+          "to_node": "ramp",
+          "to_port": "in"
+        }
+      ]
+    }
+  ]
+}

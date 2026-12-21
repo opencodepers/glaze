@@ -170,11 +170,13 @@ glaze pack install-starter [--library <DIR>] [--json]
 glaze pack install <PACK_DIR> [--library <DIR>] [--json]
 glaze pack list [--library <DIR>] [--json]
 glaze pack remove <ID> [--library <DIR>] [--json]
+glaze pack export <PROJECT> --out <DIR> [--id <ID>] [--name <NAME>] [--description <TEXT>] [--group <GROUP_ID>] [--thumbnail <IMAGE>] [--json]
+glaze pack insert <PACK>/<GROUP_PRESET> <PROJECT> [--out <FILE>] [--library <DIR>] [--json]
 glaze pack material <PACK>/<MATERIAL> --out <FILE> [--library <DIR>] [--json]
 glaze pack apply <PACK>/<PRESET> <PROJECT> --node <ID> [--out <FILE>] [--library <DIR>] [--json]
 ```
 
-Installs, lists, removes and applies `glaze-pack` v1 preset packs under `<library>/packs/<id>/`. The bundled starter pack has two material presets (`marble`, `copper_patina`) and two node presets (`fine_value_noise`, `shallow_bricks`). `apply` replaces the target node's parameters after checking the preset's node type and validates the project. `--library` falls back to `GLAZE_LIBRARY_DIR` or `.glaze-library`. See [PACKS.md](PACKS.md) for the manifest schema, validation and limits.
+Installs, lists, removes, saves and applies `glaze-pack` v1 preset packs under `<library>/packs/<id>/`. The bundled starter pack has two material presets (`marble`, `copper_patina`), the `stone_base` group preset with a preview thumbnail and two node presets (`fine_value_noise`, `shallow_bricks`); extra example packs are in `examples/packs/metals` and `examples/packs/groups`. `export` saves a graph (or one saved group with `--group`) as a new pack with an optional thumbnail; `insert` inserts a group preset into a graph as a group instance; `apply` replaces the target node's parameters after checking the preset's node type and validates the project. `--library` falls back to `GLAZE_LIBRARY_DIR` or `.glaze-library`. See [PACKS.md](PACKS.md) for the manifest schema, validation and limits.
 
 ## `glaze worker`
 
@@ -388,7 +390,7 @@ Lists the 26 built-in materials across seven families (metal, stone, wood, fabri
 glaze mcp
 ```
 
-Runs the MCP server on stdin/stdout (newline-delimited JSON-RPC 2.0) and loads the active plugin registry at startup. Diagnostics go to stderr only. The standalone binary `glaze-mcp` does the same. It exposes 40 tools, including plugin listing/validation, group creation/expansion/flatten, pack install/list/remove/apply/material, library scan/search/get/create-project tools and the editor/export helpers. See [MCP.md](MCP.md).
+Runs the MCP server on stdin/stdout (newline-delimited JSON-RPC 2.0) and loads the active plugin registry at startup. Diagnostics go to stderr only. The standalone binary `glaze-mcp` does the same. It exposes 42 tools, including plugin listing/validation, group creation/expansion/flatten, pack install/list/export/remove/apply/insert/material, library scan/search/get/create-project tools and the editor/export helpers. See [MCP.md](MCP.md).
 
 ## `glaze mcp-docs`
 
@@ -396,7 +398,7 @@ Runs the MCP server on stdin/stdout (newline-delimited JSON-RPC 2.0) and loads t
 glaze mcp-docs [--output <FILE>]
 ```
 
-Prints the generated MCP reference (the content of `docs/MCP.md`, 40 tools).
+Prints the generated MCP reference (the content of `docs/MCP.md`, 42 tools).
 
 ## `glaze bench`
 

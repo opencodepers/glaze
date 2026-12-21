@@ -6,7 +6,7 @@
 //! against the active built-in and plugin registry before install or use.
 
 use crate::error::{GlazeError, Result};
-use crate::graph::{load_validated, Project};
+use crate::graph::{load_validated, save_project, Node, Project};
 use crate::plugins::{active_registry, NodeLookup};
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
@@ -26,6 +26,8 @@ pub const PACKS_DIR: &str = "packs";
 const BUNDLED_MANIFEST: &str = include_str!("../../../packs/starter/pack.json");
 const BUNDLED_MARBLE: &str = include_str!("../../../packs/starter/materials/marble.glaze");
 const BUNDLED_COPPER: &str = include_str!("../../../packs/starter/materials/copper_patina.glaze");
+const BUNDLED_STONE_GROUP: &str = include_str!("../../../packs/starter/groups/stone_base.glaze");
+const BUNDLED_STONE_THUMB: &[u8] = include_bytes!("../../../packs/starter/thumbs/stone_base.png");
 
 /// One material preset inside a pack.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,6 +56,22 @@ pub struct PackNodePreset {
     pub params: BTreeMap<String, Json>,
 }
 
+/// One reusable saved group preset inside a pack.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PackGroupPreset {
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    /// Group definition id inside the referenced project.
+    pub group: String,
+    /// Relative path to a valid `.glaze` project that contains the group.
+    pub project: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thumbnail: Option<String>,
+}
+
 /// `pack.json` manifest for a pack folder.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -68,6 +86,8 @@ pub struct PackManifest {
     pub materials: Vec<PackMaterial>,
     #[serde(default)]
     pub node_presets: Vec<PackNodePreset>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<PackGroupPreset>,
 }
 
 /// An installed pack and its folder under `<library>/packs/`.
@@ -80,6 +100,8 @@ pub struct InstalledPack {
     pub path: String,
     pub materials: Vec<PackMaterial>,
     pub node_presets: Vec<PackNodePreset>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<PackGroupPreset>,
 }
 
 impl InstalledPack {
@@ -91,6 +113,7 @@ impl InstalledPack {
             path: dir.display().to_string(),
             materials: manifest.materials,
             node_presets: manifest.node_presets,
+            groups: manifest.groups,
         }
     }
 }
@@ -151,9 +174,12 @@ fn validate_manifest_shape(manifest: &PackManifest) -> Result<()> {
     if manifest.name.trim().is_empty() {
         return Err(GlazeError::parse("pack name must not be empty"));
     }
-    if manifest.materials.is_empty() && manifest.node_presets.is_empty() {
+    if manifest.materials.is_empty()
+        && manifest.node_presets.is_empty()
+        && manifest.groups.is_empty()
+    {
         return Err(GlazeError::parse(
-            "a pack must contain at least one material preset or node preset",
+            "a pack must contain at least one material, group or node preset",
         ));
     }
     let reg = active_registry();
@@ -188,6 +214,47 @@ fn validate_manifest_shape(manifest: &PackManifest) -> Result<()> {
                 return Err(GlazeError::parse(format!(
                     "material preset '{}' thumbnail '{}' must be a relative path inside the pack",
                     m.id, thumb
+                )));
+            }
+        }
+    }
+    let mut group_ids = BTreeSet::new();
+    for g in &manifest.groups {
+        if !valid_id(&g.id) {
+            return Err(GlazeError::parse(format!(
+                "invalid group preset id '{}': use lowercase letters, digits, '_' or '-'",
+                g.id
+            )));
+        }
+        if !group_ids.insert(g.id.clone()) {
+            return Err(GlazeError::parse(format!(
+                "duplicate group preset id '{}'",
+                g.id
+            )));
+        }
+        if g.name.trim().is_empty() {
+            return Err(GlazeError::parse(format!(
+                "group preset '{}' needs a name",
+                g.id
+            )));
+        }
+        if g.group.trim().is_empty() {
+            return Err(GlazeError::parse(format!(
+                "group preset '{}' needs a group id",
+                g.id
+            )));
+        }
+        if !safe_relative(&g.project) {
+            return Err(GlazeError::parse(format!(
+                "group preset '{}' project path '{}' must be a relative path inside the pack",
+                g.id, g.project
+            )));
+        }
+        if let Some(thumb) = &g.thumbnail {
+            if !safe_relative(thumb) {
+                return Err(GlazeError::parse(format!(
+                    "group preset '{}' thumbnail '{}' must be a relative path inside the pack",
+                    g.id, thumb
                 )));
             }
         }
@@ -253,6 +320,32 @@ pub fn validate_pack_dir(pack_dir: &Path) -> Result<PackManifest> {
                 return Err(GlazeError::parse(format!(
                     "material preset '{}' thumbnail '{}' is missing",
                     m.id, thumb
+                )));
+            }
+        }
+    }
+    for g in &manifest.groups {
+        let project_path = pack_dir.join(&g.project);
+        let project = load_validated(&project_path).map_err(|e| {
+            GlazeError::validation(format!(
+                "group preset '{}' ({}) is invalid: {}",
+                g.id,
+                g.project,
+                e.one_line()
+            ))
+        })?;
+        if !project.groups.iter().any(|def| def.id == g.group) {
+            return Err(GlazeError::parse(format!(
+                "group preset '{}' references group '{}' which is not in '{}'",
+                g.id, g.group, g.project
+            )));
+        }
+        if let Some(thumb) = &g.thumbnail {
+            let path = pack_dir.join(thumb);
+            if !path.is_file() {
+                return Err(GlazeError::parse(format!(
+                    "group preset '{}' thumbnail '{}' is missing",
+                    g.id, thumb
                 )));
             }
         }
@@ -360,6 +453,16 @@ pub fn install_bundled_pack(library_dir: &Path) -> Result<InstalledPack> {
             .map_err(|e| GlazeError::io(format!("cannot write bundled material: {e}")))?;
         fs::write(materials.join("copper_patina.glaze"), BUNDLED_COPPER)
             .map_err(|e| GlazeError::io(format!("cannot write bundled material: {e}")))?;
+        let groups = temp.join("groups");
+        fs::create_dir_all(&groups)
+            .map_err(|e| GlazeError::io(format!("cannot create '{}': {e}", groups.display())))?;
+        fs::write(groups.join("stone_base.glaze"), BUNDLED_STONE_GROUP)
+            .map_err(|e| GlazeError::io(format!("cannot write bundled group preset: {e}")))?;
+        let thumbs = temp.join("thumbs");
+        fs::create_dir_all(&thumbs)
+            .map_err(|e| GlazeError::io(format!("cannot create '{}': {e}", thumbs.display())))?;
+        fs::write(thumbs.join("stone_base.png"), BUNDLED_STONE_THUMB)
+            .map_err(|e| GlazeError::io(format!("cannot write bundled thumbnail: {e}")))?;
         fs::write(temp.join("pack.json"), BUNDLED_MANIFEST)
             .map_err(|e| GlazeError::io(format!("cannot write bundled pack.json: {e}")))?;
         Ok(())
@@ -497,6 +600,12 @@ pub fn pack_entries(pack: &InstalledPack) -> Vec<String> {
     for m in &pack.materials {
         out.push(format!("material {}:{} ({})", pack.id, m.id, m.name));
     }
+    for g in &pack.groups {
+        out.push(format!(
+            "group {}:{} ({}) <- {}",
+            pack.id, g.id, g.name, g.group
+        ));
+    }
     for p in &pack.node_presets {
         out.push(format!(
             "node {}:{} ({}) -> {}",
@@ -504,4 +613,207 @@ pub fn pack_entries(pack: &InstalledPack) -> Vec<String> {
         ));
     }
     out
+}
+
+/// Insert the group definitions needed by a group preset from a pack into
+/// `project` and add a group instance node. Returns `(group_id, node_id)`.
+/// Existing identical definitions are reused; conflicting ids get a suffix.
+pub fn insert_group_preset(
+    project: &mut Project,
+    pack: &InstalledPack,
+    preset_id: &str,
+    position: Option<[f32; 2]>,
+) -> Result<(String, String)> {
+    let preset = pack
+        .groups
+        .iter()
+        .find(|g| g.id == preset_id)
+        .ok_or_else(|| {
+            GlazeError::not_found(format!(
+                "pack '{}' has no group preset '{}'",
+                pack.id, preset_id
+            ))
+        })?;
+    let source = load_validated(PathBuf::from(&pack.path).join(&preset.project)).map_err(|e| {
+        GlazeError::validation(format!(
+            "group preset '{}:{}' is invalid: {}",
+            pack.id,
+            preset.id,
+            e.one_line()
+        ))
+    })?;
+    if !source.groups.iter().any(|g| g.id == preset.group) {
+        return Err(GlazeError::validation(format!(
+            "group preset '{}:{}' references missing group '{}'",
+            pack.id, preset.id, preset.group
+        )));
+    }
+    let before = project.clone();
+    let result = (|| -> Result<(String, String)> {
+        let mut map: BTreeMap<String, String> = BTreeMap::new();
+        let mut used: BTreeSet<String> = project.groups.iter().map(|g| g.id.clone()).collect();
+        for sg in &source.groups {
+            if let Some(existing) = project.groups.iter().find(|g| g.id == sg.id) {
+                if existing == sg {
+                    map.insert(sg.id.clone(), sg.id.clone());
+                    continue;
+                }
+            }
+            let mut target_id = sg.id.clone();
+            let mut n = 2;
+            while used.contains(&target_id) {
+                target_id = format!("{}_{}", sg.id, n);
+                n += 1;
+            }
+            used.insert(target_id.clone());
+            map.insert(sg.id.clone(), target_id);
+        }
+        for sg in &source.groups {
+            let target_id = map.get(&sg.id).cloned().unwrap_or_else(|| sg.id.clone());
+            if project.groups.iter().any(|g| g.id == target_id) {
+                continue;
+            }
+            let mut copy = sg.clone();
+            copy.id = target_id.clone();
+            for node in &mut copy.nodes {
+                if let Some(gid) = &node.group {
+                    if let Some(mapped) = map.get(gid) {
+                        node.group = Some(mapped.clone());
+                    }
+                }
+            }
+            project.groups.push(copy);
+        }
+        let target_group = map
+            .get(&preset.group)
+            .cloned()
+            .unwrap_or_else(|| preset.group.clone());
+        let mut node_id = "group".to_string();
+        let mut n = 2;
+        while project.node(&node_id).is_some() {
+            node_id = format!("group_{}", n);
+            n += 1;
+        }
+        let mut node = Node::new(node_id.clone(), crate::groups::GROUP_NODE_TYPE)
+            .with_group(target_group.clone())
+            .with_name(preset.name.clone());
+        if let Some(pos) = position {
+            node = node.with_position(pos[0], pos[1]);
+        }
+        project.nodes.push(node);
+        project.validate_strict()?;
+        Ok((target_group, node_id))
+    })();
+    match result {
+        Ok(v) => Ok(v),
+        Err(e) => {
+            *project = before;
+            Err(e)
+        }
+    }
+}
+
+/// Save a project (or one saved group inside it) as a new pack folder.
+/// `thumbnail` is copied into the pack under `thumbs/` and recorded in the manifest.
+pub fn export_pack_from_project(
+    project: &Project,
+    out_dir: &Path,
+    id: &str,
+    name: &str,
+    description: &str,
+    group: Option<&str>,
+    thumbnail: Option<&Path>,
+) -> Result<InstalledPack> {
+    if out_dir.join("pack.json").exists() {
+        return Err(GlazeError::usage(format!(
+            "'{}' already contains pack.json; choose an empty folder",
+            out_dir.display()
+        )));
+    }
+    if let Some(thumb) = thumbnail {
+        if !thumb.is_file() {
+            return Err(GlazeError::io(format!(
+                "thumbnail '{}' does not exist",
+                thumb.display()
+            )));
+        }
+    }
+    let mut manifest = PackManifest {
+        format: PACK_FORMAT.to_string(),
+        version: PACK_VERSION,
+        id: id.to_string(),
+        name: name.to_string(),
+        description: description.to_string(),
+        materials: Vec::new(),
+        node_presets: Vec::new(),
+        groups: Vec::new(),
+    };
+    let project = project.clone();
+    if let Some(gid) = group {
+        if !project.groups.iter().any(|g| g.id == gid) {
+            return Err(GlazeError::not_found(format!(
+                "project has no group named '{gid}'"
+            )));
+        }
+        manifest.groups.push(PackGroupPreset {
+            id: id.to_string(),
+            name: name.to_string(),
+            description: description.to_string(),
+            group: gid.to_string(),
+            project: format!("groups/{id}.glaze"),
+            thumbnail: None,
+        });
+    } else {
+        manifest.materials.push(PackMaterial {
+            id: id.to_string(),
+            name: name.to_string(),
+            description: description.to_string(),
+            project: format!("materials/{id}.glaze"),
+            thumbnail: None,
+        });
+    }
+    let mut thumb_rel = None;
+    if let Some(thumb) = thumbnail {
+        let ext = thumb
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_ascii_lowercase())
+            .filter(|e| matches!(e.as_str(), "png" | "jpg" | "jpeg" | "webp"))
+            .unwrap_or_else(|| "png".to_string());
+        let rel = format!("thumbs/{id}.{ext}");
+        let thumb_dir = out_dir.join("thumbs");
+        std::fs::create_dir_all(&thumb_dir)
+            .map_err(|e| GlazeError::io(format!("cannot create '{}': {e}", thumb_dir.display())))?;
+        let dest = out_dir.join(&rel);
+        std::fs::copy(thumb, &dest).map_err(|e| {
+            GlazeError::io(format!(
+                "cannot copy thumbnail '{}' to '{}': {e}",
+                thumb.display(),
+                dest.display()
+            ))
+        })?;
+        thumb_rel = Some(rel);
+    }
+    if let Some(m) = manifest.materials.first_mut() {
+        m.thumbnail = thumb_rel.clone();
+    }
+    if let Some(g) = manifest.groups.first_mut() {
+        g.thumbnail = thumb_rel;
+    }
+    // Normalise group preset top-level project so it contains the saved group.
+    if group.is_some() && project.groups.is_empty() {
+        return Err(GlazeError::validation("group preset project has no groups"));
+    }
+    let project_rel = if group.is_some() {
+        format!("groups/{id}.glaze")
+    } else {
+        format!("materials/{id}.glaze")
+    };
+    save_project(out_dir.join(&project_rel), &project)?;
+    let manifest_text = serde_json::to_string_pretty(&manifest)
+        .map_err(|e| GlazeError::io(format!("cannot serialise pack.json: {e}")))?;
+    std::fs::write(out_dir.join("pack.json"), format!("{manifest_text}\n"))
+        .map_err(|e| GlazeError::io(format!("cannot write pack.json: {e}")))?;
+    let validated = validate_pack_dir(out_dir)?;
+    Ok(InstalledPack::from_manifest(validated, out_dir))
 }

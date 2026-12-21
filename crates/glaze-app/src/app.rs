@@ -3063,9 +3063,11 @@ impl GlazeApp {
         let mut refresh = false;
         let mut install_starter = false;
         let mut install_folder = false;
+        let mut save_graph = false;
         let mut remove: Option<String> = None;
         let mut open_material: Option<(String, String)> = None;
         let mut apply_preset: Option<(String, String)> = None;
+        let mut insert_group: Option<(String, String)> = None;
         ui.horizontal(|ui| {
             let (rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
             primer::paint_icon(ui.painter(), rect, "package-16", p.fg_muted);
@@ -3117,6 +3119,12 @@ impl GlazeApp {
                 .clicked()
             {
                 install_folder = true;
+            }
+            if primer::button_with_icon(ui, "Save graph...", "download-16")
+                .on_hover_text("Save the current graph as a new pack folder (pack.json plus the validated project)")
+                .clicked()
+            {
+                save_graph = true;
             }
         });
         if !self.packs.message.is_empty() {
@@ -3239,6 +3247,37 @@ impl GlazeApp {
                         ui.add_space(2.0);
                     }
                     ui.add_space(4.0);
+                    primer::subheading(ui, "Group presets");
+                    if pack.groups.is_empty() {
+                        primer::muted(ui, "This pack has no group presets.");
+                    }
+                    for gp in &pack.groups {
+                        ui.horizontal(|ui| {
+                            ui.vertical(|ui| {
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        RichText::new(&gp.name)
+                                            .font(primer::medium_font(primer::TEXT_SM))
+                                            .color(p.fg_default),
+                                    );
+                                    primer::badge(ui, &gp.id, p.fg_muted, p.bg_neutral_muted);
+                                });
+                                if !gp.description.trim().is_empty() {
+                                    primer::caption(ui, &gp.description);
+                                }
+                            });
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if primer::small_button(ui, "Insert")
+                                    .on_hover_text("Insert this saved group into the current graph as a group instance")
+                                    .clicked()
+                                {
+                                    insert_group = Some((pack.id.clone(), gp.id.clone()));
+                                }
+                            });
+                        });
+                        ui.add_space(2.0);
+                    }
+                    ui.add_space(4.0);
                     primer::subheading(ui, "Node presets");
                     if pack.node_presets.is_empty() {
                         primer::muted(ui, "This pack has no node presets.");
@@ -3300,7 +3339,7 @@ impl GlazeApp {
                 });
             ui.add_space(8.0);
         }
-        primer::caption(ui, "CLI: glaze pack list | install | install-starter | remove | apply | material. MCP: glaze_list_packs, glaze_install_pack, glaze_remove_pack, glaze_apply_node_preset, glaze_pack_material.");
+        primer::caption(ui, "CLI: glaze pack list | install | install-starter | export | remove | apply | insert | material. MCP: glaze_list_packs, glaze_install_pack, glaze_export_pack, glaze_remove_pack, glaze_apply_node_preset, glaze_insert_group_preset, glaze_pack_material.");
 
         if refresh {
             self.refresh_packs();
@@ -3358,6 +3397,69 @@ impl GlazeApp {
                     self.status = format!("Removed pack '{}'", removed.id);
                     self.refresh_packs();
                     self.packs.message = format!("Removed pack '{}'", removed.id);
+                    self.packs.error = None;
+                }
+                Err(e) => {
+                    self.packs.error = Some(e.one_line());
+                    self.packs.message = e.one_line();
+                    self.status = self.packs.message.clone();
+                }
+            }
+        }
+        if save_graph {
+            if let Some(dir) = rfd::FileDialog::new()
+                .set_title("Choose an empty folder for the new pack")
+                .pick_folder()
+            {
+                let project = self.editor.project().clone();
+                let stem = project.name.to_ascii_lowercase();
+                let mut clean: String = stem
+                    .chars()
+                    .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+                    .collect();
+                while clean.starts_with('_') {
+                    clean.remove(0);
+                }
+                let id = if clean.is_empty() {
+                    "pack".to_string()
+                } else {
+                    clean
+                };
+                match packs::export_pack_from_project(
+                    &project,
+                    &dir,
+                    &id,
+                    &project.name,
+                    "",
+                    None,
+                    None,
+                ) {
+                    Ok(pack) => {
+                        self.status = format!("Saved pack '{}' to {}", pack.id, dir.display());
+                        self.packs.message = self.status.clone();
+                        self.packs.error = None;
+                    }
+                    Err(e) => {
+                        self.packs.error = Some(e.one_line());
+                        self.packs.message = e.one_line();
+                        self.status = self.packs.message.clone();
+                    }
+                }
+            }
+        }
+        if let Some((pack_id, preset_id)) = insert_group {
+            let result = packs::find_pack(&self.packs.library_dir, &pack_id).and_then(|pack| {
+                let ids = self.editor.insert_group_preset(&pack, &preset_id)?;
+                Ok(ids)
+            });
+            match result {
+                Ok((group_id, node_id)) => {
+                    self.canvas.request_fit();
+                    self.refresh_buffers();
+                    self.status = format!(
+                        "Inserted group preset '{pack_id}/{preset_id}' as group '{group_id}' instance '{node_id}'"
+                    );
+                    self.packs.message = self.status.clone();
                     self.packs.error = None;
                 }
                 Err(e) => {

@@ -9,7 +9,7 @@ Glaze is a Rust workspace with five crates. This page lists the stable public en
 | `glaze-core` | Project model, validation, migration, evaluation, layers, groups, plugins, export, library, packs and batch. No GPU. | `graph`, `eval`, `export`, `library`, `packs`, `groups`, `batch`, `presets` |
 | `glaze-render` | wgpu lit preview renderer (hardware or software adapter) and preview PNG writing. | `render_lit_preview`, `write_preview_png` |
 | `glaze-cli` | The `glaze` binary and all subcommands. | `main` |
-| `glaze-mcp` | JSON-RPC stdio MCP server with 40 tools. | `serve_stdio`, `handle_line`, `call_tool`, `tool_definitions`, `tools_markdown` |
+| `glaze-mcp` | JSON-RPC stdio MCP server with 42 tools. | `serve_stdio`, `handle_line`, `call_tool`, `tool_definitions`, `tools_markdown` |
 | `glaze-app` | Native editor (wgpu + egui). | binary `glaze-app` |
 
 ## Quick start (Rust)
@@ -100,6 +100,8 @@ Add `glaze-core = "1.1"` and `glaze-render = "1.1"` as path or git dependencies 
 | `packs::remove_pack(library_dir, id)` | Delete `<library>/packs/<id>/` and return the removed pack summary. |
 | `packs::material_project(pack, material_id)` | Load and validate a material preset as a `Project`. |
 | `packs::apply_node_preset(project, pack, preset_id, node_id)` | Replace one node's parameters with a node preset after checking node type and parameter specs, then validate the project. |
+| `packs::insert_group_preset(project, pack, preset_id, position)` | Insert a group preset and its needed group definitions into a project, reusing identical definitions, add a group instance and validate. |
+| `packs::export_pack_from_project(project, out_dir, id, name, description, group, thumbnail)` | Save a graph or one saved group as a new pack folder (`pack.json`, project, optional copied thumbnail) and validate it. |
 | `packs::packs_root(library_dir)`, `packs::pack_entries(pack)` | `<library>/packs` path helper and display lines for installed entries. |
 
 ### Evaluation (`glaze_core::eval`)
@@ -120,7 +122,7 @@ Add `glaze-core = "1.1"` and `glaze-render = "1.1"` as path or git dependencies 
 
 ## MCP server (`glaze-mcp`)
 
-`glaze mcp` runs `serve_stdio()`. Internally `handle_line(line)` and `call_tool(name, args)` process JSON-RPC requests; `tool_definitions()` and `tools_markdown()` expose the 40 tools. The full tool list, parameters and examples are generated in [MCP.md](MCP.md).
+`glaze mcp` runs `serve_stdio()`. Internally `handle_line(line)` and `call_tool(name, args)` process JSON-RPC requests; `tool_definitions()` and `tools_markdown()` expose the 42 tools. The full tool list, parameters and examples are generated in [MCP.md](MCP.md).
 
 ## Stability and limits
 

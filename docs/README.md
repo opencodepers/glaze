@@ -28,7 +28,7 @@ Start here, then follow the links. Every document is checked in CI for required 
 ## Reference
 
 - [Node reference](NODES.md) — generated full reference for all built-in and example plugin nodes.
-- [MCP tool reference](MCP.md) — generated reference for the 40 MCP tools.
+- [MCP tool reference](MCP.md) — generated reference for the 42 MCP tools.
 - [Performance](PERFORMANCE.md) — evaluation model, measured timings, memory notes and limits.
 - [Benchmarks](BENCHMARKS.md) — public benchmark suite, committed baseline, CI regression gate and measured 4K target.
 - [Parity matrix](PARITY.md) — feature comparison against established tools from published documentation, plus a site-ready table.

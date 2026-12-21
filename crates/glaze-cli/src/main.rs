@@ -490,6 +490,48 @@ enum PacksCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Save the current graph (or one saved group) as a new pack folder with optional thumbnail
+    Export {
+        /// Project file (.glaze) to save as a pack
+        project: PathBuf,
+        /// New pack folder (must not already contain pack.json)
+        #[arg(long)]
+        out: PathBuf,
+        /// Pack and entry id (default: sanitised project file stem)
+        #[arg(long)]
+        id: Option<String>,
+        /// Display name (default: project name)
+        #[arg(long)]
+        name: Option<String>,
+        /// Description
+        #[arg(long, default_value = "")]
+        description: String,
+        /// Save one saved group from the project as a group preset instead of the whole graph
+        #[arg(long)]
+        group: Option<String>,
+        /// Preview thumbnail image (png, jpg or webp) copied into the pack
+        #[arg(long)]
+        thumbnail: Option<PathBuf>,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Insert a group preset (`pack-id/group-preset-id`) as a group instance into a project
+    Insert {
+        /// Group preset reference, for example groups/stone_base
+        preset: String,
+        /// Project file (.glaze)
+        file: PathBuf,
+        /// Output .glaze file (default: overwrite the input file)
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Library cache folder
+        #[arg(long)]
+        library: Option<PathBuf>,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Write a material preset (`pack-id/material-id`) as a .glaze project
     Material {
         /// Material reference, for example starter/marble
@@ -2853,6 +2895,107 @@ fn cmd_packs(args: PacksArgs) -> Result<i32> {
                     pack_id,
                     preset_id,
                     node,
+                    dest.display()
+                );
+            }
+            Ok(0)
+        }
+        PacksCommand::Export {
+            project,
+            out,
+            id,
+            name,
+            description,
+            group,
+            thumbnail,
+            json,
+        } => {
+            let loaded = load_validated(&project)?;
+            let id = id.unwrap_or_else(|| {
+                let stem = project
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("pack")
+                    .to_ascii_lowercase();
+                let mut clean: String = stem
+                    .chars()
+                    .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+                    .collect();
+                while clean.starts_with('_') {
+                    clean.remove(0);
+                }
+                if clean.is_empty() {
+                    "pack".to_string()
+                } else {
+                    clean
+                }
+            });
+            let name = name.unwrap_or_else(|| loaded.name.clone());
+            let exported = glaze_core::packs::export_pack_from_project(
+                &loaded,
+                &out,
+                &id,
+                &name,
+                &description,
+                group.as_deref(),
+                thumbnail.as_deref(),
+            )?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "exported": true,
+                        "path": out.display().to_string(),
+                        "pack": exported
+                    }))
+                    .unwrap()
+                );
+            } else {
+                println!(
+                    "Saved pack '{}' ({} material(s), {} group preset(s), {} node preset(s)) to {}",
+                    exported.id,
+                    exported.materials.len(),
+                    exported.groups.len(),
+                    exported.node_presets.len(),
+                    out.display()
+                );
+            }
+            Ok(0)
+        }
+        PacksCommand::Insert {
+            preset,
+            file,
+            out,
+            library,
+            json,
+        } => {
+            let (pack_id, preset_id) = split_pack_ref(&preset)?;
+            let dir = library::resolve_library_dir(library.as_deref());
+            let pack = glaze_core::packs::find_pack(&dir, &pack_id)?;
+            let mut project = load_validated(&file)?;
+            let (group_id, node_id) =
+                glaze_core::packs::insert_group_preset(&mut project, &pack, &preset_id, None)?;
+            let dest = out.unwrap_or_else(|| file.clone());
+            save_project(&dest, &project)?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "pack": pack_id,
+                        "preset": preset_id,
+                        "group_id": group_id,
+                        "node_id": node_id,
+                        "out": dest.display().to_string()
+                    }))
+                    .unwrap()
+                );
+            } else {
+                println!(
+                    "Inserted group preset '{}:{}' as group '{}' instance '{}' and saved {}",
+                    pack_id,
+                    preset_id,
+                    group_id,
+                    node_id,
                     dest.display()
                 );
             }

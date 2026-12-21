@@ -90,7 +90,7 @@ The library cache (default `.glaze-library/`, or `GLAZE_LIBRARY_DIR` / `--librar
 
 ### Preset packs and nested groups in the editor
 
-- **Packs tab** (`glaze-app --view packs`): shows the library folder, **Install starter pack**, **Install folder...**, Refresh and one card per installed pack. Material presets have an **Open** button that loads the material as the current project; node presets have an **Apply** button that is enabled when the selected node has the matching node type and writes the preset parameters with one undo step. **Remove** deletes the pack folder. See [PACKS.md](PACKS.md) and `docs/PACKS.md`.
+- **Packs tab** (`glaze-app --view packs`): shows the library folder, **Install starter pack**, **Install folder...**, **Save graph...**, Refresh and one card per installed pack. Material presets have an **Open** button that loads the material as the current project; group presets have an **Insert** button that adds the saved group and its exposed parameters to the current graph as a group instance (one undo step); node presets have an **Apply** button that is enabled when the selected node has the matching node type and writes the preset parameters with one undo step. **Remove** deletes the pack folder. The starter pack includes a group preset with a preview thumbnail, and extra packs live in `examples/packs/metals` and `examples/packs/groups`. See [PACKS.md](PACKS.md) and `docs/PACKS.md`.
 - **Nested groups and flatten**: open a group from the Groups panel or by double-clicking it; inside that view, double-click a nested group instance to go one level deeper. The breadcrumb/back action leaves one level at a time. **Flatten** in the Groups panel bakes an instance (nested groups included) into plain nodes and keeps the rendered maps identical; the CLI equivalent is `glaze groups flatten`.
 
 ## 7. Batch farm
@@ -123,7 +123,7 @@ Measured numbers, the benchmark VM name and hardware/software labels are in [BEN
 
 ## 10. Scripting and MCP
 
-`glaze mcp` serves 40 tools over stdio; `glaze mcp-docs` prints the reference in [MCP.md](MCP.md). Packs have five MCP tools (`glaze_list_packs`, `glaze_install_pack`, `glaze_remove_pack`, `glaze_apply_node_preset`, `glaze_pack_material`) and flattening has `glaze_flatten_group`. Rust library entry points are in [API.md](API.md).
+`glaze mcp` serves 42 tools over stdio; `glaze mcp-docs` prints the reference in [MCP.md](MCP.md). Packs have seven MCP tools (`glaze_list_packs`, `glaze_install_pack`, `glaze_export_pack`, `glaze_remove_pack`, `glaze_apply_node_preset`, `glaze_insert_group_preset`, `glaze_pack_material`) and flattening has `glaze_flatten_group`. Rust library entry points are in [API.md](API.md).
 
 For a headless or remote machine, `glaze worker run <jobs.json> --report <path> --json` runs one job file and writes the stable atomic report; exit `0` means every job is ok, `2` means failed/cancelled jobs, `1` means usage or validation errors. It does not provide a queue or leasing. See [BATCH.md](BATCH.md).
 

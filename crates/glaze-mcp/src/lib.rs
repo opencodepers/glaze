@@ -2,7 +2,7 @@
 //! # glaze-mcp
 //!
 //! Model Context Protocol (MCP) server for Glaze. It speaks newline-delimited JSON-RPC
-//! 2.0 on stdin/stdout and exposes 40 tools for browsing the node library, creating and
+//! 2.0 on stdin/stdout and exposes 42 tools for browsing the node library, creating and
 //! editing projects and layer stacks, validating graphs, rendering maps and previews,
 //! checking tiling, listing presets, exporting map sets and engine interchange materials,
 //! working with groups/plugins and scanning and using the material library.
@@ -36,7 +36,7 @@ pub const PROTOCOL_VERSION: &str = "2024-11-05";
 /// Server name reported in `initialize`.
 pub const SERVER_NAME: &str = "glaze";
 /// Number of tools exposed through `tools/list`.
-pub const TOOL_COUNT: usize = 40;
+pub const TOOL_COUNT: usize = 42;
 
 /// Run the stdio JSON-RPC loop until stdin closes.
 pub fn serve_stdio() -> std::io::Result<()> {
@@ -483,6 +483,33 @@ pub fn tool_definitions() -> Vec<Json> {
             "path": {"type": "string", "description": "Pack folder containing pack.json; omit to install the bundled starter pack."},
             "library_dir": {"type": "string", "description": "Library folder; defaults to GLAZE_LIBRARY_DIR or .glaze-library."}
         }), &[]),
+    );
+    add(
+        "glaze_export_pack",
+        "Save a .glaze project, or one saved group inside it, as a new pack folder (materials/, groups/ and pack.json) with an optional preview thumbnail copied into thumbs/. Fails if the output folder already contains pack.json. The new pack can then be installed with glaze_install_pack.",
+        schema(json!({
+            "path": {"type": "string", "description": "Source .glaze project file."},
+            "out_dir": path,
+            "id": {"type": "string", "description": "Pack and entry id (lowercase letters, digits, '_' or '-'); defaults to the sanitised project file stem."},
+            "name": {"type": "string", "description": "Display name; defaults to the project name."},
+            "description": {"type": "string", "description": "Optional description."},
+            "group": {"type": "string", "description": "Optional saved group id to export as a group preset instead of the whole graph as a material preset."},
+            "thumbnail": {"type": "string", "description": "Optional preview image (png, jpg or webp) copied into the pack."}
+        }), &["path", "out_dir"]),
+    );
+    add(
+        "glaze_insert_group_preset",
+        "Insert a group preset from an installed pack into a .glaze project as a new group instance. Copies the needed group definitions (reusing identical ones), adds an unattached group node, validates and saves the project, and returns the group id and new node id.",
+        schema(json!({
+            "pack": {"type": "string", "description": "Installed pack id."},
+            "preset": {"type": "string", "description": "Group preset id inside the pack."},
+            "path": {"type": "string", "description": "Target .glaze project file."},
+            "out_path": {"type": "string", "description": "Optional output .glaze path (default: overwrite the input)."},
+            "overwrite": {"type": "boolean", "default": false, "description": "Allow replacing an existing out_path."},
+            "x": {"type": "number", "description": "Optional canvas x position for the new group node."},
+            "y": {"type": "number", "description": "Optional canvas y position for the new group node."},
+            "library_dir": {"type": "string", "description": "Library folder; defaults to GLAZE_LIBRARY_DIR or .glaze-library."}
+        }), &["pack", "preset", "path"]),
     );
     add(
         "glaze_remove_pack",
@@ -1062,6 +1089,88 @@ pub fn call_tool(name: &str, args: &Json) -> Result<Json> {
                 "library_dir": dir.display().to_string(),
                 "pack": pack
             }))
+        }
+        "glaze_export_pack" => {
+            let path = PathBuf::from(arg_str(args, "path")?);
+            let project = load_validated(&path)?;
+            let out_dir = PathBuf::from(arg_str(args, "out_dir")?);
+            let id = match opt_str(args, "id") {
+                Some(v) => v.to_string(),
+                None => {
+                    let stem = path
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("pack")
+                        .to_ascii_lowercase();
+                    let mut clean: String = stem
+                        .chars()
+                        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+                        .collect();
+                    while clean.starts_with('_') {
+                        clean.remove(0);
+                    }
+                    if clean.is_empty() {
+                        "pack".to_string()
+                    } else {
+                        clean
+                    }
+                }
+            };
+            let name = opt_str(args, "name")
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| project.name.clone());
+            let description = opt_str(args, "description").unwrap_or("");
+            let thumb = opt_str(args, "thumbnail").map(PathBuf::from);
+            let pack = glaze_core::packs::export_pack_from_project(
+                &project,
+                &out_dir,
+                &id,
+                &name,
+                description,
+                opt_str(args, "group"),
+                thumb.as_deref(),
+            )?;
+            Ok(json!({
+                "exported": true,
+                "path": out_dir.display().to_string(),
+                "pack": pack
+            }))
+        }
+        "glaze_insert_group_preset" => {
+            let dir = library_dir_from_args(args);
+            let pack = glaze_core::packs::find_pack(&dir, arg_str(args, "pack")?)?;
+            let path = PathBuf::from(arg_str(args, "path")?);
+            let out_path = opt_str(args, "out_path").map(PathBuf::from);
+            if let Some(p) = &out_path {
+                if *p != path && p.exists() && !opt_bool(args, "overwrite", false)? {
+                    return Err(GlazeError::io(format!(
+                        "'{}' already exists; pass overwrite=true to replace it",
+                        p.display()
+                    )));
+                }
+            }
+            let mut project = load_validated(&path)?;
+            let position = match (
+                args.get("x").and_then(|v| v.as_f64()),
+                args.get("y").and_then(|v| v.as_f64()),
+            ) {
+                (Some(x), Some(y)) => Some([x as f32, y as f32]),
+                _ => None,
+            };
+            let (group_id, node_id) = glaze_core::packs::insert_group_preset(
+                &mut project,
+                &pack,
+                arg_str(args, "preset")?,
+                position,
+            )?;
+            let dest = out_path.unwrap_or_else(|| path.clone());
+            save_project(&dest, &project)?;
+            let mut out = edit_result(&project);
+            out["pack"] = json!(pack.id);
+            out["group_id"] = json!(group_id);
+            out["node_id"] = json!(node_id);
+            out["path"] = json!(dest.display().to_string());
+            Ok(out)
         }
         "glaze_remove_pack" => {
             let dir = library_dir_from_args(args);

@@ -1,6 +1,6 @@
 # Glaze MCP server
 
-The `glaze-mcp` binary (also available as `glaze mcp`) is a Model Context Protocol server over stdio. It implements protocol revision `2024-11-05` and exposes **40 tools**.
+The `glaze-mcp` binary (also available as `glaze mcp`) is a Model Context Protocol server over stdio. It implements protocol revision `2024-11-05` and exposes **42 tools**.
 
 ## Transport and startup
 
@@ -377,6 +377,35 @@ Install a pack folder (pack.json plus material .glaze projects) into <library_di
 | `library_dir` | string | no | Library folder; defaults to GLAZE_LIBRARY_DIR or .glaze-library. |
 | `path` | string (.glaze) | no | Pack folder containing pack.json; omit to install the bundled starter pack. |
 
+### `glaze_export_pack`
+
+Save a .glaze project, or one saved group inside it, as a new pack folder (materials/, groups/ and pack.json) with an optional preview thumbnail copied into thumbs/. Fails if the output folder already contains pack.json. The new pack can then be installed with glaze_install_pack.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `description` | string | no | Optional description. |
+| `group` | string | no | Optional saved group id to export as a group preset instead of the whole graph as a material preset. |
+| `id` | string | no | Pack and entry id (lowercase letters, digits, '_' or '-'); defaults to the sanitised project file stem. |
+| `name` | string | no | Display name; defaults to the project name. |
+| `out_dir` | string | yes | Path to a .glaze project file. |
+| `path` | string (.glaze) | yes | Source .glaze project file. |
+| `thumbnail` | string | no | Optional preview image (png, jpg or webp) copied into the pack. |
+
+### `glaze_insert_group_preset`
+
+Insert a group preset from an installed pack into a .glaze project as a new group instance. Copies the needed group definitions (reusing identical ones), adds an unattached group node, validates and saves the project, and returns the group id and new node id.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `library_dir` | string | no | Library folder; defaults to GLAZE_LIBRARY_DIR or .glaze-library. |
+| `out_path` | string | no | Optional output .glaze path (default: overwrite the input). |
+| `overwrite` | boolean | no | Allow replacing an existing out_path. Default: false. |
+| `pack` | string | yes | Installed pack id. |
+| `path` | string (.glaze) | yes | Target .glaze project file. |
+| `preset` | string | yes | Group preset id inside the pack. |
+| `x` | number | no | Optional canvas x position for the new group node. |
+| `y` | number | no | Optional canvas y position for the new group node. |
+
 ### `glaze_remove_pack`
 
 Remove an installed pack by id from <library_dir>/packs. Returns the removed pack id.
@@ -487,4 +516,4 @@ Create a new .glaze project from a library entry (preset, project file or saved 
 - A single server process handles one request at a time in arrival order.
 - Node reference for tool responses: see `docs/NODES.md` (generated from the same registry).
 
-<!-- Generated with `glaze mcp-docs` (74 node types, 40 tools). -->
+<!-- Generated with `glaze mcp-docs` (74 node types, 42 tools). -->

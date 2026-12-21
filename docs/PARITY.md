@@ -29,7 +29,7 @@ Glaze claims are backed by this repository's docs, tests and fixtures.
 | Native desktop editor with node canvas, layers, groups, library and batch panels | Documented; run under Xvfb + llvmpipe only ([USER_GUIDE.md](USER_GUIDE.md)) | Documented (desktop UI) | Documented (desktop UI) | Documented (desktop UI) | Documented (desktop UI) |
 | Linux editor package (`.deb` inside Linux archive) | Documented; package built/inspected, not installed here | Unknown | Unknown | Unknown | Unknown |
 | Command-line interface | Documented ([CLI.md](CLI.md)) | Documented (command line) | Unknown | Unknown | Unknown |
-| Built-in MCP server for AI/tool clients (40 tools) | Documented ([MCP.md](MCP.md)) | Unknown | Unknown | Unknown | Unknown |
+| Built-in MCP server for AI/tool clients (42 tools) | Documented ([MCP.md](MCP.md)) | Unknown | Unknown | Unknown | Unknown |
 | Rust library API | Documented ([API.md](API.md)) | Unknown (Python API documented) | Unknown | Unknown | Unknown |
 | Headless CPU evaluation without a GPU | Documented (maps, export, library, batch, migration) | Documented (background/CPU rendering; shader evaluation details Unknown) | Unknown | Unknown | Unknown |
 | Optional GPU compute path for material evaluation | **Not shipped** (after v1.1.0) | Unknown | Unknown | Unknown | Unknown |
@@ -44,7 +44,7 @@ Glaze claims are backed by this repository's docs, tests and fixtures.
 - 26 built-in presets across metal, stone, wood, fabric, ground, paint and stylised, each with lit, tiled and graph renders and a library entry.
 - Stable `.glaze` v3 spec with lossless v1/v2 migration proven by fixtures and tests.
 - 74 built-in nodes plus installed plugin nodes; generated node reference.
-- Library scan/list/watch/thumbnails/export plus ratings, favourites, pack import/export and editor rating/pack/watch controls; batch validation/run with `--jobs N`, resume, logs, CLI progress and an editor live progress bar; multi-threaded inside-job evaluation for independent graph nodes; nested group views and a flatten operation that keeps maps identical; on-disk material/node preset packs with a bundled starter pack and editor panel; a documented headless batch worker with an atomic report; 40 MCP tools; 22 top-level CLI commands.
+- Library scan/list/watch/thumbnails/export plus ratings, favourites, pack import/export and editor rating/pack/watch controls; batch validation/run with `--jobs N`, resume, logs, CLI progress and an editor live progress bar; multi-threaded inside-job evaluation for independent graph nodes; nested group views and a flatten operation that keeps maps identical; on-disk material/node preset packs with a bundled starter pack and editor panel; a documented headless batch worker with an atomic report; save/insert pack flow with preview thumbnails and three example packs; 42 MCP tools; 22 top-level CLI commands.
 - Docs set checked in CI: user guide, node reference, format spec, API, migration guide, four tutorials, this matrix, CLI/library/batch/export/groups/plugins/performance/benchmarks, docs index.
 
 ## Site-ready table
@@ -66,7 +66,7 @@ Compact HTML-ready table for the website (copy as-is; the same statuses as above
     <tr><td>Batch: parallel workers, resume, logs, progress</td><td>Yes</td><td>Documented (batch rendering)</td><td>Unknown</td><td>Unknown</td><td>Unknown</td></tr>
     <tr><td>Desktop editor</td><td>Yes (Xvfb/llvmpipe only; macOS/Windows built, not launched)</td><td>Documented</td><td>Documented</td><td>Documented</td><td>Documented</td></tr>
     <tr><td>CLI</td><td>Yes</td><td>Documented</td><td>Unknown</td><td>Unknown</td><td>Unknown</td></tr>
-    <tr><td>MCP server</td><td>Yes (40 tools)</td><td>Unknown</td><td>Unknown</td><td>Unknown</td><td>Unknown</td></tr>
+    <tr><td>MCP server</td><td>Yes (42 tools)</td><td>Unknown</td><td>Unknown</td><td>Unknown</td><td>Unknown</td></tr>
     <tr><td>Headless CPU map evaluation</td><td>Yes</td><td>Documented</td><td>Unknown</td><td>Unknown</td><td>Unknown</td></tr>
     <tr><td>Multi-threaded inside-job evaluation</td><td>Yes (independent graph nodes; serial chains stay serial)</td><td>Unknown</td><td>Unknown</td><td>Unknown</td><td>Unknown</td></tr>
     <tr><td>GPU compute material evaluation</td><td>Not shipped (after v1.1.0)</td><td>Unknown</td><td>Unknown</td><td>Unknown</td><td>Unknown</td></tr>

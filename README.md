@@ -1,6 +1,6 @@
 # Glaze
 
-**Glaze v1.4.0 "Nested groups, preset packs and headless worker"** — a procedural PBR material studio for game and film surfaces. Build tileable materials as a node graph in a `.glaze` project, validate them, render seamless maps, inspect lit previews, manage a local material library and run a resumable batch export. One engine, three front ends: a CLI (`glaze`), a native editor (`glaze-app`) and an MCP server for AI/tool clients (40 tools). The native editor follows the GitHub Primer design standard in light and dark modes. v1.4.0 adds nested group enter/leave and a flatten operation that keeps rendered maps identical, on-disk material/node preset packs with an editor Packs panel, and a documented headless batch worker with a stable atomic report.
+**Glaze v1.4.0 "Nested groups, preset packs and headless worker"** — a procedural PBR material studio for game and film surfaces. Build tileable materials as a node graph in a `.glaze` project, validate them, render seamless maps, inspect lit previews, manage a local material library and run a resumable batch export. One engine, three front ends: a CLI (`glaze`), a native editor (`glaze-app`) and an MCP server for AI/tool clients (42 tools). The native editor follows the GitHub Primer design standard in light and dark modes. v1.4.0 adds nested group enter/leave and a flatten operation that keeps rendered maps identical, on-disk material/node preset packs with an editor Packs panel, and a documented headless batch worker with a stable atomic report.
 
 Everything runs locally. There is no server, no account and no telemetry.
 
@@ -34,10 +34,10 @@ Optional Debian package (inside the Linux archive): `sudo apt install ./glaze_1.
 - **Author** — 74 built-in tileable nodes in eight categories (generators, masks, filters, shapes, scatter, materials, post, output), typed gray/color ports, layers with blend modes and masks, reusable groups, and declarative JSON plugins. No native code loads.
 - **Render and export** — seven PBR maps (basecolour, height, normal, roughness, metallic, AO, ORM) at 64–4096 px, 8/16-bit PNG, EXR half/float, TIFF 8/16, OpenGL or DirectX normals, and engine interchange targets `generic`, `unity`, `unreal`, `gltf`, `usd` with material descriptions and an optional self-contained `.glb` with embedded PNG maps and a swatch quad. Evaluation at 2048 px and above uses memory-aware streaming (`evaluate_streaming`/`evaluate_auto`) and stays bit-identical to full evaluation.
 - **Edit** — native `glaze-app` window (wgpu + egui) styled with the GitHub Primer design system: Primer tokens (light and dark colour roles, type scale, 4px spacing, radii, control heights), Primer components across every panel, dialog and menu, and real `@primer/octicons` icons with no typed glyphs or emoji. The node canvas, inspector, live lit/tiled previews, export dialog, errors list, Layers, Groups, Plugins, Packs, Library, Batch and Settings views all follow the active palette. Appearance follows the system by default; light/dark can be chosen in Settings or with the toolbar toggle, and `glaze-app --theme light|dark|system` overrides it for one run. The Library panel has Octicon star ratings, favourites, pack export/import and a watch-folder toggle; the Batch panel has worker count, a live progress bar, resume and per-job log-folder controls. Real screenshots in both modes are in `examples/renders/`. See [docs/DESIGN.md](docs/DESIGN.md).
-- **Library and packs** — scan presets, projects and saved groups; search and filter; render and cache real thumbnails; rate 0–5 stars and favourite entries; export entries or portable packs; import packs into another folder; watch a folder and rescan on change (`glaze library watch`). Source files are never modified. **Preset packs** (`glaze-pack` v1) install material and node presets under `<library>/packs/<id>/`: `glaze pack list|install|install-starter|remove|apply|material`, five MCP pack tools, a bundled starter pack and an editor Packs panel that opens materials and applies node presets to the selected node. See [docs/PACKS.md](docs/PACKS.md).
+- **Library and packs** — scan presets, projects and saved groups; search and filter; render and cache real thumbnails; rate 0–5 stars and favourite entries; export entries or portable packs; import packs into another folder; watch a folder and rescan on change (`glaze library watch`). Source files are never modified. **Preset packs** (`glaze-pack` v1) install material, group and node presets under `<library>/packs/<id>/`: `glaze pack list|install|install-starter|export|remove|apply|insert|material`, MCP pack tools, a bundled starter pack, two more example packs under `examples/packs/` and an editor Packs panel that opens materials, inserts group presets into the current graph, saves the current graph as a pack and applies node presets to the selected node. Packs can carry a preview thumbnail. See [docs/PACKS.md](docs/PACKS.md).
 - **Groups** — create, edit exposed ports/parameters, enter and leave nested group views level by level, and **flatten** a group instance (including nested groups) into plain nodes with byte-identical rendered maps (`glaze groups flatten`, MCP `glaze_flatten_group`, Groups panel Flatten button).
 - **Batch and headless worker** — validate and run strict JSON job files with `--jobs N` parallel workers, `--resume` by job id, per-job log files (`--logs` / `--no-logs`), `--progress` lines and a deterministic `batch-report.json`; `glaze worker run` runs one job file headlessly with an atomic report at `--report`, a stable `--json` summary and farm exit codes (`0` all ok, `2` failed/cancelled, `1` usage/validation). It is not a queue server and claims no leasing or network protocol with per-file hashes. One job evaluates independent graph nodes on available CPU threads; `GLAZE_EVAL_THREADS=1` forces serial.
-- **Migrate and integrate** — stable `.glaze` v3 spec with lossless v1/v2 migration (`glaze migrate`), 22 top-level CLI commands and 40 MCP tools over stdio.
+- **Migrate and integrate** — stable `.glaze` v3 spec with lossless v1/v2 migration (`glaze migrate`), 22 top-level CLI commands and 42 MCP tools over stdio.
 
 ## Curated materials (26 presets, 7 families)
 
@@ -91,8 +91,11 @@ glaze worker run examples/batch/jobs.json --jobs 2 --report out/farm-report.json
 
 # Packs and group flatten
 glaze pack install-starter
+glaze pack install examples/packs/metals
 glaze pack list
 glaze pack material starter/marble --out marble_pack.glaze
+glaze pack export examples/materials/marble.glaze --out my_pack/ --thumbnail examples/renders/marble_tiled.png
+glaze pack insert groups/stone_base your_graph.glaze --out your_graph_with_group.glaze
 glaze groups flatten examples/materials/terrain_material.glaze --out terrain_flat.glaze --json
 
 # Migrate old projects
@@ -125,14 +128,14 @@ Start at the [docs index](docs/README.md).
 | [Batch farm](docs/BATCH.md) | Job schema, validation, workers, resume, logs, progress, report and `glaze worker run`. |
 | [Export interchange](docs/EXPORT.md) | Unity, Unreal, glTF, USD and generic layouts. |
 | [Groups](docs/GROUPS.md) and [Plugins](docs/PLUGINS.md) | Saved subgraphs, nested views, flatten and declarative JSON plugins. |
-| [MCP tools](docs/MCP.md) | Generated reference for the 40 MCP tools. |
+| [MCP tools](docs/MCP.md) | Generated reference for the 42 MCP tools. |
 | [Parity matrix](docs/PARITY.md) | Feature comparison from published docs only, plus a site-ready table. |
 | [Benchmarks](docs/BENCHMARKS.md) and [Performance](docs/PERFORMANCE.md) | Public suite, committed baseline, CI gate, measured 4K target and limits. |
 | [Roadmap](docs/ROADMAP.md) and [Changelog](docs/CHANGELOG.md) | Milestones through v1.4.0, "After v1.3.0" status and release notes. |
 
 ## Release verification and measured numbers
 
-The workspace suite has 167 passing tests and 40 MCP tools. Editor screenshots in light and dark mode were captured from the real `glaze-app` window under Xvfb with Mesa llvmpipe (software Vulkan) on the GitHub Actions Ubuntu runner. Committed benchmark results live in [`benchmarks/`](benchmarks/) and are explained in [docs/BENCHMARKS.md](docs/BENCHMARKS.md). Earlier numbers were measured on VM `358t8yl4um` (observed 4 vCPU Intel Xeon E-2386G, 7.8 GiB RAM, no GPU, wgpu adapter llvmpipe = **software rasteriser**) in the v1.1.0 release build and carried unchanged into v1.2.0/v1.3.0 (`glaze render --no-previews`, three runs per thread count; 4K is one run):
+The workspace suite has 168 passing tests and 42 MCP tools. Editor screenshots in light and dark mode were captured from the real `glaze-app` window under Xvfb with Mesa llvmpipe (software Vulkan) on the GitHub Actions Ubuntu runner. Committed benchmark results live in [`benchmarks/`](benchmarks/) and are explained in [docs/BENCHMARKS.md](docs/BENCHMARKS.md). Earlier numbers were measured on VM `358t8yl4um` (observed 4 vCPU Intel Xeon E-2386G, 7.8 GiB RAM, no GPU, wgpu adapter llvmpipe = **software rasteriser**) in the v1.1.0 release build and carried unchanged into v1.2.0/v1.3.0 (`glaze render --no-previews`, three runs per thread count; 4K is one run):
 
 - `brick_wall` 1024 px CPU evaluation: 1,300–1,380 ms with 1 thread (median 1,310 ms), 920–1,060 ms with 4 threads (median 960 ms).
 - `engine_trim` 1024 px CPU evaluation: 3,380–3,650 ms with 1 thread (median 3,640 ms), 1,860–1,930 ms with 4 threads (median 1,890 ms).

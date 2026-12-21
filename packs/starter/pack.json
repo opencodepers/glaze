@@ -3,7 +3,7 @@
   "version": 1,
   "id": "starter",
   "name": "Glaze Starter Pack",
-  "description": "Bundled starter pack with two material presets and two reusable node presets.",
+  "description": "Bundled starter pack with two material presets, one group preset and two reusable node presets.",
   "materials": [
     {
       "id": "marble",
@@ -16,6 +16,16 @@
       "name": "Copper Patina",
       "description": "Aged copper with green patina and warm exposed metal.",
       "project": "materials/copper_patina.glaze"
+    }
+  ],
+  "groups": [
+    {
+      "id": "stone_base",
+      "name": "Stone Base",
+      "description": "Reusable stone wall group with exposed rows, gap, variation and tone parameters.",
+      "group": "stone_base",
+      "project": "groups/stone_base.glaze",
+      "thumbnail": "thumbs/stone_base.png"
     }
   ],
   "node_presets": [

@@ -9,7 +9,7 @@ use glaze_core::packs::{
     self, apply_node_preset, install_bundled_pack, install_pack, list_packs, material_project,
     remove_pack, validate_pack_dir,
 };
-use glaze_core::presets::load_preset;
+use glaze_core::presets::{load_preset, starter_project};
 use std::path::{Path, PathBuf};
 
 fn workspace_root() -> PathBuf {
@@ -125,6 +125,7 @@ fn bundled_starter_pack_installs_lists_applies_and_removes() {
     let installed = install_bundled_pack(&library).unwrap();
     assert_eq!(installed.id, "starter");
     assert_eq!(installed.materials.len(), 2);
+    assert_eq!(installed.groups.len(), 1);
     assert_eq!(installed.node_presets.len(), 2);
     assert!(library.join("packs/starter/pack.json").is_file());
 
@@ -142,6 +143,12 @@ fn bundled_starter_pack_installs_lists_applies_and_removes() {
         assert_eq!(evaluated.material.base_color.width, 64);
     }
     assert!(material_project(&found, "nope").is_err());
+    assert!(library
+        .join("packs/starter/groups/stone_base.glaze")
+        .is_file());
+    assert!(library
+        .join("packs/starter/thumbs/stone_base.png")
+        .is_file());
 
     // Apply both node presets to matching nodes and reject a mismatched type.
     let mut project = load_preset("brick_wall").unwrap();
@@ -172,6 +179,21 @@ fn bundled_starter_pack_installs_lists_applies_and_removes() {
     assert!(err.message.contains("value_noise"), "{}", err.message);
     assert!(apply_node_preset(&mut project, &found, "nope", &bricks_id).is_err());
     assert!(apply_node_preset(&mut project, &found, "shallow_bricks", "no_node").is_err());
+
+    // Insert the bundled group preset and check the instance validates.
+    let mut target = starter_project("Group Insert", 64);
+    let (gid, nid) = packs::insert_group_preset(&mut target, &found, "stone_base", None).unwrap();
+    assert_eq!(gid, "stone_base");
+    assert!(target.node(&nid).is_some());
+    assert!(target.validate_strict().is_ok());
+    let (_, nid2) = packs::insert_group_preset(&mut target, &found, "stone_base", None).unwrap();
+    assert_ne!(nid, nid2);
+    assert_eq!(
+        target.groups.len(),
+        1,
+        "identical group definition is reused"
+    );
+    assert!(target.validate_strict().is_ok());
 
     // Reinstall from the repository folder, then remove.
     let source = workspace_root().join("packs/starter");
@@ -260,6 +282,105 @@ fn pack_validation_rejects_bad_manifests_and_bad_material_projects() {
     let empty = dir.join("empty");
     std::fs::create_dir_all(&empty).unwrap();
     assert!(validate_pack_dir(&empty).is_err());
+}
+
+#[test]
+fn export_graph_and_group_packs_with_thumbnails_and_install_examples() {
+    let dir = temp_dir("pack-export");
+    let library = dir.join("library");
+    let thumb = workspace_root().join("examples/renders/terrain_material_tiled.png");
+    let terrain = load_preset("terrain_material").unwrap();
+
+    // Save a whole graph as a material pack with a real thumbnail.
+    let graph_dir = dir.join("graph-pack");
+    let graph_pack = packs::export_pack_from_project(
+        &terrain,
+        &graph_dir,
+        "terrain_export",
+        "Terrain Export",
+        "Exported graph",
+        None,
+        Some(&thumb),
+    )
+    .unwrap();
+    assert_eq!(graph_pack.materials.len(), 1);
+    assert_eq!(
+        graph_pack.materials[0].thumbnail.as_deref(),
+        Some("thumbs/terrain_export.png")
+    );
+    assert!(graph_dir.join("thumbs/terrain_export.png").is_file());
+    assert!(packs::export_pack_from_project(
+        &terrain, &graph_dir, "again", "Again", "", None, None
+    )
+    .is_err());
+    let installed = install_pack(&graph_dir, &library).unwrap();
+    assert_eq!(installed.id, "terrain_export");
+    let loaded = material_project(&installed, "terrain_export").unwrap();
+    assert_eq!(loaded.groups.len(), 1);
+
+    // Save one saved group as a group preset pack, install it and insert it.
+    let group_dir = dir.join("group-pack");
+    let group_pack = packs::export_pack_from_project(
+        &terrain,
+        &group_dir,
+        "stone_group",
+        "Stone Group",
+        "Saved stone_base group",
+        Some("stone_base"),
+        Some(&thumb),
+    )
+    .unwrap();
+    assert_eq!(group_pack.groups.len(), 1);
+    assert_eq!(group_pack.groups[0].group, "stone_base");
+    assert!(packs::export_pack_from_project(
+        &terrain,
+        &dir.join("bad-group"),
+        "bad",
+        "Bad",
+        "",
+        Some("nope"),
+        None
+    )
+    .is_err());
+    let installed_group = install_pack(&group_dir, &library).unwrap();
+    let mut target = starter_project("Insert Target", 64);
+    let before = evaluate_with_threads(&target, Some(64), 1).unwrap();
+    let (gid, node_id) = packs::insert_group_preset(
+        &mut target,
+        &installed_group,
+        "stone_group",
+        Some([10.0, 20.0]),
+    )
+    .unwrap();
+    assert_eq!(gid, "stone_base");
+    assert_eq!(target.node(&node_id).unwrap().position, Some([10.0, 20.0]));
+    assert!(target.validate_strict().is_ok());
+    let after = evaluate_with_threads(&target, Some(64), 1).unwrap();
+    assert_eq!(before.material.base_color, after.material.base_color);
+    assert!(packs::insert_group_preset(&mut target, &installed_group, "missing", None).is_err());
+    assert_eq!(list_packs(&library).unwrap().len(), 2);
+    assert!(packs::export_pack_from_project(
+        &terrain,
+        &dir.join("bad-id"),
+        "Bad Id",
+        "Bad",
+        "",
+        None,
+        None
+    )
+    .is_err());
+
+    // The repository ships two additional example packs beside the bundled starter pack.
+    for name in ["metals", "groups"] {
+        let source = workspace_root().join("examples/packs").join(name);
+        let manifest = validate_pack_dir(&source).unwrap();
+        assert!(
+            manifest.materials.len() + manifest.groups.len() + manifest.node_presets.len() >= 1
+        );
+        let installed = install_pack(&source, &library).unwrap();
+        assert_eq!(installed.id, name);
+    }
+    assert_eq!(list_packs(&library).unwrap().len(), 4);
 }
 
 #[test]

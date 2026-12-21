@@ -1,0 +1,32 @@
+{
+  "format": "glaze-pack",
+  "version": 1,
+  "id": "metals",
+  "name": "Metal Works Pack",
+  "description": "Two brushed and cast metal material presets with preview thumbnails and a fine value-noise node preset.",
+  "materials": [
+    {
+      "id": "brushed_steel",
+      "name": "Brushed Steel",
+      "description": "Fine directional brushed steel with soft anisotropic wear.",
+      "project": "materials/brushed_steel.glaze",
+      "thumbnail": "thumbs/brushed_steel.png"
+    },
+    {
+      "id": "cast_iron",
+      "name": "Cast Iron",
+      "description": "Dark cast iron with rough pitted casting skin.",
+      "project": "materials/cast_iron.glaze",
+      "thumbnail": "thumbs/cast_iron.png"
+    }
+  ],
+  "node_presets": [
+    {
+      "id": "fine_value_noise",
+      "name": "Fine value noise",
+      "description": "High-frequency soft value noise for stains and grain masks.",
+      "node_type": "value_noise",
+      "params": {"scale": 24, "seed": 7, "contrast": 1.6}
+    }
+  ]
+}
