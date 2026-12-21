@@ -1,0 +1,31 @@
+name: Sync screenshots
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Download and commit screenshots
+        run: |
+          set -euo pipefail
+          curl -sS -L -H "Referer: https://qu.ax/cFQgB" -o /tmp/shots.zip https://qu.ax/cFQgB.zip
+          echo "8fad5097ae806cd8ec9a37ff3fc65a3c89861a111f10ef3939a4f90633497d6d  /tmp/shots.zip" | sha256sum -c -
+          unzip -o -j /tmp/shots.zip editor-packs.png editor-groups.png -d examples/renders
+          test -s examples/renders/editor-packs.png
+          test -s examples/renders/editor-groups.png
+          git config user.name "Glaze Release"
+          git config user.email "release@opencodepers.github.io"
+          git add examples/renders/editor-packs.png examples/renders/editor-groups.png
+          if git diff --cached --quiet; then echo "No changes to commit"; else
+            git commit -m "Glaze v1.4.0: real editor Packs panel and Groups Flatten screenshots"
+            git push "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/opencodepers/glaze.git" HEAD:main
+          fi
