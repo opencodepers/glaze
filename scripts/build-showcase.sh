@@ -64,7 +64,7 @@ for project in examples/library/*.glaze; do
   count=$((count + 1))
 done
 
-echo "Showcase built: ${count} preset/node/library top-level PNG renders plus 26 map sets in examples/renders/ (16 editor screenshots follow)."
+echo "Showcase built: ${count} preset/node/library top-level PNG renders plus 26 map sets in examples/renders/ (18 editor screenshots follow)."
 
 # Editor screenshots from the native glaze-app window (wgpu + egui). On headless
 # Linux these run under Xvfb with the Mesa llvmpipe software Vulkan adapter.
@@ -89,6 +89,13 @@ fi
 export GLAZE_LIBRARY_SOURCE="$LIB_SOURCE"
 export GLAZE_LIBRARY_DIR="$LIB_CACHE"
 export GLAZE_BATCH_FILE="$PWD/examples/batch/jobs.json"
+# Seed an isolated state folder so the History screenshot shows a real recovery
+# notice and real recent graph entries without touching the user's own state.
+STATE_DIR="$(mktemp -d)"
+cp examples/materials/brick_wall.glaze "$STATE_DIR/recovery.glaze"
+printf '{"original_path":null,"name":"Brick Wall (unsaved)","saved_at":1797811200}' > "$STATE_DIR/recovery.json"
+printf '[{"path":"%s/examples/materials/brick_wall.glaze","name":"Brick Wall","opened_at":1797811200},{"path":"%s/examples/materials/marble.glaze","name":"Marble","opened_at":1797811000}]' "$PWD" "$PWD" > "$STATE_DIR/recent.json"
+export GLAZE_STATE_DIR="$STATE_DIR"
 
 echo "== editor screenshots (glaze-app under ${DISPLAY:-Xvfb})"
 for spec in \
@@ -107,7 +114,9 @@ for spec in \
   "editor-plugins:terrain_material:plugins:" \
   "editor-library:brick_wall:library:" \
   "editor-batch:brick_wall:batch:" \
-  "editor-packs:brick_wall:packs:"; do
+  "editor-packs:brick_wall:packs:" \
+  "editor-shape:brick_wall:shape:" \
+  "editor-history:brick_wall:history:"; do
   IFS=: read -r name preset view theme <<< "$spec"
   echo "-- ${name}.png (preset ${preset}, view ${view}${theme:+, theme ${theme}})"
   if [ -n "$theme" ]; then
@@ -122,5 +131,5 @@ done
 
 # Keep the generated batch report and outputs out of the repository tree.
 rm -f examples/batch/batch-report.json
-rm -rf batch-out examples/batch/batch-logs "$LIB_CACHE"
-echo "Editor screenshots built: editor-open.png, editor-light.png, editor-dark.png, editor-node-edit.png, editor-export.png, editor-export-panel.png, editor-errors.png, editor-masks.png, editor-scatter.png, editor-layers.png, editor-post.png, editor-groups.png, editor-plugins.png, editor-library.png, editor-batch.png, editor-packs.png"
+rm -rf batch-out examples/batch/batch-logs "$LIB_CACHE" "$STATE_DIR"
+echo "Editor screenshots built: editor-open.png, editor-light.png, editor-dark.png, editor-node-edit.png, editor-export.png, editor-export-panel.png, editor-errors.png, editor-masks.png, editor-scatter.png, editor-layers.png, editor-post.png, editor-groups.png, editor-plugins.png, editor-library.png, editor-batch.png, editor-packs.png, editor-shape.png, editor-history.png"

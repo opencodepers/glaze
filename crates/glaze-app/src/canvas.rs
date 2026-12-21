@@ -708,7 +708,10 @@ pub fn show(
         );
         // Category accent stripe on top of the header.
         painter.rect_filled(
-            Rect::from_min_size(r.min + Vec2::new(0.0, 0.0), Vec2::new(r.width(), (3.0 * zoom).clamp(2.0, 4.0))),
+            Rect::from_min_size(
+                r.min + Vec2::new(0.0, 0.0),
+                Vec2::new(r.width(), (3.0 * zoom).clamp(2.0, 4.0)),
+            ),
             rounding,
             category_fg,
         );
@@ -753,7 +756,10 @@ pub fn show(
                         Pos2::new(r.right() - 7.0 * zoom, r.top() + header_h * 0.5 + 1.0),
                         Align2::RIGHT_CENTER,
                         badge,
-                        FontId::new((7.8 * zoom).clamp(6.0, 10.5), crate::primer::semibold_family()),
+                        FontId::new(
+                            (7.8 * zoom).clamp(6.0, 10.5),
+                            crate::primer::semibold_family(),
+                        ),
                         category_fg,
                     );
             }
@@ -781,11 +787,7 @@ pub fn show(
                     .iter()
                     .any(|(n, port)| n == &layout.id && port == name);
             if focused {
-                painter.circle_stroke(
-                    p,
-                    radius + 3.0,
-                    Stroke::new(2.0_f32, pal.node_error),
-                );
+                painter.circle_stroke(p, radius + 3.0, Stroke::new(2.0_f32, pal.node_error));
             }
             if zoom > 0.55 {
                 let label_size = (8.6 * zoom).clamp(7.0, 11.5);
@@ -814,11 +816,7 @@ pub fn show(
                     .iter()
                     .any(|(n, port)| n == &layout.id && port == name);
             if focused {
-                painter.circle_stroke(
-                    p,
-                    radius + 3.0,
-                    Stroke::new(2.0_f32, pal.node_error),
-                );
+                painter.circle_stroke(p, radius + 3.0, Stroke::new(2.0_f32, pal.node_error));
             }
             if zoom > 0.55 {
                 let label_size = (8.6 * zoom).clamp(7.0, 11.5);

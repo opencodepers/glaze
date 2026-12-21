@@ -9,7 +9,7 @@
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use glaze_core::batch::{self, BatchJobStatus};
 use glaze_core::error::{GlazeError, Result};
-use glaze_core::eval::evaluate_auto;
+use glaze_core::eval::{evaluate_auto, IncrementalEvaluator};
 use glaze_core::export::{self, NormalConvention};
 use glaze_core::graph::{load_project, load_validated, save_project, Layer, Project};
 use glaze_core::graphviz::{graph_svg, write_graph_png};
@@ -117,6 +117,23 @@ enum Command {
         /// Write every preset .glaze file into this folder
         #[arg(long)]
         write: Option<PathBuf>,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Evaluate a project once or across repeated passes with the incremental cache
+    Eval {
+        /// Project file (.glaze)
+        file: PathBuf,
+        /// Output resolution override (64..=4096)
+        #[arg(long)]
+        size: Option<usize>,
+        /// Reuse cached node outputs across repeated passes and report cache hits
+        #[arg(long)]
+        incremental: bool,
+        /// Number of passes with the incremental cache (default 2: cold + warm)
+        #[arg(long, default_value_t = 2)]
+        repeat: u32,
         /// Print JSON
         #[arg(long)]
         json: bool,
@@ -814,6 +831,13 @@ fn run(command: Command) -> Result<i32> {
         Command::Groups(args) => cmd_groups(args),
         Command::Pack(args) => cmd_packs(args),
         Command::Presets { write, json } => cmd_presets(write, json),
+        Command::Eval {
+            file,
+            size,
+            incremental,
+            repeat,
+            json,
+        } => cmd_eval(&file, size, incremental, repeat, json),
         Command::Bench {
             size,
             presets,
@@ -3741,6 +3765,82 @@ fn run_batch_job(
             "unknown op '{other}'; supported ops: render, export, preview, tile-check, graph"
         ))),
     }
+}
+
+fn cmd_eval(
+    file: &Path,
+    size: Option<usize>,
+    incremental: bool,
+    repeat: u32,
+    json: bool,
+) -> Result<i32> {
+    let project = load_validated(file)?;
+    let passes = repeat.clamp(1, 50);
+    let mut rows = Vec::new();
+    if incremental {
+        let mut inc = IncrementalEvaluator::new();
+        for pass in 0..passes {
+            let t = Instant::now();
+            let ev = inc.evaluate(&project, size)?;
+            let ms = t.elapsed().as_secs_f64() * 1000.0;
+            let stats = inc.stats();
+            rows.push(serde_json::json!({
+                "pass": pass,
+                "evaluated_nodes": stats.evaluated,
+                "cached_nodes": stats.cached,
+                "total_nodes": stats.total,
+                "ms": (ms * 1000.0).round() / 1000.0,
+                "resolution": ev.resolution,
+                "cache_entries": inc.cached_entries()
+            }));
+        }
+    } else {
+        let t = Instant::now();
+        let ev = evaluate_auto(&project, size)?;
+        let ms = t.elapsed().as_secs_f64() * 1000.0;
+        rows.push(serde_json::json!({
+            "pass": 0,
+            "evaluated_nodes": ev.order.len(),
+            "cached_nodes": 0,
+            "total_nodes": ev.order.len(),
+            "ms": (ms * 1000.0).round() / 1000.0,
+            "resolution": ev.resolution,
+            "cache_entries": 0
+        }));
+    }
+    let out = serde_json::json!({
+        "file": file.display().to_string(),
+        "project": project.name,
+        "mode": if incremental { "incremental" } else { "full" },
+        "size": size,
+        "passes": rows
+    });
+    if json {
+        println!("{}", serde_json::to_string_pretty(&out).unwrap());
+    } else {
+        println!(
+            "{}: {} ({}, {} pass(es))",
+            out["project"].as_str().unwrap_or("project"),
+            file.display(),
+            if incremental {
+                "incremental"
+            } else {
+                "full evaluation"
+            },
+            passes
+        );
+        for row in out["passes"].as_array().unwrap() {
+            println!(
+                "  pass {}: {} evaluated, {} cached of {} node(s), {:.1} ms",
+                row["pass"],
+                row["evaluated_nodes"],
+                row["cached_nodes"],
+                row["total_nodes"],
+                row["ms"].as_f64().unwrap_or(0.0)
+            );
+        }
+    }
+    Ok(0)
 }
 
 fn cmd_bench(sizes: &str, presets: Option<&str>, preview_size: u32, json: bool) -> Result<i32> {

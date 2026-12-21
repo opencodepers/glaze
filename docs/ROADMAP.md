@@ -1,6 +1,6 @@
 # Glaze roadmap
 
-Glaze is built milestone by milestone. Each heading has the form `## vX.Y.Z - Title`; the release workflow reads the title for the matching `vX.Y.Z` tag. v1.0.0 reached parity with the big material tools; v1.1.0, v1.2.0, v1.3.0 and v1.4.0 continue the 1.x follow-up line.
+Glaze is built milestone by milestone. Each heading has the form `## vX.Y.Z - Title`; the release workflow reads the title for the matching `vX.Y.Z` tag. v1.0.0 reached parity with the big material tools; v1.1.0, v1.2.0, v1.3.0, v1.4.0 and v1.5.0 continue the 1.x follow-up line.
 
 ## v0.1.0 - Graph core, PBR maps and CLI/MCP
 
@@ -167,6 +167,23 @@ These items remain open and are not half-built:
 - [x] Remote or headless render workers and a distributed queue (the batch farm runs locally). **Shipped in v1.4.0 as a documented headless worker with a stable atomic report; there is no queue server, leasing or worker registry.**
 - [ ] Bundle a licensed web font if Cudic wants exact Mona Sans glyphs on every OS instead of the Primer system font stack.
 - [x] Larger graph-editor gaps: flattening a layer stack into a single material and nested group editing (layers remain a live stack; groups expand at evaluation). **Nested group enter/leave and flatten shipped in v1.4.0; flattening a layer stack into one material is still open.**
+
+## v1.5.0 - Shape nodes, incremental editing and editing safety
+
+Shipped. This release.
+
+- **Designer shape nodes.** `shape_curve` sums closed cubic bezier shapes with a threshold and an editable control-point viewport in the inspector; `flood_fill` fills connected regions from fixed seeds; `flood_fill_random` fills regions from jittered random seeds with colour and position variation; `tile_generator` adds per-tile `offset_variation` beside its existing rotation and scale variation. All are in the node library, inspector and palette with full parameter panels. Golden-image tests pin 64 px PNG renders in `crates/glaze-core/tests/golden/v150/`.
+- **Incremental evaluation.** `glaze_core::eval::IncrementalEvaluator` keys every node by resolution, seed, node id, type, parameters and upstream keys, then reuses cached outputs for nodes whose key did not change. The editor live preview uses it, so editing one branch does not recompute unrelated branches. `glaze eval --incremental` and the MCP tool `glaze_eval_incremental` report evaluated and cached counts. `scripts/bench_incremental.sh` measures a fixed 50-node graph: on VM `m9cf4vpg13` (Intel Xeon E-2386G, 4 threads, release build), 512 px, editing one uniform value recomputed 2 nodes and reused 48; median full evaluation was 141.59 ms against 27.35 ms incremental (5.18x). This is one graph on one VM, not a general claim. Preview textures are cached by project key, so panning never evaluates.
+- **Editing safety.** Autosave writes `recovery.glaze` and `recovery.json` atomically about every 1.5 seconds while unsaved changes exist; the History panel offers Recover graph or Discard recovery on the next launch. A Recent graphs list keeps the last 12 opened or saved files. The status bar and History panel show undo/redo history depth; tests cover node, connection, parameter and group edits. New History panel and `--view history`.
+- **Release bar.** Version 1.5.0, CHANGELOG, README, this roadmap, `docs/EVALUATION.md`, API/CLI/USER_GUIDE docs, regenerated NODES and MCP references, 43 MCP tools and 77 built-in nodes.
+
+### v1.5.0 known limits
+
+- No hardware GPU was available; editor screenshots ran under Xvfb with Mesa llvmpipe (software Vulkan) on the GitHub Actions Ubuntu runner. macOS and Windows builds are CI-built and unsigned.
+- The incremental cache lives in process memory, covers whole node outputs (not tiles), is not used by the streaming evaluator and is not persisted. The measured 5.18x speedup is for one uniform-value edit on one 50-node graph at 512 px on VM `m9cf4vpg13`; graphs with different edit shapes gain less.
+- Shape nodes do not wrap curves across tile edges automatically; crossing shapes need anchor points placed on both edges.
+- Undo history is a fixed 200-step snapshot stack and is not persisted across sessions.
+- Still open: optional GPU compute with CPU fallback, cross-project plugin packs, a distributed render queue (the headless worker remains a single job-file process), flattening a layer stack into one material, a licensed Mona Sans bundle, and free-form editing inside group definitions.
 
 ## v1.4.0 - Nested groups, preset packs and headless worker
 

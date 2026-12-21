@@ -19,7 +19,10 @@ fn temp_dir(tag: &str) -> PathBuf {
 }
 
 fn run(args: &[&str]) -> (bool, String, String) {
-    let out = Command::new(bin()).args(args).output().expect("spawn glaze");
+    let out = Command::new(bin())
+        .args(args)
+        .output()
+        .expect("spawn glaze");
     (
         out.status.success(),
         String::from_utf8_lossy(&out.stdout).into_owned(),

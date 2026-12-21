@@ -10,8 +10,8 @@ use crate::primer_icons;
 use eframe::egui::style::{HandleShape, Selection, WidgetVisuals, Widgets};
 use eframe::egui::{
     self, Align2, Color32, Context, CursorIcon, FontData, FontDefinitions, FontFamily, FontId,
-    Galley, Id, Margin, Pos2, Rect, Response, Rounding, Sense, Shadow, Stroke, Style, TextStyle, Ui,
-    Vec2, Visuals,
+    Galley, Id, Margin, Pos2, Rect, Response, Rounding, Sense, Shadow, Stroke, Style, TextStyle,
+    Ui, Vec2, Visuals,
 };
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -542,14 +542,11 @@ pub fn install_fonts(ctx: &Context) {
     }
     mono_stack.extend(default_mono);
 
+    fonts.families.insert(FontFamily::Proportional, prop_stack);
+    fonts.families.insert(FontFamily::Monospace, mono_stack);
     fonts
         .families
-        .insert(FontFamily::Proportional, prop_stack);
-    fonts.families.insert(FontFamily::Monospace, mono_stack);
-    fonts.families.insert(
-        FontFamily::Name(FONT_SEMIBOLD.into()),
-        semibold_stack,
-    );
+        .insert(FontFamily::Name(FONT_SEMIBOLD.into()), semibold_stack);
     fonts
         .families
         .insert(FontFamily::Name(FONT_MEDIUM.into()), medium_stack);
@@ -599,12 +596,7 @@ pub fn visuals(theme: PrimerTheme) -> Visuals {
         stroke: Stroke::new(1.0_f32, p.fg_default),
     };
     v.widgets = Widgets {
-        noninteractive: widget_visuals(
-            p.bg_default,
-            p.bg_default,
-            p.border_default,
-            p.fg_default,
-        ),
+        noninteractive: widget_visuals(p.bg_default, p.bg_default, p.border_default, p.fg_default),
         inactive: widget_visuals(
             p.control_bg_rest,
             p.control_bg_rest,
@@ -659,10 +651,9 @@ fn base_style(theme: PrimerTheme) -> Style {
         TextStyle::Body,
         FontId::new(TEXT_SM, FontFamily::Proportional),
     );
-    style.text_styles.insert(
-        TextStyle::Button,
-        FontId::new(TEXT_SM, medium_family()),
-    );
+    style
+        .text_styles
+        .insert(TextStyle::Button, FontId::new(TEXT_SM, medium_family()));
     style.text_styles.insert(
         TextStyle::Small,
         FontId::new(TEXT_XS, FontFamily::Proportional),
@@ -671,10 +662,9 @@ fn base_style(theme: PrimerTheme) -> Style {
         TextStyle::Monospace,
         FontId::new(12.5, FontFamily::Monospace),
     );
-    style.text_styles.insert(
-        TextStyle::Heading,
-        FontId::new(TEXT_MD, semibold_family()),
-    );
+    style
+        .text_styles
+        .insert(TextStyle::Heading, FontId::new(TEXT_MD, semibold_family()));
     style.animation_time = 0.08;
     style
 }
@@ -767,7 +757,8 @@ pub fn load_settings() -> UiSettings {
 pub fn save_settings(settings: &UiSettings) -> Result<(), String> {
     let path = settings_path();
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("cannot create settings folder: {e}"))?;
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("cannot create settings folder: {e}"))?;
     }
     let value = serde_json::to_value(settings)
         .unwrap_or_else(|_| theme_serde())
@@ -810,7 +801,11 @@ pub fn icon_texture(ctx: &Context, name: &str) -> Option<egui::TextureHandle> {
     }
     let bytes = primer_icons::png(name)?;
     let image = decode_icon_png(bytes)?;
-    let tex = ctx.load_texture(format!("primer-octicon-{name}"), image, egui::TextureOptions::LINEAR);
+    let tex = ctx.load_texture(
+        format!("primer-octicon-{name}"),
+        image,
+        egui::TextureOptions::LINEAR,
+    );
     ctx.data_mut(|d| d.insert_temp(id, tex.clone()));
     Some(tex)
 }
@@ -914,12 +909,7 @@ struct ButtonSpec {
     enabled: bool,
 }
 
-fn paint_button(
-    ui: &mut Ui,
-    label: &str,
-    icon: Option<&str>,
-    spec: ButtonSpec,
-) -> Response {
+fn paint_button(ui: &mut Ui, label: &str, icon: Option<&str>, spec: ButtonSpec) -> Response {
     let p = pal(ui);
     let font = if spec.small {
         FontId::new(TEXT_XS, medium_family())
@@ -927,9 +917,17 @@ fn paint_button(
         FontId::new(TEXT_SM, medium_family())
     };
     let icon_size = if spec.small { 12.0 } else { 16.0 };
-    let height = if spec.small { CONTROL_SMALL } else { CONTROL_MEDIUM };
+    let height = if spec.small {
+        CONTROL_SMALL
+    } else {
+        CONTROL_MEDIUM
+    };
     let pad_x = if label.is_empty() {
-        if spec.small { 7.0 } else { 8.0 }
+        if spec.small {
+            7.0
+        } else {
+            8.0
+        }
     } else if spec.small {
         SPACE_2
     } else {
@@ -945,12 +943,16 @@ fn paint_button(
         }
     };
     let galley: Arc<Galley> = if label.is_empty() {
-        ui.painter()
-            .layout_no_wrap(String::new(), font.clone(), fg)
+        ui.painter().layout_no_wrap(String::new(), font.clone(), fg)
     } else {
-        ui.painter().layout_no_wrap(label.to_owned(), font.clone(), fg)
+        ui.painter()
+            .layout_no_wrap(label.to_owned(), font.clone(), fg)
     };
-    let text_w = if label.is_empty() { 0.0 } else { galley.size().x };
+    let text_w = if label.is_empty() {
+        0.0
+    } else {
+        galley.size().x
+    };
     let gap = if icon.is_some() && !label.is_empty() {
         SPACE_2
     } else {
@@ -1119,7 +1121,12 @@ pub fn small_button_icon(ui: &mut Ui, label: &str, icon: &str) -> Response {
     )
 }
 
-pub fn small_button_enabled(ui: &mut Ui, enabled: bool, label: &str, icon: Option<&str>) -> Response {
+pub fn small_button_enabled(
+    ui: &mut Ui,
+    enabled: bool,
+    label: &str,
+    icon: Option<&str>,
+) -> Response {
     paint_button(
         ui,
         label,
@@ -1145,7 +1152,12 @@ pub fn primary_button(ui: &mut Ui, label: &str, icon: Option<&str>) -> Response 
     )
 }
 
-pub fn primary_button_enabled(ui: &mut Ui, enabled: bool, label: &str, icon: Option<&str>) -> Response {
+pub fn primary_button_enabled(
+    ui: &mut Ui,
+    enabled: bool,
+    label: &str,
+    icon: Option<&str>,
+) -> Response {
     paint_button(
         ui,
         label,
@@ -1251,11 +1263,8 @@ pub fn rating_button(ui: &mut Ui, filled: bool, tooltip: &str) -> Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::new(22.0, 22.0), Sense::click());
     let hovered = response.hovered();
     if hovered || response.is_pointer_button_down_on() || response.has_focus() {
-        ui.painter().rect_filled(
-            rect,
-            Rounding::same(RADIUS_SMALL),
-            p.button_invisible_hover,
-        );
+        ui.painter()
+            .rect_filled(rect, Rounding::same(RADIUS_SMALL), p.button_invisible_hover);
     }
     let fg = if filled {
         p.fg_attention
@@ -1286,14 +1295,13 @@ pub fn tiny_icon_button(ui: &mut Ui, icon: &str, tooltip: &str) -> Response {
     tiny_icon_button_enabled(ui, true, icon, tooltip)
 }
 
-pub fn tiny_icon_button_enabled(
-    ui: &mut Ui,
-    enabled: bool,
-    icon: &str,
-    tooltip: &str,
-) -> Response {
+pub fn tiny_icon_button_enabled(ui: &mut Ui, enabled: bool, icon: &str, tooltip: &str) -> Response {
     let p = pal(ui);
-    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(20.0), sense);
     let hovered = enabled && response.hovered();
     let pressed = enabled && response.is_pointer_button_down_on();
@@ -1409,10 +1417,17 @@ pub fn list_button(ui: &mut Ui, text: &str, mono: bool) -> Response {
             Stroke::new(2.0_f32, p.focus_outline),
         );
     }
-    let fg = if hovered || pressed { p.fg_default } else { p.fg_muted };
+    let fg = if hovered || pressed {
+        p.fg_default
+    } else {
+        p.fg_muted
+    };
     let galley = painter.layout_no_wrap(text.to_owned(), font, fg);
     painter.galley(
-        Pos2::new(rect.left() + SPACE_2, rect.center().y - galley.size().y * 0.5),
+        Pos2::new(
+            rect.left() + SPACE_2,
+            rect.center().y - galley.size().y * 0.5,
+        ),
         galley,
         fg,
     );
@@ -1426,7 +1441,10 @@ pub fn toggle(ui: &mut Ui, value: &mut bool, label: &str) -> bool {
     let galley = if label.is_empty() {
         None
     } else {
-        Some(ui.painter().layout_no_wrap(label.to_owned(), font, p.fg_default))
+        Some(
+            ui.painter()
+                .layout_no_wrap(label.to_owned(), font, p.fg_default),
+        )
     };
     let track_w = 32.0;
     let track_h = 20.0;
@@ -1529,7 +1547,8 @@ pub fn checkbox(ui: &mut Ui, value: &mut bool, label: &str) -> bool {
         };
         let rounding = Rounding::same(RADIUS_SMALL);
         ui.painter().rect_filled(rect, rounding, fill);
-        ui.painter().rect_stroke(rect, rounding, Stroke::new(1.0_f32, border));
+        ui.painter()
+            .rect_stroke(rect, rounding, Stroke::new(1.0_f32, border));
         if checked {
             let icon_rect = Rect::from_center_size(rect.center(), Vec2::splat(12.0));
             paint_icon(ui.painter(), icon_rect, "check-16", p.fg_on_emphasis);
@@ -1597,9 +1616,16 @@ pub fn badge(ui: &mut Ui, text: &str, fg: Color32, bg: Color32) -> Response {
     let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
     let painter = ui.painter();
     painter.rect_filled(rect, Rounding::same(10.0), bg);
-    painter.rect_stroke(rect, Rounding::same(10.0), Stroke::new(1.0_f32, fg.gamma_multiply(0.35)));
+    painter.rect_stroke(
+        rect,
+        Rounding::same(10.0),
+        Stroke::new(1.0_f32, fg.gamma_multiply(0.35)),
+    );
     painter.galley(
-        Pos2::new(rect.center().x - galley.size().x * 0.5, rect.center().y - galley.size().y * 0.5),
+        Pos2::new(
+            rect.center().x - galley.size().x * 0.5,
+            rect.center().y - galley.size().y * 0.5,
+        ),
         galley,
         fg,
     );
@@ -1705,7 +1731,12 @@ pub fn sync_thread_palette(ctx: &Context) {
 pub fn notice(ui: &mut Ui, kind: NoticeKind, text: &str) {
     let p = pal(ui);
     let (fg, bg, border, icon) = match kind {
-        NoticeKind::Info => (p.fg_accent, p.bg_accent_muted, p.border_accent_muted, "info-16"),
+        NoticeKind::Info => (
+            p.fg_accent,
+            p.bg_accent_muted,
+            p.border_accent_muted,
+            "info-16",
+        ),
         NoticeKind::Success => (
             p.fg_success,
             p.bg_success_muted,
@@ -1732,7 +1763,11 @@ pub fn notice(ui: &mut Ui, kind: NoticeKind, text: &str) {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::hover());
     let painter = ui.painter();
     painter.rect_filled(rect, Rounding::same(RADIUS_MEDIUM), bg);
-    painter.rect_stroke(rect, Rounding::same(RADIUS_MEDIUM), Stroke::new(1.0_f32, border));
+    painter.rect_stroke(
+        rect,
+        Rounding::same(RADIUS_MEDIUM),
+        Stroke::new(1.0_f32, border),
+    );
     let icon_rect = Rect::from_min_size(
         Pos2::new(rect.left() + SPACE_3, rect.top() + SPACE_2 + 2.0),
         Vec2::splat(16.0),
@@ -1822,23 +1857,62 @@ mod tests {
 
     #[test]
     fn type_and_spacing_scales_are_primer_values() {
-        assert_eq!((TEXT_XS, TEXT_SM, TEXT_MD, TEXT_LG), (12.0, 14.0, 16.0, 20.0));
+        assert_eq!(
+            (TEXT_XS, TEXT_SM, TEXT_MD, TEXT_LG),
+            (12.0, 14.0, 16.0, 20.0)
+        );
         assert_eq!((TEXT_XL, TEXT_DISPLAY), (32.0, 40.0));
         assert_eq!((SPACE_1, SPACE_2, SPACE_3, SPACE_4), (4.0, 8.0, 12.0, 16.0));
-        assert_eq!((RADIUS_SMALL, RADIUS_MEDIUM, RADIUS_LARGE), (3.0, 6.0, 12.0));
-        assert_eq!((CONTROL_SMALL, CONTROL_MEDIUM, CONTROL_LARGE), (28.0, 32.0, 40.0));
+        assert_eq!(
+            (RADIUS_SMALL, RADIUS_MEDIUM, RADIUS_LARGE),
+            (3.0, 6.0, 12.0)
+        );
+        assert_eq!(
+            (CONTROL_SMALL, CONTROL_MEDIUM, CONTROL_LARGE),
+            (28.0, 32.0, 40.0)
+        );
     }
 
     #[test]
     fn all_used_octicons_are_embedded() {
         for name in [
-            "workflow-16", "plus-16", "file-directory-16", "download-16", "undo-16",
-            "redo-16", "upload-16", "apps-16", "stack-16", "plug-16", "book-16",
-            "table-16", "gear-16", "sun-16", "moon-16", "device-desktop-16", "star-16",
-            "star-fill-16", "heart-16", "heart-fill-16", "trash-16", "mute-16",
-            "unmute-16", "eye-16", "play-16", "stop-16", "sync-16", "x-16",
-            "chevron-left-16", "chevron-right-16", "chevron-up-16", "chevron-down-16",
-            "alert-16", "check-circle-16", "info-16", "x-circle-16", "package-16",
+            "workflow-16",
+            "plus-16",
+            "file-directory-16",
+            "download-16",
+            "undo-16",
+            "redo-16",
+            "upload-16",
+            "apps-16",
+            "stack-16",
+            "plug-16",
+            "book-16",
+            "table-16",
+            "gear-16",
+            "sun-16",
+            "moon-16",
+            "device-desktop-16",
+            "star-16",
+            "star-fill-16",
+            "heart-16",
+            "heart-fill-16",
+            "trash-16",
+            "mute-16",
+            "unmute-16",
+            "eye-16",
+            "play-16",
+            "stop-16",
+            "sync-16",
+            "x-16",
+            "chevron-left-16",
+            "chevron-right-16",
+            "chevron-up-16",
+            "chevron-down-16",
+            "alert-16",
+            "check-circle-16",
+            "info-16",
+            "x-circle-16",
+            "package-16",
         ] {
             assert!(primer_icons::png(name).is_some(), "missing Octicon {name}");
         }

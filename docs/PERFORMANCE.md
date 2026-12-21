@@ -298,3 +298,14 @@ One real run of the v1.3.0 release build on VM `kfmwklmh6q` (observed 4 vCPU AMD
 - `glaze render examples/materials/brick_wall.glaze --out /tmp/bw4k --size 4096 --no-previews`: completed (exit 0) in **31.88 s CPU evaluation** / **35,420 ms wall** (wall from shell timestamps, includes process start, PNG encoding and 2x2 tiled preview). Peak RSS was **about 4.6 GiB** (polled `/proc/<pid>/status` `VmHWM` every 50 ms; 4,752,948 KiB observed), measured with memory-aware streaming active.
 - That is a single run on a different, larger VM than the 7.8 GiB v1.0.0 machine (`358t8yl4um`) where `brick_wall` 4K was killed by OOM; it is not a head-to-head comparison with the full-retention evaluator. The older v1.1.0 numbers on `358t8yl4um` above were not remeasured for v1.3.0.
 - Streaming releases intermediate node outputs, but the seven final maps, the 2x2 tiled preview and PNG encoding still materialise at 4K, so memory stays in the multi-gigabyte range for heavy presets.
+
+## Incremental evaluation measured in v1.5.0
+
+`scripts/bench_incremental.sh 512 7` on VM `m9cf4vpg13` (Intel Xeon E-2386G, 4 CPU
+threads, release build, no GPU involved), 2026-12-21: a 50-node graph with twelve
+noise/blur/levels branches and a blend chain, 512 px, editing one uniform roughness
+value. Median of 7 runs: full evaluation **141.59 ms**, incremental pass **27.35 ms**
+(48 of 50 nodes reused, 2 recomputed), **5.18x** on this graph and VM. Committed JSON:
+[`benchmarks/incremental-v1.5.0.json`](../benchmarks/incremental-v1.5.0.json). See
+[EVALUATION.md](EVALUATION.md) for method, cache keys and limits. This is not a general
+speedup claim.

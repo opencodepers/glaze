@@ -14,14 +14,13 @@ fn workspace_root() -> PathBuf {
 }
 
 fn preset(name: &str) -> PathBuf {
-    workspace_root().join("examples/materials").join(format!("{name}.glaze"))
+    workspace_root()
+        .join("examples/materials")
+        .join(format!("{name}.glaze"))
 }
 
 fn temp_dir(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "glaze-v070-batch-{tag}-{}",
-        std::process::id()
-    ));
+    let dir = std::env::temp_dir().join(format!("glaze-v070-batch-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
@@ -92,23 +91,38 @@ fn validation_reports_paths_targets_formats_sizes_maps_ids_and_out_files() {
     let v = validate_batch_file(&path).unwrap();
     assert!(!v.valid);
     assert_eq!(v.job_count, 8);
-    assert!(issue(&v, "missing", "project").message.contains("does not exist"));
-    assert!(issue(&v, "target", "target").message.contains("unknown export target"));
-    assert!(issue(&v, "format", "format").message.contains("unknown image format"));
-    assert!(issue(&v, "size", "size").message.contains("outside the allowed range"));
+    assert!(issue(&v, "missing", "project")
+        .message
+        .contains("does not exist"));
+    assert!(issue(&v, "target", "target")
+        .message
+        .contains("unknown export target"));
+    assert!(issue(&v, "format", "format")
+        .message
+        .contains("unknown image format"));
+    assert!(issue(&v, "size", "size")
+        .message
+        .contains("outside the allowed range"));
     let map_issues: Vec<_> = v
         .issues
         .iter()
         .filter(|i| i.job == "maps" && i.field == "maps")
         .collect();
-    assert!(map_issues.iter().any(|i| i.message.contains("unknown map 'bogus'")));
-    assert!(map_issues.iter().any(|i| i.message.contains("duplicate map 'basecolor'")));
-    assert!(issue(&v, "outfile", "out").message.contains("not a directory"));
-    assert!(issue(&v, "target", "id").message.contains("duplicate job id"));
-    assert!(v
-        .issues
+    assert!(map_issues
         .iter()
-        .any(|i| i.job == "bad_project" && i.field == "maps" && i.message.contains("at least one map")));
+        .any(|i| i.message.contains("unknown map 'bogus'")));
+    assert!(map_issues
+        .iter()
+        .any(|i| i.message.contains("duplicate map 'basecolor'")));
+    assert!(issue(&v, "outfile", "out")
+        .message
+        .contains("not a directory"));
+    assert!(issue(&v, "target", "id")
+        .message
+        .contains("duplicate job id"));
+    assert!(v.issues.iter().any(|i| i.job == "bad_project"
+        && i.field == "maps"
+        && i.message.contains("at least one map")));
     // Validation must not create output folders or a report.
     assert!(!dir.join("out_missing").exists());
     assert!(!dir.join("out_target").exists());
@@ -175,7 +189,11 @@ fn validation_rejects_empty_jobs_and_unknown_fields_and_accepts_good_jobs() {
 fn failing_job_is_reported_while_other_jobs_still_run_and_report_is_written() {
     let dir = temp_dir("failure");
     copy_project(&dir, "brick_wall", "project.glaze");
-    std::fs::write(dir.join("blocked"), "this is a file, so blocked/child cannot be a folder").unwrap();
+    std::fs::write(
+        dir.join("blocked"),
+        "this is a file, so blocked/child cannot be a folder",
+    )
+    .unwrap();
     let jobs = serde_json::json!({
         "jobs": [
             job("first", "project.glaze", "out/first", "generic", "png8", 64),
@@ -196,7 +214,11 @@ fn failing_job_is_reported_while_other_jobs_still_run_and_report_is_written() {
     assert_eq!(report.jobs[1].status, BatchJobStatus::Failed);
     assert_eq!(report.jobs[2].status, BatchJobStatus::Ok);
     let failed = &report.jobs[1];
-    assert!(failed.error.as_deref().unwrap_or("").contains("blocked"), "{:?}", failed.error);
+    assert!(
+        failed.error.as_deref().unwrap_or("").contains("blocked"),
+        "{:?}",
+        failed.error
+    );
     assert!(failed.files.is_empty());
     assert_eq!(failed.output_bytes, 0);
     for ok in [&report.jobs[0], &report.jobs[2]] {
@@ -253,8 +275,14 @@ fn parallel_jobs_two_matches_jobs_one_per_job_hashes() {
     // The glTF job writes its material description, manifest and maps.
     let gltf_names: Vec<_> = one.jobs[1].files.iter().map(|f| f.name.as_str()).collect();
     assert!(gltf_names.contains(&"manifest.json"), "{gltf_names:?}");
-    assert!(gltf_names.iter().any(|n| n.ends_with(".gltf")), "{gltf_names:?}");
-    assert!(gltf_names.iter().any(|n| n.ends_with("_baseColor.png")), "{gltf_names:?}");
+    assert!(
+        gltf_names.iter().any(|n| n.ends_with(".gltf")),
+        "{gltf_names:?}"
+    );
+    assert!(
+        gltf_names.iter().any(|n| n.ends_with("_baseColor.png")),
+        "{gltf_names:?}"
+    );
 
     let two = run_batch_file(&path, 2, None).unwrap();
     assert_eq!(two.workers, 2);
@@ -264,7 +292,10 @@ fn parallel_jobs_two_matches_jobs_one_per_job_hashes() {
     for (a, b) in one.jobs.iter().zip(two.jobs.iter()) {
         assert_eq!(a.id, b.id);
         assert_eq!(a.status, b.status);
-        assert_eq!(a.files, b.files, "per-job file hashes must match for 1 vs 2 workers");
+        assert_eq!(
+            a.files, b.files,
+            "per-job file hashes must match for 1 vs 2 workers"
+        );
         assert_eq!(a.output_bytes, b.output_bytes);
     }
     // Hashes are 16 hex digits and file sizes add up.
@@ -295,8 +326,14 @@ fn cancellation_writes_a_valid_partial_report_without_starting_jobs() {
     assert_eq!(report.ok, 0);
     assert_eq!(report.failed, 0);
     assert_eq!(report.cancelled, 2);
-    assert!(report.jobs.iter().all(|j| j.status == BatchJobStatus::Cancelled));
-    assert!(report.jobs.iter().all(|j| j.error.as_deref() == Some("cancelled before start")));
+    assert!(report
+        .jobs
+        .iter()
+        .all(|j| j.status == BatchJobStatus::Cancelled));
+    assert!(report
+        .jobs
+        .iter()
+        .all(|j| j.error.as_deref() == Some("cancelled before start")));
     assert!(!dir.join("out").exists());
     let report_path = batch_report_path(&path);
     assert!(report_path.is_file());

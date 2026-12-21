@@ -2,6 +2,30 @@
 
 All notable changes to Glaze are documented here. The format follows Keep a Changelog and the project uses semantic versioning. The release workflow publishes the section for the tagged version as the GitHub release body.
 
+## [1.5.0] - 2026-12-21
+
+Shape nodes for Designer-style workflows, incremental evaluation and editing safety.
+
+### Added
+
+- **Curve shape node (`shape_curve`).** Sums closed cubic bezier shapes and thresholds the sum. Parameters: `shapes` (closed anchor loops, shapes separated by `|`, anchors `x,y` separated by `;`), `threshold` and `softness`. The inspector has a Bezier viewport with draggable control points; each drag is one undo step.
+- **Flood Fill (`flood_fill`) and Flood Fill Random (`flood_fill_random`).** Region growth from fixed or random seeds inside a colour tolerance, with fill colour, opacity, seed position jitter, two-colour mixing, brightness variation and seed control. Both output `color` and `mask`.
+- **Tile Generator offset.** New `offset_variation` parameter adds per-tile random position offset beside rotation and scale variation; default 0 keeps existing output unchanged.
+- **Incremental evaluation.** `IncrementalEvaluator` in `glaze-core::eval` caches whole node outputs by content key (resolution, seed, id, type, parameters, upstream keys) and reuses them across edits. Editor previews use it and the status bar shows cached node counts.
+- **CLI and MCP.** `glaze eval <file> [--incremental] [--repeat N] [--size N] [--json]`; MCP tool `glaze_eval_incremental` (43 tools total).
+- **Editing safety.** Autosave recovery files (`recovery.glaze`, `recovery.json`) written atomically about every 1.5 seconds while dirty; recovery on next launch via the History panel; Recent graphs list (last 12 files); visible undo/redo depth in the status bar and History panel. New `--view history`.
+- **Tests and docs.** `v150_features.rs` covers new nodes, golden images, incremental cache correctness and cache bounds; app tests cover workspace recovery/recent state and undo history across node, connection, parameter and group edits. New [EVALUATION.md](EVALUATION.md); regenerated NODES and MCP references.
+
+### Measured
+
+- `scripts/bench_incremental.sh 512 7`, VM `m9cf4vpg13` (Intel Xeon E-2386G, 4 CPU threads, release build), 50-node graph, one uniform value edited: 2 nodes recomputed, 48 cached; median 141.59 ms full vs 27.35 ms incremental (5.18x). Committed in `benchmarks/incremental-v1.5.0.json`. This is one graph on one VM.
+
+### Known limits
+
+- Incremental evaluation is in-process, whole-output (not tiled), not persisted and not used by streaming 2048 px+ evaluation.
+- No hardware GPU was available; screenshots use Xvfb with llvmpipe. macOS and Windows binaries are CI-built and unsigned.
+- Open items: GPU compute path, cross-project plugin packs, distributed render queue, flattening a layer stack into one material, free-form group definition editing, licensed Mona Sans bundle.
+
 ## [1.4.0] - 2026-12-20
 
 Nested group enter/leave and flatten, on-disk material and node preset packs with an editor panel, and a documented headless batch worker.

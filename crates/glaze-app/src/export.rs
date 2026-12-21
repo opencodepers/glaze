@@ -276,7 +276,8 @@ impl ExportDialog {
                 let p = primer::pal(ui);
                 ui.set_width(500.0);
                 ui.horizontal(|ui| {
-                    let (rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+                    let (rect, _) =
+                        ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
                     primer::paint_icon(ui.painter(), rect, "upload-16", p.fg_muted);
                     ui.add_space(2.0);
                     ui.label(
@@ -294,91 +295,147 @@ impl ExportDialog {
                 ui.add_space(8.0);
                 primer::thin_rule(ui);
                 ui.add_space(8.0);
-                egui::Grid::new("export-grid").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
-                    ui.label(RichText::new("Destination").small().color(p.fg_muted));
-                    ui.horizontal(|ui| {
-                        if primer::text_edit(ui, &mut self.out_dir_text, "export folder", 310.0).changed() {
-                            let trimmed = self.out_dir_text.trim();
-                            if !trimmed.is_empty() {
-                                self.settings.out_dir = PathBuf::from(trimmed);
+                egui::Grid::new("export-grid")
+                    .num_columns(2)
+                    .spacing([12.0, 8.0])
+                    .show(ui, |ui| {
+                        ui.label(RichText::new("Destination").small().color(p.fg_muted));
+                        ui.horizontal(|ui| {
+                            if primer::text_edit(ui, &mut self.out_dir_text, "export folder", 310.0)
+                                .changed()
+                            {
+                                let trimmed = self.out_dir_text.trim();
+                                if !trimmed.is_empty() {
+                                    self.settings.out_dir = PathBuf::from(trimmed);
+                                }
                             }
-                        }
-                        if primer::small_button_icon(ui, "Browse...", "file-directory-16").clicked() {
-                            if let Some(dir) = rfd::FileDialog::new().pick_folder() {
-                                self.settings.out_dir = dir;
-                                self.out_dir_text = self.settings.out_dir.display().to_string();
-                            }
-                        }
-                    });
-                    ui.end_row();
-
-                    ui.label(RichText::new("Target").small().color(p.fg_muted));
-                    egui::ComboBox::from_id_salt("export-target")
-                        .selected_text(self.settings.target.as_str())
-                        .width(180.0)
-                        .show_ui(ui, |ui| {
-                            for t in [ExportTarget::Unity, ExportTarget::Unreal, ExportTarget::Gltf, ExportTarget::Usd, ExportTarget::Generic] {
-                                ui.selectable_value(&mut self.settings.target, t, t.as_str());
+                            if primer::small_button_icon(ui, "Browse...", "file-directory-16")
+                                .clicked()
+                            {
+                                if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                                    self.settings.out_dir = dir;
+                                    self.out_dir_text = self.settings.out_dir.display().to_string();
+                                }
                             }
                         });
-                    ui.end_row();
+                        ui.end_row();
 
-                    ui.label(RichText::new("Format").small().color(p.fg_muted));
-                    egui::ComboBox::from_id_salt("export-format")
-                        .selected_text(self.settings.format.as_str())
-                        .width(180.0)
-                        .show_ui(ui, |ui| {
-                            for f in [ImageFormat::Png8, ImageFormat::Png16, ImageFormat::ExrHalf, ImageFormat::ExrFloat, ImageFormat::Tiff8, ImageFormat::Tiff16] {
-                                ui.selectable_value(&mut self.settings.format, f, f.as_str());
-                            }
+                        ui.label(RichText::new("Target").small().color(p.fg_muted));
+                        egui::ComboBox::from_id_salt("export-target")
+                            .selected_text(self.settings.target.as_str())
+                            .width(180.0)
+                            .show_ui(ui, |ui| {
+                                for t in [
+                                    ExportTarget::Unity,
+                                    ExportTarget::Unreal,
+                                    ExportTarget::Gltf,
+                                    ExportTarget::Usd,
+                                    ExportTarget::Generic,
+                                ] {
+                                    ui.selectable_value(&mut self.settings.target, t, t.as_str());
+                                }
+                            });
+                        ui.end_row();
+
+                        ui.label(RichText::new("Format").small().color(p.fg_muted));
+                        egui::ComboBox::from_id_salt("export-format")
+                            .selected_text(self.settings.format.as_str())
+                            .width(180.0)
+                            .show_ui(ui, |ui| {
+                                for f in [
+                                    ImageFormat::Png8,
+                                    ImageFormat::Png16,
+                                    ImageFormat::ExrHalf,
+                                    ImageFormat::ExrFloat,
+                                    ImageFormat::Tiff8,
+                                    ImageFormat::Tiff16,
+                                ] {
+                                    ui.selectable_value(&mut self.settings.format, f, f.as_str());
+                                }
+                            });
+                        ui.end_row();
+
+                        ui.label(RichText::new("Colour space").small().color(p.fg_muted));
+                        egui::ComboBox::from_id_salt("export-color-space")
+                            .selected_text(self.settings.color_space.as_str())
+                            .width(180.0)
+                            .show_ui(ui, |ui| {
+                                for c in [
+                                    ColorSpaceMode::Auto,
+                                    ColorSpaceMode::Linear,
+                                    ColorSpaceMode::Srgb,
+                                ] {
+                                    ui.selectable_value(
+                                        &mut self.settings.color_space,
+                                        c,
+                                        c.as_str(),
+                                    );
+                                }
+                            });
+                        ui.end_row();
+
+                        ui.label(RichText::new("Map size").small().color(p.fg_muted));
+                        ui.horizontal(|ui| {
+                            ui.add(
+                                egui::DragValue::new(&mut self.settings.size)
+                                    .range(64..=4096)
+                                    .speed(8),
+                            );
+                            primer::caption(ui, "px (square, 64-4096)");
                         });
-                    ui.end_row();
+                        ui.end_row();
 
-                    ui.label(RichText::new("Colour space").small().color(p.fg_muted));
-                    egui::ComboBox::from_id_salt("export-color-space")
-                        .selected_text(self.settings.color_space.as_str())
-                        .width(180.0)
-                        .show_ui(ui, |ui| {
-                            for c in [ColorSpaceMode::Auto, ColorSpaceMode::Linear, ColorSpaceMode::Srgb] {
-                                ui.selectable_value(&mut self.settings.color_space, c, c.as_str());
-                            }
+                        ui.label(RichText::new("Normal map").small().color(p.fg_muted));
+                        ui.horizontal(|ui| {
+                            ui.radio_value(
+                                &mut self.settings.convention,
+                                NormalConvention::OpenGl,
+                                "OpenGL",
+                            );
+                            ui.radio_value(
+                                &mut self.settings.convention,
+                                NormalConvention::DirectX,
+                                "DirectX",
+                            );
+                            primer::caption(ui, "(engine targets set their convention)");
                         });
-                    ui.end_row();
+                        ui.end_row();
 
-                    ui.label(RichText::new("Map size").small().color(p.fg_muted));
-                    ui.horizontal(|ui| {
-                        ui.add(egui::DragValue::new(&mut self.settings.size).range(64..=4096).speed(8));
-                        primer::caption(ui, "px (square, 64-4096)");
-                    });
-                    ui.end_row();
-
-                    ui.label(RichText::new("Normal map").small().color(p.fg_muted));
-                    ui.horizontal(|ui| {
-                        ui.radio_value(&mut self.settings.convention, NormalConvention::OpenGl, "OpenGL");
-                        ui.radio_value(&mut self.settings.convention, NormalConvention::DirectX, "DirectX");
-                        primer::caption(ui, "(engine targets set their convention)");
-                    });
-                    ui.end_row();
-
-                    ui.label(RichText::new("Material").small().color(p.fg_muted));
-                    ui.vertical(|ui| {
-                        primer::toggle(ui, &mut self.settings.material, "Write portable material (glTF .gltf / USD .usda)");
-                        ui.add_enabled_ui(self.settings.target == ExportTarget::Gltf, |ui| {
-                            primer::toggle(ui, &mut self.settings.glb, "Embed maps + swatch in a .glb (glTF target, PNG)");
+                        ui.label(RichText::new("Material").small().color(p.fg_muted));
+                        ui.vertical(|ui| {
+                            primer::toggle(
+                                ui,
+                                &mut self.settings.material,
+                                "Write portable material (glTF .gltf / USD .usda)",
+                            );
+                            ui.add_enabled_ui(self.settings.target == ExportTarget::Gltf, |ui| {
+                                primer::toggle(
+                                    ui,
+                                    &mut self.settings.glb,
+                                    "Embed maps + swatch in a .glb (glTF target, PNG)",
+                                );
+                            });
                         });
-                    });
-                    ui.end_row();
+                        ui.end_row();
 
-                    ui.label(RichText::new("Previews").small().color(p.fg_muted));
-                    ui.horizontal(|ui| {
-                        primer::toggle(ui, &mut self.settings.previews, "Write tiled + lit previews");
-                        ui.add_enabled_ui(self.settings.previews, |ui| {
-                            primer::caption(ui, "lit size");
-                            ui.add(egui::DragValue::new(&mut self.settings.preview_size).range(64..=2048).speed(8));
+                        ui.label(RichText::new("Previews").small().color(p.fg_muted));
+                        ui.horizontal(|ui| {
+                            primer::toggle(
+                                ui,
+                                &mut self.settings.previews,
+                                "Write tiled + lit previews",
+                            );
+                            ui.add_enabled_ui(self.settings.previews, |ui| {
+                                primer::caption(ui, "lit size");
+                                ui.add(
+                                    egui::DragValue::new(&mut self.settings.preview_size)
+                                        .range(64..=2048)
+                                        .speed(8),
+                                );
+                            });
                         });
+                        ui.end_row();
                     });
-                    ui.end_row();
-                });
 
                 ui.add_space(8.0);
                 primer::thin_rule(ui);
@@ -414,11 +471,16 @@ impl ExportDialog {
                     primer::notice(ui, primer::NoticeKind::Warning, "Select at least one map.");
                 } else {
                     primer::card(ui).show(ui, |ui| {
-                        egui::ScrollArea::vertical().max_height(112.0).auto_shrink([false, true]).show(ui, |ui| {
-                            for f in &planned {
-                                ui.label(RichText::new(f).monospace().small().color(p.fg_muted));
-                            }
-                        });
+                        egui::ScrollArea::vertical()
+                            .max_height(112.0)
+                            .auto_shrink([false, true])
+                            .show(ui, |ui| {
+                                for f in &planned {
+                                    ui.label(
+                                        RichText::new(f).monospace().small().color(p.fg_muted),
+                                    );
+                                }
+                            });
                     });
                 }
 
@@ -428,7 +490,11 @@ impl ExportDialog {
                 ui.horizontal(|ui| {
                     if primer::primary_button(ui, "Export", Some("upload-16")).clicked() {
                         self.last_result = Some(run_export(project, &self.settings));
-                        exported = self.last_result.as_ref().map(|r| r.is_ok()).unwrap_or(false);
+                        exported = self
+                            .last_result
+                            .as_ref()
+                            .map(|r| r.is_ok())
+                            .unwrap_or(false);
                     }
                     if primer::button(ui, "Close").clicked() {
                         self.show = false;
@@ -442,7 +508,12 @@ impl ExportDialog {
                             primer::notice(ui, primer::NoticeKind::Success, &summary.one_line());
                             ui.add_space(4.0);
                             for f in &summary.files {
-                                ui.label(RichText::new(format!("  {f}")).monospace().small().color(p.fg_muted));
+                                ui.label(
+                                    RichText::new(format!("  {f}"))
+                                        .monospace()
+                                        .small()
+                                        .color(p.fg_muted),
+                                );
                             }
                             if summary.software {
                                 ui.add_space(4.0);

@@ -209,15 +209,14 @@ pub const PRESETS: &[Preset] = &[
     },
 ];
 
-
 /// Material family used for library tags and browsing. Families: metal, stone,
 /// wood, fabric, ground, paint and stylised.
 pub fn preset_family(id: &str) -> &'static str {
     match id {
         "rusted_metal" | "painted_metal" | "engine_trim" | "brushed_steel" | "cast_iron"
         | "copper_patina" => "metal",
-        "brick_wall" | "cobblestone" | "worn_pavement" | "terrazzo_tiles" | "layered_stone_wall"
-        | "terrain_material" | "sandstone" | "marble" => "stone",
+        "brick_wall" | "cobblestone" | "worn_pavement" | "terrazzo_tiles"
+        | "layered_stone_wall" | "terrain_material" | "sandstone" | "marble" => "stone",
         "wood_planks" | "laminated_floor" | "oak_parquet" => "wood",
         "fabric_weave" | "burlap" | "velvet" => "fabric",
         "concrete" | "asphalt" | "mossy_ground" => "ground",
@@ -228,7 +227,9 @@ pub fn preset_family(id: &str) -> &'static str {
 }
 
 /// All preset families in display order.
-pub const PRESET_FAMILIES: [&str; 7] = ["metal", "stone", "wood", "fabric", "ground", "paint", "stylised"];
+pub const PRESET_FAMILIES: [&str; 7] = [
+    "metal", "stone", "wood", "fabric", "ground", "paint", "stylised",
+];
 
 /// Look up a preset by id.
 pub fn preset(id: &str) -> Option<&'static Preset> {

@@ -718,7 +718,8 @@ fn write_glb_embedded(
 
     let mut images = Vec::new();
     let mut textures = Vec::new();
-    let mut role_texture: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    let mut role_texture: std::collections::BTreeMap<String, usize> =
+        std::collections::BTreeMap::new();
     for f in files {
         if f.role == "glb" {
             continue;
@@ -738,24 +739,39 @@ fn write_glb_embedded(
     }
 
     let mut pbr = serde_json::Map::new();
-    pbr.insert("baseColorFactor".into(), serde_json::json!([1.0, 1.0, 1.0, 1.0]));
+    pbr.insert(
+        "baseColorFactor".into(),
+        serde_json::json!([1.0, 1.0, 1.0, 1.0]),
+    );
     pbr.insert("metallicFactor".into(), serde_json::json!(1.0));
     pbr.insert("roughnessFactor".into(), serde_json::json!(1.0));
     if let Some(&i) = role_texture.get("basecolor") {
         pbr.insert("baseColorTexture".into(), serde_json::json!({"index": i}));
     }
     if let Some(&i) = role_texture.get("orm") {
-        pbr.insert("metallicRoughnessTexture".into(), serde_json::json!({"index": i}));
+        pbr.insert(
+            "metallicRoughnessTexture".into(),
+            serde_json::json!({"index": i}),
+        );
     }
     let mut mat = serde_json::Map::new();
     mat.insert("name".into(), serde_json::json!(name));
-    mat.insert("pbrMetallicRoughness".into(), serde_json::Value::Object(pbr));
+    mat.insert(
+        "pbrMetallicRoughness".into(),
+        serde_json::Value::Object(pbr),
+    );
     mat.insert("doubleSided".into(), serde_json::json!(true));
     if let Some(&i) = role_texture.get("normal") {
-        mat.insert("normalTexture".into(), serde_json::json!({"index": i, "scale": 1.0}));
+        mat.insert(
+            "normalTexture".into(),
+            serde_json::json!({"index": i, "scale": 1.0}),
+        );
     }
     if let Some(&i) = role_texture.get("orm") {
-        mat.insert("occlusionTexture".into(), serde_json::json!({"index": i, "strength": 1.0}));
+        mat.insert(
+            "occlusionTexture".into(),
+            serde_json::json!({"index": i, "strength": 1.0}),
+        );
     }
     mat.insert(
         "extras".into(),

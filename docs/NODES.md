@@ -1,8 +1,8 @@
 # Glaze node reference
 
-Generated from the `glaze-core` node registry for Glaze v1.4.0. Do not edit by hand; run `scripts/gen-nodes-doc.sh`.
+Generated from the `glaze-core` node registry for Glaze v1.5.0. Do not edit by hand; run `scripts/gen-nodes-doc.sh`.
 
-The library has **74 node types** in eight categories. Port types are `gray` (single channel linear data) and `color` (RGB). A `gray` output can connect to a `color` input (it is promoted by replication); a `color` output cannot connect to a `gray` input.
+The library has **77 node types** in eight categories. Port types are `gray` (single channel linear data) and `color` (RGB). A `gray` output can connect to a `color` input (it is promoted by replication); a `color` output cannot connect to a `gray` input.
 
 All generators tile on the unit square. Pixel-sized parameters (blur radii, AO radius) are specified at 512 px and scaled to the render resolution.
 
@@ -355,7 +355,7 @@ Seamless directional wave with optional periodic Perlin distortion. The directio
 
 ### `tile_generator`
 
-Tile generator: a seamless grid of tiles where every tile gets its own colour between two colours, its own random rotation and its own random scale, with optional gaps and rounded corners. Outputs both the coloured tile surface and the tile mask.
+Tile generator: a seamless grid of tiles where every tile gets its own colour between two colours, its own random rotation, scale and optional position offset, with gaps and rounded corners. Outputs both the coloured tile surface and the tile mask.
 
 **Inputs:** none
 
@@ -374,12 +374,85 @@ Tile generator: a seamless grid of tiles where every tile gets its own colour be
 | `roundness` | float | 0.12 | 0..=0.5 | Corner radius as a fraction of the tile cell. |
 | `rotation` | float | 25 | 0..=180 | Maximum random rotation per tile in degrees. |
 | `scale_variation` | float | 0.2 | 0..=0.8 | Random size reduction per tile. |
+| `offset_variation` | float | 0 | 0..=0.5 | Maximum random position offset per tile as a fraction of the tile cell. |
 | `color_a` | color | #d8c6a4 | #rrggbb | First tile colour. |
 | `color_b` | color | #5f7f86 | #rrggbb | Second tile colour. |
 | `variation` | float | 0.35 | 0..=1 | Per-tile brightness and hue variation. |
 | `seed` | int | 1 | 0..=1000000 | Seed for per-tile randomness. |
 
-**Example:** `{"id":"tiles","type":"tile_generator","params":{"rows":6,"cols":6,"rotation":25,"color_a":"#d8c6a4","color_b":"#5f7f86"}}`
+**Example:** `{"id":"tiles","type":"tile_generator","params":{"rows":6,"cols":6,"rotation":25,"offset_variation":0.08,"color_a":"#d8c6a4","color_b":"#5f7f86"}}`
+
+### `shape_curve`
+
+Curve shape node: sums one or more closed cubic bezier shapes and thresholds the sum into a mask. Shapes use editable control points. Format: one or more shapes separated by '|', each shape is a closed loop of x,y anchor points separated by ';'. Anchors are joined by smooth cubic bezier segments.
+
+**Inputs:** none
+
+**Outputs:**
+
+- `out` (`gray`) - Thresholded shape mask, 1 inside the summed shapes.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `shapes` | text | `0.24,0.5;0.24,0.28;0.52,0.28;0.52,0.5;0.52,0.72;0.24,0.72|0.44,0.56;0.44,0.34;0.80,0.34;0.80,0.56;0.80,0.78;0.44,0.78` | text | Closed bezier shapes as anchor points: shapes separated by '|', anchors as x,y pairs separated by ';'. |
+| `threshold` | float | 0.5 | 0..=4 | Sum level where the output switches on. Overlapping shapes add up. |
+| `softness` | float | 0.02 | 0..=0.5 | Half-width of the smooth transition around the threshold. |
+
+**Example:** `{"id":"curve_shape","type":"shape_curve","params":{"shapes":"0.24,0.5;0.24,0.28;0.52,0.28;0.52,0.5;0.52,0.72;0.24,0.72|0.44,0.56;0.44,0.34;0.80,0.34;0.80,0.56;0.80,0.78;0.44,0.78","threshold":0.5,"softness":0.02}}`
+
+### `flood_fill`
+
+Flood fill: grows regions from seed points across connected pixels inside a colour tolerance and fills each region with one colour. Seeds use tile coordinates as x,y pairs separated by semicolons. Outputs the filled colour image and a region mask.
+
+**Inputs:**
+
+- `in` (`color`) - Source image to fill.
+
+**Outputs:**
+
+- `color` (`color`) - Source image with filled regions.
+- `mask` (`gray`) - Region mask, 1 where a seed filled the pixel.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `seeds` | text | `0.2,0.2;0.8,0.3;0.3,0.8;0.75,0.75` | text | Seed positions as x,y pairs separated by semicolons. |
+| `tolerance` | float | 0.12 | 0..=1 | Maximum per-channel colour difference from the seed colour. |
+| `color` | color | #b8503a | #rrggbb | Fill colour. |
+| `opacity` | float | 0.85 | 0..=1 | Blend amount between the source colour and the fill colour. |
+
+**Example:** `{"id":"flood","type":"flood_fill","params":{"seeds":"0.2,0.2;0.8,0.3;0.3,0.8;0.75,0.75","tolerance":0.12,"color":"#b8503a","opacity":0.85}}`
+
+### `flood_fill_random`
+
+Flood fill random: places random seed points on a jittered grid, grows each region inside a colour tolerance, and fills regions with colours mixed between two colours plus brightness variation. Outputs the filled colour image and a region mask.
+
+**Inputs:**
+
+- `in` (`color`) - Source image to fill.
+
+**Outputs:**
+
+- `color` (`color`) - Source image with filled regions.
+- `mask` (`gray`) - Region mask, 1 where a seed filled the pixel.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `count` | int | 8 | 1..=64 | Number of random seeds. |
+| `jitter` | float | 0.8 | 0..=1 | Random position variation of each seed inside its grid cell. |
+| `tolerance` | float | 0.12 | 0..=1 | Maximum per-channel colour difference from the seed colour. |
+| `color_a` | color | #d9a15b | #rrggbb | First fill colour. |
+| `color_b` | color | #3c7a89 | #rrggbb | Second fill colour. |
+| `variation` | float | 0.35 | 0..=1 | Per-region colour blend and brightness variation. |
+| `opacity` | float | 0.85 | 0..=1 | Blend amount between the source colour and the fill colour. |
+| `seed` | int | 1 | 0..=1000000 | Seed for random seed positions and colours. |
+
+**Example:** `{"id":"flood_random","type":"flood_fill_random","params":{"count":8,"jitter":0.8,"tolerance":0.12,"color_a":"#d9a15b","color_b":"#3c7a89","variation":0.35,"opacity":0.85,"seed":1}}`
 
 ### `scatter_points`
 
@@ -1617,4 +1690,4 @@ Seamless checker-style tile height and mask. Composes the built-in tiles generat
 | `bevel` | float | 0.06 | 0.01..=0.25 | Bevel width from the mortar edge to the tile top. |
 | `variation` | float | 0.25 | 0..=0.8 | Per-tile height variation. |
 
-Generated from the active registry for Glaze v1.4.0.
+Generated from the active registry for Glaze v1.5.0.

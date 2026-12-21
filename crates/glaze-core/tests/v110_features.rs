@@ -1,6 +1,6 @@
 //! v1.1.0 core checks: multi-threaded inside-job evaluation and library watch snapshots.
 
-use glaze_core::eval::{evaluate_with_threads, default_eval_threads};
+use glaze_core::eval::{default_eval_threads, evaluate_with_threads};
 use glaze_core::graph::save_project;
 use glaze_core::library::{scan_library, source_snapshot};
 use glaze_core::presets::{load_preset, PRESETS};
@@ -20,7 +20,12 @@ fn temp_dir(tag: &str) -> PathBuf {
 #[test]
 fn parallel_evaluation_matches_serial_evaluation_bit_for_bit() {
     assert!(default_eval_threads() >= 1);
-    for preset in ["brick_wall", "engine_trim", "terrain_material", "painted_metal"] {
+    for preset in [
+        "brick_wall",
+        "engine_trim",
+        "terrain_material",
+        "painted_metal",
+    ] {
         let project = load_preset(preset).unwrap_or_else(|| panic!("missing preset {preset}"));
         let serial = evaluate_with_threads(&project, Some(96), 1).unwrap();
         for threads in [2usize, 4, 8] {
@@ -34,7 +39,10 @@ fn parallel_evaluation_matches_serial_evaluation_bit_for_bit() {
                 "{preset}: every node output must be bit-identical with {threads} threads"
             );
             for ((key, a), (_, b)) in serial.material.maps().iter().zip(parallel.material.maps()) {
-                assert_eq!(**a, *b, "{preset}: map {key} must be bit-identical with {threads} threads");
+                assert_eq!(
+                    **a, *b,
+                    "{preset}: map {key} must be bit-identical with {threads} threads"
+                );
             }
         }
     }
@@ -60,7 +68,11 @@ fn library_source_snapshot_tracks_add_modify_remove() {
     save_project(&a, &project).unwrap();
 
     let s1 = source_snapshot(&out).unwrap();
-    assert_eq!(s1, source_snapshot(&out).unwrap(), "snapshot must be deterministic");
+    assert_eq!(
+        s1,
+        source_snapshot(&out).unwrap(),
+        "snapshot must be deterministic"
+    );
 
     let b = out.join("sub").join("b.glaze");
     std::fs::create_dir_all(b.parent().unwrap()).unwrap();

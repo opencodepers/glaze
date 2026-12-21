@@ -1,0 +1,34 @@
+{
+  "benchmark": "incremental-evaluation-v1",
+  "cached_nodes": 48,
+  "changed_node": "rough",
+  "cpu": "Intel(R) Xeon(R) E-2386G CPU @ 3.50GHz",
+  "cpu_threads": 4,
+  "full_eval_ms_all": [
+    119.81148499999999,
+    149.786089,
+    135.228167,
+    159.19662000000002,
+    143.16726599999998,
+    130.98568699999998,
+    141.590131
+  ],
+  "full_eval_ms_median": 141.590131,
+  "graph_nodes": 50,
+  "incremental_eval_ms_all": [
+    27.376528,
+    27.453833,
+    27.272032000000003,
+    26.54017,
+    29.314493,
+    27.345022,
+    26.596282
+  ],
+  "incremental_eval_ms_median": 27.345022,
+  "machine": "m9cf4vpg13",
+  "recomputed_nodes": 2,
+  "resolution": 512,
+  "runs": 7,
+  "speedup": 5.177912491714214,
+  "version": "1.5.0"
+}

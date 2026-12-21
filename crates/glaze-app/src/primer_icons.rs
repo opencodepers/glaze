@@ -15,28 +15,40 @@ pub fn png(name: &str) -> Option<&'static [u8]> {
         "checklist-16" => Some(include_bytes!("../assets/octicons-png/checklist-16.png")),
         "chevron-down-16" => Some(include_bytes!("../assets/octicons-png/chevron-down-16.png")),
         "chevron-left-16" => Some(include_bytes!("../assets/octicons-png/chevron-left-16.png")),
-        "chevron-right-16" => Some(include_bytes!("../assets/octicons-png/chevron-right-16.png")),
+        "chevron-right-16" => Some(include_bytes!(
+            "../assets/octicons-png/chevron-right-16.png"
+        )),
         "chevron-up-16" => Some(include_bytes!("../assets/octicons-png/chevron-up-16.png")),
         "circle-16" => Some(include_bytes!("../assets/octicons-png/circle-16.png")),
         "columns-16" => Some(include_bytes!("../assets/octicons-png/columns-16.png")),
         "container-16" => Some(include_bytes!("../assets/octicons-png/container-16.png")),
         "crosshairs-16" => Some(include_bytes!("../assets/octicons-png/crosshairs-16.png")),
-        "device-desktop-16" => Some(include_bytes!("../assets/octicons-png/device-desktop-16.png")),
+        "device-desktop-16" => Some(include_bytes!(
+            "../assets/octicons-png/device-desktop-16.png"
+        )),
         "dot-fill-16" => Some(include_bytes!("../assets/octicons-png/dot-fill-16.png")),
         "download-16" => Some(include_bytes!("../assets/octicons-png/download-16.png")),
         "ellipsis-16" => Some(include_bytes!("../assets/octicons-png/ellipsis-16.png")),
         "eye-16" => Some(include_bytes!("../assets/octicons-png/eye-16.png")),
         "eye-closed-16" => Some(include_bytes!("../assets/octicons-png/eye-closed-16.png")),
         "file-16" => Some(include_bytes!("../assets/octicons-png/file-16.png")),
-        "file-directory-16" => Some(include_bytes!("../assets/octicons-png/file-directory-16.png")),
-        "file-directory-fill-16" => Some(include_bytes!("../assets/octicons-png/file-directory-fill-16.png")),
+        "file-directory-16" => Some(include_bytes!(
+            "../assets/octicons-png/file-directory-16.png"
+        )),
+        "file-directory-fill-16" => Some(include_bytes!(
+            "../assets/octicons-png/file-directory-fill-16.png"
+        )),
         "gear-16" => Some(include_bytes!("../assets/octicons-png/gear-16.png")),
         "heart-16" => Some(include_bytes!("../assets/octicons-png/heart-16.png")),
         "heart-fill-16" => Some(include_bytes!("../assets/octicons-png/heart-fill-16.png")),
         "image-16" => Some(include_bytes!("../assets/octicons-png/image-16.png")),
         "info-16" => Some(include_bytes!("../assets/octicons-png/info-16.png")),
-        "kebab-horizontal-16" => Some(include_bytes!("../assets/octicons-png/kebab-horizontal-16.png")),
-        "list-unordered-16" => Some(include_bytes!("../assets/octicons-png/list-unordered-16.png")),
+        "kebab-horizontal-16" => Some(include_bytes!(
+            "../assets/octicons-png/kebab-horizontal-16.png"
+        )),
+        "list-unordered-16" => Some(include_bytes!(
+            "../assets/octicons-png/list-unordered-16.png"
+        )),
         "location-16" => Some(include_bytes!("../assets/octicons-png/location-16.png")),
         "moon-16" => Some(include_bytes!("../assets/octicons-png/moon-16.png")),
         "mute-16" => Some(include_bytes!("../assets/octicons-png/mute-16.png")),

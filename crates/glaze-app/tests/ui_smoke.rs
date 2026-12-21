@@ -499,8 +499,14 @@ fn window_shows_library_and_batch_views() {
     let library_dir = root.join("target/editor-library-cache");
     let batch_file = root.join("examples/batch/jobs.json");
     let envs = [
-        ("GLAZE_LIBRARY_SOURCE", library_source.to_string_lossy().to_string()),
-        ("GLAZE_LIBRARY_DIR", library_dir.to_string_lossy().to_string()),
+        (
+            "GLAZE_LIBRARY_SOURCE",
+            library_source.to_string_lossy().to_string(),
+        ),
+        (
+            "GLAZE_LIBRARY_DIR",
+            library_dir.to_string_lossy().to_string(),
+        ),
         ("GLAZE_BATCH_FILE", batch_file.to_string_lossy().to_string()),
     ];
 

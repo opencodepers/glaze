@@ -1,6 +1,6 @@
 # Glaze MCP server
 
-The `glaze-mcp` binary (also available as `glaze mcp`) is a Model Context Protocol server over stdio. It implements protocol revision `2024-11-05` and exposes **42 tools**.
+The `glaze-mcp` binary (also available as `glaze mcp`) is a Model Context Protocol server over stdio. It implements protocol revision `2024-11-05` and exposes **43 tools**.
 
 ## Transport and startup
 
@@ -489,6 +489,16 @@ Create a new .glaze project from a library entry (preset, project file or saved 
 | `scan` | boolean | no | Scan source_dir before creating the project. Default: false. |
 | `source_dir` | string | no | Folder scanned when the index is missing or scan=true. |
 
+### `glaze_eval_incremental`
+
+Evaluate a project with the incremental evaluator. Run one or more passes over the same graph: the first fills the cache, later passes reuse cached node outputs and report evaluated and cached node counts with timings. Returns the cache statistics and output resolution.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `passes` | integer | no | Number of evaluation passes on the same graph. Default: 2. |
+| `path` | string (.glaze) | yes | Path to a .glaze project file. |
+| `size` | integer | no | Optional output resolution override. |
+
 ## Graph editing behaviour
 
 - `glaze_add_node`, `glaze_connect` and `glaze_remove_node` save the project and return `{valid, errors}`. Adds and connects that would make the graph structurally invalid (unknown node type, duplicate id, missing port, type mismatch, cycle, missing required input) are rejected with `isError: true` and the file is not changed.
@@ -516,4 +526,4 @@ Create a new .glaze project from a library entry (preset, project file or saved 
 - A single server process handles one request at a time in arrival order.
 - Node reference for tool responses: see `docs/NODES.md` (generated from the same registry).
 
-<!-- Generated with `glaze mcp-docs` (74 node types, 42 tools). -->
+<!-- Generated with `glaze mcp-docs` (77 node types, 43 tools). -->

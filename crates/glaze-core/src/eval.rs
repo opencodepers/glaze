@@ -11,9 +11,10 @@ use crate::graph::Project;
 use crate::image::Image;
 use crate::nodes::{node_spec, DataType, NodeCategory, NodeSpec, Params};
 use crate::noise::{
-    billow, fbm, hash_cell, perlin01, perlin_signed, ridged, simplex01, turbulence, value01, worley,
+    billow, fbm, hash01, hash_cell, perlin01, perlin_signed, ridged, simplex01, turbulence,
+    value01, worley,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::f32::consts::TAU;
 
 /// Canonical map keys of an exported material.
@@ -86,6 +87,116 @@ pub struct Evaluation {
     pub material: MaterialMaps,
     /// Node ids in the deterministic order they were evaluated.
     pub order: Vec<String>,
+}
+
+/// Counts for one evaluation pass. Cached nodes reuse stored outputs from an
+/// earlier pass; evaluated nodes ran their node code.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct EvalStats {
+    /// Nodes whose outputs were computed in this pass.
+    pub evaluated: usize,
+    /// Nodes whose outputs came from the cache in this pass.
+    pub cached: usize,
+    /// Total nodes in the expanded graph.
+    pub total: usize,
+}
+
+/// Incremental evaluator that caches node outputs across edits.
+///
+/// Each node gets a content key: resolution, project seed, node id, node type,
+/// parameters and the content keys of its inputs. When one node changes, only that
+/// node and the nodes downstream of it get a new key, so their outputs are computed
+/// again. All other nodes reuse cached outputs and their images are bit-identical to
+/// a full [`evaluate`] call.
+#[derive(Debug)]
+pub struct IncrementalEvaluator {
+    cache: HashMap<u64, Vec<Image>>,
+    order: Vec<u64>,
+    max_entries: usize,
+    stats: EvalStats,
+}
+
+impl Default for IncrementalEvaluator {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl IncrementalEvaluator {
+    /// Create an empty incremental evaluator.
+    pub fn new() -> Self {
+        Self {
+            cache: HashMap::new(),
+            order: Vec::new(),
+            max_entries: 2048,
+            stats: EvalStats::default(),
+        }
+    }
+
+    /// Limit how many node output sets stay in memory. Least recently used entries
+    /// are dropped first. The default is 2048 entries.
+    pub fn with_capacity(max_entries: usize) -> Self {
+        let mut ev = Self::new();
+        ev.max_entries = max_entries.max(1);
+        ev
+    }
+
+    /// Evaluate a project and reuse cached outputs for nodes whose inputs did not
+    /// change since an earlier call on this evaluator.
+    pub fn evaluate(&mut self, project: &Project, resolution: Option<usize>) -> Result<Evaluation> {
+        let reg = crate::plugins::active_registry();
+        project.validate_strict_with_registry(&reg)?;
+        let grouped = crate::groups::expand_groups_with_registry(project, &reg)?;
+        let flat = crate::plugins::expand_plugins(&grouped, &reg)?;
+        flat.validate_strict_with_registry(&reg)?;
+        let mut stats = EvalStats::default();
+        let ev = evaluate_flat(
+            &flat,
+            resolution,
+            default_eval_threads(),
+            false,
+            Some(&mut self.cache),
+            Some(&mut self.order),
+            &mut stats,
+        )?;
+        self.stats = stats;
+        self.prune();
+        Ok(ev)
+    }
+
+    /// Statistics for the last [`IncrementalEvaluator::evaluate`] call.
+    pub fn stats(&self) -> EvalStats {
+        self.stats
+    }
+
+    /// Number of node output sets currently held in the cache.
+    pub fn cached_entries(&self) -> usize {
+        self.cache.len()
+    }
+
+    /// Drop all cached outputs.
+    pub fn clear(&mut self) {
+        self.cache.clear();
+        self.order.clear();
+    }
+
+    fn prune(&mut self) {
+        if self.cache.len() <= self.max_entries {
+            return;
+        }
+        let mut seen: BTreeSet<u64> = BTreeSet::new();
+        let mut keep: Vec<u64> = Vec::with_capacity(self.max_entries);
+        for key in self.order.iter().rev() {
+            if keep.len() >= self.max_entries {
+                break;
+            }
+            if self.cache.contains_key(key) && seen.insert(*key) {
+                keep.push(*key);
+            }
+        }
+        self.cache.retain(|k, _| seen.contains(k));
+        self.order = keep;
+    }
 }
 
 /// Default number of CPU threads for evaluating independent graph nodes in one job.
@@ -180,7 +291,16 @@ fn evaluate_with_threads_mode(
     let grouped = crate::groups::expand_groups_with_registry(project, &reg)?;
     let flat = crate::plugins::expand_plugins(&grouped, &reg)?;
     flat.validate_strict_with_registry(&reg)?;
-    evaluate_flat(&flat, resolution, threads.max(1), release_intermediates)
+    let mut stats = EvalStats::default();
+    evaluate_flat(
+        &flat,
+        resolution,
+        threads.max(1),
+        release_intermediates,
+        None,
+        None,
+        &mut stats,
+    )
 }
 
 struct ReadyJob<'a> {
@@ -190,7 +310,12 @@ struct ReadyJob<'a> {
     inputs: BTreeMap<String, Image>,
 }
 
-fn eval_ready_job(job: &ReadyJob<'_>, size: usize, scale: f32, project_seed: u32) -> Result<Vec<Image>> {
+fn eval_ready_job(
+    job: &ReadyJob<'_>,
+    size: usize,
+    scale: f32,
+    project_seed: u32,
+) -> Result<Vec<Image>> {
     let get = |port: &str| -> Option<&Image> { job.inputs.get(port) };
     let produced = eval_node(
         job.spec,
@@ -221,6 +346,9 @@ fn evaluate_flat(
     resolution: Option<usize>,
     threads: usize,
     release_intermediates: bool,
+    mut cache: Option<&mut HashMap<u64, Vec<Image>>>,
+    mut cache_order: Option<&mut Vec<u64>>,
+    stats: &mut EvalStats,
 ) -> Result<Evaluation> {
     let size = resolution.unwrap_or(project.resolution as usize);
     if !(crate::graph::MIN_RESOLUTION as usize..=crate::graph::MAX_RESOLUTION as usize)
@@ -236,15 +364,52 @@ fn evaluate_flat(
     let compiled = project.compiled_params()?;
     let scale = size as f32 / 512.0;
     let project_seed = fold_seed(project.seed);
+    stats.total = order.len();
+    stats.evaluated = 0;
+    stats.cached = 0;
+
+    // Content keys for incremental caching. A key covers the node definition, its
+    // compiled parameters, the output size, the project seed and the keys of every
+    // connected input. A changed node changes its own key and the keys of all nodes
+    // downstream of it; unrelated branches keep their old keys.
+    let mut node_keys: BTreeMap<String, u64> = BTreeMap::new();
+    if cache.is_some() {
+        for node_id in &order {
+            let (spec, params) = compiled.get(node_id).ok_or_else(|| {
+                GlazeError::evaluation(format!("no compiled params for '{node_id}'"))
+            })?;
+            let mut key = FNV_OFFSET;
+            hash_bytes(&mut key, &(size as u64).to_le_bytes());
+            hash_bytes(&mut key, &(project_seed as u64).to_le_bytes());
+            hash_bytes(&mut key, node_id.as_bytes());
+            hash_bytes(&mut key, spec.id.as_bytes());
+            hash_bytes(&mut key, params.fingerprint(spec).as_bytes());
+            for port in spec.inputs {
+                hash_bytes(&mut key, port.name.as_bytes());
+                if let Some(conn) = project.input_connection(node_id, port.name) {
+                    hash_bytes(&mut key, conn.from_port.as_bytes());
+                    hash_bytes(
+                        &mut key,
+                        &node_keys
+                            .get(&conn.from_node)
+                            .copied()
+                            .unwrap_or(0)
+                            .to_le_bytes(),
+                    );
+                } else {
+                    hash_bytes(&mut key, b"<none>");
+                }
+            }
+            node_keys.insert(node_id.clone(), key);
+        }
+    }
 
     // Dependency counts for wave-based evaluation: every node whose inputs are all
     // ready evaluates in the same wave. Ready nodes are visited in id order, so the
     // produced images and reported node order do not depend on thread timing.
     let mut indegree: BTreeMap<String, usize> = order.iter().map(|id| (id.clone(), 0)).collect();
-    let mut adj: BTreeMap<String, Vec<String>> = order
-        .iter()
-        .map(|id| (id.clone(), Vec::new()))
-        .collect();
+    let mut adj: BTreeMap<String, Vec<String>> =
+        order.iter().map(|id| (id.clone(), Vec::new())).collect();
     for c in &project.connections {
         if indegree.contains_key(&c.from_node) && indegree.contains_key(&c.to_node) {
             if let Some(nexts) = adj.get_mut(&c.from_node) {
@@ -291,20 +456,35 @@ fn evaluate_flat(
         let wave: Vec<String> = ready.iter().cloned().collect();
         ready.clear();
         let mut jobs: Vec<ReadyJob<'_>> = Vec::with_capacity(wave.len());
-        for node_id in &wave {
-            let (spec, params) = compiled
-                .get(node_id)
-                .ok_or_else(|| GlazeError::evaluation(format!("no compiled params for '{node_id}'")))?;
+        let mut job_indices: Vec<usize> = Vec::with_capacity(wave.len());
+        let mut produced_slots: Vec<Option<Result<Vec<Image>>>> =
+            (0..wave.len()).map(|_| None).collect();
+        for (wave_index, node_id) in wave.iter().enumerate() {
+            let (spec, params) = compiled.get(node_id).ok_or_else(|| {
+                GlazeError::evaluation(format!("no compiled params for '{node_id}'"))
+            })?;
+            if let (Some(cache_ref), Some(key)) = (cache.as_deref(), node_keys.get(node_id)) {
+                if let Some(cached) = cache_ref.get(key) {
+                    if cached.len() == spec.outputs.len() {
+                        produced_slots[wave_index] = Some(Ok(cached.clone()));
+                        stats.cached += 1;
+                        continue;
+                    }
+                }
+            }
             // Snapshot this node's inputs into an owned map. Cloning an input buffer is
             // much cheaper than self-referential borrows across worker threads.
             let mut inputs: BTreeMap<String, Image> = BTreeMap::new();
             for port in spec.inputs {
                 if let Some(conn) = project.input_connection(node_id, port.name) {
-                    if let Some(img) = outputs.get(&(conn.from_node.clone(), conn.from_port.clone())) {
+                    if let Some(img) =
+                        outputs.get(&(conn.from_node.clone(), conn.from_port.clone()))
+                    {
                         inputs.insert(port.name.to_string(), img.clone());
                     }
                 }
             }
+            job_indices.push(wave_index);
             jobs.push(ReadyJob {
                 node_id: node_id.as_str(),
                 spec,
@@ -312,7 +492,7 @@ fn evaluate_flat(
                 inputs,
             });
         }
-        let produced_by_node: Vec<Result<Vec<Image>>> = if jobs.len() <= 1 || threads <= 1 {
+        let job_results: Vec<Result<Vec<Image>>> = if jobs.len() <= 1 || threads <= 1 {
             jobs.iter()
                 .map(|job| eval_ready_job(job, size, scale, project_seed))
                 .collect()
@@ -344,15 +524,37 @@ fn evaluate_flat(
             collected
                 .into_iter()
                 .map(|slot| {
-                    slot.unwrap_or_else(|| Err(GlazeError::evaluation("evaluation worker did not return")))
+                    slot.unwrap_or_else(|| {
+                        Err(GlazeError::evaluation("evaluation worker did not return"))
+                    })
                 })
                 .collect()
         };
-        for (node_id, result) in wave.iter().zip(produced_by_node) {
-            let (spec, _) = compiled
-                .get(node_id)
-                .ok_or_else(|| GlazeError::evaluation(format!("no compiled params for '{node_id}'")))?;
+        let mut job_iter = job_indices.into_iter().zip(job_results);
+        for (wave_index, node_id) in wave.iter().enumerate() {
+            let (spec, _) = compiled.get(node_id).ok_or_else(|| {
+                GlazeError::evaluation(format!("no compiled params for '{node_id}'"))
+            })?;
+            let result = if let Some(slot) = produced_slots[wave_index].take() {
+                slot
+            } else if let Some((index, result)) = job_iter.next() {
+                debug_assert_eq!(index, wave_index);
+                result
+            } else {
+                Err(GlazeError::evaluation("evaluation produced no node result"))
+            };
             let produced = result?;
+            if let (Some(cache_ref), Some(key)) = (cache.as_deref_mut(), node_keys.get(node_id)) {
+                if !cache_ref.contains_key(key) {
+                    cache_ref.insert(*key, produced.clone());
+                }
+                if let Some(order) = cache_order.as_deref_mut() {
+                    order.push(*key);
+                }
+            }
+            // Cached nodes were counted when their cached outputs were placed in
+            // `produced_slots`; all other nodes ran their node code in this pass.
+            let _ = wave_index;
             for (pspec, image) in spec.outputs.iter().zip(produced) {
                 outputs.insert((node_id.clone(), pspec.name.to_string()), image);
             }
@@ -370,11 +572,7 @@ fn evaluate_flat(
         }
         if release_intermediates {
             for node_id in &wave {
-                for c in project
-                    .connections
-                    .iter()
-                    .filter(|c| &c.to_node == node_id)
-                {
+                for c in project.connections.iter().filter(|c| &c.to_node == node_id) {
                     if pinned_nodes.contains(&c.from_node) {
                         continue;
                     }
@@ -391,6 +589,7 @@ fn evaluate_flat(
     if evaluated != order.len() {
         return Err(GlazeError::evaluation("graph contains a cycle"));
     }
+    stats.evaluated = order.len().saturating_sub(stats.cached);
 
     let mut material = resolve_material(project, &outputs)?;
 
@@ -572,9 +771,86 @@ fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
+const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+
+fn hash_bytes(hash: &mut u64, bytes: &[u8]) {
+    for byte in bytes {
+        *hash ^= *byte as u64;
+        *hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+}
+
 #[inline]
 fn frac(v: f32) -> f32 {
     v - v.floor()
+}
+
+fn parse_pair(text: &str) -> Option<(f32, f32)> {
+    let mut it = text.trim().split(',');
+    let a = it.next()?.trim().parse::<f32>().ok()?;
+    let b = it.next()?.trim().parse::<f32>().ok()?;
+    if a.is_finite() && b.is_finite() {
+        Some((a, b))
+    } else {
+        None
+    }
+}
+
+/// Parse closed cubic bezier shapes and flatten them into polygons.
+/// Shapes are separated by `|`; each shape is a loop of `x,y` anchors separated by `;`.
+/// Every segment is a cubic bezier with Catmull-Rom style tangents.
+fn parse_bezier_shapes(text: &str) -> Vec<Vec<(f32, f32)>> {
+    let mut result = Vec::new();
+    for part in text.split('|') {
+        let anchors: Vec<(f32, f32)> = part
+            .split(';')
+            .filter_map(parse_pair)
+            .filter(|(x, y)| (0.0..=1.0).contains(x) && (0.0..=1.0).contains(y))
+            .collect();
+        let n = anchors.len();
+        if n < 3 {
+            continue;
+        }
+        let mut poly: Vec<(f32, f32)> = Vec::new();
+        const STEPS: usize = 14;
+        for i in 0..n {
+            let p0 = anchors[(i + n - 1) % n];
+            let p1 = anchors[i];
+            let p2 = anchors[(i + 1) % n];
+            let p3 = anchors[(i + 2) % n];
+            let c1 = (p1.0 + (p2.0 - p0.0) / 6.0, p1.1 + (p2.1 - p0.1) / 6.0);
+            let c2 = (p2.0 - (p3.0 - p1.0) / 6.0, p2.1 - (p3.1 - p1.1) / 6.0);
+            for s in 0..STEPS {
+                let t = s as f32 / STEPS as f32;
+                let mt = 1.0 - t;
+                let x = mt * mt * mt * p1.0
+                    + 3.0 * mt * mt * t * c1.0
+                    + 3.0 * mt * t * t * c2.0
+                    + t * t * t * p2.0;
+                let y = mt * mt * mt * p1.1
+                    + 3.0 * mt * mt * t * c1.1
+                    + 3.0 * mt * t * t * c2.1
+                    + t * t * t * p2.1;
+                poly.push((x.clamp(0.0, 1.0), y.clamp(0.0, 1.0)));
+            }
+        }
+        result.push(poly);
+    }
+    result
+}
+
+fn point_in_polygon(poly: &[(f32, f32)], x: f32, y: f32) -> bool {
+    let mut inside = false;
+    let mut j = poly.len().saturating_sub(1);
+    for i in 0..poly.len() {
+        let (xi, yi) = poly[i];
+        let (xj, yj) = poly[j];
+        if ((yi > y) != (yj > y)) && (x < (xj - xi) * (y - yi) / (yj - yi) + xi) {
+            inside = !inside;
+        }
+        j = i;
+    }
+    inside
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1303,6 +1579,7 @@ fn eval_node<'a>(
             let roundness = p.float("roundness");
             let rotation = p.float("rotation").to_radians();
             let scale_var = p.float("scale_variation");
+            let offset_var = p.float("offset_variation");
             let ca = p.color("color_a");
             let cb = p.color("color_b");
             let variation = p.float("variation");
@@ -1321,14 +1598,20 @@ fn eval_node<'a>(
                     let h1 = hash_cell(cx, cy, 4096, s0);
                     let h2 = hash_cell(cx, cy, 4096, s0 ^ 0x9e37);
                     let h3 = hash_cell(cx, cy, 4096, s0 ^ 0x51ed);
-                    let _r1 = (h1 & 0xffff) as f32 / 65535.0;
+                    let r1 = (h1 & 0xffff) as f32 / 65535.0;
                     let r2 = ((h1 >> 16) & 0xffff) as f32 / 65535.0;
                     let r3 = (h2 & 0xffff) as f32 / 65535.0;
                     let r4 = ((h2 >> 16) & 0xffff) as f32 / 65535.0;
                     let r5 = (h3 & 0xffff) as f32 / 65535.0;
+                    let ox = (r1 - 0.5) * 2.0 * offset_var;
+                    let oy = (hash_cell(cx, cy, 4096, s0 ^ 0x7f4a) as f32 / 4294967295.0 - 0.5)
+                        * 2.0
+                        * offset_var;
+                    let fx = fx - ox;
+                    let fy = fy - oy;
                     let ang = (r2 - 0.5) * 2.0 * rotation;
                     let (sa, ca_rot) = ang.sin_cos();
-                    let sc = 1.0 - scale_var * r3;
+                    let sc = (1.0 - scale_var * r3).max(1e-3);
                     let lx = (fx * ca_rot - fy * sa) / sc;
                     let ly = (fx * sa + fy * ca_rot) / sc;
                     let half = (0.5 - gap * 0.5).max(1e-4);
@@ -1356,6 +1639,134 @@ fn eval_node<'a>(
                 }
             }
             return Ok(vec![ccol, cmask]);
+        }
+        "shape_curve" => {
+            let polys = parse_bezier_shapes(p.text("shapes"));
+            let threshold = p.float("threshold");
+            let softness = p.float("softness");
+            let mut img = Image::new_gray(w, h, 0.0);
+            let data = img.gray_data_mut();
+            let mut idx = 0usize;
+            for y in 0..h {
+                let v = (y as f32 + 0.5) / h as f32;
+                for x in 0..w {
+                    let u = (x as f32 + 0.5) / w as f32;
+                    let mut sum = 0.0f32;
+                    for poly in &polys {
+                        if point_in_polygon(poly, u, v) {
+                            sum += 1.0;
+                        }
+                    }
+                    let m = if softness <= 1e-6 {
+                        if sum >= threshold {
+                            1.0
+                        } else {
+                            0.0
+                        }
+                    } else {
+                        let t = ((sum - threshold + softness) / (2.0 * softness)).clamp(0.0, 1.0);
+                        t * t * (3.0 - 2.0 * t)
+                    };
+                    data[idx] = m;
+                    idx += 1;
+                }
+            }
+            return Ok(vec![img]);
+        }
+        "flood_fill" | "flood_fill_random" => {
+            let src = req("in")?.to_rgba();
+            let sw = src.width;
+            let sh = src.height;
+            let tolerance = p.float("tolerance");
+            let opacity = p.float("opacity");
+            let random = spec.id == "flood_fill_random";
+            let mut seeds: Vec<(f32, f32, [f32; 3], f32)> = Vec::new();
+            if random {
+                let count = p.int("count").max(1) as usize;
+                let jitter = p.float("jitter");
+                let ca = p.color("color_a");
+                let cb = p.color("color_b");
+                let variation = p.float("variation");
+                let s0 = seed(p.int("seed"));
+                let cols = (count as f32).sqrt().ceil().max(1.0) as usize;
+                let rows = count.div_ceil(cols);
+                for i in 0..count {
+                    let gx = (i % cols) as i32;
+                    let gy = (i / cols) as i32;
+                    let jx = (hash01(gx, gy, cols as i32, s0) - 0.5) * jitter;
+                    let jy = (hash01(gx, gy, rows as i32, s0 ^ 0x51ed) - 0.5) * jitter;
+                    let u = (gx as f32 + 0.5 + jx) / cols as f32;
+                    let v = (gy as f32 + 0.5 + jy) / rows as f32;
+                    let t = hash01(gx, gy, cols as i32, s0 ^ 0x9e37);
+                    let mut col = [0.0f32; 3];
+                    for k in 0..3 {
+                        col[k] = ca[k] + (cb[k] - ca[k]) * t;
+                    }
+                    let bright = 1.0 + variation * (hash01(gx, gy, rows as i32, s0 ^ 0x2545) - 0.5);
+                    for k in 0..3 {
+                        col[k] = clamp01(col[k] * bright);
+                    }
+                    seeds.push((u.rem_euclid(1.0), v.rem_euclid(1.0), col, t));
+                }
+            } else {
+                let fill = p.color("color");
+                for part in p.text("seeds").split(';') {
+                    if let Some((u, v)) = parse_pair(part) {
+                        seeds.push((u.rem_euclid(1.0), v.rem_euclid(1.0), fill, 0.0));
+                    }
+                }
+            }
+            let mut out = src.clone();
+            let mut mask = Image::new_gray(sw, sh, 0.0);
+            let mut visited = vec![false; sw * sh];
+            let src_px = src.rgba_data();
+            for (su, sv, fill, _) in seeds {
+                let sx = ((su * sw as f32).floor() as isize).clamp(0, sw as isize - 1) as usize;
+                let sy = ((sv * sh as f32).floor() as isize).clamp(0, sh as isize - 1) as usize;
+                let start = sy * sw + sx;
+                if visited[start] {
+                    continue;
+                }
+                let seed_col = src_px[start];
+                let mut stack = vec![start];
+                visited[start] = true;
+                while let Some(i) = stack.pop() {
+                    let pcol = src_px[i];
+                    let d = (pcol[0] - seed_col[0])
+                        .abs()
+                        .max((pcol[1] - seed_col[1]).abs())
+                        .max((pcol[2] - seed_col[2]).abs());
+                    if d > tolerance {
+                        continue;
+                    }
+                    out.rgba_data_mut()[i] = [
+                        clamp01(pcol[0] + (fill[0] - pcol[0]) * opacity),
+                        clamp01(pcol[1] + (fill[1] - pcol[1]) * opacity),
+                        clamp01(pcol[2] + (fill[2] - pcol[2]) * opacity),
+                        pcol[3],
+                    ];
+                    mask.gray_data_mut()[i] = 1.0;
+                    let x = i % sw;
+                    let y = i / sw;
+                    if x > 0 && !visited[i - 1] {
+                        visited[i - 1] = true;
+                        stack.push(i - 1);
+                    }
+                    if x + 1 < sw && !visited[i + 1] {
+                        visited[i + 1] = true;
+                        stack.push(i + 1);
+                    }
+                    if y > 0 && !visited[i - sw] {
+                        visited[i - sw] = true;
+                        stack.push(i - sw);
+                    }
+                    if y + 1 < sh && !visited[i + sw] {
+                        visited[i + sw] = true;
+                        stack.push(i + sw);
+                    }
+                }
+            }
+            return Ok(vec![out, mask]);
         }
         "scatter_points" => {
             let n = p.int("scale") as f32;

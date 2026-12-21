@@ -11,6 +11,7 @@ Start here, then follow the links. Every document is checked in CI for required 
 - [Library](LIBRARY.md) — scanning, watch folders, thumbnails, search, ratings/favourites and portable packs.
 - [Preset packs](PACKS.md) — `glaze-pack` v1 manifest, bundled starter pack, CLI/MCP install flow and the editor Packs panel.
 - [Batch farm](BATCH.md) — job schema, validation, workers, resume, logs, progress, reports and the headless `glaze worker run`.
+- [Shape nodes and incremental evaluation](EVALUATION.md) — Curve shape, Flood Fill and Flood Fill Random, tile offset, incremental cache, preview caching and the measured benchmark.
 
 ## Format, API and migration
 
@@ -28,15 +29,15 @@ Start here, then follow the links. Every document is checked in CI for required 
 ## Reference
 
 - [Node reference](NODES.md) — generated full reference for all built-in and example plugin nodes.
-- [MCP tool reference](MCP.md) — generated reference for the 42 MCP tools.
+- [MCP tool reference](MCP.md) — generated reference for the 43 MCP tools.
 - [Performance](PERFORMANCE.md) — evaluation model, measured timings, memory notes and limits.
 - [Benchmarks](BENCHMARKS.md) — public benchmark suite, committed baseline, CI regression gate and measured 4K target.
 - [Parity matrix](PARITY.md) — feature comparison against established tools from published documentation, plus a site-ready table.
 
 ## Project
 
-- [Roadmap](ROADMAP.md) — every milestone through v1.3.0 and the "After v1.3.0" list.
-- [Changelog](CHANGELOG.md) — `[1.3.0]`, `[1.2.0]`, `[1.1.0]`, `[1.0.0]` and earlier release notes.
+- [Roadmap](ROADMAP.md) — every milestone through v1.5.0 and the open follow-up list.
+- [Changelog](CHANGELOG.md) — `[1.5.0]`, `[1.4.0]`, `[1.3.0]`, `[1.2.0]`, `[1.1.0]`, `[1.0.0]` and earlier release notes.
 - [Examples](../examples/) — 26 preset `.glaze` files, library samples, batch jobs and migration fixtures; real renders in [examples/renders](../examples/renders/).
 - [Plugins](../plugins/) — example declarative plugin spec.
 

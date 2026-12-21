@@ -339,9 +339,7 @@ fn plugin_spec_validation_accepts_example_and_rejects_bad_specs() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     // Normalise line endings so the string edits below also work on CRLF checkouts.
-    let source_text = std::fs::read_to_string(path)
-        .unwrap()
-        .replace("\r\n", "\n");
+    let source_text = std::fs::read_to_string(path).unwrap().replace("\r\n", "\n");
     // Unknown field at top level.
     let bad_field = dir.join("a_unknown.json");
     std::fs::write(

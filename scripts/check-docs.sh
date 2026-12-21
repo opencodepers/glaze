@@ -8,7 +8,7 @@ required=(
   README.md docs/README.md docs/USER_GUIDE.md docs/FORMAT.md docs/API.md
   docs/MIGRATION.md docs/TUTORIALS.md docs/PARITY.md docs/NODES.md docs/MCP.md
   docs/CLI.md docs/LIBRARY.md docs/BATCH.md docs/EXPORT.md docs/GROUPS.md
-  docs/PLUGINS.md docs/PACKS.md docs/DESIGN.md docs/ROADMAP.md docs/CHANGELOG.md docs/PERFORMANCE.md
+  docs/PLUGINS.md docs/PACKS.md docs/EVALUATION.md docs/DESIGN.md docs/ROADMAP.md docs/CHANGELOG.md docs/PERFORMANCE.md
   docs/BENCHMARKS.md benchmarks/baseline.json benchmarks/4k.json
 )
 for f in "${required[@]}"; do
@@ -49,7 +49,7 @@ if count < 4:
     print(f'docs/TUTORIALS.md needs at least 4 tutorials, found {count}')
     sys.exit(1)
 api = pathlib.Path('docs/API.md').read_text(encoding='utf-8')
-for symbol in ['evaluate', 'load_project', 'migrate_project_str', 'scan_library', 'export_library_pack', 'rate_entry', 'run_batch_file_with_options', 'export_target', 'serve_stdio', 'flatten_group', 'install_bundled_pack', 'apply_node_preset', 'write_text_atomic']:
+for symbol in ['evaluate', 'load_project', 'migrate_project_str', 'scan_library', 'export_library_pack', 'rate_entry', 'run_batch_file_with_options', 'export_target', 'serve_stdio', 'flatten_group', 'install_bundled_pack', 'apply_node_preset', 'write_text_atomic', 'IncrementalEvaluator', 'shape_curve', 'flood_fill_random', 'write_recovery']:
     if symbol not in api:
         print(f'docs/API.md is missing documented symbol: {symbol}')
         sys.exit(1)

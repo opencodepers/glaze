@@ -118,8 +118,7 @@ fn scan_indexes_presets_projects_and_groups_and_skips_bad_files() {
     }));
     assert!(groups.iter().any(|g| {
         g.group_id.as_deref() == Some("stone_base")
-            && g.group_source.as_deref()
-                == Some(terrain.display().to_string().as_str())
+            && g.group_source.as_deref() == Some(terrain.display().to_string().as_str())
     }));
 
     assert_eq!(index.skipped.len(), 3, "bad + future + invalid skipped");
@@ -130,8 +129,10 @@ fn scan_indexes_presets_projects_and_groups_and_skips_bad_files() {
         .iter()
         .any(|s| s.path.ends_with("future.glaze")
             && (s.reason.contains("E_VERSION") || s.reason.contains("upgrade"))));
-    assert!(index.skipped.iter().any(|s| s.path.ends_with("invalid.glaze")
-        && s.reason.contains("validation failed")));
+    assert!(index
+        .skipped
+        .iter()
+        .any(|s| s.path.ends_with("invalid.glaze") && s.reason.contains("validation failed")));
     let skipped_paths: Vec<_> = index.skipped.iter().map(|s| s.path.clone()).collect();
     let mut sorted_paths = skipped_paths.clone();
     sorted_paths.sort();
@@ -152,9 +153,17 @@ fn scan_indexes_presets_projects_and_groups_and_skips_bad_files() {
             LibraryKind::Project => 1,
             LibraryKind::Group => 2,
         };
-        let ord = (rank(a.kind), a.name.to_lowercase(), a.id.clone())
-            .cmp(&(rank(b.kind), b.name.to_lowercase(), b.id.clone()));
-        assert!(ord != std::cmp::Ordering::Greater, "entries not sorted: {} vs {}", a.id, b.id);
+        let ord = (rank(a.kind), a.name.to_lowercase(), a.id.clone()).cmp(&(
+            rank(b.kind),
+            b.name.to_lowercase(),
+            b.id.clone(),
+        ));
+        assert!(
+            ord != std::cmp::Ordering::Greater,
+            "entries not sorted: {} vs {}",
+            a.id,
+            b.id
+        );
     }
 
     // Metadata is plain and tags/category are populated.
@@ -166,7 +175,11 @@ fn scan_indexes_presets_projects_and_groups_and_skips_bad_files() {
     assert_eq!(brick_entry.kind, LibraryKind::Preset);
     assert_eq!(brick_entry.category, "preset");
     assert!(brick_entry.tags.iter().any(|t| t == "brick_wall"));
-    assert_eq!(brick_entry.source_hash, hash_file(&brick), "preset hash equals copied project bytes");
+    assert_eq!(
+        brick_entry.source_hash,
+        hash_file(&brick),
+        "preset hash equals copied project bytes"
+    );
     let w = find_project_id(&index, &wood);
     let wood_entry = find_entry(&index, &w).unwrap();
     assert_eq!(wood_entry.category, "material");
@@ -178,7 +191,12 @@ fn scan_indexes_presets_projects_and_groups_and_skips_bad_files() {
         .iter()
         .zip(before.iter())
     {
-        assert_eq!(&fs::read(path).unwrap(), bytes, "source file changed: {}", path.display());
+        assert_eq!(
+            &fs::read(path).unwrap(),
+            bytes,
+            "source file changed: {}",
+            path.display()
+        );
     }
     let _ = fs::remove_dir_all(&root);
 }
@@ -198,13 +216,24 @@ fn search_filters_by_name_tag_category_preset_and_group_source() {
         e.name.to_lowercase().contains("terrain")
             || e.description.to_lowercase().contains("terrain")
             || e.tags.iter().any(|t| t.contains("terrain"))
-            || e.group_source.as_deref().map(|s| s.contains("terrain")).unwrap_or(false)
+            || e.group_source
+                .as_deref()
+                .map(|s| s.contains("terrain"))
+                .unwrap_or(false)
             || e.id.contains("terrain")
     }));
 
     let by_tag = search_library(&index, None, Some("stone_base"), None, None, None);
-    assert_eq!(by_tag.iter().filter(|e| e.kind == LibraryKind::Group).count(), 2);
-    assert!(by_tag.iter().all(|e| e.tags.iter().any(|t| t == "stone_base")));
+    assert_eq!(
+        by_tag
+            .iter()
+            .filter(|e| e.kind == LibraryKind::Group)
+            .count(),
+        2
+    );
+    assert!(by_tag
+        .iter()
+        .all(|e| e.tags.iter().any(|t| t == "stone_base")));
 
     let by_category = search_library(&index, None, None, Some("material"), None, None);
     assert_eq!(by_category.len(), 1);
@@ -212,10 +241,11 @@ fn search_filters_by_name_tag_category_preset_and_group_source() {
 
     let by_preset = search_library(&index, None, None, None, Some("terrain_material"), None);
     assert!(by_preset.iter().any(|e| e.id == "preset:terrain_material"));
+    assert!(by_preset.iter().any(|e| e.kind == LibraryKind::Group
+        && e.group_source.as_deref() == Some("preset:terrain_material")));
     assert!(by_preset
         .iter()
-        .any(|e| e.kind == LibraryKind::Group && e.group_source.as_deref() == Some("preset:terrain_material")));
-    assert!(by_preset.iter().all(|e| e.preset.as_deref() == Some("terrain_material")));
+        .all(|e| e.preset.as_deref() == Some("terrain_material")));
 
     let by_group_source = search_library(
         &index,
@@ -246,7 +276,11 @@ fn thumbnails_are_real_cached_and_invalidated_by_source_change() {
     let lib = root.join("library");
     let index = scan_library(&mats, &lib).unwrap();
     let report = refresh_thumbnails(&lib, &index, 64).unwrap();
-    assert!(report.failed.is_empty(), "thumbnail failures: {:?}", report.failed);
+    assert!(
+        report.failed.is_empty(),
+        "thumbnail failures: {:?}",
+        report.failed
+    );
     assert_eq!(report.generated.len(), index.entries.len());
     assert!(report.reused.is_empty());
     for entry in &index.entries {
@@ -294,7 +328,10 @@ fn thumbnails_are_real_cached_and_invalidated_by_source_change() {
     assert_eq!(report3.generated, vec![wood_id.clone()]);
     assert_eq!(report3.reused.len(), index3.entries.len() - 1);
     let new_thumb = fs::read(thumbnail_path(&lib, find_entry(&index3, &wood_id).unwrap())).unwrap();
-    assert_ne!(old_thumb, new_thumb, "thumbnail must be rebuilt from the changed render");
+    assert_ne!(
+        old_thumb, new_thumb,
+        "thumbnail must be rebuilt from the changed render"
+    );
     let _ = fs::remove_dir_all(&root);
 }
 

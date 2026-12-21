@@ -30,6 +30,7 @@ pub mod canvas;
 pub mod export;
 pub mod primer;
 mod primer_icons;
+pub mod workspace;
 
 pub use app::{run_app, run_native_window, AppOptions, AppView, RunStatus};
 pub use canvas::{CanvasState, PendingLink};
@@ -1200,6 +1201,57 @@ mod tests {
         );
         ed.mark_saved();
         assert!(!ed.is_dirty());
+    }
+
+    #[test]
+    fn history_covers_node_parameter_and_group_edits() {
+        let mut ed = Editor::new(starter_project("Starter", 64));
+        assert_eq!(ed.undo_depth(), 0);
+        ed.add_node(Node::new("history_probe", "uniform").with_param("value", 0.25))
+            .unwrap();
+        assert_eq!(ed.undo_depth(), 1, "node edit adds one history step");
+        ed.set_param("history_probe", "value", json!(0.75)).unwrap();
+        assert_eq!(ed.undo_depth(), 2, "parameter edit adds one history step");
+        ed.connect("history_probe", "out", "material", "metallic")
+            .unwrap();
+        assert_eq!(ed.undo_depth(), 3, "connection edit adds one history step");
+        ed.select_many_for_group(&["height_noise".into(), "base_color".into()]);
+        let created = ed.create_group_from_selection("History Group").unwrap();
+        assert_eq!(ed.undo_depth(), 4, "group edit adds one history step");
+        assert!(ed.project().groups.iter().any(|g| g.id == created.group_id));
+
+        // Undo unwinds the group, connection, parameter and node edits in order.
+        assert!(ed.undo());
+        assert!(ed.project().groups.is_empty());
+        assert!(ed.project().node("history_probe").is_some());
+        assert_eq!(ed.undo_depth(), 3);
+        assert_eq!(ed.redo_depth(), 1);
+        assert!(ed.undo());
+        assert_eq!(
+            ed.raw_params("history_probe").unwrap()["value"],
+            json!(0.75),
+            "undo of the connection keeps the newer parameter value"
+        );
+        assert!(ed.undo());
+        assert_eq!(
+            ed.raw_params("history_probe").unwrap()["value"],
+            json!(0.25),
+            "undo restores the parameter value"
+        );
+        assert!(ed.project().node("history_probe").is_some());
+        assert!(ed.undo());
+        assert!(ed.project().node("history_probe").is_none());
+        assert_eq!(ed.undo_depth(), 0);
+        assert_eq!(ed.redo_depth(), 4);
+        for _ in 0..4 {
+            assert!(ed.redo());
+        }
+        assert_eq!(ed.undo_depth(), 4);
+        assert!(ed.project().groups.iter().any(|g| g.id == created.group_id));
+        assert_eq!(
+            ed.raw_params("history_probe").unwrap()["value"],
+            json!(0.75)
+        );
     }
 
     #[test]

@@ -93,6 +93,13 @@ The library cache (default `.glaze-library/`, or `GLAZE_LIBRARY_DIR` / `--librar
 - **Packs tab** (`glaze-app --view packs`): shows the library folder, **Install starter pack**, **Install folder...**, **Save graph...**, Refresh and one card per installed pack. Material presets have an **Open** button that loads the material as the current project; group presets have an **Insert** button that adds the saved group and its exposed parameters to the current graph as a group instance (one undo step); node presets have an **Apply** button that is enabled when the selected node has the matching node type and writes the preset parameters with one undo step. **Remove** deletes the pack folder. The starter pack includes a group preset with a preview thumbnail, and extra packs live in `examples/packs/metals` and `examples/packs/groups`. See [PACKS.md](PACKS.md) and `docs/PACKS.md`.
 - **Nested groups and flatten**: open a group from the Groups panel or by double-clicking it; inside that view, double-click a nested group instance to go one level deeper. The breadcrumb/back action leaves one level at a time. **Flatten** in the Groups panel bakes an instance (nested groups included) into plain nodes and keeps the rendered maps identical; the CLI equivalent is `glaze groups flatten`.
 
+### Shape nodes, autosave and history in the editor
+
+- **Curve shape, Flood Fill, Flood Fill Random and Tile Generator** are in the generator palette. Select a `shape_curve` node and drag the control points in the **Bezier viewport** in the inspector to edit its shapes; the threshold cuts the summed shapes. Flood Fill takes a color input and fills regions from seed points; Flood Fill Random adds jittered seeds and colour variation. Tile Generator has `offset_variation` beside rotation and scale variation.
+- **Autosave and recovery.** While unsaved changes exist, Glaze writes `recovery.glaze` about every 1.5 seconds. If the app closes unexpectedly, the next launch opens the **History** panel with a warning notice and **Recover graph** / **Discard recovery** buttons. A normal save clears the recovery file.
+- **Recent graphs and history depth.** The History panel (sync icon in the toolbar, or `--view history`) lists the last 12 opened or saved graphs and shows undo/redo counts with Undo and Redo buttons. The status bar shows `History: N undo / M redo` and `Preview cache: cached/total nodes`. History covers node, connection, parameter, layer and group edits (200 steps); it is not saved between sessions.
+- **Incremental previews.** The live preview reuses cached node outputs, so editing one branch does not recompute unrelated branches. Preview textures are cached by project key, so panning or zooming does not evaluate. See [EVALUATION.md](EVALUATION.md) for the API and measured benchmark.
+
 ## 7. Batch farm
 
 ```sh
@@ -135,7 +142,7 @@ For a headless or remote machine, `glaze worker run <jobs.json> --report <path> 
 - Plugin node unknown — install the plugin spec with `glaze plugins install <file>` or point `GLAZE_PLUGINS_DIR` at the folder.
 - Editor on headless Linux — run under `xvfb-run -a` and set `XDG_RUNTIME_DIR` to a writable directory.
 
-## 12. Known limits in v1.4.0
+## 12. Known limits in v1.5.0
 
 - No hardware GPU was available on the build VM. Lit previews and editor screenshots (including the light and dark Primer captures) were run with Mesa llvmpipe (software Vulkan); no hardware GPU performance or correctness claim is made.
 - macOS and Windows builds are built by CI but not launched on those systems. All release binaries are unsigned.
@@ -144,3 +151,10 @@ For a headless or remote machine, `glaze worker run <jobs.json> --report <path> 
 - `glaze worker run` is a single job-file worker with an atomic report and stable exit codes; it has no queue server, leasing, heartbeat or network protocol. Packs hold material projects and node presets only, with no remote registry or plugin specs. Flattening a layer stack into one material and free-form editing inside group definitions remain open.
 - Streaming evaluation still keeps the seven final maps at full resolution. A measured 4K `brick_wall` run with streaming completed on VM `kfmwklmh6q` (15 GiB visible RAM) in 31.88 s evaluation with peak RSS about 4.6 GiB; see [PERFORMANCE.md](PERFORMANCE.md). Older whole-graph numbers use the six-node `enamel_paint` preset (see [BENCHMARKS.md](BENCHMARKS.md)).
 - Export interchange targets are validated by tests and parsers, not inside Unity, Unreal Engine or USD tools.
+
+## v1.5.0 limits
+
+- The incremental cache is in-process, whole-output, bounded at 2048 entries and not used by the streaming evaluator at 2048 px and above. The measured 5.18x speedup is one uniform-value edit on a 50-node graph at 512 px on VM `m9cf4vpg13`; other edit shapes gain less.
+- Shape curves do not wrap across tile edges automatically; crossing shapes need anchor points on both edges.
+- Undo history is a 200-step snapshot stack and is not saved between sessions. The recovery file overwrites the previous autosave; it is not a version history.
+- No hardware GPU was available; editor panels were captured under Xvfb with llvmpipe. macOS and Windows binaries are CI-built and unsigned.

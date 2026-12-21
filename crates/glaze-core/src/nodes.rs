@@ -609,7 +609,7 @@ const GENERATORS: &[NodeSpec] = &[
     NodeSpec {
         id: "tile_generator",
         category: NodeCategory::Generator,
-        doc: "Tile generator: a seamless grid of tiles where every tile gets its own colour between two colours, its own random rotation and its own random scale, with optional gaps and rounded corners. Outputs both the coloured tile surface and the tile mask.",
+        doc: "Tile generator: a seamless grid of tiles where every tile gets its own colour between two colours, its own random rotation, scale and optional position offset, with gaps and rounded corners. Outputs both the coloured tile surface and the tile mask.",
         inputs: &[],
         outputs: &[
             output("color", DataType::Color, "Coloured tiles over a dark mortar background."),
@@ -622,10 +622,59 @@ const GENERATORS: &[NodeSpec] = &[
             pf("roundness", 0.0, 0.5, 0.12, "Corner radius as a fraction of the tile cell."),
             pf("rotation", 0.0, 180.0, 25.0, "Maximum random rotation per tile in degrees."),
             pf("scale_variation", 0.0, 0.8, 0.2, "Random size reduction per tile."),
+            pf("offset_variation", 0.0, 0.5, 0.0, "Maximum random position offset per tile as a fraction of the tile cell."),
             ParamSpec { name: "color_a", kind: ParamKind::Color { default: "#d8c6a4" }, doc: "First tile colour." },
             ParamSpec { name: "color_b", kind: ParamKind::Color { default: "#5f7f86" }, doc: "Second tile colour." },
             pf("variation", 0.0, 1.0, 0.35, "Per-tile brightness and hue variation."),
             pi("seed", 0, 1_000_000, 1, "Seed for per-tile randomness."),
+        ],
+    },
+    NodeSpec {
+        id: "shape_curve",
+        category: NodeCategory::Generator,
+        doc: "Curve shape node: sums one or more closed cubic bezier shapes and thresholds the sum into a mask. Shapes use editable control points. Format: one or more shapes separated by '|', each shape is a closed loop of x,y anchor points separated by ';'. Anchors are joined by smooth cubic bezier segments.",
+        inputs: &[],
+        outputs: &[output("out", DataType::Gray, "Thresholded shape mask, 1 inside the summed shapes.")],
+        params: &[
+            pt("shapes", "0.24,0.5;0.24,0.28;0.52,0.28;0.52,0.5;0.52,0.72;0.24,0.72|0.44,0.56;0.44,0.34;0.80,0.34;0.80,0.56;0.80,0.78;0.44,0.78", "Closed bezier shapes as anchor points: shapes separated by '|', anchors as x,y pairs separated by ';'."),
+            pf("threshold", 0.0, 4.0, 0.5, "Sum level where the output switches on. Overlapping shapes add up."),
+            pf("softness", 0.0, 0.5, 0.02, "Half-width of the smooth transition around the threshold."),
+        ],
+    },
+    NodeSpec {
+        id: "flood_fill",
+        category: NodeCategory::Generator,
+        doc: "Flood fill: grows regions from seed points across connected pixels inside a colour tolerance and fills each region with one colour. Seeds use tile coordinates as x,y pairs separated by semicolons. Outputs the filled colour image and a region mask.",
+        inputs: &[input("in", DataType::Color, false, "Source image to fill.")],
+        outputs: &[
+            output("color", DataType::Color, "Source image with filled regions."),
+            output("mask", DataType::Gray, "Region mask, 1 where a seed filled the pixel."),
+        ],
+        params: &[
+            pt("seeds", "0.2,0.2;0.8,0.3;0.3,0.8;0.75,0.75", "Seed positions as x,y pairs separated by semicolons."),
+            pf("tolerance", 0.0, 1.0, 0.12, "Maximum per-channel colour difference from the seed colour."),
+            ParamSpec { name: "color", kind: ParamKind::Color { default: "#b8503a" }, doc: "Fill colour." },
+            pf("opacity", 0.0, 1.0, 0.85, "Blend amount between the source colour and the fill colour."),
+        ],
+    },
+    NodeSpec {
+        id: "flood_fill_random",
+        category: NodeCategory::Generator,
+        doc: "Flood fill random: places random seed points on a jittered grid, grows each region inside a colour tolerance, and fills regions with colours mixed between two colours plus brightness variation. Outputs the filled colour image and a region mask.",
+        inputs: &[input("in", DataType::Color, false, "Source image to fill.")],
+        outputs: &[
+            output("color", DataType::Color, "Source image with filled regions."),
+            output("mask", DataType::Gray, "Region mask, 1 where a seed filled the pixel."),
+        ],
+        params: &[
+            pi("count", 1, 64, 8, "Number of random seeds."),
+            pf("jitter", 0.0, 1.0, 0.8, "Random position variation of each seed inside its grid cell."),
+            pf("tolerance", 0.0, 1.0, 0.12, "Maximum per-channel colour difference from the seed colour."),
+            ParamSpec { name: "color_a", kind: ParamKind::Color { default: "#d9a15b" }, doc: "First fill colour." },
+            ParamSpec { name: "color_b", kind: ParamKind::Color { default: "#3c7a89" }, doc: "Second fill colour." },
+            pf("variation", 0.0, 1.0, 0.35, "Per-region colour blend and brightness variation."),
+            pf("opacity", 0.0, 1.0, 0.85, "Blend amount between the source colour and the fill colour."),
+            pi("seed", 0, 1_000_000, 1, "Seed for random seed positions and colours."),
         ],
     },
     NodeSpec {
@@ -1616,6 +1665,30 @@ impl Params {
         self.values.get(name)
     }
 
+    /// Stable text form of every compiled parameter, in declaration order. Used
+    /// for incremental evaluation cache keys and change detection.
+    pub fn fingerprint(&self, spec: &NodeSpec) -> String {
+        let mut out = String::new();
+        for param in spec.params {
+            out.push_str(param.name);
+            out.push('=');
+            match &param.kind {
+                ParamKind::Float { .. } => out.push_str(&format!("{:.9};", self.float(param.name))),
+                ParamKind::Int { .. } => out.push_str(&format!("{};", self.int(param.name))),
+                ParamKind::Bool { .. } => out.push_str(&format!("{};", self.bool(param.name))),
+                ParamKind::Color { .. } => {
+                    let c = self.color(param.name);
+                    out.push_str(&format!("{:.6},{:.6},{:.6};", c[0], c[1], c[2]));
+                }
+                ParamKind::Enum { .. } | ParamKind::Text { .. } => {
+                    out.push_str(self.text(param.name));
+                    out.push(';');
+                }
+            }
+        }
+        out
+    }
+
     pub fn float(&self, name: &str) -> f32 {
         match self.values.get(name) {
             Some(Value::Float(v)) => *v,
@@ -1744,7 +1817,16 @@ pub fn node_to_json(spec: &NodeSpec) -> Json {
 pub fn node_example(id: &str) -> Option<&'static str> {
     Some(match id {
         "tile_generator" => {
-            r##"{"id":"tiles","type":"tile_generator","params":{"rows":6,"cols":6,"rotation":25,"color_a":"#d8c6a4","color_b":"#5f7f86"}}"##
+            r##"{"id":"tiles","type":"tile_generator","params":{"rows":6,"cols":6,"rotation":25,"offset_variation":0.08,"color_a":"#d8c6a4","color_b":"#5f7f86"}}"##
+        }
+        "shape_curve" => {
+            r##"{"id":"curve_shape","type":"shape_curve","params":{"shapes":"0.24,0.5;0.24,0.28;0.52,0.28;0.52,0.5;0.52,0.72;0.24,0.72|0.44,0.56;0.44,0.34;0.80,0.34;0.80,0.56;0.80,0.78;0.44,0.78","threshold":0.5,"softness":0.02}}"##
+        }
+        "flood_fill" => {
+            r##"{"id":"flood","type":"flood_fill","params":{"seeds":"0.2,0.2;0.8,0.3;0.3,0.8;0.75,0.75","tolerance":0.12,"color":"#b8503a","opacity":0.85}}"##
+        }
+        "flood_fill_random" => {
+            r##"{"id":"flood_random","type":"flood_fill_random","params":{"count":8,"jitter":0.8,"tolerance":0.12,"color_a":"#d9a15b","color_b":"#3c7a89","variation":0.35,"opacity":0.85,"seed":1}}"##
         }
         "scatter_points" => {
             r##"{"id":"dots","type":"scatter_points","params":{"scale":8,"radius":0.12,"shape":"circle","seed":3}}"##
@@ -1992,7 +2074,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(specs.len(), 74, "node count");
+        assert_eq!(specs.len(), 77, "node count");
     }
 
     #[test]
@@ -2043,6 +2125,9 @@ mod tests {
             "pbr_ao",
             "material",
             "tile_generator",
+            "shape_curve",
+            "flood_fill",
+            "flood_fill_random",
             "scatter_points",
             "scatter_splines",
             "splatter",

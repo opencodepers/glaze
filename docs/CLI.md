@@ -1,6 +1,6 @@
 # Glaze CLI reference
 
-Binary: `glaze` (crate `glaze-cli`). Run `glaze --help` or `glaze <command> --help` for the built-in help. `glaze --version` prints `glaze 1.4.0`.
+Binary: `glaze` (crate `glaze-cli`). Run `glaze --help` or `glaze <command> --help` for the built-in help. `glaze --version` prints `glaze 1.5.0`.
 
 The native editor binary `glaze-app` is documented in the [glaze-app section](#glaze-app-editor-binary) at the end of this file.
 
@@ -399,6 +399,18 @@ glaze mcp-docs [--output <FILE>]
 ```
 
 Prints the generated MCP reference (the content of `docs/MCP.md`, 42 tools).
+
+## `glaze eval`
+
+```
+glaze eval <file> [--size N] [--incremental] [--repeat N] [--json]
+```
+
+Evaluates a validated project. Without `--incremental` it runs one full pass with
+`evaluate_auto`. With `--incremental` it runs `--repeat` passes (default 2, clamped to
+1..=50) on one `IncrementalEvaluator` and prints evaluated, cached and total node
+counts plus milliseconds per pass. `--size` overrides the project resolution
+(64..=4096). `--json` prints the same data as JSON.
 
 ## `glaze bench`
 

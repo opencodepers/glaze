@@ -574,9 +574,7 @@ pub fn rate_entry(
     }
     if let Some(s) = stars {
         if s > 5 {
-            return Err(GlazeError::usage(format!(
-                "stars must be 0..=5, got {s}"
-            )));
+            return Err(GlazeError::usage(format!("stars must be 0..=5, got {s}")));
         }
     }
     let mut ratings = load_ratings(library_dir);
@@ -660,8 +658,12 @@ pub fn load_library_index(library_dir: &Path) -> Result<LibraryIndex> {
             path.display()
         ))
     })?;
-    let mut index: LibraryIndex = serde_json::from_str(&text)
-        .map_err(|e| GlazeError::parse(format!("library index '{}' is not valid JSON: {e}", path.display())))?;
+    let mut index: LibraryIndex = serde_json::from_str(&text).map_err(|e| {
+        GlazeError::parse(format!(
+            "library index '{}' is not valid JSON: {e}",
+            path.display()
+        ))
+    })?;
     apply_ratings(&mut index.entries, library_dir);
     Ok(index)
 }
@@ -680,7 +682,9 @@ pub fn search_library(
     preset: Option<&str>,
     group_source: Option<&str>,
 ) -> Vec<LibraryEntry> {
-    let q = query.map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty());
+    let q = query
+        .map(|s| s.trim().to_lowercase())
+        .filter(|s| !s.is_empty());
     index
         .entries
         .iter()
@@ -758,10 +762,7 @@ fn load_cache(library_dir: &Path) -> BTreeMap<String, ThumbnailCacheRecord> {
     }
 }
 
-fn save_cache(
-    library_dir: &Path,
-    cache: &BTreeMap<String, ThumbnailCacheRecord>,
-) -> Result<()> {
+fn save_cache(library_dir: &Path, cache: &BTreeMap<String, ThumbnailCacheRecord>) -> Result<()> {
     fs::create_dir_all(library_dir).map_err(|e| {
         GlazeError::io(format!(
             "cannot create library folder '{}': {e}",
@@ -801,7 +802,11 @@ fn unique_group_id(project: &Project, base: &str, extra: &BTreeSet<String>) -> S
         .map(|g| g.id.as_str())
         .chain(extra.iter().map(|s| s.as_str()))
         .collect();
-    let base = if base.trim().is_empty() { "group" } else { base };
+    let base = if base.trim().is_empty() {
+        "group"
+    } else {
+        base
+    };
     if !used.contains(base) {
         return base.to_string();
     }
@@ -891,23 +896,20 @@ pub fn project_from_group(source: &Project, group_id: &str, name: &str) -> Resul
 
     for out in &outputs {
         let lname = out.name.to_lowercase();
-        let target = if lname.contains("base") || lname.contains("color") || lname.contains("colour")
-        {
-            Some("base_color")
-        } else if lname.contains("height") {
-            Some("height")
-        } else if lname.contains("rough") {
-            Some("roughness")
-        } else if lname.contains("metal") {
-            Some("metallic")
-        } else if lname.contains("ao")
-            || lname.contains("occl")
-            || lname.contains("ambient")
-        {
-            Some("ao")
-        } else {
-            None
-        };
+        let target =
+            if lname.contains("base") || lname.contains("color") || lname.contains("colour") {
+                Some("base_color")
+            } else if lname.contains("height") {
+                Some("height")
+            } else if lname.contains("rough") {
+                Some("roughness")
+            } else if lname.contains("metal") {
+                Some("metallic")
+            } else if lname.contains("ao") || lname.contains("occl") || lname.contains("ambient") {
+                Some("ao")
+            } else {
+                None
+            };
         let Some(target) = target else { continue };
         if connected.contains_key(target) {
             continue;
@@ -954,8 +956,7 @@ pub fn project_from_group(source: &Project, group_id: &str, name: &str) -> Resul
     for (target, default) in [("roughness", 0.6), ("metallic", 0.0), ("ao", 1.0)] {
         if !connected.contains_key(target) {
             let uid = unique_node_id(&project, &format!("fallback_{target}"));
-            project
-                .add_node(Node::new(uid.clone(), "uniform").with_param("value", default));
+            project.add_node(Node::new(uid.clone(), "uniform").with_param("value", default));
             project.connect(&uid, "out", "material", target);
         }
     }
@@ -971,8 +972,9 @@ pub fn load_entry_project(entry: &LibraryEntry) -> Result<Project> {
             let preset_id = entry.preset.as_deref().ok_or_else(|| {
                 GlazeError::validation(format!("preset entry '{}' has no preset id", entry.id))
             })?;
-            load_preset(preset_id)
-                .ok_or_else(|| GlazeError::not_found(format!("preset '{preset_id}' does not exist")))
+            load_preset(preset_id).ok_or_else(|| {
+                GlazeError::not_found(format!("preset '{preset_id}' does not exist"))
+            })
         }
         LibraryKind::Project => {
             let file = entry.file.as_deref().ok_or_else(|| {
@@ -989,12 +991,16 @@ pub fn load_entry_project(entry: &LibraryEntry) -> Result<Project> {
                     GlazeError::not_found(format!("preset '{preset_id}' does not exist"))
                 })?
             } else {
-                let file = entry.file.as_deref().or(entry.group_source.as_deref()).ok_or_else(|| {
-                    GlazeError::validation(format!(
-                        "group entry '{}' has no source project",
-                        entry.id
-                    ))
-                })?;
+                let file = entry
+                    .file
+                    .as_deref()
+                    .or(entry.group_source.as_deref())
+                    .ok_or_else(|| {
+                        GlazeError::validation(format!(
+                            "group entry '{}' has no source project",
+                            entry.id
+                        ))
+                    })?;
                 load_project(file)?
             };
             project_from_group(&source, gid, &entry.name)
@@ -1179,7 +1185,9 @@ pub fn export_library_pack(
     out_dir: &Path,
 ) -> Result<LibraryPack> {
     if ids.is_empty() {
-        return Err(GlazeError::usage("a library pack needs at least one entry id"));
+        return Err(GlazeError::usage(
+            "a library pack needs at least one entry id",
+        ));
     }
     fs::create_dir_all(out_dir).map_err(|e| {
         GlazeError::io(format!(
@@ -1362,8 +1370,7 @@ pub fn insert_group_into_project(
     target.nodes.push(instance);
     for port in inputs {
         let uid = unique_node_id(target, &format!("{new_group_id}_{}", port.name));
-        target
-            .add_node(Node::new(uid.clone(), "uniform").with_param("value", 0.5));
+        target.add_node(Node::new(uid.clone(), "uniform").with_param("value", 0.5));
         target.connect(&uid, "out", &node_id, &port.name);
     }
     Ok(node_id)
@@ -1377,6 +1384,9 @@ mod tests {
     fn slug_and_hash_are_deterministic() {
         assert_eq!(slugify_id("Brick Wall #1"), "brick_wall_1");
         assert_eq!(slugify_id("!!!"), "material");
-        assert_eq!(short_hash("preset:brick_wall"), short_hash("preset:brick_wall"));
+        assert_eq!(
+            short_hash("preset:brick_wall"),
+            short_hash("preset:brick_wall")
+        );
     }
 }

@@ -5,9 +5,7 @@ use glaze_core::eval::{
     evaluate_auto_with_threads, evaluate_streaming_with_threads, evaluate_with_threads,
     streaming_for_resolution, STREAMING_RESOLUTION_THRESHOLD,
 };
-use glaze_core::interchange::{
-    self, ColorSpaceMode, ExportRequest, ExportTarget, ImageFormat,
-};
+use glaze_core::interchange::{self, ColorSpaceMode, ExportRequest, ExportTarget, ImageFormat};
 use glaze_core::presets::{load_preset, PRESETS};
 
 fn temp_dir(tag: &str) -> std::path::PathBuf {
@@ -59,7 +57,9 @@ fn auto_evaluator_selects_memory_aware_mode_at_large_sizes() {
     if std::env::var("GLAZE_EVAL_STREAMING").is_err() {
         assert!(streaming_for_resolution(STREAMING_RESOLUTION_THRESHOLD));
         assert!(streaming_for_resolution(4096));
-        assert!(!streaming_for_resolution(STREAMING_RESOLUTION_THRESHOLD - 1));
+        assert!(!streaming_for_resolution(
+            STREAMING_RESOLUTION_THRESHOLD - 1
+        ));
     }
     let project = load_preset("brick_wall").unwrap();
     let full = evaluate_with_threads(&project, Some(64), 1).unwrap();
@@ -135,7 +135,8 @@ fn glb_export_embeds_png_maps_and_swatch_mesh() {
     assert!(material["pbrMetallicRoughness"]["baseColorTexture"].is_object());
     assert!(material["normalTexture"].is_object());
     assert!(material["occlusionTexture"].is_object());
-    let bin_len = u32::from_le_bytes(bytes[20 + json_len..24 + json_len].try_into().unwrap()) as usize;
+    let bin_len =
+        u32::from_le_bytes(bytes[20 + json_len..24 + json_len].try_into().unwrap()) as usize;
     assert_eq!(&bytes[24 + json_len..28 + json_len], b"BIN\0");
     assert_eq!(28 + json_len + bin_len, bytes.len());
     let report_text = std::fs::read_to_string(dir.join("manifest.json")).unwrap();
@@ -166,11 +167,20 @@ fn glb_export_rejects_non_png_formats() {
     let err = interchange::export_target(&ev.material, &project.name, project.seed, &dir, &ok_req)
         .expect_err("EXR cannot be embedded in GLB");
     assert!(err.one_line().contains("PNG"));
-    assert!(!dir.join(format!("{}.glb", project.name.replace(' ', "_"))).exists());
+    assert!(!dir
+        .join(format!("{}.glb", project.name.replace(' ', "_")))
+        .exists());
     let report = interchange::export_target(&ev.material, &project.name, project.seed, &dir, &req)
         .expect("PNG16 glb succeeds");
-    assert!(report.material_file.is_empty(), "glb alone does not write a gltf");
-    assert!(!dir.join(format!("{}.gltf", project.name.replace(' ', "_"))).exists());
-    assert!(dir.join(format!("{}.glb", project.name.replace(' ', "_"))).exists());
+    assert!(
+        report.material_file.is_empty(),
+        "glb alone does not write a gltf"
+    );
+    assert!(!dir
+        .join(format!("{}.gltf", project.name.replace(' ', "_")))
+        .exists());
+    assert!(dir
+        .join(format!("{}.glb", project.name.replace(' ', "_")))
+        .exists());
     let _ = std::fs::remove_dir_all(&dir);
 }

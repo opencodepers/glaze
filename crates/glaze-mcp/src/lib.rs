@@ -36,7 +36,7 @@ pub const PROTOCOL_VERSION: &str = "2024-11-05";
 /// Server name reported in `initialize`.
 pub const SERVER_NAME: &str = "glaze";
 /// Number of tools exposed through `tools/list`.
-pub const TOOL_COUNT: usize = 42;
+pub const TOOL_COUNT: usize = 43;
 
 /// Run the stdio JSON-RPC loop until stdin closes.
 pub fn serve_stdio() -> std::io::Result<()> {
@@ -590,6 +590,15 @@ pub fn tool_definitions() -> Vec<Json> {
             "overwrite": {"type": "boolean", "default": false, "description": "Allow replacing an existing output file."}
         }), &["id", "path"]),
     );
+    add(
+        "glaze_eval_incremental",
+        "Evaluate a project with the incremental evaluator. Run one or more passes over the same graph: the first fills the cache, later passes reuse cached node outputs and report evaluated and cached node counts with timings. Returns the cache statistics and output resolution.",
+        schema(json!({
+            "path": path,
+            "size": {"type": "integer", "minimum": 64, "maximum": 4096, "description": "Optional output resolution override."},
+            "passes": {"type": "integer", "minimum": 1, "maximum": 20, "default": 2, "description": "Number of evaluation passes on the same graph."}
+        }), &["path"]),
+    );
     out
 }
 
@@ -1068,6 +1077,33 @@ pub fn call_tool(name: &str, args: &Json) -> Result<Json> {
             out["group_definitions_after"] = json!(edited.groups.len());
             out["path"] = json!(dest.display().to_string());
             Ok(out)
+        }
+        "glaze_eval_incremental" => {
+            let path = PathBuf::from(arg_str(args, "path")?);
+            let project = load_validated(&path)?;
+            let size = opt_size(args, "size")?;
+            let passes = opt_u64(args, "passes")?.unwrap_or(2).clamp(1, 20);
+            let mut inc = glaze_core::eval::IncrementalEvaluator::new();
+            let mut rows = Vec::new();
+            for pass in 0..passes {
+                let started = std::time::Instant::now();
+                let ev = inc.evaluate(&project, size)?;
+                let stats = inc.stats();
+                rows.push(json!({
+                    "pass": pass,
+                    "evaluated_nodes": stats.evaluated,
+                    "cached_nodes": stats.cached,
+                    "total_nodes": stats.total,
+                    "ms": (started.elapsed().as_secs_f64() * 1000.0 * 1000.0).round() / 1000.0,
+                    "resolution": ev.resolution
+                }));
+            }
+            Ok(json!({
+                "path": path.display().to_string(),
+                "project": project.name,
+                "passes": rows,
+                "cache_entries": inc.cached_entries()
+            }))
         }
         "glaze_list_packs" => {
             let dir = library_dir_from_args(args);

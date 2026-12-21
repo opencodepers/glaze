@@ -3,9 +3,7 @@
 
 use glaze_core::eval::evaluate;
 use glaze_core::export::{export_map_set, fnv1a64, NormalConvention};
-use glaze_core::graph::{
-    migrate_project_str, parse_project_str, project_to_json, CURRENT_VERSION,
-};
+use glaze_core::graph::{migrate_project_str, parse_project_str, project_to_json, CURRENT_VERSION};
 use std::path::PathBuf;
 
 fn fixture(name: &str) -> String {
@@ -80,7 +78,10 @@ fn v2_fixture_keeps_layers_and_migrates_losslessly_to_v3() {
     let (project, from) = migrate_project_str(&v2).unwrap();
     assert_eq!(from, 2);
     assert_eq!(project.version, CURRENT_VERSION);
-    assert!(!project.layers.is_empty(), "v2 fixture keeps its layer stack");
+    assert!(
+        !project.layers.is_empty(),
+        "v2 fixture keeps its layer stack"
+    );
     assert!(project.groups.is_empty(), "v2 fixture has no groups");
     project.validate_strict().unwrap();
     let migrated_text = project_to_json(&project).unwrap();

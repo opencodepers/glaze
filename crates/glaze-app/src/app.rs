@@ -12,6 +12,7 @@
 use crate::canvas::{self, CanvasState};
 use crate::export::ExportDialog;
 use crate::primer::{self, PrimerTheme, ThemeMode, UiSettings};
+use crate::workspace::{self, RecentEntry, RecoveryMeta};
 use crate::{Editor, InternalGroupPort, Problem};
 use eframe::egui;
 use egui::{RichText, Ui};
@@ -19,6 +20,7 @@ use glaze_core::batch::{
     self, BatchJob, BatchJobFile, BatchJobStatus, BatchProgress, BatchReport, BatchRunOptions,
 };
 use glaze_core::color::{parse_hex, to_hex};
+use glaze_core::eval::{EvalStats, IncrementalEvaluator};
 use glaze_core::export::{normal_for_convention, NormalConvention};
 use glaze_core::graph::{load_project, save_project, Node, PortRef, Project};
 use glaze_core::groups::{self, GROUP_NODE_TYPE};
@@ -55,6 +57,8 @@ pub enum AppView {
     Packs,
     Library,
     Batch,
+    History,
+    Shape,
     Settings,
 }
 
@@ -72,6 +76,8 @@ impl AppView {
             "packs" | "pack" => Some(AppView::Packs),
             "library" | "lib" => Some(AppView::Library),
             "batch" | "farm" => Some(AppView::Batch),
+            "history" | "recent" | "autosave" => Some(AppView::History),
+            "shape" | "curve" | "shape-curve" => Some(AppView::Shape),
             "settings" | "appearance" => Some(AppView::Settings),
             _ => None,
         }
@@ -90,6 +96,8 @@ impl AppView {
             AppView::Packs => "packs",
             AppView::Library => "library",
             AppView::Batch => "batch",
+            AppView::History => "history",
+            AppView::Shape => "shape",
             AppView::Settings => "settings",
         }
     }
@@ -163,6 +171,8 @@ struct PreviewState {
     info: Option<String>,
     software: bool,
     eval_res: usize,
+    inc: IncrementalEvaluator,
+    stats: EvalStats,
 }
 
 type LibraryWorkerResult = Result<(LibraryIndex, ThumbnailReport), String>;
@@ -265,7 +275,14 @@ struct GlazeApp {
     plugins_message: String,
     show_library_panel: bool,
     show_batch_panel: bool,
+    show_history_panel: bool,
     show_settings: bool,
+    state_dir: PathBuf,
+    recent: Vec<RecentEntry>,
+    recovery: Option<RecoveryMeta>,
+    last_autosave: Option<std::time::Instant>,
+    last_autosaved_project: Option<Project>,
+    curve_drag: Option<(usize, usize)>,
     settings: UiSettings,
     active_theme: PrimerTheme,
     library: LibraryPanelState,
@@ -444,7 +461,14 @@ impl GlazeApp {
             plugins_message: String::new(),
             show_library_panel: false,
             show_batch_panel: false,
+            show_history_panel: false,
             show_settings: false,
+            state_dir: workspace::default_state_dir(),
+            recent: Vec::new(),
+            recovery: None,
+            last_autosave: None,
+            last_autosaved_project: None,
+            curve_drag: None,
             settings,
             active_theme,
             packs: PacksPanelState {
@@ -481,7 +505,15 @@ impl GlazeApp {
             },
             batch: load_batch_state(batch_file, 1),
         };
+        app.recent = workspace::load_recent(&app.state_dir);
+        app.recovery = workspace::recovery_info(&app.state_dir);
         app.setup_initial_state();
+        if app.recovery.is_some() && !app.options.automated() {
+            app.show_history_panel = true;
+            app.status =
+                "Recovery file found for unsaved changes. Open History to recover or discard it."
+                    .to_string();
+        }
         app
     }
 
@@ -751,6 +783,34 @@ impl GlazeApp {
                         .unwrap_or_else(|| self.batch.message.clone())
                 );
             }
+            AppView::History => {
+                self.show_history_panel = true;
+                self.recent = workspace::load_recent(&self.state_dir);
+                self.recovery = workspace::recovery_info(&self.state_dir);
+                self.status = format!(
+                    "History: {} undo / {} redo step(s); {} recent graph(s); recovery {}",
+                    self.editor.undo_depth(),
+                    self.editor.redo_depth(),
+                    self.recent.len(),
+                    if self.recovery.is_some() {
+                        "file found"
+                    } else {
+                        "file clear"
+                    }
+                );
+            }
+            AppView::Shape => {
+                let id = self.editor.unique_node_id("curve_shape");
+                let node = Node::new(&id, "shape_curve").with_position(760.0, 260.0);
+                if let Err(e) = self.editor.add_node(node) {
+                    self.status = e.one_line();
+                }
+                let _ = self.editor.select(Some(&id));
+                self.status = format!(
+                    "Shape view: selected '{id}' (shape_curve). Drag the control points in the Bezier viewport in the inspector."
+                );
+                self.canvas.request_fit();
+            }
             AppView::Settings => {
                 self.show_settings = true;
                 self.status = format!(
@@ -831,6 +891,9 @@ impl GlazeApp {
                 self.label_edit = None;
                 self.preview_layers = None;
                 self.export_dialog.reset();
+                self.last_autosaved_project = None;
+                self.last_autosave = None;
+                self.recent = workspace::remember_recent(&self.state_dir, path, &name);
                 self.canvas.request_fit();
                 self.status = format!("Opened {} (\"{name}\")", path.display());
             }
@@ -860,6 +923,12 @@ impl GlazeApp {
                 self.editor.mark_saved();
                 self.path = Some(path.to_path_buf());
                 self.file_error = None;
+                workspace::clear_recovery(&self.state_dir);
+                self.recovery = None;
+                self.last_autosaved_project = None;
+                self.last_autosave = None;
+                let name = self.editor.project().name.clone();
+                self.recent = workspace::remember_recent(&self.state_dir, path, &name);
                 self.status = format!("Saved {}", path.display());
             }
             Err(e) => {
@@ -955,8 +1024,9 @@ impl GlazeApp {
             return;
         }
         let size = (project.resolution as usize).clamp(64, 4096).min(256);
-        match glaze_core::eval::evaluate(&project, Some(size)) {
+        match self.preview.inc.evaluate(&project, Some(size)) {
             Ok(ev) => {
+                self.preview.stats = self.preview.inc.stats();
                 let img = if map_key == "normal" {
                     normal_for_convention(&ev.material, self.preview_convention)
                 } else {
@@ -998,6 +1068,7 @@ impl GlazeApp {
                 self.preview.key = Some(key);
             }
             Err(e) => {
+                self.preview.stats = self.preview.inc.stats();
                 self.preview.eval_error = Some(Problem::from_error(e));
                 self.preview.lit = None;
                 self.preview.tiled = None;
@@ -1135,6 +1206,20 @@ impl GlazeApp {
                     self.refresh_buffers();
                 }
             }
+            if primer::icon_button_medium_enabled(
+                ui,
+                true,
+                "sync-16",
+                "Recent graphs, autosave and undo history",
+            )
+            .clicked()
+            {
+                self.show_history_panel = !self.show_history_panel;
+                if self.show_history_panel {
+                    self.recent = workspace::load_recent(&self.state_dir);
+                    self.recovery = workspace::recovery_info(&self.state_dir);
+                }
+            }
             if primer::button_with_icon(ui, "Export", "upload-16")
                 .on_hover_text("Export maps with size, bit depth, normal convention and previews")
                 .clicked()
@@ -1177,6 +1262,329 @@ impl GlazeApp {
                 }
             });
         });
+    }
+
+    fn autosave_tick(&mut self) {
+        if self.options.automated() || !self.editor.is_dirty() {
+            return;
+        }
+        let project = self.editor.project();
+        if self.last_autosaved_project.as_ref() == Some(project) {
+            return;
+        }
+        let due = self
+            .last_autosave
+            .map(|t| t.elapsed() >= std::time::Duration::from_millis(1500))
+            .unwrap_or(true);
+        if !due {
+            return;
+        }
+        match workspace::write_recovery(&self.state_dir, project, self.path.as_deref()) {
+            Ok(meta) => {
+                self.recovery = Some(meta);
+                self.last_autosave = Some(std::time::Instant::now());
+                self.last_autosaved_project = Some(project.clone());
+            }
+            Err(e) => {
+                self.status = format!("Autosave failed: {}", e.one_line());
+            }
+        }
+    }
+
+    fn recover_from_autosave(&mut self) {
+        let Some((meta, project)) = workspace::load_recovery(&self.state_dir) else {
+            self.status = "No recovery file is available".to_string();
+            self.recovery = None;
+            return;
+        };
+        let name = project.name.clone();
+        self.editor.replace_project(project);
+        self.path = meta.original_path.as_ref().map(PathBuf::from);
+        self.file_error = None;
+        self.preview.key = None;
+        self.preview_layers = None;
+        self.export_dialog.reset();
+        self.param_text_buffers.clear();
+        self.param_text_before.clear();
+        self.param_drag_before = None;
+        self.label_edit = None;
+        self.last_autosaved_project = None;
+        self.last_autosave = None;
+        if let Some(path) = self.path.clone() {
+            self.recent = workspace::remember_recent(&self.state_dir, &path, &name);
+        }
+        workspace::clear_recovery(&self.state_dir);
+        self.recovery = None;
+        self.canvas.request_fit();
+        self.status = format!("Recovered unsaved graph \"{name}\" from the autosave file");
+    }
+
+    fn history_panel_ui(&mut self, ui: &mut Ui) {
+        let p = primer::pal(ui);
+        ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+            primer::paint_icon(ui.painter(), rect, "sync-16", p.fg_muted);
+            ui.add_space(2.0);
+            ui.label(
+                RichText::new("History & recent")
+                    .font(primer::semibold_font(primer::TEXT_SM))
+                    .color(p.fg_default),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if primer::tiny_icon_button(ui, "x-16", "Close History").clicked() {
+                    self.show_history_panel = false;
+                }
+            });
+        });
+        primer::caption(
+            ui,
+            "Undo history, the crash recovery file and the Recent graphs list for this device.",
+        );
+        ui.add_space(8.0);
+
+        primer::subheading(ui, "Undo history");
+        ui.horizontal(|ui| {
+            primer::badge(
+                ui,
+                &format!("{} undo", self.editor.undo_depth()),
+                p.fg_accent,
+                p.bg_accent_muted,
+            );
+            primer::badge(
+                ui,
+                &format!("{} redo", self.editor.redo_depth()),
+                p.fg_muted,
+                p.bg_neutral_muted,
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if primer::button_enabled(ui, self.editor.redo_depth() > 0, "Redo", Some("redo-16"))
+                    .clicked()
+                {
+                    if self.editor.redo() {
+                        self.status = "Redo".to_string();
+                        self.refresh_buffers();
+                    }
+                }
+                if primer::button_enabled(ui, self.editor.undo_depth() > 0, "Undo", Some("undo-16"))
+                    .clicked()
+                {
+                    if self.editor.undo() {
+                        self.status = "Undo".to_string();
+                        self.refresh_buffers();
+                    }
+                }
+            });
+        });
+        primer::caption(
+            ui,
+            "Covers node, connection, parameter, layer and group edits. History limit: 200 steps.",
+        );
+        ui.add_space(8.0);
+        primer::thin_rule(ui);
+        ui.add_space(8.0);
+
+        primer::subheading(ui, "Crash recovery");
+        if let Some(meta) = self.recovery.clone() {
+            primer::notice(
+                ui,
+                primer::NoticeKind::Warning,
+                &format!(
+                    "Recovery file from \"{}\" saved at Unix time {}. Open it to restore unsaved changes.",
+                    meta.name, meta.saved_at
+                ),
+            );
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                if primer::primary_button(ui, "Recover graph", Some("archive-16")).clicked() {
+                    self.recover_from_autosave();
+                }
+                if primer::danger_button(ui, "Discard recovery", Some("trash-16")).clicked() {
+                    workspace::clear_recovery(&self.state_dir);
+                    self.recovery = None;
+                    self.last_autosaved_project = None;
+                    self.status = "Discarded the recovery file".to_string();
+                }
+            });
+        } else {
+            primer::caption(
+                ui,
+                "No recovery file. While unsaved changes exist, Glaze writes recovery.glaze about every 1.5 seconds.",
+            );
+        }
+        ui.add_space(8.0);
+        primer::thin_rule(ui);
+        ui.add_space(8.0);
+
+        primer::subheading(ui, "Recent graphs");
+        self.recent = workspace::load_recent(&self.state_dir);
+        if self.recent.is_empty() {
+            primer::caption(
+                ui,
+                "No recent graphs yet. Open or save a .glaze project and it appears in this list.",
+            );
+        }
+        let mut open_path: Option<PathBuf> = None;
+        let mut forget: Option<String> = None;
+        for entry in self.recent.clone() {
+            egui::Frame::none()
+                .fill(p.bg_default)
+                .stroke(egui::Stroke::new(1.0_f32, p.border_muted))
+                .rounding(6.0)
+                .inner_margin(egui::Margin::symmetric(10.0, 8.0))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        let (rect, _) =
+                            ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+                        primer::paint_icon(ui.painter(), rect, "project-16", p.fg_muted);
+                        ui.vertical(|ui| {
+                            ui.label(
+                                RichText::new(&entry.name)
+                                    .font(primer::semibold_font(primer::TEXT_SM))
+                                    .color(p.fg_default),
+                            );
+                            ui.label(RichText::new(&entry.path).small().color(p.fg_muted));
+                        });
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if primer::tiny_icon_button(ui, "x-16", "Remove from recent list")
+                                .clicked()
+                            {
+                                forget = Some(entry.path.clone());
+                            }
+                            if primer::small_button_icon(ui, "Open", "file-directory-16").clicked()
+                            {
+                                open_path = Some(PathBuf::from(&entry.path));
+                            }
+                        });
+                    });
+                });
+            ui.add_space(4.0);
+        }
+        if let Some(path) = forget {
+            self.recent = workspace::forget_recent(&self.state_dir, &path);
+        }
+        if let Some(path) = open_path {
+            self.open_path(&path);
+        }
+    }
+
+    fn curve_editor_ui(&mut self, ui: &mut Ui, node_id: &str, raw: &BTreeMap<String, Json>) {
+        let p = primer::pal(ui);
+        let text = raw
+            .get("shapes")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let mut shapes = parse_shape_anchors(&text);
+        if shapes.is_empty() {
+            primer::caption(
+                ui,
+                "Add at least one shape with three or more x,y anchors to edit it here.",
+            );
+            return;
+        }
+        primer::caption(
+            ui,
+            "Drag the control points. Shapes add together and the threshold cuts the sum.",
+        );
+        ui.add_space(4.0);
+        let size = 232.0;
+        let (resp, painter) =
+            ui.allocate_painter(egui::vec2(size, size), egui::Sense::click_and_drag());
+        let rect = resp.rect;
+        painter.rect_filled(rect, 6.0, p.bg_muted);
+        painter.rect_stroke(rect, 6.0, egui::Stroke::new(1.0_f32, p.border_muted));
+        for i in 1..4 {
+            let f = i as f32 / 4.0;
+            let x = rect.left() + rect.width() * f;
+            let y = rect.top() + rect.height() * f;
+            painter.line_segment(
+                [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
+                egui::Stroke::new(1.0_f32, p.border_muted),
+            );
+            painter.line_segment(
+                [egui::pos2(rect.left(), y), egui::pos2(rect.right(), y)],
+                egui::Stroke::new(1.0_f32, p.border_muted),
+            );
+        }
+        let to_screen = |x: f32, y: f32| {
+            egui::pos2(
+                rect.left() + x.clamp(0.0, 1.0) * rect.width(),
+                rect.top() + y.clamp(0.0, 1.0) * rect.height(),
+            )
+        };
+        for poly in flatten_shape_anchors(&shapes) {
+            for pair in poly.windows(2) {
+                painter.line_segment(
+                    [
+                        to_screen(pair[0].0, pair[0].1),
+                        to_screen(pair[1].0, pair[1].1),
+                    ],
+                    egui::Stroke::new(2.0_f32, p.fg_accent),
+                );
+            }
+        }
+        for (si, shape) in shapes.iter().enumerate() {
+            for (pi, (x, y)) in shape.iter().enumerate() {
+                let pos = to_screen(*x, *y);
+                let active = self.curve_drag == Some((si, pi));
+                painter.circle_filled(
+                    pos,
+                    if active { 6.0 } else { 4.5 },
+                    if active { p.fg_accent } else { p.bg_default },
+                );
+                painter.circle_stroke(pos, 4.5, egui::Stroke::new(1.5_f32, p.fg_accent));
+            }
+        }
+        if self.curve_drag.is_none() {
+            self.curve_drag = None;
+        }
+        let pointer = ui.input(|i| i.pointer.interact_pos());
+        let down = ui.input(|i| i.pointer.primary_down());
+        if resp.is_pointer_button_down_on() && down {
+            if let Some(pos) = pointer {
+                if self.curve_drag.is_none() {
+                    let mut best: Option<(f32, usize, usize)> = None;
+                    for (si, shape) in shapes.iter().enumerate() {
+                        for (pi, (x, y)) in shape.iter().enumerate() {
+                            let d = to_screen(*x, *y).distance(pos);
+                            if d <= 16.0 && best.map(|b| d < b.0).unwrap_or(true) {
+                                best = Some((d, si, pi));
+                            }
+                        }
+                    }
+                    if let Some((_, si, pi)) = best {
+                        self.curve_drag = Some((si, pi));
+                        self.param_drag_before = Some((
+                            (format!("curve:{node_id}"), "shapes".to_string()),
+                            self.editor.project().clone(),
+                        ));
+                    }
+                }
+                if let Some((si, pi)) = self.curve_drag {
+                    let x = ((pos.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
+                    let y = ((pos.y - rect.top()) / rect.height()).clamp(0.0, 1.0);
+                    if let Some((px, py)) = shapes.get_mut(si).and_then(|s| s.get_mut(pi)) {
+                        if (*px - x).abs() > 0.002 || (*py - y).abs() > 0.002 {
+                            *px = (x * 1000.0).round() / 1000.0;
+                            *py = (y * 1000.0).round() / 1000.0;
+                            let new_text = encode_shape_anchors(&shapes);
+                            let _ = self
+                                .editor
+                                .set_param_live(node_id, "shapes", json!(new_text));
+                            self.param_text_buffers
+                                .remove(&format!("text:{node_id}:shapes"));
+                        }
+                    }
+                }
+            }
+        } else if self.curve_drag.take().is_some() {
+            if let Some((key, before)) = self.param_drag_before.take() {
+                if key.0 == format!("curve:{node_id}") && key.1 == "shapes" {
+                    self.editor.commit_snapshot(before);
+                    self.status = format!("Edited control points on '{node_id}'");
+                }
+            }
+        }
     }
 
     fn settings_ui(&mut self, ui: &mut Ui, ctx: &egui::Context) {
@@ -1964,6 +2372,11 @@ impl GlazeApp {
         }
         for param in spec.params {
             self.param_row(ui, &node_id, &spec, param, &node.params);
+        }
+        if node.node_type == "shape_curve" {
+            ui.add_space(8.0);
+            primer::subheading(ui, "Bezier viewport");
+            self.curve_editor_ui(ui, &node_id, &node.params);
         }
 
         // Connections.
@@ -4868,6 +5281,23 @@ impl GlazeApp {
                     .small()
                     .color(p.fg_muted),
                 );
+                ui.label(
+                    RichText::new(format!(
+                        "History: {} undo / {} redo",
+                        self.editor.undo_depth(),
+                        self.editor.redo_depth()
+                    ))
+                    .small()
+                    .color(p.fg_muted),
+                );
+                ui.label(
+                    RichText::new(format!(
+                        "Preview cache: {}/{} nodes cached",
+                        self.preview.stats.cached, self.preview.stats.total
+                    ))
+                    .small()
+                    .color(p.fg_muted),
+                );
             });
         });
     }
@@ -5097,6 +5527,7 @@ impl eframe::App for GlazeApp {
             self.start_library_worker(ctx);
         }
         self.handle_shortcuts(ctx);
+        self.autosave_tick();
         self.refresh_preview(ctx);
         if ctx.input(|i| i.pointer.primary_released()) {
             // release is handled in the canvas; nothing else to do here
@@ -5324,6 +5755,20 @@ impl eframe::App for GlazeApp {
                     self.batch_panel_ui(ui);
                 });
         }
+        if self.show_history_panel {
+            egui::Window::new("History")
+                .title_bar(false)
+                .frame(primer::dialog_frame(ctx))
+                .default_pos(egui::pos2(470.0, 140.0))
+                .default_size(egui::vec2(440.0, 500.0))
+                .min_width(380.0)
+                .max_height(680.0)
+                .vscroll(true)
+                .resizable(true)
+                .show(ctx, |ui| {
+                    self.history_panel_ui(ui);
+                });
+        }
         if self.show_settings {
             egui::Window::new("Settings")
                 .title_bar(false)
@@ -5462,6 +5907,81 @@ pub fn run_app(options: AppOptions) -> i32 {
     }
 }
 
+fn parse_shape_anchors(text: &str) -> Vec<Vec<(f32, f32)>> {
+    let mut out = Vec::new();
+    for part in text.split('|') {
+        let mut shape = Vec::new();
+        for pair in part.split(';') {
+            let mut it = pair.trim().split(',');
+            let (Some(x), Some(y)) = (
+                it.next().and_then(|v| v.trim().parse::<f32>().ok()),
+                it.next().and_then(|v| v.trim().parse::<f32>().ok()),
+            ) else {
+                continue;
+            };
+            if x.is_finite() && y.is_finite() {
+                shape.push((x.clamp(0.0, 1.0), y.clamp(0.0, 1.0)));
+            }
+        }
+        if shape.len() >= 3 {
+            out.push(shape);
+        }
+    }
+    out
+}
+
+fn encode_shape_anchors(shapes: &[Vec<(f32, f32)>]) -> String {
+    shapes
+        .iter()
+        .map(|shape| {
+            shape
+                .iter()
+                .map(|(x, y)| format!("{x:.3},{y:.3}"))
+                .collect::<Vec<_>>()
+                .join(";")
+        })
+        .collect::<Vec<_>>()
+        .join("|")
+}
+
+fn flatten_shape_anchors(shapes: &[Vec<(f32, f32)>]) -> Vec<Vec<(f32, f32)>> {
+    let mut out = Vec::new();
+    for anchors in shapes {
+        let n = anchors.len();
+        if n < 3 {
+            continue;
+        }
+        let mut poly = Vec::new();
+        const STEPS: usize = 10;
+        for i in 0..n {
+            let p0 = anchors[(i + n - 1) % n];
+            let p1 = anchors[i];
+            let p2 = anchors[(i + 1) % n];
+            let p3 = anchors[(i + 2) % n];
+            let c1 = (p1.0 + (p2.0 - p0.0) / 6.0, p1.1 + (p2.1 - p0.1) / 6.0);
+            let c2 = (p2.0 - (p3.0 - p1.0) / 6.0, p2.1 - (p3.1 - p1.1) / 6.0);
+            for s in 0..=STEPS {
+                let t = s as f32 / STEPS as f32;
+                let mt = 1.0 - t;
+                let x = mt * mt * mt * p1.0
+                    + 3.0 * mt * mt * t * c1.0
+                    + 3.0 * mt * t * t * c2.0
+                    + t * t * t * p2.0;
+                let y = mt * mt * mt * p1.1
+                    + 3.0 * mt * mt * t * c1.1
+                    + 3.0 * mt * t * t * c2.1
+                    + t * t * t * p2.1;
+                poly.push((x.clamp(0.0, 1.0), y.clamp(0.0, 1.0)));
+            }
+        }
+        if let Some(first) = poly.first().copied() {
+            poly.push(first);
+        }
+        out.push(poly);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -5480,6 +6000,9 @@ mod tests {
         assert_eq!(AppView::parse("packs"), Some(AppView::Packs));
         assert_eq!(AppView::parse("library"), Some(AppView::Library));
         assert_eq!(AppView::parse("batch"), Some(AppView::Batch));
+        assert_eq!(AppView::parse("history"), Some(AppView::History));
+        assert_eq!(AppView::parse("recent"), Some(AppView::History));
+        assert_eq!(AppView::parse("shape"), Some(AppView::Shape));
         assert_eq!(AppView::parse("nope"), None);
     }
 

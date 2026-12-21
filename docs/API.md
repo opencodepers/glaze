@@ -9,7 +9,7 @@ Glaze is a Rust workspace with five crates. This page lists the stable public en
 | `glaze-core` | Project model, validation, migration, evaluation, layers, groups, plugins, export, library, packs and batch. No GPU. | `graph`, `eval`, `export`, `library`, `packs`, `groups`, `batch`, `presets` |
 | `glaze-render` | wgpu lit preview renderer (hardware or software adapter) and preview PNG writing. | `render_lit_preview`, `write_preview_png` |
 | `glaze-cli` | The `glaze` binary and all subcommands. | `main` |
-| `glaze-mcp` | JSON-RPC stdio MCP server with 42 tools. | `serve_stdio`, `handle_line`, `call_tool`, `tool_definitions`, `tools_markdown` |
+| `glaze-mcp` | JSON-RPC stdio MCP server with 43 tools. | `serve_stdio`, `handle_line`, `call_tool`, `tool_definitions`, `tools_markdown` |
 | `glaze-app` | Native editor (wgpu + egui). | binary `glaze-app` |
 
 ## Quick start (Rust)
@@ -130,3 +130,25 @@ Add `glaze-core = "1.1"` and `glaze-render = "1.1"` as path or git dependencies 
 - Evaluation is deterministic. Independent graph nodes run in parallel waves on CPU threads; a serial chain and layer blending stay serial. `--jobs N` (N > 1) uses one evaluation thread per job. Output renders at 2048 px and above use memory-aware streaming evaluation. There is no GPU compute path for map generation in v1.3.0.
 - Library, batch and migration are CPU-only. Only lit previews use wgpu.
 - Public items not listed here may change without notice; crate semver is 1.x (current release 1.3.0).
+
+## Incremental evaluation and workspace state (v1.5.0)
+
+- `glaze_core::eval::IncrementalEvaluator::evaluate(&mut self, &Project, Option<usize>)`
+  returns an `Evaluation` and reuses cached node outputs whose content keys did not
+  change. `stats()` returns `EvalStats { evaluated, cached, total }`. `new()`,
+  `with_capacity(n)` and `clear()` manage the in-memory cache. The cache key covers
+  resolution, project seed, node id, node type, all parameters and upstream keys.
+  See [EVALUATION.md](EVALUATION.md).
+- `glaze_core::eval::EvalStats` reports per-pass counts.
+- `glaze_app::workspace` provides crash recovery and recent graphs:
+  `write_recovery(dir, project, original_path)`, `recovery_info(dir)`,
+  `load_recovery(dir)`, `clear_recovery(dir)`, `load_recent(dir)`,
+  `remember_recent(dir, path, name)`, `forget_recent(dir, path)` and
+  `default_state_dir()`. Files are `recovery.glaze`, `recovery.json` and
+  `recent.json`.
+- `glaze_app::Editor::undo_depth()` and `redo_depth()` expose the history depth
+  shown in the status bar and History panel.
+- New built-in nodes: `shape_curve`, `flood_fill`, `flood_fill_random`; the tile
+  generator gains `offset_variation`. Library count: 77 built-in nodes.
+- `glaze eval <file> [--incremental] [--repeat N] [--size N] [--json]` and the MCP
+  tool `glaze_eval_incremental` expose the evaluator cache from the CLI and MCP.
