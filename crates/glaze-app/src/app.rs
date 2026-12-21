@@ -2839,52 +2839,46 @@ impl GlazeApp {
                 if primer::toggle(ui, &mut looped, "Loop range") {
                     changed = true;
                 }
-                ui.scope(|ui| {
-                    ui.label(RichText::new("Time").small().color(p.fg_muted));
-                    if ui
-                        .add(
-                            egui::DragValue::new(&mut time)
-                                .range(0.0..=duration)
-                                .speed(0.01)
-                                .suffix(" s"),
-                        )
-                        .changed()
-                    {
-                        self.preview3d.time = time;
-                        self.preview3d.last_tick = Some(std::time::Instant::now());
-                    }
-                });
+                ui.label(RichText::new("Time").small().color(p.fg_muted));
+                if ui
+                    .add(
+                        egui::DragValue::new(&mut time)
+                            .range(0.0..=duration)
+                            .speed(0.01)
+                            .suffix(" s"),
+                    )
+                    .changed()
+                {
+                    self.preview3d.time = time;
+                    self.preview3d.last_tick = Some(std::time::Instant::now());
+                }
                 let mut dur = duration;
-                ui.scope(|ui| {
-                    ui.label(RichText::new("Range").small().color(p.fg_muted));
-                    if ui
-                        .add(
-                            egui::DragValue::new(&mut dur)
-                                .range(1.0..=60.0)
-                                .speed(0.1)
-                                .suffix(" s"),
-                        )
-                        .changed()
-                    {
-                        if let Some(a) = anim.as_mut() {
-                            a.duration = dur;
-                        }
-                        self.preview3d.time = self.preview3d.time.min(dur);
-                        changed = true;
+                ui.label(RichText::new("Range").small().color(p.fg_muted));
+                if ui
+                    .add(
+                        egui::DragValue::new(&mut dur)
+                            .range(1.0..=60.0)
+                            .speed(0.1)
+                            .suffix(" s"),
+                    )
+                    .changed()
+                {
+                    if let Some(a) = anim.as_mut() {
+                        a.duration = dur;
                     }
-                });
-                ui.scope(|ui| {
-                    ui.label(RichText::new("FPS").small().color(p.fg_muted));
-                    if ui
-                        .add(egui::DragValue::new(&mut fps).range(1..=120))
-                        .changed()
-                    {
-                        if let Some(a) = anim.as_mut() {
-                            a.fps = fps;
-                        }
-                        changed = true;
+                    self.preview3d.time = self.preview3d.time.min(dur);
+                    changed = true;
+                }
+                ui.label(RichText::new("FPS").small().color(p.fg_muted));
+                if ui
+                    .add(egui::DragValue::new(&mut fps).range(1..=120))
+                    .changed()
+                {
+                    if let Some(a) = anim.as_mut() {
+                        a.fps = fps;
                     }
-                });
+                    changed = true;
+                }
                 let f = (self.preview3d.time * fps as f32).round() as usize;
                 primer::badge(
                     ui,
@@ -3216,11 +3210,6 @@ impl GlazeApp {
                 p.fg_muted,
                 p.bg_neutral_muted,
             );
-            if ui.available_width() > 130.0 {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    primer::caption(ui, "wgpu PBR - GGX, normal map, AO");
-                });
-            }
         });
         ui.add_space(6.0);
         ui.horizontal_wrapped(|ui| {
