@@ -219,3 +219,53 @@ presets at 4096. Packed channel ZIPs are stored without compression.
 - Packed channel ZIPs are stored, not compressed. Engine presets write PNG textures and `preset.json`; they do not create engine material assets or meshes. 4096 presets use streaming evaluation but still hold the seven final maps in memory.
 - `custom_function` evaluates one scalar expression per pixel over its two inputs; it has no loops, neighbour sampling, texture lookups, derivatives or vector/matrix values. Invalid expressions fail evaluation and appear in the error list.
 - `slope_blur` and `non_uniform_blur` are sampled blurs (samples parameter), not iterative solvers; `quantize` uses an ordered 4x4 Bayer matrix.
+
+## 15. Displacement, timeline animation, built-in library and TOML batch (v1.7.0)
+
+### Displaced preview and mesh export
+
+In the **3D preview** tab, the DISPLACEMENT row has **Strength** (0 disables, 0.08 is the
+preview demo default), **Midlevel** (height value that maps to the undisplaced mesh) and
+**Mesh density** (8..=160 subdivisions). **Reset** returns to strength 0, midlevel 0.5
+and density 32. The preview worker rebuilds the subdivided sphere, plane or cube and
+displaces it along its normals from the height channel; normal mapping and lighting
+still apply. **Export OBJ** and **Export glTF** write the displaced mesh, material and
+`basecolor.png`, `normal.png`, `orm.png` to the folder you choose. `glaze mesh` and MCP
+`glaze_export_mesh` do the same headlessly.
+
+### Timeline
+
+Click the **Timeline** tab above the centre area (or launch with `--view timeline`). The
+editor shows transport controls (Play/Pause, Stop, Loop range, time, Range, FPS, frame
+badge), a scrub bar with keyframe ticks (green linear, blue ease, amber hold), and one
+row per track. Each key has editable time, value and interpolation; **Key at playhead**
+inserts a key on the chosen node and numeric parameter; **Seed demo** adds two example
+tracks. The 3D preview below the timeline plays the animation in real time on the
+background worker. `glaze animate` writes a PNG sequence and, when `ffmpeg` is on PATH,
+an MP4 and a looping GIF. See [ANIMATION.md](ANIMATION.md).
+
+### Built-in material library
+
+Open **Library**: the **Built-in** tab lists the 26 finished materials with category
+chips, a search field, description, tags, **Open** and **Export .glaze**. **Open** puts
+the material graph on the canvas as an editable project; use Save As to keep a copy.
+The **Folder** tab is the earlier scanned library. CLI `glaze library builtin` and MCP
+`glaze_library` list, search and export the same materials. See [LIBRARY.md](LIBRARY.md).
+
+### TOML batch
+
+`glaze batch run examples/batch/jobs.toml --jobs 2` runs four materials through the
+Unity preset at 64 px. Manifests can be JSON or TOML and accept per-entry `preset`,
+`channels`, `resolution` and folder `project` entries. See [BATCH.md](BATCH.md).
+
+## 16. v1.7.0 limits
+
+- No hardware GPU was available: 3D preview, animation frames and screenshots ran with
+  Mesa llvmpipe (software Vulkan). Displacement uses a CPU-subdivided mesh; there is no
+  GPU tessellation stage.
+- Mesh export writes the material's normal map, not a re-baked normal map for the
+  displaced geometry.
+- The timeline editor edits numeric scalar keys with linear, ease or hold; array values
+  can be authored in JSON. MP4 and GIF need `ffmpeg`.
+- Keep the `packs/material-library/` folder next to the binaries so the built-in library
+  is found in an extracted archive.

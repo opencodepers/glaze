@@ -187,3 +187,13 @@ Add `glaze-core = "1.1"` and `glaze-render = "1.1"` as path or git dependencies 
 - `glaze_app::AppView::{Preview3d, Channels}` drive the new screenshot/editor views;
   `glaze_app::export::{run_preset_export, run_channel_export}` back the export dialog
   preset and channel-set buttons.
+
+## v1.7.0 additions
+
+- `glaze_core::animation`: `Animation { duration, fps, looped, tracks }`, `AnimationTrack { node, param, keys }`, `Keyframe { time, value, interpolation }`, `INTERPOLATIONS`, `DEFAULT_DURATION`, `DEFAULT_FPS`, `sample_track`, `apply_animation`, `evaluate_animated`, `animated_value`; validation runs through `Project::validate_with_registry`.
+- `glaze_core::builtin_library`: `BUILTIN_LIBRARY_ID`, `MIN_BUILTIN_MATERIALS`, `BuiltinMaterial`, `builtin_library_dir`, `builtin_pack_dir`, `builtin_materials`, `search_builtin`, `load_builtin_project`, `export_builtin_project`, `validate_builtin_pack`.
+- `glaze_core::batch`: `parse_batch_str`, `load_batch_file`, the `workers`/`description` manifest fields, `preset`, `channels`, `resolution` and folder `project` expansion.
+- `glaze_render::mesh`: `export_mesh_obj`, `export_mesh_gltf`, `MeshExportReport`; `Preview3dSettings` fields `displacement_strength`, `displacement_midlevel`, `mesh_density`.
+- `glaze_mcp`: `TOOL_COUNT` is 50; new tools `glaze_export_mesh`, `glaze_animate`, `glaze_library`, `glaze_batch`.
+
+See [ANIMATION.md](ANIMATION.md), [LIBRARY.md](LIBRARY.md), [BATCH.md](BATCH.md) and [EXPORT.md](EXPORT.md).

@@ -345,3 +345,22 @@ and the editor export dialog. It is not tile-based output: the final seven maps 
 held at full resolution before PNG encoding, so a heavy 21-node preset at 4096 can
 need several GiB. There is no separate tiled file writer; reduce `--size` on a
 memory-limited machine. See [PERFORMANCE.md](PERFORMANCE.md) for the measured 4K run.
+
+## Displaced mesh export (v1.7.0)
+
+`glaze_render::mesh` exports the preview mesh with height-channel displacement and the
+material's texture maps:
+
+- **OBJ:** `<Name>.obj`, `<Name>.mtl`, `basecolor.png`, `normal.png`, `orm.png`.
+- **glTF 2.0:** `<Name>.gltf`, `<Name>.bin`, `basecolor.png`, `normal.png`, `orm.png`. The
+  PBR material embeds `baseColorTexture` (sRGB), `normalTexture` (OpenGL convention),
+  `metallicRoughnessTexture` and `occlusionTexture` sharing `orm.png` (R=AO,
+  G=roughness, B=metallic). DirectX normals are converted to OpenGL for glTF.
+
+Geometry is upright model space; the sphere and cube are centred on the origin, the
+plane lies in XY facing +Z, and UVs cover 0..2. `displacement` (0..=2), `midlevel`
+(0..=1) and `density` (8..=160) control the relief; densities above 160 are rejected.
+The normal map is the material's normal map, not re-baked from the displaced mesh.
+
+From the editor, use **Export OBJ** or **Export glTF** in the 3D preview controls. From
+the CLI use `glaze mesh`; from MCP use `glaze_export_mesh`. Mesh export needs no GPU.

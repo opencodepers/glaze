@@ -168,6 +168,25 @@ These items remain open and are not half-built:
 - [ ] Bundle a licensed web font if Cudic wants exact Mona Sans glyphs on every OS instead of the Primer system font stack.
 - [x] Larger graph-editor gaps: flattening a layer stack into a single material and nested group editing (layers remain a live stack; groups expand at evaluation). **Nested group enter/leave and flatten shipped in v1.4.0; flattening a layer stack into one material is still open.**
 
+## v1.7.0 - Displacement, animated materials, built-in library and batch manifests
+
+Shipped. This release.
+
+- [x] **Displaced 3D preview.** Height-channel displacement of the sphere, plane and cube at a chosen mesh density, with strength and midlevel controls, on the existing background worker.
+- [x] **Displaced mesh export.** OBJ + MTL and glTF 2.0 + BIN with basecolor/normal/ORM maps and a material, from the editor 3D preview, CLI `glaze mesh` and MCP `glaze_export_mesh`.
+- [x] **Animated materials.** Optional project timeline of node parameters with keyframes, linear/ease/hold interpolation, loop range, play/pause/scrub, real-time 3D playback, `glaze animate` (PNG sequence, MP4 via ffmpeg, looping GIF) and MCP `glaze_animate`.
+- [x] **Built-in material library.** 26 finished editable material graphs in eight categories with descriptions, tags, search, an editor browser tab, CLI `glaze library builtin` and MCP `glaze_library`.
+- [x] **Batch mode.** JSON or TOML manifests with channels, resolution, per-entry engine presets, folder expansion, parallel workers and a progress report; MCP `glaze_batch`.
+- [x] **Node parity pass.** `spline`, `polygon`, `fx_map`, `normal_to_height`, `thickness` and `bent_normals` added (88 built-ins); parity table updated with remaining gaps listed.
+- [x] **Release bar.** Version 1.7.0, release notes, CHANGELOG, README, regenerated NODES/MCP references, fresh dark and light Primer screenshots under `assets/screenshots/`, and a measured benchmark on a named machine with the software rasteriser labelled.
+
+### v1.7.0 known limits
+
+- No hardware GPU: preview, animation and screenshots use Mesa llvmpipe (software Vulkan). Timing and rendering on a hardware GPU are not verified.
+- Displacement uses a CPU-subdivided mesh (8..=160 segments) and the existing preview map resolution; mesh export does not re-bake normals from the displaced geometry.
+- The animation editor handles numeric scalar keys; array values can be authored in JSON. `ffmpeg` is required for MP4 and GIF output.
+- Still open from earlier releases: optional GPU compute with CPU fallback, cross-project plugin packs, a distributed render queue, layer-stack flattening, free-form group editing and a licensed Mona Sans bundle.
+
 ## v1.6.0 - Multi-channel materials, 3D preview and engine presets
 
 Shipped. This release.

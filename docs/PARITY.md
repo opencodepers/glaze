@@ -1,6 +1,6 @@
 # Parity matrix
 
-This matrix compares Glaze 1.6.0 with established material authoring tools using **published documentation only**. `Documented` means the linked official documentation describes the capability (with the scope in the cell). `Unknown` means this review did not verify the capability in published documentation; it is **not** a claim that the tool lacks it. No speed comparison is made, and no performance numbers for other tools are reproduced.
+This matrix compares Glaze 1.7.0 with established material authoring tools using **published documentation only**. `Documented` means the linked official documentation describes the capability (with the scope in the cell). `Unknown` means this review did not verify the capability in published documentation; it is **not** a claim that the tool lacks it. No speed comparison is made, and no performance numbers for other tools are reproduced.
 
 Sources reviewed (official documentation entry points, December 2026):
 
@@ -13,9 +13,9 @@ Glaze claims are backed by this repository's docs, tests and fixtures.
 
 ## Feature matrix
 
-| Capability | Glaze 1.1.0 | Blender | Substance 3D Designer | Material Maker | ArmorPaint |
+| Capability | Glaze 1.7.0 | Blender | Substance 3D Designer | Material Maker | ArmorPaint |
 |---|---|---|---|---|---|
-| Node-graph procedural material authoring | Documented — 82 built-in tileable nodes in eight categories ([NODES.md](NODES.md)), including v1.6.0 slope blur, non-uniform blur, quantize and custom function | Documented (shader node editor) | Documented (node graphs) | Documented (node-based PBR materials) | Unknown |
+| Node-graph procedural material authoring | Documented — 88 built-in tileable nodes in eight categories ([NODES.md](NODES.md)), including spline, polygon, FX-Map-style iteration, normal-to-height, thickness and bent normal utilities | Documented (shader node editor) | Documented (node graphs) | Documented (node-based PBR materials) | Unknown |
 | Tileable / seamless map generation | Documented (`tile-check`, seamless eval) | Documented (procedural shader nodes; baking) | Documented (procedural graphs) | Documented (tileable textures) | Unknown |
 | PBR map outputs (basecolour, height, normal, roughness, metallic, AO, ORM) | Documented ([FORMAT.md](FORMAT.md)) | Documented (shader/bake outputs) | Documented (PBR map export) | Documented (PBR maps) | Unknown |
 | 8/16-bit PNG plus EXR/TIFF export | Documented ([EXPORT.md](EXPORT.md)) | Documented (render/bake formats) | Unknown | Unknown | Unknown |
@@ -29,10 +29,14 @@ Glaze claims are backed by this repository's docs, tests and fixtures.
 | Native desktop editor with node canvas, 3D preview, Channels panel, layers, groups, library and batch panels | Documented; run under Xvfb + llvmpipe only ([USER_GUIDE.md](USER_GUIDE.md)) | Documented (desktop UI) | Documented (desktop UI) | Documented (desktop UI) | Documented (desktop UI) |
 | Linux editor package (`.deb` inside Linux archive) | Documented; package built/inspected, not installed here | Unknown | Unknown | Unknown | Unknown |
 | Command-line interface | Documented ([CLI.md](CLI.md)) | Documented (command line) | Unknown | Unknown | Unknown |
-| Built-in MCP server for AI/tool clients (46 tools) | Documented ([MCP.md](MCP.md)) | Unknown | Unknown | Unknown | Unknown |
+| Built-in MCP server for AI/tool clients (50 tools) | Documented ([MCP.md](MCP.md)) | Unknown | Unknown | Unknown | Unknown |
 | Rust library API | Documented ([API.md](API.md)) | Unknown (Python API documented) | Unknown | Unknown | Unknown |
 | Multi-channel output graphs (base colour, roughness, metallic, height, normal) | Documented — Channel node, Channels panel, normal from height, channel-set ZIP ([USER_GUIDE.md](USER_GUIDE.md), [EXPORT.md](EXPORT.md)) | Unknown | Documented (PBR map outputs) | Unknown | Unknown |
-| Real 3D mesh preview with PBR shading and draggable light | Documented — wgpu sphere/plane/cube, studio/outdoor environments, background worker ([USER_GUIDE.md](USER_GUIDE.md)) | Documented (3D viewport/shader preview) | Documented (3D view) | Unknown | Unknown |
+| Real 3D mesh preview with PBR shading and draggable light | Documented — wgpu sphere/plane/cube, studio/outdoor environments, background worker ([USER_GUIDE.md](USER_GUIDE.md)) |
+| Real height displacement in the 3D preview, with strength, midlevel and mesh density controls | Documented — dense CPU-subdivided sphere/plane/cube displaced from the height channel, background worker, OBJ and glTF mesh export ([EXPORT.md](EXPORT.md)) | Unknown | Unknown | Unknown | Unknown |
+| Animated materials: timeline keyframes, easing, loop range, play/pause/scrub and PNG/MP4/GIF render | Documented — per-parameter keyframes with linear/ease/hold, real-time 3D playback, `glaze animate` with ffmpeg MP4 and GIF ([ANIMATION.md](ANIMATION.md)) | Documented (shader node animation/keyframes; output formats differ) | Documented (animated parameters) | Unknown | Unknown |
+| Built-in finished material library with descriptions, tags, search and editable packs | Documented — 26 materials in eight categories with Open/Export in the Library panel and `glaze library builtin` ([LIBRARY.md](LIBRARY.md)) | Unknown | Unknown | Unknown | Unknown |
+| Batch manifests in JSON or TOML with per-entry engine presets, channels, resolution and parallel workers | Documented — `glaze batch run`, `examples/batch/jobs.toml`, MCP `glaze_batch` ([BATCH.md](BATCH.md)) | Unknown | Unknown | Unknown | Unknown | Documented (3D viewport/shader preview) | Documented (3D view) | Unknown | Unknown |
 | Headless CPU evaluation without a GPU | Documented (maps, export, library, batch, migration) | Documented (background/CPU rendering; shader evaluation details Unknown) | Unknown | Unknown | Unknown |
 | Optional GPU compute path for material evaluation | **Not shipped** (after v1.1.0) | Unknown | Unknown | Unknown | Unknown |
 | Multi-threaded evaluation inside one job | Documented — independent graph nodes on CPU threads; serial chains stay serial ([API.md](API.md), [PERFORMANCE.md](PERFORMANCE.md)) | Unknown | Unknown | Unknown | Unknown |

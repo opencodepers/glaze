@@ -555,3 +555,43 @@ Editor views for screenshots: `--view preview3d` opens the 3D preview centre tab
 - No command modifies a file unless you point it at an output path; `new` refuses to overwrite unless `--force` is given.
 - `glaze-app` needs an X display (or Wayland) and a wgpu adapter. On Linux CI install `xvfb`, `x11-xkb-utils` (xkbcomp is required by Xvfb), `xkb-data`, Mesa (`mesa-vulkan-drivers`, `libvulkan1`) and the usual X11 client libraries, then run it through `xvfb-run -a -s "-screen 0 1280x800x24"`. `glaze-app --screenshot` captures the real window frame through eframe/egui.
 - The Linux `glaze` and `glaze-mcp` release binaries need glibc 2.35 or newer (highest symbol version `GLIBC_2.35` in published Linux archives, checked with `objdump -T`). The published `glaze-app` Linux binary links glibc symbols up to `GLIBC_2.39`, so `glaze-app` needs glibc 2.39 as published (for example Ubuntu 24.04). Release binaries are unsigned.
+
+## `glaze preview3d` displacement flags (v1.7.0)
+
+`--displacement S` (0 disables, default 0 in the CLI and 0.08 in the editor 3D view),
+`--midlevel M` (0..=1, default 0.5) and `--density D` (8..=160, default 32) displace the
+sphere, plane or cube from the height channel.
+
+## `glaze mesh` (v1.7.0)
+
+```
+glaze mesh <FILE> --out <DIR> [--format obj|gltf|both] [--name NAME]
+            [--mesh sphere|plane|cube] [--displacement S] [--midlevel M] [--density D]
+            [--normal opengl|directx] [--size N] [--json]
+```
+
+Writes the displaced mesh with its material and textures: OBJ + MTL + `basecolor.png`,
+`normal.png`, `orm.png`, or glTF 2.0 + BIN + the same maps. Needs no GPU.
+
+## `glaze animate` (v1.7.0)
+
+```
+glaze animate <FILE> --out <DIR> [--format png|mp4|gif|all] [--fps N] [--frames N]
+              [--preview-size N] [--mesh sphere|plane|cube] [--env studio|outdoor]
+              [--light-yaw DEG] [--light-pitch DEG]
+              [--displacement S] [--midlevel M] [--density D]
+              [--normal opengl|directx] [--size N] [--json]
+```
+
+Renders the project's `animation` timeline to `frames/frame_%04d.png`, an H.264 MP4 and a
+looping GIF (both through `ffmpeg` when requested). See [ANIMATION.md](ANIMATION.md).
+
+## `glaze library builtin` (v1.7.0)
+
+```
+glaze library builtin [--query TEXT] [--category metals|wood|stone|fabric|terrain|glass|ceramic|organic]
+                      [--id ID --out DIR] [--json]
+```
+
+Lists or searches the 26 built-in materials, or exports one material (or all matches)
+as editable `.glaze` files into `DIR`. See [LIBRARY.md](LIBRARY.md).

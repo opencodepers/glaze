@@ -232,3 +232,43 @@ projects and 2 saved `stone_base` groups (32 entries total), with no skipped fil
   they show the group as a usable material preview, not a user-specific input setup.
 - The index and thumbnail cache are local files under the library folder. They are not
   synchronized between machines.
+
+## Built-in material library (v1.7.0)
+
+Glaze ships 26 finished materials in `packs/material-library/` as editable `.glaze`
+graph packs. Each has a full channel set, a short description and search tags in
+`pack.json`.
+
+| Category | Materials |
+|---|---|
+| metals (5) | `brushed_steel`, `cast_iron`, `copper_patina`, `rusted_metal`, `painted_metal` |
+| wood (3) | `oak_parquet`, `wood_planks`, `laminated_floor` |
+| stone (6) | `marble`, `sandstone`, `cobblestone`, `concrete`, `terrazzo_tiles`, `brick_wall` |
+| fabric (3) | `fabric_weave`, `burlap`, `velvet` |
+| terrain (3) | `mossy_ground`, `terrain_material`, `asphalt` |
+| glass (2) | `frosted_glass`, `stained_glass` |
+| ceramic (2) | `glazed_ceramic`, `terracotta` |
+| organic (2) | `tree_bark`, `cork` |
+
+In the editor, open **Library** and use the **Built-in** tab: search matches id, name,
+description, category and tags; category chips filter the list; each card shows the
+description, tags and **Open** / **Export .glaze** buttons. **Open** loads the graph as
+an editable project (save a copy with Save As); **Export .glaze** writes the editable
+file into a chosen folder. The **Folder** tab keeps the earlier scanned library.
+
+CLI:
+
+```sh
+glaze library builtin                              # list all 26
+glaze library builtin --query steel --json
+glaze library builtin --category wood
+glaze library builtin --id glazed_ceramic --out out/library
+```
+
+MCP: `glaze_library` with `action` = `list`, `search` or `export`, plus `query`,
+`category`, `id` and `out_dir`.
+
+The pack is found from the working directory (`packs/material-library`), the source
+tree, or folders above the executable; keep the `packs/material-library/` folder next
+to the release binaries. `validate_builtin_pack()` checks that all 26 files exist and
+validate.

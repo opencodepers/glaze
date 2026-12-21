@@ -2839,7 +2839,7 @@ impl GlazeApp {
                 if primer::toggle(ui, &mut looped, "Loop range") {
                     changed = true;
                 }
-                ui.label(RichText::new("Duration").small().color(p.fg_muted));
+                ui.label(RichText::new("Time").small().color(p.fg_muted));
                 if ui
                     .add(
                         egui::DragValue::new(&mut time)
@@ -3156,20 +3156,33 @@ impl GlazeApp {
 
     fn timeline_center_ui(&mut self, ui: &mut Ui, ctx: &egui::Context) {
         let p = primer::pal(ui);
-        egui::Frame::none()
-            .fill(p.bg_default)
-            .stroke(egui::Stroke::new(1.0_f32, p.border_default))
-            .inner_margin(egui::Margin::same(10.0))
-            .show(ui, |ui| {
-                self.timeline_ui(ui, ctx);
+        let total = ui.available_width();
+        let timeline_width = (total * 0.54).clamp(360.0, 560.0);
+        ui.horizontal_top(|ui| {
+            ui.vertical(|ui| {
+                ui.set_width(timeline_width);
+                egui::Frame::none()
+                    .fill(p.bg_default)
+                    .stroke(egui::Stroke::new(1.0_f32, p.border_default))
+                    .rounding(egui::Rounding::same(6.0))
+                    .inner_margin(egui::Margin::same(10.0))
+                    .show(ui, |ui| {
+                        self.timeline_ui(ui, ctx);
+                    });
             });
-        ui.add_space(8.0);
-        egui::Frame::none()
-            .fill(p.canvas_bg)
-            .inner_margin(egui::Margin::same(8.0))
-            .show(ui, |ui| {
-                self.preview3d_center_ui(ui);
+            ui.add_space(8.0);
+            ui.vertical(|ui| {
+                ui.set_width((total - timeline_width - 8.0).max(240.0));
+                egui::Frame::none()
+                    .fill(p.bg_default)
+                    .stroke(egui::Stroke::new(1.0_f32, p.border_default))
+                    .rounding(egui::Rounding::same(6.0))
+                    .inner_margin(egui::Margin::same(10.0))
+                    .show(ui, |ui| {
+                        self.preview3d_center_ui(ui);
+                    });
             });
+        });
     }
 
     // ---- UI: 3D preview viewport ---------------------------------------------
@@ -7033,6 +7046,7 @@ impl eframe::App for GlazeApp {
         self.poll_workers(ctx);
         self.check_library_watch(ctx);
         if self.show_library_panel
+            && !self.library.builtin
             && !self.library.loading
             && !self.library.worker_started
             && !self.library.worker_done

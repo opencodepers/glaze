@@ -1,26 +1,26 @@
 # Glaze
 
-**Glaze v1.6.0 "Multi-channel materials, 3D preview and engine presets"** — a procedural PBR material studio for game and film surfaces. Build tileable materials as a node graph in a `.glaze` project, validate them, render seamless maps, inspect lit previews, manage a local material library and run a resumable batch export. One engine, three front ends: a CLI (`glaze`), a native editor (`glaze-app`) and an MCP server for AI/tool clients (46 tools). The native editor follows the GitHub Primer design standard in light and dark modes. v1.6.0 adds named PBR channels with a Channels panel, a real wgpu 3D PBR preview on sphere/plane/cube with draggable light and studio/outdoor environments, one-click Unity/Unreal/glTF export presets at 1024/2048/4096, slope blur, non-uniform blur, quantize, custom function and Channel nodes, fresh dark/light screenshots and a measured 3D preview and 4096 export benchmark.
+**Glaze v1.7.0 "Displacement, animated materials, built-in library and batch manifests"** — a procedural PBR material studio for game and film surfaces. Build tileable materials as a node graph in a `.glaze` project, validate them, render seamless maps, inspect lit previews, manage a local material library and run a resumable batch export. One engine, three front ends: a CLI (`glaze`), a native editor (`glaze-app`) and an MCP server for AI/tool clients (50 tools). The native editor follows the GitHub Primer design standard in light and dark modes. v1.7.0 adds real height displacement in the 3D preview with OBJ/glTF mesh export, an animation timeline with `glaze animate` (PNG sequence, MP4, looping GIF), a built-in library of 26 finished materials with search and editable packs, TOML batch manifests with engine presets, six new parity nodes (88 total), fresh dark/light screenshots and measured benchmarks.
 
 Everything runs locally. There is no server, no account and no telemetry.
 
 ## Download
 
-Get the 9 assets from the Releases page for `v1.6.0`:
+Get the 9 assets from the Releases page for `v1.7.0`:
 
 | Asset | What it is |
 |---|---|
-| `glaze-v1.6.0-linux-x86_64.tar.gz` | Linux x86_64 archive: `glaze`, `glaze-mcp`, `glaze-app`, docs, examples, plugins and `glaze_1.6.0_amd64.deb`. |
-| `glaze-v1.6.0-macos-arm64.tar.gz` | macOS arm64 archive (built in CI, not launched here). |
-| `glaze-v1.6.0-windows-x86_64.zip` | Windows x86_64 zip with static C runtime (built in CI, not launched here). |
+| `glaze-v1.7.0-linux-x86_64.tar.gz` | Linux x86_64 archive: `glaze`, `glaze-mcp`, `glaze-app`, docs, examples, plugins and `glaze_1.7.0_amd64.deb`. |
+| `glaze-v1.7.0-macos-arm64.tar.gz` | macOS arm64 archive (built in CI, not launched here). |
+| `glaze-v1.7.0-windows-x86_64.zip` | Windows x86_64 zip with static C runtime (built in CI, not launched here). |
 | `*.sha256` | One checksum per archive. |
-| `glaze-v1.6.0-source.tar.gz` | Source archive of the tag. |
+| `glaze-v1.7.0-source.tar.gz` | Source archive of the tag. |
 | `SHA256SUMS.txt` | Combined checksums for every asset. |
 
 Quick start on Linux:
 
 ```sh
-tar -xzf glaze-v1.6.0-linux-x86_64.tar.gz
+tar -xzf glaze-v1.7.0-linux-x86_64.tar.gz
 cd glaze-v1.6.0-linux-x86_64
 ./glaze --version                 # glaze 1.6.0
 ./glaze presets                   # 26 built-in materials
@@ -29,13 +29,17 @@ cd glaze-v1.6.0-linux-x86_64
 ./glaze preset examples/materials/engine_trim.glaze --preset unity --size 1024 --out out/trim_unity
 ```
 
-Optional Debian package (inside the Linux archive): `sudo apt install ./glaze_1.6.0_amd64.deb` (package structure and metadata are checked in CI; installation is not tested here). From source: `cargo build --release -p glaze-cli -p glaze-mcp -p glaze-app --locked` with a stable Rust toolchain.
+Optional Debian package (inside the Linux archive): `sudo apt install ./glaze_1.7.0_amd64.deb` (package structure and metadata are checked in CI; installation is not tested here). From source: `cargo build --release -p glaze-cli -p glaze-mcp -p glaze-app --locked` with a stable Rust toolchain.
 
 ## What you can do
 
-- **Author** — 82 built-in tileable nodes in eight categories (generators, masks, filters, shapes, scatter, materials, post, output), typed gray/color ports, layers with blend modes and masks, reusable groups, and declarative JSON plugins. No native code loads. v1.6.0 adds `slope_blur`, `non_uniform_blur`, `quantize`, `custom_function` (a small per-pixel expression field) and the `channel` output node.
+- **Author** — 88 built-in tileable nodes in eight categories (generators, masks, filters, shapes, scatter, materials, post, output), typed gray/color ports, layers with blend modes and masks, reusable groups, and declarative JSON plugins. No native code loads. v1.6.0 added `slope_blur`, `non_uniform_blur`, `quantize`, `custom_function` and the `channel` output node; v1.7.0 adds `spline`, `polygon`, `fx_map`, `normal_to_height`, `thickness` and `bent_normals`.
 - **Multi-channel and export** — graphs write named base colour, roughness, metallic, height and normal channels; the Channels panel shows each with a thumbnail and source, and a missing normal is generated from height. Export a channel set as separate PNGs with `channels.json` or one packed `<name>_channels.zip`. Seven PBR maps (basecolour, height, normal, roughness, metallic, AO, ORM) at 64–4096 px, 8/16-bit PNG, EXR half/float, TIFF 8/16, OpenGL or DirectX normals, engine interchange targets `generic`, `unity`, `unreal`, `gltf`, `usd`, and one-click **Unity, Unreal and glTF presets** at 1024/2048/4096 that write sRGB base colour, the engine's normal convention and packed ORM (R=AO, G=roughness, B=metallic) plus `preset.json`. Evaluation at 2048 px and above uses memory-aware streaming (`evaluate_streaming`/`evaluate_auto`) and stays bit-identical to full evaluation.
 - **3D preview** — a real wgpu-rasterised mesh preview (sphere, plane, cube) with a PBR shader: GGX specular, tangent-space normal mapping, roughness, metallic, AO, ACES tonemapping, a studio or outdoor procedural environment and a draggable light. It runs on a background worker thread so the editor does not stall as the graph changes; open it from the **3D preview** centre tab or `--view preview3d`.
+- **Displacement and mesh export (v1.7.0)** — the height channel displaces the dense preview mesh with Strength, Midlevel and Mesh density controls. **Export OBJ** and **Export glTF** write the displaced mesh with its material and maps; the same is available from `glaze mesh` and MCP `glaze_export_mesh`. See [docs/EXPORT.md](docs/EXPORT.md).
+- **Animated materials (v1.7.0)** — the **Timeline** tab keyframes numeric node parameters with linear, ease or hold interpolation, a loop range, play/pause and scrubbing; the 3D preview plays in real time. `glaze animate` renders a PNG sequence, an MP4 through ffmpeg and a looping GIF; MCP `glaze_animate`. See [docs/ANIMATION.md](docs/ANIMATION.md).
+- **Built-in material library (v1.7.0)** — 26 finished editable materials across metals, wood, stone, fabric, terrain, glass, ceramic and organic, with descriptions, tags, search and category filters in the Library panel; `glaze library builtin` and MCP `glaze_library`.
+- **Batch manifests (v1.7.0)** — `glaze batch run` accepts JSON or TOML manifests with per-entry `preset`, `channels`, `resolution`, folder expansion, parallel workers and a report; `examples/batch/jobs.toml` and MCP `glaze_batch`.
 - **Edit** — native `glaze-app` window (wgpu + egui) styled with the GitHub Primer design system: Primer tokens (light and dark colour roles, type scale, 4px spacing, radii, control heights), Primer components across every panel, dialog and menu, and real `@primer/octicons` icons with no typed glyphs or emoji. The node canvas, 3D preview, Channels panel, inspector, live lit/tiled previews, export dialog, errors list, Layers, Groups, Plugins, Packs, Library, Batch and Settings views all follow the active palette. Appearance follows the system by default; light/dark can be chosen in Settings or with the toolbar toggle, and `glaze-app --theme light|dark|system` overrides it for one run. The Library panel has Octicon star ratings, favourites, pack export/import and a watch-folder toggle; the Batch panel has worker count, a live progress bar, resume and per-job log-folder controls. Real screenshots in both modes are in `examples/renders/`. See [docs/DESIGN.md](docs/DESIGN.md).
 - **Library and packs** — scan presets, projects and saved groups; search and filter; render and cache real thumbnails; rate 0–5 stars and favourite entries; export entries or portable packs; import packs into another folder; watch a folder and rescan on change (`glaze library watch`). Source files are never modified. **Preset packs** (`glaze-pack` v1) install material, group and node presets under `<library>/packs/<id>/`: `glaze pack list|install|install-starter|export|remove|apply|insert|material`, MCP pack tools, a bundled starter pack, two more example packs under `examples/packs/` and an editor Packs panel that opens materials, inserts group presets into the current graph, saves the current graph as a pack and applies node presets to the selected node. Packs can carry a preview thumbnail. See [docs/PACKS.md](docs/PACKS.md).
 - **Groups** — create, edit exposed ports/parameters, enter and leave nested group views level by level, and **flatten** a group instance (including nested groups) into plain nodes with byte-identical rendered maps (`glaze groups flatten`, MCP `glaze_flatten_group`, Groups panel Flatten button).
@@ -67,6 +71,13 @@ glaze graph marble.glaze --format png --output marble_graph.png
 # Render maps and export for an engine
 glaze render marble.glaze --out out/marble --size 1024 --preview-size 768
 glaze export examples/materials/engine_trim.glaze --out out/trim --target gltf --format png16 --material
+
+# v1.7.0: displaced preview, mesh export, animation, built-in library and TOML batch
+glaze preview3d examples/materials/brick_wall.glaze --out out/displaced.png --mesh plane --displacement 0.08 --density 64
+glaze mesh examples/materials/engine_trim.glaze --out out/mesh --format both --displacement 0.08 --density 48
+glaze animate examples/materials/animated_ceramic.glaze --out out/anim --format all
+glaze library builtin --query steel
+glaze batch run examples/batch/jobs.toml --jobs 2
 
 # v1.6.0: channel set, 3D preview and one-click presets
 glaze channels examples/materials/engine_trim.glaze --out out/trim_channels --packed
@@ -130,7 +141,7 @@ Start at the [docs index](docs/README.md).
 | [Tutorials](docs/TUTORIALS.md) | Four step-by-step lessons: first material; layers and export; groups, plugins and library; migration and resumable batch. |
 | [Format spec](docs/FORMAT.md) | Stable `.glaze` v3 schema, map/export manifests, versioning policy and compatibility guarantee. |
 | [Migration guide](docs/MIGRATION.md) | v1/v2/v3 differences, `glaze migrate`, fixtures and lossless proof. |
-| [Node reference](docs/NODES.md) | Generated reference for all 82 built-in nodes and plugin-supplied nodes, with remaining Designer gaps. |
+| [Node reference](docs/NODES.md) | Generated reference for all 88 built-in nodes and plugin-supplied nodes, with remaining Designer gaps. |
 | [API reference](docs/API.md) | Rust crates, core functions, renderer and MCP server. |
 | [CLI reference](docs/CLI.md) | Every top-level command and flag. |
 | [Library](docs/LIBRARY.md) | Scanning, thumbnails, search, ratings, favourites and portable library packs. |
@@ -139,15 +150,16 @@ Start at the [docs index](docs/README.md).
 | [Export interchange](docs/EXPORT.md) | Unity, Unreal, glTF, USD and generic layouts. |
 | [Groups](docs/GROUPS.md) and [Plugins](docs/PLUGINS.md) | Saved subgraphs, nested views, flatten and declarative JSON plugins. |
 | [Shape nodes and incremental evaluation](docs/EVALUATION.md) | Curve shape, Flood Fill, Flood Fill Random, tile offset, incremental cache and measured benchmark. |
-| [Progress](docs/PROGRESS.md) and [v1.6.0 release notes](docs/releases/v1.6.0.md) | Shipped v1.6.0 status, verification steps and open items; release notes with preset/channel tables. |
+| [Animated materials](docs/ANIMATION.md) and [built-in library](docs/LIBRARY.md) | Timeline keyframes, interpolation, playback, PNG/MP4/GIF output and the 26-material library. |
+| [Progress](docs/PROGRESS.md) and [v1.7.0 release notes](docs/releases/v1.7.0.md) | Shipped v1.7.0 status, verification steps and open items; release notes with measured numbers. |
 | [MCP tools](docs/MCP.md) | Generated reference for the 46 MCP tools. |
 | [Parity matrix](docs/PARITY.md) | Feature comparison from published docs only, plus a site-ready table. |
 | [Benchmarks](docs/BENCHMARKS.md) and [Performance](docs/PERFORMANCE.md) | Public suite, committed baseline, CI gate, measured 4K target and limits. |
-| [Roadmap](docs/ROADMAP.md) and [Changelog](docs/CHANGELOG.md) | Milestones through v1.6.0 and open follow-up items. |
+| [Roadmap](docs/ROADMAP.md) and [Changelog](docs/CHANGELOG.md) | Milestones through v1.7.0 and open follow-up items. |
 
 ## Release verification and measured numbers
 
-The workspace suite has 193 passing tests and 46 MCP tools. Editor screenshots in light and dark mode were captured from the real `glaze-app` window under Xvfb with Mesa llvmpipe (software Vulkan) on the GitHub Actions Ubuntu runner; v1.6.0 adds `editor-preview3d-dark.png`, `editor-preview3d-light.png`, `editor-channels-dark.png` and `editor-channels-light.png`. Committed benchmark results live in [`benchmarks/`](benchmarks/) and are explained in [docs/BENCHMARKS.md](docs/BENCHMARKS.md). Earlier numbers were measured on VM `358t8yl4um` (observed 4 vCPU Intel Xeon E-2386G, 7.8 GiB RAM, no GPU, wgpu adapter llvmpipe = **software rasteriser**) in the v1.1.0 release build and carried unchanged into v1.2.0/v1.3.0 (`glaze render --no-previews`, three runs per thread count; 4K is one run):
+The workspace suite has 215 passing tests, 88 built-in nodes and 50 MCP tools. Editor screenshots in light and dark mode were captured from the real `glaze-app` window under Xvfb with Mesa llvmpipe (software Vulkan) on the GitHub Actions Ubuntu runner; v1.7.0 adds `assets/screenshots/timeline-dark.png`, `timeline-light.png`, `material-library-dark.png`, `material-library-light.png`, `displaced-preview-dark.png` and `displaced-preview-light.png`. Committed benchmark results live in [`benchmarks/`](benchmarks/) and are explained in [docs/BENCHMARKS.md](docs/BENCHMARKS.md). Earlier numbers were measured on VM `358t8yl4um` (observed 4 vCPU Intel Xeon E-2386G, 7.8 GiB RAM, no GPU, wgpu adapter llvmpipe = **software rasteriser**) in the v1.1.0 release build and carried unchanged into v1.2.0/v1.3.0 (`glaze render --no-previews`, three runs per thread count; 4K is one run):
 
 - `brick_wall` 1024 px CPU evaluation: 1,300–1,380 ms with 1 thread (median 1,310 ms), 920–1,060 ms with 4 threads (median 960 ms).
 - `engine_trim` 1024 px CPU evaluation: 3,380–3,650 ms with 1 thread (median 3,640 ms), 1,860–1,930 ms with 4 threads (median 1,890 ms).
@@ -162,7 +174,8 @@ The workspace suite has 193 passing tests and 46 MCP tools. Editor screenshots i
 - **No hardware GPU** was available. Lit previews, 3D previews and editor screenshots (including light and dark Primer captures) ran only under Xvfb on Linux with Mesa llvmpipe (software Vulkan). Hardware GPU behaviour and performance are not verified. The 3D preview evaluates at 256 px and renders at 420x420; lighting environments are procedural with no shadows, SSR or HDRI maps; packed channel ZIPs are stored; presets write PNG textures and `preset.json`, not engine material assets.
 - **Primer UI limits:** the editor uses a native Rust/egui port of Primer tokens and the components it needs; Primer React is not embedded. Mona Sans is not bundled (platform UI fonts with egui fallbacks are used, so glyph shapes vary slightly by OS), and native OS file dialogs do not follow Primer colours.
 - **macOS and Windows builds were not launched here.** They are built by CI and all binaries are **unsigned**. The Linux `.deb` is built and metadata-checked, not installed in this environment.
-- **Still open in v1.6.0** (see [docs/ROADMAP.md](docs/ROADMAP.md)): an optional GPU compute path with CPU fallback (only previews use wgpu), cross-project plugin packs/registry, a distributed render queue (the headless worker has no queue server, leasing or heartbeat), flattening a layer stack into one material, free-form editing inside group definitions, and an optional licensed Mona Sans bundle. Incremental evaluation is in-process, whole-output, bounded at 2048 entries and not used by the streaming evaluator; undo history (200 steps) and the single recovery file are not saved as a version history.
+- **v1.7.0 measured numbers** — MEASURED_PLACEHOLDER
+- **Still open in v1.7.0** (see [docs/ROADMAP.md](docs/ROADMAP.md)): an optional GPU compute path with CPU fallback (only previews use wgpu), cross-project plugin packs/registry, a distributed render queue (the headless worker has no queue server, leasing or heartbeat), flattening a layer stack into one material, free-form editing inside group definitions, and an optional licensed Mona Sans bundle. Incremental evaluation is in-process, whole-output, bounded at 2048 entries and not used by the streaming evaluator; undo history (200 steps) and the single recovery file are not saved as a version history.
 - **Evaluation limits:** parallel waves help independent graph branches. Serial chains (for example `enamel_paint` at 4K) and layer blending stay serial. Streaming evaluation releases intermediates but still keeps the seven final maps at full resolution.
 - **4K memory:** a streaming 4K `brick_wall` render completed on the 15 GiB VM `kfmwklmh6q` with peak RSS about 4.6 GiB; hardware-GPU memory behaviour is not verified. GLB export embeds PNG maps only and its swatch is one quad.
 - **Export targets** are validated by tests and parsers, not opened in real Unity, Unreal Engine, USD or glTF viewer tools.
@@ -171,7 +184,7 @@ The workspace suite has 193 passing tests and 46 MCP tools. Editor screenshots i
 ## Repository layout
 
 - `crates/` — `glaze-core`, `glaze-render`, `glaze-cli`, `glaze-mcp`, `glaze-app`.
-- `examples/materials/` — 26 preset `.glaze` projects; `examples/library/` — 4 generated sample projects; `examples/batch/jobs.json`; `examples/migrations/` — v1/v2/v3 fixtures; `examples/renders/` — real lit/tiled/graph renders, node demos, map sets, library renders and editor screenshots in light and dark mode (including the v1.6.0 3D preview and Channels captures).
+- `examples/materials/` — 26 preset `.glaze` projects; `examples/library/` — 4 generated sample projects; `examples/batch/jobs.json` and `jobs.toml`; `examples/materials/animated_ceramic.glaze`; `packs/material-library/` — the built-in 26-material library; `assets/screenshots/` — v1.7.0 dark/light screenshots; `examples/migrations/` — v1/v2/v3 fixtures; `examples/renders/` — real lit/tiled/graph renders, node demos, map sets, library renders and editor screenshots in light and dark mode (including the v1.6.0 3D preview and Channels captures).
 - `plugins/` — example declarative plugin; `benchmarks/` — committed baseline, latest run and 4K result; `scripts/` — showcase, docs, library and benchmark helpers; `docs/` — documentation set.
 - `.github/workflows/` — `ci.yml`, `release.yml` and `showcase.yml` (upload-only showcase).
 

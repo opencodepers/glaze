@@ -1,12 +1,43 @@
 # Batch farm
 
+Glaze v1.7.0 extends the batch farm with JSON **or TOML** manifests, per-entry engine
+presets, `channels` and `resolution` aliases, folder entries and a top-level `workers`
+hint. The v0.7.0 schema below is still accepted.
+
+## v1.7.0 manifest fields
+
+```toml
+description = "Four materials through the Unity preset"
+workers = 2
+
+[[jobs]]
+id = "brick_unity"
+project = "../materials/brick_wall.glaze"
+out = "../../batch-out/brick_unity"
+preset = "unity"
+resolution = 64
+channels = ["basecolor", "normal", "orm"]
+```
+
+| Field | Meaning |
+|---|---|
+| `workers` (top level) | Optional worker count hint, 1..=64, used when the caller passes 0 workers. |
+| `description` (top level) | Optional text. |
+| `preset` | `unity`, `unreal` or `gltf`; replaces `target`/`format` and writes the engine preset set (basecolor, normal, orm). `channels`/`maps` on a preset job may only name `basecolor`, `normal` and `orm`. |
+| `channels` | Alias of `maps`. Set either `maps` or `channels`, not both. |
+| `resolution` | Alias of `size`. When both are set they must agree. |
+| `project` folder | A directory entry expands to one job per `.glaze` file in that folder. |
+
+Example: `examples/batch/jobs.toml` runs four materials through the Unity preset at 64
+px. The JSON example `examples/batch/jobs.json` still works.
+
 Glaze v0.7.0 adds a job-file batch farm that exports many materials without manual
 repetition. It is separate from the older op-based `glaze batch <legacy-jobs.json>`
 runner, which still works for `render`, `export`, `preview`, `tile-check` and `graph`
 operations.
 
 The batch farm is implemented in `glaze_core::batch` and exposed by
-`glaze batch run`, `glaze batch validate`, the MCP-independent CLI and the editor Batch
+`glaze batch run`, `glaze batch validate`, MCP `glaze_batch` and the editor Batch
 panel.
 
 ## Job file schema

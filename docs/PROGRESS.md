@@ -1,8 +1,42 @@
 # Glaze progress
 
-Status of the v1.6.0 line. Everything listed as shipped is covered by tests in the workspace suite and, where a GPU is needed, exercised on the GitHub Actions Ubuntu runner with Mesa llvmpipe (software Vulkan). `glaze_core::VERSION` and the workspace version are `1.6.0`.
+Status of the v1.7.0 line. Everything listed as shipped is covered by tests in the workspace suite and, where a GPU is needed, exercised on the GitHub Actions Ubuntu runner with Mesa llvmpipe (software Vulkan). `glaze_core::VERSION` and the workspace version are `1.7.0`.
 
-## Shipped in v1.6.0
+## Shipped in v1.7.0
+
+| Area | Status | Where |
+|---|---|---|
+| Height-channel displacement of sphere, plane and cube with strength, midlevel and mesh density | Shipped | `crates/glaze-render/src/p3d.rs`, `Preview3dSettings`, editor 3D preview controls |
+| Displaced mesh export as OBJ + MTL and glTF 2.0 + BIN with basecolor, normal and ORM maps | Shipped | `crates/glaze-render/src/mesh.rs`, CLI `glaze mesh`, MCP `glaze_export_mesh`, editor Export OBJ/glTF buttons |
+| Editor Timeline tab: keyframes, linear/ease/hold interpolation, loop range, play/pause/stop, scrub bar, add/remove keys and tracks, Seed demo | Shipped | `crates/glaze-app/src/app.rs` (`timeline_ui`), `crates/glaze-core/src/animation.rs` |
+| Real-time animated 3D playback on the background worker | Shipped | `poll_preview3d`, `preview3d_project`, `apply_animation` |
+| Animation render: PNG sequence, H.264 MP4 and looping GIF through ffmpeg | Shipped | CLI `glaze animate`, MCP `glaze_animate`; example `examples/materials/animated_ceramic.glaze` |
+| Built-in library of 26 finished materials in eight categories with descriptions, tags, search and editable packs | Shipped | `packs/material-library/`, `crates/glaze-core/src/builtin_library.rs` |
+| Editor material library browser: Built-in and Folder tabs, search, category chips, tags, Open and Export | Shipped | `builtin_library_ui` in `crates/glaze-app/src/app.rs` |
+| TOML and JSON batch manifests with preset, channels, resolution, folder expansion, workers and report | Shipped | `crates/glaze-core/src/batch.rs`, `examples/batch/jobs.toml`, CLI `glaze batch`, MCP `glaze_batch` |
+| Node parity additions: `spline`, `polygon`, `fx_map`, `normal_to_height`, `thickness`, `bent_normals` | Shipped | `crates/glaze-core/src/nodes.rs`, `eval.rs`; 88 built-ins |
+| Docs, generated references, screenshots, benchmark, tag and release | Shipped in v1.7.0 | this repo; see [releases/v1.7.0.md](releases/v1.7.0.md), `assets/screenshots/`, `benchmarks/v170.json` |
+
+## How to verify v1.7.0 locally
+
+```sh
+cargo test --workspace --locked
+cargo clippy --workspace --all-targets --locked -- -D warnings
+bash scripts/check-docs.sh
+glaze nodes | head                       # 88 built-in nodes
+glaze library builtin --query steel      # 26 built-in materials
+glaze mesh examples/materials/engine_trim.glaze --out /tmp/mesh --format both --density 32
+glaze batch validate examples/batch/jobs.toml
+glaze batch run examples/batch/jobs.toml --jobs 2
+glaze preview3d examples/materials/brick_wall.glaze --out /tmp/relief.png --mesh plane --displacement 0.08 --density 64
+glaze animate examples/materials/animated_ceramic.glaze --out /tmp/anim --format all
+```
+
+`glaze preview3d` and `glaze animate` need a wgpu adapter; mesh export, library builtin,
+batch and node listing need no GPU. Measured numbers and the machine name are in
+[BENCHMARKS.md](BENCHMARKS.md) and `benchmarks/v170.json`.
+
+## Shipped in v1.6.0 (previous release)
 
 | Area | Status | Where |
 |---|---|---|
@@ -33,7 +67,7 @@ glaze channels examples/materials/engine_trim.glaze --packed --out /tmp/trim_cha
 
 A wgpu adapter (Vulkan, Metal or DX12) is needed for `preview3d` and `preview --mode lit`; map and preset export work without one. The benchmark that names the machine is committed as `benchmarks/preview3d-v1.6.0.json` and summarised in [BENCHMARKS.md](BENCHMARKS.md).
 
-## Open items after v1.6.0
+## Open items after v1.6.0 (still open after v1.7.0 where not listed above)
 
 - Optional GPU compute path for material evaluation with CPU fallback (only previews use wgpu; channel evaluation is CPU).
 - Cross-project plugin packs / plugin registry (node and material packs are shipped; plugins remain folder-local JSON).

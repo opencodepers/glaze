@@ -9,8 +9,8 @@ required=(
   docs/MIGRATION.md docs/TUTORIALS.md docs/PARITY.md docs/NODES.md docs/MCP.md
   docs/CLI.md docs/LIBRARY.md docs/BATCH.md docs/EXPORT.md docs/GROUPS.md
   docs/PLUGINS.md docs/PACKS.md docs/EVALUATION.md docs/DESIGN.md docs/ROADMAP.md docs/CHANGELOG.md docs/PERFORMANCE.md
-  docs/PROGRESS.md docs/releases/v1.6.0.md docs/BENCHMARKS.md benchmarks/baseline.json benchmarks/4k.json
-  benchmarks/preview3d-v1.6.0.json
+  docs/PROGRESS.md docs/ANIMATION.md docs/releases/v1.6.0.md docs/releases/v1.7.0.md docs/BENCHMARKS.md benchmarks/baseline.json benchmarks/4k.json
+  benchmarks/preview3d-v1.6.0.json benchmarks/v170.json
 )
 for f in "${required[@]}"; do
   test -s "$f" || { echo "missing required doc or benchmark file: $f"; exit 1; }
@@ -50,7 +50,7 @@ if count < 4:
     print(f'docs/TUTORIALS.md needs at least 4 tutorials, found {count}')
     sys.exit(1)
 api = pathlib.Path('docs/API.md').read_text(encoding='utf-8')
-for symbol in ['evaluate', 'load_project', 'migrate_project_str', 'scan_library', 'export_library_pack', 'rate_entry', 'run_batch_file_with_options', 'export_target', 'serve_stdio', 'flatten_group', 'install_bundled_pack', 'apply_node_preset', 'write_text_atomic', 'IncrementalEvaluator', 'shape_curve', 'flood_fill_random', 'write_recovery', 'ChannelInfo', 'export_channel_set', 'ExportPreset', 'export_preset', 'render_mesh_preview', 'Preview3dSettings', 'custom_function', 'slope_blur', 'non_uniform_blur', 'quantize']:
+for symbol in ['evaluate', 'load_project', 'migrate_project_str', 'scan_library', 'export_library_pack', 'rate_entry', 'run_batch_file_with_options', 'export_target', 'serve_stdio', 'flatten_group', 'install_bundled_pack', 'apply_node_preset', 'write_text_atomic', 'IncrementalEvaluator', 'shape_curve', 'flood_fill_random', 'write_recovery', 'ChannelInfo', 'export_channel_set', 'ExportPreset', 'export_preset', 'render_mesh_preview', 'Preview3dSettings', 'custom_function', 'slope_blur', 'non_uniform_blur', 'quantize', 'apply_animation', 'evaluate_animated', 'sample_track', 'builtin_materials', 'search_builtin', 'load_builtin_project', 'export_builtin_project', 'validate_builtin_pack', 'export_mesh_obj', 'export_mesh_gltf', 'parse_batch_str', 'load_batch_file', 'displacement_strength', 'mesh_density']:
     if symbol not in api:
         print(f'docs/API.md is missing documented symbol: {symbol}')
         sys.exit(1)
