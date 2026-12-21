@@ -19,13 +19,13 @@ Real height displacement in the 3D preview with OBJ/glTF mesh export, animated m
 
 ### Measured
 
-- **Machine and driver:** GitHub Actions Ubuntu runner `runnervmee2he` (AMD EPYC 9V74 80-Core Processor, 4 logical CPUs, Linux-7.0.0-1024-azure-x86_64-with-glibc2.43, wgpu adapter `llvmpipe (LLVM 22.1.2, 256 bits) (Vulkan, Cpu)` — software rasteriser, no hardware GPU), measured 2026-12-21T07:48:19Z in a release build.
-- **Displaced 3D preview** (`examples/materials/brick_wall.glaze`, plane mesh, displacement 0.08, midlevel 0.5, density 64, 256 px maps to a 512 px PNG, studio environment), 3 runs: 1.2367 s, 0.1532 s, 0.1520 s; **median 0.1532 s** = 0.0535 s CPU evaluation + 0.0996 s wgpu render (the first run includes wgpu adapter/device initialisation).
-- Reference 3D preview (`examples/materials/engine_trim.glaze`, sphere mesh, no displacement, 256 px maps to a 768 px PNG), 2 runs: 0.2115 s, 0.2180 s; median 0.2147 s.
-- Animation, PNG frames only (`glaze animate`, 12 frames at 24 fps over 4.0 s, 384 px): **1.056 s total** = 0.2949 s evaluation + 0.7572 s render; 0.0880 s per frame; PNG sequence under frames/.
-- Animation, PNG + MP4 + GIF (all 24 frames at 24 fps, 384 px, ffmpeg): **2.3771 s total** = 0.5955 s evaluation + 1.4940 s render; 0.0990 s per frame; MP4 13,012 B, GIF 308,838 B, 2 files.
-- Displaced mesh export (`examples/materials/engine_trim.glaze`, sphere mesh, displacement 0.08, midlevel 0.5, density 48, 512 px maps, OBJ and glTF in one run): 0.4563 s; 4,753 vertices and 9,216 triangles per file; 7 files, 2,097,540 B.
-- Batch (TOML, 4 materials, unity preset, 512 px, basecolor/normal/orm, 2 workers): 1.1365 s wall; 4/4 jobs ok, 0 failed; 4,603,306 B output.
+- **Machine and driver:** GitHub Actions Ubuntu runner `ip-10-0-130-65` (Intel(R) Xeon(R) 6975P-C, 4 logical CPUs, Linux-7.0.0-1021-aws-x86_64-with-glibc2.43, wgpu adapter `llvmpipe (LLVM 22.1.2, 256 bits) (Vulkan, Cpu)` — software rasteriser, no hardware GPU), measured 2026-12-21T17:34:35Z in a release build.
+- Displaced 3D preview (`examples/materials/brick_wall.glaze`, plane mesh, displacement 0.08, midlevel 0.5, density 64, 256 px maps to a 512 px PNG, studio environment), 3 runs: 3.3023 s, 0.1147 s, 0.1165 s; **median 0.1165 s** = 0.0436 s CPU evaluation + 0.0726 s wgpu render (the first run includes wgpu adapter/device initialisation).
+- Reference 3D preview (`examples/materials/engine_trim.glaze`, sphere mesh, no displacement, 256 px maps to a 768 px PNG), 2 runs: 0.1622 s, 0.1618 s; median 0.1620 s.
+- Animation, PNG frames only (`glaze animate`, 12 frames at 24 fps over 4.0 s, 384 px): **0.787 s total** = 0.2252 s evaluation + 0.5603 s render; 0.0656 s per frame; PNG sequence under frames/.
+- Animation, PNG + MP4 + GIF (all 24 frames at 24 fps, 384 px, ffmpeg): **1.8098 s total** = 0.4450 s evaluation + 1.1330 s render; 0.0754 s per frame; MP4 12,955 B, GIF 309,363 B, 2 files.
+- Displaced mesh export (`examples/materials/engine_trim.glaze`, sphere mesh, displacement 0.08, midlevel 0.5, density 48, 512 px maps, OBJ and glTF in one run): 0.3571 s; 4,753 vertices and 9,216 triangles per file; 7 files, 2,097,540 B.
+- Batch (TOML, 4 materials, unity preset, 512 px, basecolor/normal/orm, 2 workers): 0.7932 s wall; 4/4 jobs ok, 0 failed; 4,603,306 B output.
 - Limits: one graph per measurement on one shared CI runner; CPU evaluation does not use the GPU and wgpu renders on this runner used llvmpipe on the CPU. Numbers vary between runs; the committed artifact is [`benchmarks/v170.json`](../benchmarks/v170.json).
 
 ### Known limits
