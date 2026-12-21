@@ -1,0 +1,9 @@
+{
+  "release": "1.6.0",
+  "status": "pending CI measurement",
+  "machine": {
+    "note": "Placeholder until the GitHub Actions Ubuntu runner benchmark job completes; see scripts/bench_v160.sh."
+  },
+  "preview_3d": {},
+  "preset_4096": {}
+}

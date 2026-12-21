@@ -28,6 +28,20 @@ pub const MAP_KEYS: [&str; 7] = [
     "orm",
 ];
 
+/// Named output channels that a graph can produce.
+pub const CHANNEL_NAMES: [&str; 5] = ["basecolor", "roughness", "metallic", "height", "normal"];
+
+/// Description of one resolved channel and where it came from.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ChannelInfo {
+    /// Canonical channel name: basecolor, roughness, metallic, height or normal.
+    pub name: String,
+    /// Source description, for example `channel node 'rough'`.
+    pub source: String,
+    /// True when a Channel node wrote this channel explicitly.
+    pub explicit: bool,
+}
+
 /// The complete PBR map set resolved from a graph.
 #[derive(Debug, Clone)]
 pub struct MaterialMaps {
@@ -83,8 +97,10 @@ pub struct Evaluation {
     pub resolution: usize,
     /// Output images of every evaluated node, keyed by `(node id, output port)`.
     pub outputs: BTreeMap<(String, String), Image>,
-    /// Final PBR map set resolved from the material node or output markers.
+    /// Final PBR map set resolved from the material node, Channel nodes or output markers.
     pub material: MaterialMaps,
+    /// Resolved channel list in canonical order, with the source of each channel.
+    pub channels: Vec<ChannelInfo>,
     /// Node ids in the deterministic order they were evaluated.
     pub order: Vec<String>,
 }
@@ -444,6 +460,11 @@ fn evaluate_flat(
             if node.node_type == "material" {
                 pinned_nodes.insert(node.id.clone());
             }
+            if node.node_type == "channel" {
+                if let Some(c) = project.input_connection(&node.id, "in") {
+                    pinned_nodes.insert(c.from_node.clone());
+                }
+            }
         }
         for layer in &project.layers {
             pinned_nodes.insert(layer.material.clone());
@@ -591,7 +612,7 @@ fn evaluate_flat(
     }
     stats.evaluated = order.len().saturating_sub(stats.cached);
 
-    let mut material = resolve_material(project, &outputs)?;
+    let (mut material, mut channels) = resolve_material(project, &outputs)?;
 
     // Blend active layers over the base material in stack order.
     if !project.layers.is_empty() {
@@ -626,10 +647,19 @@ fn evaluate_flat(
             )?;
         }
     }
+    if !project.layers.is_empty() {
+        for info in &mut channels {
+            if info.name != "normal" {
+                info.source = "layers over base material".to_string();
+                info.explicit = false;
+            }
+        }
+    }
     Ok(Evaluation {
         resolution: size,
         outputs,
         material,
+        channels,
         order,
     })
 }
@@ -661,17 +691,146 @@ fn resolve_material_node(
     })
 }
 
+fn channel_info(name: &str, source: String, explicit: bool) -> ChannelInfo {
+    ChannelInfo {
+        name: name.to_string(),
+        source,
+        explicit,
+    }
+}
+
 fn resolve_material(
     project: &Project,
     outputs: &BTreeMap<(String, String), Image>,
-) -> Result<MaterialMaps> {
+) -> Result<(MaterialMaps, Vec<ChannelInfo>)> {
     let material_node = project
         .base_material_node()
         .or_else(|| project.nodes.iter().find(|n| n.node_type == "material"));
-    if let Some(m) = material_node {
-        return resolve_material_node(project, outputs, &m.id);
-    }
+    let channel_nodes: Vec<_> = project
+        .nodes
+        .iter()
+        .filter(|n| n.node_type == "channel")
+        .collect();
+    let marker_types = [
+        "pbr_base_color",
+        "pbr_height",
+        "pbr_roughness",
+        "pbr_metallic",
+        "pbr_ao",
+    ];
+    let has_markers = project
+        .nodes
+        .iter()
+        .any(|n| marker_types.contains(&n.node_type.as_str()));
 
+    let (mut maps, mut infos) = if let Some(m) = material_node {
+        let maps = resolve_material_node(project, outputs, &m.id)?;
+        let source = format!("material node '{}'", m.id);
+        let infos = CHANNEL_NAMES
+            .iter()
+            .map(|name| channel_info(name, source.clone(), false))
+            .collect::<Vec<_>>();
+        (maps, infos)
+    } else if has_markers {
+        resolve_material_markers(project, outputs)?
+    } else if !channel_nodes.is_empty() {
+        let size = project.resolution as usize;
+        let base = Image::new_rgba(size, size, [0.5, 0.5, 0.5, 1.0]);
+        let height = Image::new_gray(size, size, 0.5);
+        let roughness = Image::new_gray(size, size, 0.5);
+        let metallic = Image::new_gray(size, size, 0.0);
+        let ao = Image::new_gray(size, size, 1.0);
+        let normal = compute_normal(&height, 4.0);
+        let orm = pack_orm(&ao, &roughness, &metallic, size, size);
+        let maps = MaterialMaps {
+            base_color: base,
+            height,
+            normal,
+            roughness,
+            metallic,
+            ao,
+            orm,
+        };
+        let infos = CHANNEL_NAMES
+            .iter()
+            .map(|name| channel_info(name, "default".to_string(), false))
+            .collect::<Vec<_>>();
+        (maps, infos)
+    } else {
+        return Err(GlazeError::evaluation(
+            "missing material node or channel output nodes".to_string(),
+        ));
+    };
+
+    // Channel nodes override named channels over the base material.
+    let mut height_overridden = false;
+    let mut normal_overridden = false;
+    for node in &channel_nodes {
+        let spec = node_spec("channel")
+            .ok_or_else(|| GlazeError::evaluation("channel node specification is missing"))?;
+        let params = Params::compile(spec, &node.id, &node.params)?;
+        let channel = params.text("channel").to_string();
+        let conn = project.input_connection(&node.id, "in").ok_or_else(|| {
+            GlazeError::evaluation(format!("channel node '{}' has no input image", node.id))
+                .with_node(node.id.clone())
+                .with_port("in")
+        })?;
+        let input = outputs
+            .get(&(conn.from_node.clone(), conn.from_port.clone()))
+            .ok_or_else(|| {
+                GlazeError::evaluation(format!(
+                    "missing evaluated input for channel node '{}'",
+                    node.id
+                ))
+                .with_node(conn.from_node.clone())
+                .with_port(conn.from_port.clone())
+            })?;
+        let source = format!("channel node '{}'", node.id);
+        match channel.as_str() {
+            "basecolor" => maps.base_color = input.to_rgba(),
+            "roughness" => maps.roughness = input.to_gray(),
+            "metallic" => maps.metallic = input.to_gray(),
+            "height" => {
+                maps.height = input.to_gray();
+                height_overridden = true;
+            }
+            "normal" => {
+                maps.normal = input.to_rgba();
+                normal_overridden = true;
+            }
+            other => {
+                return Err(GlazeError::evaluation(format!(
+                    "unknown channel '{other}'; choose basecolor, roughness, metallic, height or normal"
+                ))
+                .with_node(node.id.clone()));
+            }
+        }
+        if let Some(info) = infos.iter_mut().find(|i| i.name == channel) {
+            info.source = source;
+            info.explicit = true;
+        }
+    }
+    if height_overridden && !normal_overridden {
+        maps.normal = compute_normal(&maps.height, 4.0);
+        if let Some(info) = infos.iter_mut().find(|i| i.name == "normal") {
+            info.source = "generated from height".to_string();
+            info.explicit = false;
+        }
+    }
+    maps.orm = pack_orm(
+        &maps.ao,
+        &maps.roughness,
+        &maps.metallic,
+        maps.ao.width,
+        maps.ao.height,
+    );
+    Ok((maps, infos))
+}
+
+fn resolve_material_markers(
+    project: &Project,
+    outputs: &BTreeMap<(String, String), Image>,
+) -> Result<(MaterialMaps, Vec<ChannelInfo>)> {
     // Fallback: output marker nodes.
     let get_output = |id: &str, port: &str| -> Result<Image> {
         outputs
@@ -711,15 +870,25 @@ fn resolve_material(
     let ao = marker_input("pbr_ao")?.to_gray();
     let normal = compute_normal(&height, 4.0);
     let orm = pack_orm(&ao, &roughness, &metallic, ao.width, ao.height);
-    Ok(MaterialMaps {
-        base_color,
-        height,
-        normal,
-        roughness,
-        metallic,
-        ao,
-        orm,
-    })
+    let infos = vec![
+        channel_info("basecolor", "pbr_base_color output".to_string(), false),
+        channel_info("roughness", "pbr_roughness output".to_string(), false),
+        channel_info("metallic", "pbr_metallic output".to_string(), false),
+        channel_info("height", "pbr_height output".to_string(), false),
+        channel_info("normal", "generated from height".to_string(), false),
+    ];
+    Ok((
+        MaterialMaps {
+            base_color,
+            height,
+            normal,
+            roughness,
+            metallic,
+            ao,
+            orm,
+        },
+        infos,
+    ))
 }
 
 pub(crate) fn pack_orm(
@@ -1205,6 +1374,78 @@ fn eval_node<'a>(
             }
             out
         }
+        "slope_blur" => {
+            let img = req("in")?;
+            let radius = p.float("radius") * scale;
+            let samples = p.int("samples").max(2) as usize;
+            let direction = p.text("direction").to_string();
+            let strength = p.float("strength");
+            let inv_w = 1.0 / w as f32;
+            let inv_h = 1.0 / h as f32;
+            let mut out = Image::new_gray(w, h, 0.0);
+            for y in 0..h {
+                for x in 0..w {
+                    let (gx, gy) = sobel_gray(img, x as isize, y as isize);
+                    let (dx, dy) = match direction.as_str() {
+                        "horizontal" => (1.0, 0.0),
+                        "vertical" => (0.0, 1.0),
+                        _ => {
+                            let mag = gx.hypot(gy);
+                            let gain = (mag * strength * 8.0).clamp(0.05, 1.0);
+                            if mag > 1e-6 {
+                                (gx / mag * gain, gy / mag * gain)
+                            } else {
+                                (1.0, 0.0)
+                            }
+                        }
+                    };
+                    let u = (x as f32 + 0.5) / w as f32;
+                    let v = (y as f32 + 0.5) / h as f32;
+                    let mut sum = 0.0;
+                    for i in 0..samples {
+                        let t = (i as f32 / (samples - 1) as f32 - 0.5) * 2.0 * radius;
+                        sum += img.sample_channel(u + t * dx * inv_w, v + t * dy * inv_h, 0);
+                    }
+                    out.gray_data_mut()[y * w + x] = clamp01(sum / samples as f32);
+                }
+            }
+            out
+        }
+        "non_uniform_blur" => {
+            let img = req("in")?;
+            let mask = input("mask");
+            let radius = p.float("radius") * scale;
+            let samples = p.int("samples").max(4) as usize;
+            let min_radius = p.float("min_radius");
+            let inv_w = 1.0 / w as f32;
+            let inv_h = 1.0 / h as f32;
+            const GOLDEN_ANGLE: f32 = 2.399_963_2;
+            let mut out = Image::new_gray(w, h, 0.0);
+            for y in 0..h {
+                for x in 0..w {
+                    let i = y * w + x;
+                    let m = mask
+                        .map(|im| im.gray_data()[i])
+                        .unwrap_or(1.0)
+                        .clamp(0.0, 1.0);
+                    let eff = radius * (min_radius + (1.0 - min_radius) * m);
+                    let u = (x as f32 + 0.5) / w as f32;
+                    let v = (y as f32 + 0.5) / h as f32;
+                    let mut sum = img.gray_data()[i];
+                    for s in 0..samples {
+                        let a = s as f32 * GOLDEN_ANGLE;
+                        let rr = ((s as f32 + 0.5) / samples as f32).sqrt() * eff;
+                        sum += img.sample_channel(
+                            u + rr * a.cos() * inv_w,
+                            v + rr * a.sin() * inv_h,
+                            0,
+                        );
+                    }
+                    out.gray_data_mut()[i] = clamp01(sum / (samples + 1) as f32);
+                }
+            }
+            out
+        }
         "sharpen" => {
             let img = req("in")?;
             let blurred = blur_gray(img, p.float("radius") * scale);
@@ -1361,6 +1602,48 @@ fn eval_node<'a>(
                 let x = img.gray_data()[i];
                 let q = ((x * (steps - 1.0) + 0.5).floor() / (steps - 1.0)).clamp(0.0, 1.0);
                 out.gray_data_mut()[i] = q;
+            }
+            out
+        }
+        "quantize" => {
+            let img = req("in")?;
+            let steps = p.int("steps").max(2) as f32;
+            let dither = p.float("dither");
+            const BAYER: [f32; 16] = [
+                0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0,
+                5.0,
+            ];
+            let mut out = Image::new_gray(w, h, 0.0);
+            for y in 0..h {
+                for x in 0..w {
+                    let i = y * w + x;
+                    let b = BAYER[(y & 3) * 4 + (x & 3)] / 16.0 - 0.5;
+                    let t = img.gray_data()[i] * (steps - 1.0) + b * dither;
+                    out.gray_data_mut()[i] = (t.round() / (steps - 1.0)).clamp(0.0, 1.0);
+                }
+            }
+            out
+        }
+        "custom_function" => {
+            let img = req("in")?;
+            let second = input("b");
+            let ast = parse_expression(p.text("expression"))
+                .map_err(|msg| GlazeError::evaluation(format!("custom function: {msg}")))?;
+            let mut out = Image::new_gray(w, h, 0.0);
+            for y in 0..h {
+                let v = (y as f32 + 0.5) / h as f32;
+                for x in 0..w {
+                    let u = (x as f32 + 0.5) / w as f32;
+                    let i = y * w + x;
+                    let xv = img.gray_data()[i];
+                    let yv = second.map(|im| im.gray_data()[i]).unwrap_or(0.5);
+                    let value = eval_expression(&ast, xv, yv, u, v);
+                    out.gray_data_mut()[i] = if value.is_finite() {
+                        clamp01(value)
+                    } else {
+                        0.0
+                    };
+                }
             }
             out
         }
@@ -2819,8 +3102,9 @@ fn eval_node<'a>(
             let orm = pack_orm(&ao, &roughness, &metallic, w, h);
             return Ok(vec![base, height_img, normal, roughness, metallic, ao, orm]);
         }
-        "pbr_base_color" | "pbr_height" | "pbr_roughness" | "pbr_metallic" | "pbr_ao" => {
-            // Terminal markers: inputs are validated, evaluated and then read by resolve_material.
+        "pbr_base_color" | "pbr_height" | "pbr_roughness" | "pbr_metallic" | "pbr_ao"
+        | "channel" => {
+            // Terminal markers and Channel nodes: inputs are evaluated and read by resolve_material.
             let _ = req("in")?;
             return Ok(vec![]);
         }
@@ -2997,6 +3281,234 @@ pub fn box_blur_gray(img: &Image, radius_px: f32) -> Image {
         }
     }
     out
+}
+
+#[derive(Debug, Clone)]
+enum Expr {
+    Num(f32),
+    Var(char),
+    Unary(char, Box<Expr>),
+    Binary(char, Box<Expr>, Box<Expr>),
+    Call(String, Vec<Expr>),
+}
+
+struct ExprParser {
+    chars: Vec<char>,
+    pos: usize,
+}
+
+impl ExprParser {
+    fn peek(&self) -> Option<char> {
+        self.chars.get(self.pos).copied()
+    }
+    fn bump(&mut self) -> Option<char> {
+        let c = self.peek();
+        if c.is_some() {
+            self.pos += 1;
+        }
+        c
+    }
+    fn skip_space(&mut self) {
+        while matches!(self.peek(), Some(c) if c.is_whitespace()) {
+            self.pos += 1;
+        }
+    }
+    fn expr(&mut self) -> std::result::Result<Expr, String> {
+        let mut left = self.term()?;
+        loop {
+            self.skip_space();
+            match self.peek() {
+                Some(c @ ('+' | '-')) => {
+                    self.bump();
+                    let right = self.term()?;
+                    left = Expr::Binary(c, Box::new(left), Box::new(right));
+                }
+                _ => return Ok(left),
+            }
+        }
+    }
+    fn term(&mut self) -> std::result::Result<Expr, String> {
+        let mut left = self.power()?;
+        loop {
+            self.skip_space();
+            match self.peek() {
+                Some(c @ ('*' | '/' | '%')) => {
+                    self.bump();
+                    let right = self.power()?;
+                    left = Expr::Binary(c, Box::new(left), Box::new(right));
+                }
+                _ => return Ok(left),
+            }
+        }
+    }
+    fn power(&mut self) -> std::result::Result<Expr, String> {
+        let left = self.unary()?;
+        self.skip_space();
+        if self.peek() == Some('^') {
+            self.bump();
+            let right = self.power()?;
+            return Ok(Expr::Binary('^', Box::new(left), Box::new(right)));
+        }
+        Ok(left)
+    }
+    fn unary(&mut self) -> std::result::Result<Expr, String> {
+        self.skip_space();
+        match self.peek() {
+            Some(c @ ('-' | '+')) => {
+                self.bump();
+                let inner = self.unary()?;
+                Ok(if c == '-' {
+                    Expr::Unary('-', Box::new(inner))
+                } else {
+                    inner
+                })
+            }
+            _ => self.primary(),
+        }
+    }
+    fn primary(&mut self) -> std::result::Result<Expr, String> {
+        self.skip_space();
+        let c = self
+            .peek()
+            .ok_or_else(|| "unexpected end of expression".to_string())?;
+        if c.is_ascii_digit() || c == '.' {
+            let start = self.pos;
+            while matches!(self.peek(), Some(d) if d.is_ascii_digit() || d == '.') {
+                self.pos += 1;
+            }
+            let text: String = self.chars[start..self.pos].iter().collect();
+            let n = text
+                .parse::<f32>()
+                .map_err(|_| format!("invalid number '{text}'"))?;
+            return Ok(Expr::Num(n));
+        }
+        if c == '(' {
+            self.bump();
+            let inner = self.expr()?;
+            self.skip_space();
+            if self.bump() != Some(')') {
+                return Err("missing ')'".to_string());
+            }
+            return Ok(inner);
+        }
+        if c.is_ascii_alphabetic() || c == '_' {
+            let start = self.pos;
+            while matches!(self.peek(), Some(d) if d.is_ascii_alphanumeric() || d == '_') {
+                self.pos += 1;
+            }
+            let name: String = self.chars[start..self.pos].iter().collect();
+            self.skip_space();
+            if self.peek() == Some('(') {
+                self.bump();
+                let mut args = Vec::new();
+                self.skip_space();
+                if self.peek() != Some(')') {
+                    loop {
+                        args.push(self.expr()?);
+                        self.skip_space();
+                        if self.peek() == Some(',') {
+                            self.bump();
+                        } else {
+                            break;
+                        }
+                    }
+                }
+                if self.bump() != Some(')') {
+                    return Err(format!("missing ')' after {name}"));
+                }
+                return Ok(Expr::Call(name, args));
+            }
+            return match name.as_str() {
+                "x" => Ok(Expr::Var('x')),
+                "y" => Ok(Expr::Var('y')),
+                "u" => Ok(Expr::Var('u')),
+                "v" => Ok(Expr::Var('v')),
+                "pi" => Ok(Expr::Num(std::f32::consts::PI)),
+                other => Err(format!("unknown name '{other}'")),
+            };
+        }
+        Err(format!("unexpected character '{c}'"))
+    }
+}
+
+fn parse_expression(text: &str) -> std::result::Result<Expr, String> {
+    if text.trim().is_empty() {
+        return Err("expression is empty".to_string());
+    }
+    let mut parser = ExprParser {
+        chars: text.chars().collect(),
+        pos: 0,
+    };
+    let ast = parser.expr()?;
+    parser.skip_space();
+    if parser.peek().is_some() {
+        return Err(format!("unexpected text at character {}", parser.pos + 1));
+    }
+    Ok(ast)
+}
+
+fn eval_expression(ast: &Expr, x: f32, y: f32, u: f32, v: f32) -> f32 {
+    match ast {
+        Expr::Num(n) => *n,
+        Expr::Var('x') => x,
+        Expr::Var('y') => y,
+        Expr::Var('u') => u,
+        Expr::Var('v') => v,
+        Expr::Var(_) => 0.0,
+        Expr::Unary(op, inner) => {
+            let v = eval_expression(inner, x, y, u, v);
+            if *op == '-' {
+                -v
+            } else {
+                v
+            }
+        }
+        Expr::Binary(op, a, b) => {
+            let av = eval_expression(a, x, y, u, v);
+            let bv = eval_expression(b, x, y, u, v);
+            match op {
+                '+' => av + bv,
+                '-' => av - bv,
+                '*' => av * bv,
+                '/' => av / bv,
+                '%' => av % bv,
+                '^' => av.powf(bv),
+                _ => 0.0,
+            }
+        }
+        Expr::Call(name, args) => {
+            let a = |i: usize| -> f32 {
+                args.get(i)
+                    .map(|e| eval_expression(e, x, y, u, v))
+                    .unwrap_or(0.0)
+            };
+            match name.as_str() {
+                "sin" => a(0).sin(),
+                "cos" => a(0).cos(),
+                "tan" => a(0).tan(),
+                "abs" => a(0).abs(),
+                "sqrt" => a(0).max(0.0).sqrt(),
+                "floor" => a(0).floor(),
+                "ceil" => a(0).ceil(),
+                "frac" => frac(a(0)),
+                "log" => a(0).max(1e-6).ln(),
+                "exp" => a(0).exp(),
+                "min" => a(0).min(a(1)),
+                "max" => a(0).max(a(1)),
+                "pow" => a(0).powf(a(1)),
+                "step" => {
+                    if a(1) >= a(0) {
+                        1.0
+                    } else {
+                        0.0
+                    }
+                }
+                "smoothstep" => smoothstep(a(0), a(1), a(2)),
+                "clamp" => a(0).clamp(a(1), a(2)),
+                _ => 0.0,
+            }
+        }
+    }
 }
 
 /// Build a tangent-space normal map from a grayscale height field.
@@ -3177,6 +3689,139 @@ mod tests {
         let ev = evaluate(&p, Some(64)).unwrap();
         assert!(ev.material.base_color.color);
         assert_eq!(ev.material.height.width, 64);
+        assert_eq!(ev.channels.len(), 5);
+        assert!(ev.channels.iter().all(|c| !c.explicit));
         let _ = Connection::new("a", "out", "b", "in");
+    }
+
+    #[test]
+    fn new_parity_nodes_evaluate() {
+        let mut p = Project::empty("parity");
+        p.resolution = 64;
+        p.add_node(Node::new("src", "gradient").with_param("repeat", 1));
+        p.add_node(
+            Node::new("sblur", "slope_blur")
+                .with_param("radius", 4.0)
+                .with_param("samples", 9)
+                .with_param("direction", "slope")
+                .with_param("strength", 1.0),
+        );
+        p.add_node(
+            Node::new("nub", "non_uniform_blur")
+                .with_param("radius", 4.0)
+                .with_param("samples", 16)
+                .with_param("min_radius", 0.25),
+        );
+        p.add_node(
+            Node::new("q", "quantize")
+                .with_param("steps", 5)
+                .with_param("dither", 0.4),
+        );
+        p.add_node(
+            Node::new("cf", "custom_function")
+                .with_param("expression", "x*0.5 + y*0.25 + sin(u*pi)*0.05"),
+        );
+        p.add_node(Node::new("b", "uniform").with_param("value", 0.6));
+        p.connect("src", "out", "sblur", "in");
+        p.connect("sblur", "out", "nub", "in");
+        p.connect("nub", "out", "q", "in");
+        p.add_node(Node::new("outch", "channel").with_param("channel", "height"));
+        p.connect("q", "out", "cf", "in");
+        p.connect("b", "out", "cf", "b");
+        p.connect("cf", "out", "outch", "in");
+        let ev = evaluate(&p, Some(64)).unwrap();
+        let q = ev
+            .outputs
+            .get(&("q".to_string(), "out".to_string()))
+            .unwrap();
+        let cf = ev
+            .outputs
+            .get(&("cf".to_string(), "out".to_string()))
+            .unwrap();
+        assert!(q.gray_data().iter().all(|v| (0.0..=1.0).contains(v)));
+        assert!(cf.gray_data().iter().all(|v| (0.0..=1.0).contains(v)));
+        let distinct: std::collections::BTreeSet<i32> =
+            q.gray_data().iter().map(|v| (v * 1e4) as i32).collect();
+        assert!(distinct.len() >= 2, "quantize produced a flat image");
+    }
+
+    #[test]
+    fn custom_function_reports_expression_errors() {
+        let mut p = Project::empty("bad-expr");
+        p.resolution = 64;
+        p.add_node(Node::new("u", "uniform").with_param("value", 0.5));
+        p.add_node(Node::new("cf", "custom_function").with_param("expression", "x + ("));
+        p.add_node(Node::new("outch", "channel").with_param("channel", "height"));
+        p.connect("u", "out", "cf", "in");
+        p.connect("cf", "out", "outch", "in");
+        let err = evaluate(&p, Some(64)).unwrap_err();
+        assert!(err.to_string().contains("custom function"), "{}", err);
+    }
+
+    #[test]
+    fn channel_nodes_build_a_channel_set_without_a_material_node() {
+        let mut p = Project::empty("channels");
+        p.resolution = 64;
+        p.add_node(Node::new("g", "gradient").with_param("repeat", 1));
+        p.add_node(Node::new("height", "channel").with_param("channel", "height"));
+        p.add_node(Node::new("rough", "channel").with_param("channel", "roughness"));
+        p.connect("g", "out", "height", "in");
+        p.connect("g", "out", "rough", "in");
+        let ev = evaluate(&p, Some(64)).unwrap();
+        let names: Vec<&str> = ev.channels.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(
+            names,
+            vec!["basecolor", "roughness", "metallic", "height", "normal"]
+        );
+        let height = ev.channels.iter().find(|c| c.name == "height").unwrap();
+        let normal = ev.channels.iter().find(|c| c.name == "normal").unwrap();
+        let rough = ev.channels.iter().find(|c| c.name == "roughness").unwrap();
+        assert!(height.explicit);
+        assert!(rough.explicit);
+        assert_eq!(normal.source, "generated from height");
+        assert!(!normal.explicit);
+        let g = ev
+            .outputs
+            .get(&("g".to_string(), "out".to_string()))
+            .unwrap();
+        assert_eq!(ev.material.height.gray_data(), g.gray_data());
+        assert_eq!(ev.material.roughness.gray_data(), g.gray_data());
+        assert_eq!(ev.material.base_color.rgba_data()[0], [0.5, 0.5, 0.5, 1.0]);
+        // Normal differs from flat because height is a gradient; channels resolve without a material node.
+        assert_eq!(ev.channels.len(), 5);
+        assert_eq!(ev.material.height.width, 64);
+    }
+
+    #[test]
+    fn channel_nodes_override_material_channels_in_order() {
+        let mut p = Project::empty("override");
+        p.resolution = 64;
+        p.add_node(Node::new("g", "gradient").with_param("repeat", 1));
+        p.add_node(Node::new("c", "color_ramp"));
+        p.add_node(Node::new("q", "uniform").with_param("value", 0.25));
+        p.add_node(Node::new("mat", "material"));
+        p.add_node(Node::new("r1", "channel").with_param("channel", "roughness"));
+        p.add_node(Node::new("m1", "channel").with_param("channel", "metallic"));
+        p.add_node(Node::new("m2", "channel").with_param("channel", "metallic"));
+        p.connect("g", "out", "c", "in");
+        p.connect("c", "out", "mat", "base_color");
+        p.connect("g", "out", "mat", "height");
+        p.connect("q", "out", "mat", "roughness");
+        p.connect("q", "out", "mat", "metallic");
+        p.connect("q", "out", "mat", "ao");
+        p.connect("g", "out", "r1", "in");
+        p.connect("q", "out", "m1", "in");
+        p.connect("g", "out", "m2", "in");
+        let ev = evaluate(&p, Some(64)).unwrap();
+        let g = ev
+            .outputs
+            .get(&("g".to_string(), "out".to_string()))
+            .unwrap();
+        assert_eq!(ev.material.roughness.gray_data(), g.gray_data());
+        assert_eq!(ev.material.metallic.gray_data(), g.gray_data());
+        let rough = ev.channels.iter().find(|c| c.name == "roughness").unwrap();
+        assert_eq!(rough.source, "channel node 'r1'");
+        let base = ev.channels.iter().find(|c| c.name == "basecolor").unwrap();
+        assert_eq!(base.source, "material node 'mat'");
     }
 }

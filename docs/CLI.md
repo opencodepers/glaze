@@ -487,6 +487,65 @@ GLAZE_BATCH_FILE="$PWD/examples/batch/jobs.json" \
   --size 1280x800 --screenshot editor-batch.png
 ```
 
+## v1.6.0 commands: channels, presets and 3D preview
+
+### `glaze channels <file>`
+
+Exports the resolved channel set: `basecolor.png`, `roughness.png`, `metallic.png`,
+`height.png`, `normal.png`, `ao.png`, `orm.png` and `channels.json`.
+
+```sh
+glaze channels examples/materials/engine_trim.glaze --out out/trim_channels
+glaze channels examples/materials/engine_trim.glaze --out out/trim_channels --packed --bit-depth 16 --normal directx --size 2048 --json
+```
+
+- `--out DIR` output folder (required).
+- `--packed` writes one stored `<Name>_channels.zip` with CRC32 and the same `channels.json`; no loose PNGs are written.
+- `--bit-depth 8|16` data channel depth (default 8; base colour is always 8-bit sRGB RGB).
+- `--normal opengl|directx` normal green convention (default opengl).
+- `--size N` square size 64..=4096; 2048 and 4096 use streaming evaluation.
+- `--json` prints channel sources, timings and the report.
+
+Resolution order: a material node supplies the base map set, Channel nodes override named channels in node order, and a graph of Channel nodes without a material node starts from neutral defaults. A missing normal is generated from height.
+
+### `glaze preset <file>`
+
+One-click engine preset export:
+
+```sh
+glaze preset examples/materials/engine_trim.glaze --preset unity --size 2048 --out out/trim_unity
+glaze preset examples/materials/engine_trim.glaze --preset unreal --size 1024 --out out/trim_unreal
+glaze preset examples/materials/engine_trim.glaze --preset gltf --size 4096 --out out/trim_gltf --name "Engine Trim" --json
+```
+
+- `--preset unity|unreal|gltf` (aliases: urp/hdrp, ue/ue5, gltf2).
+- `--size N` square size 64..=4096; use 1024, 2048 or 4096. 2048/4096 use streaming evaluation.
+- `--out DIR` output folder (files are written directly there, plus `preset.json`).
+- `--name NAME` file-name material name (default: project name).
+- `--json` prints evaluation/export seconds and the full report.
+
+What each preset writes: see the table in [EXPORT.md](EXPORT.md#one-click-engine-presets-v160).
+
+### `glaze preview3d <file>`
+
+Renders the channel set on a mesh with the wgpu PBR shader.
+
+```sh
+glaze preview3d examples/materials/engine_trim.glaze --out trim3d.png \
+  --mesh sphere --env outdoor --light-yaw -35 --light-pitch 40 --preview-size 768 --size 256 --json
+```
+
+- `--mesh sphere|plane|cube` (default sphere).
+- `--env studio|outdoor` (default studio).
+- `--light-yaw DEG` around the vertical axis (default -35), `--light-pitch DEG` above the horizon (default 40, clamped to -10..85 in the editor).
+- `--preview-size N` output PNG size (default 768).
+- `--normal opengl|directx`, `--size N` (map resolution, default project resolution).
+- `--json` includes adapter, software flag, timings and channel sources.
+
+`glaze preview3d` needs a wgpu adapter (Vulkan, Metal or DX12); on Linux CI that is Mesa llvmpipe. No GPU or display is needed for `glaze channels` or `glaze preset`.
+
+Editor views for screenshots: `--view preview3d` opens the 3D preview centre tab with the Channels panel in the inspector; `--view channels` adds Channel nodes to the preset graph, selects one and shows the Channels panel at the top of the inspector. Use `--theme dark` or `--theme light` for the Primer palette.
+
 ## Environment and headless notes
 
 - `GLAZE_PLUGINS_DIR` selects the declarative plugins folder loaded at startup (default: `plugins` in the current working directory). Bad spec files in that folder are reported and skipped; they never crash a command. `glaze plugins list --json` and the MCP `glaze_list_plugins` tool report them.

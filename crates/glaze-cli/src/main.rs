@@ -10,7 +10,7 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 use glaze_core::batch::{self, BatchJobStatus};
 use glaze_core::error::{GlazeError, Result};
 use glaze_core::eval::{evaluate_auto, IncrementalEvaluator};
-use glaze_core::export::{self, NormalConvention};
+use glaze_core::export::{self, ExportPreset, NormalConvention};
 use glaze_core::graph::{load_project, load_validated, save_project, Layer, Project};
 use glaze_core::graphviz::{graph_svg, write_graph_png};
 use glaze_core::groups::{create_group, expand_groups, GROUP_NODE_TYPE};
@@ -26,6 +26,7 @@ use glaze_core::plugins::{
 };
 use glaze_core::presets::{load_preset, starter_project, PRESETS};
 use glaze_core::tile::{all_seamless, tile_check_maps};
+use glaze_render::{Preview3dSettings, PreviewEnvironment, PreviewMesh};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -88,8 +89,14 @@ enum Command {
     Export(ExportArgs),
     /// Read a Glaze glTF or USD material description back into a starter .glaze project
     Import(ImportArgs),
-    /// Render a preview PNG: lit PBR preview (wgpu) or 2x2 tiled map
+    /// Render a preview PNG: lit PBR preview (wgpu), 2x2 tiled map or real 3D PBR mesh preview
     Preview(PreviewArgs),
+    /// Export the graph channel set (base colour, roughness, metallic, height, normal) as loose PNGs or one packed ZIP
+    Channels(ChannelsArgs),
+    /// One-click engine preset export: unity, unreal or gltf with base colour, normal and packed ORM (1024/2048/4096)
+    Preset(PresetArgs),
+    /// Render the channel set on a 3D mesh (sphere, plane, cube) with wgpu PBR shading
+    Preview3d(Preview3dArgs),
     /// Check that all PBR maps tile seamlessly across their edges
     TileCheck(TileCheckArgs),
     /// Scan, list, search, render thumbnails and export material library entries
@@ -759,6 +766,84 @@ struct PreviewArgs {
 }
 
 #[derive(Args)]
+struct ChannelsArgs {
+    /// Project file (.glaze)
+    file: PathBuf,
+    /// Output folder
+    #[arg(long)]
+    out: PathBuf,
+    /// Pack all channel files into one <name>_channels.zip instead of separate files
+    #[arg(long)]
+    packed: bool,
+    /// Bit depth of data channels (8 or 16)
+    #[arg(long, default_value_t = 8)]
+    bit_depth: u8,
+    /// Normal map convention: opengl or directx
+    #[arg(long, default_value = "opengl")]
+    normal: String,
+    /// Square map size in pixels (default: project resolution; 4096 uses streaming evaluation)
+    #[arg(long)]
+    size: Option<usize>,
+    /// Print JSON
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Args)]
+struct PresetArgs {
+    /// Project file (.glaze)
+    file: PathBuf,
+    /// Output folder
+    #[arg(long)]
+    out: PathBuf,
+    /// Engine preset: unity, unreal or gltf
+    #[arg(long)]
+    preset: String,
+    /// Square map size in pixels (default: project resolution; use 1024, 2048 or 4096)
+    #[arg(long)]
+    size: Option<usize>,
+    /// Material name used for file names (default: project name)
+    #[arg(long)]
+    name: Option<String>,
+    /// Print JSON
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Args)]
+struct Preview3dArgs {
+    /// Project file (.glaze)
+    file: PathBuf,
+    /// Output PNG path
+    #[arg(long)]
+    out: PathBuf,
+    /// Mesh: sphere, plane or cube
+    #[arg(long, default_value = "sphere")]
+    mesh: String,
+    /// Environment: studio or outdoor
+    #[arg(long, default_value = "studio")]
+    env: String,
+    /// Light yaw around the vertical axis in degrees
+    #[arg(long, default_value_t = -35.0)]
+    light_yaw: f32,
+    /// Light height above the horizon in degrees
+    #[arg(long, default_value_t = 40.0)]
+    light_pitch: f32,
+    /// Output size of the 3D preview PNG
+    #[arg(long, default_value_t = 768)]
+    preview_size: u32,
+    /// Normal map convention: opengl or directx
+    #[arg(long, default_value = "opengl")]
+    normal: String,
+    /// Square map size in pixels (default: project resolution)
+    #[arg(long)]
+    size: Option<usize>,
+    /// Print JSON
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Args)]
 struct TileCheckArgs {
     /// Project file (.glaze)
     file: PathBuf,
@@ -807,6 +892,9 @@ fn run(command: Command) -> Result<i32> {
         Command::Export(args) => cmd_export(args),
         Command::Import(args) => cmd_import(args),
         Command::Preview(args) => cmd_preview(args),
+        Command::Channels(args) => cmd_channels(args),
+        Command::Preset(args) => cmd_preset(args),
+        Command::Preview3d(args) => cmd_preview3d(args),
         Command::TileCheck(args) => cmd_tile_check(args),
         Command::Library(args) => cmd_library(args),
         Command::Batch(args) => cmd_batch_command(&args),
@@ -3492,6 +3580,177 @@ fn cmd_preview(args: PreviewArgs) -> Result<i32> {
                 map
             );
         }
+    }
+    Ok(0)
+}
+
+fn cmd_channels(args: ChannelsArgs) -> Result<i32> {
+    let conv = NormalConvention::parse(&args.normal)?;
+    if args.bit_depth != 8 && args.bit_depth != 16 {
+        return Err(GlazeError::usage("bit depth must be 8 or 16"));
+    }
+    let project = load_validated(&args.file)?;
+    let t0 = Instant::now();
+    let ev = evaluate_auto(&project, args.size)?;
+    let t_eval = t0.elapsed();
+    let t1 = Instant::now();
+    let report = export::export_channel_set(
+        &ev.material,
+        &project.name,
+        &args.out,
+        args.packed,
+        args.bit_depth,
+        conv,
+    )?;
+    let t_export = t1.elapsed();
+    if args.json {
+        let out = serde_json::json!({
+            "out_dir": args.out.display().to_string(),
+            "eval_seconds": t_eval.as_secs_f64(),
+            "export_seconds": t_export.as_secs_f64(),
+            "channels": ev.channels,
+            "report": report,
+        });
+        println!("{}", serde_json::to_string_pretty(&out).unwrap());
+        return Ok(0);
+    }
+    println!(
+        "Exported channel set for \"{}\" at {}x{} to {} in {:.2}s (eval) + {:.2}s (export).",
+        project.name,
+        ev.resolution,
+        ev.resolution,
+        args.out.display(),
+        t_eval.as_secs_f32(),
+        t_export.as_secs_f32()
+    );
+    for c in &ev.channels {
+        println!("  channel {:<10} source: {}", c.name, c.source);
+    }
+    if let Some(archive) = &report.archive {
+        println!(
+            "  {archive}  packed ZIP with {} channel PNGs + channels.json",
+            report.files.len()
+        );
+    } else {
+        for f in &report.files {
+            println!(
+                "  {:<14} {:<6} {:<7} {}x{}",
+                f.file, f.channels, f.color_space, f.size, f.size
+            );
+        }
+        println!("  channels.json");
+    }
+    Ok(0)
+}
+
+fn cmd_preset(args: PresetArgs) -> Result<i32> {
+    let preset = ExportPreset::parse(&args.preset)?;
+    let project = load_validated(&args.file)?;
+    let t0 = Instant::now();
+    let ev = evaluate_auto(&project, args.size)?;
+    let t_eval = t0.elapsed();
+    let name = args.name.clone().unwrap_or_else(|| project.name.clone());
+    let t1 = Instant::now();
+    let report = export::export_preset(&ev.material, &name, preset, &args.out)?;
+    let t_export = t1.elapsed();
+    if args.json {
+        let out = serde_json::json!({
+            "out_dir": args.out.display().to_string(),
+            "eval_seconds": t_eval.as_secs_f64(),
+            "export_seconds": t_export.as_secs_f64(),
+            "channels": ev.channels,
+            "report": report,
+        });
+        println!("{}", serde_json::to_string_pretty(&out).unwrap());
+        return Ok(0);
+    }
+    println!(
+        "Exported {} preset for \"{}\" at {}x{} to {} in {:.2}s (eval) + {:.2}s (export).",
+        preset.as_str(),
+        name,
+        ev.resolution,
+        ev.resolution,
+        args.out.display(),
+        t_eval.as_secs_f32(),
+        t_export.as_secs_f32()
+    );
+    println!("  memory path: {}", report.memory_path);
+    for f in &report.files {
+        println!(
+            "  {:<32} {:<22} {:<6} {}x{}",
+            f.file, f.channels, f.color_space, f.size, f.size
+        );
+    }
+    println!("  preset.json");
+    println!("  {}", report.notes);
+    Ok(0)
+}
+
+fn cmd_preview3d(args: Preview3dArgs) -> Result<i32> {
+    let conv = NormalConvention::parse(&args.normal)?;
+    let mesh = PreviewMesh::parse(&args.mesh).ok_or_else(|| {
+        GlazeError::usage(format!(
+            "unknown mesh '{}': use sphere, plane or cube",
+            args.mesh
+        ))
+    })?;
+    let environment = PreviewEnvironment::parse(&args.env).ok_or_else(|| {
+        GlazeError::usage(format!(
+            "unknown environment '{}': use studio or outdoor",
+            args.env
+        ))
+    })?;
+    let project = load_validated(&args.file)?;
+    let t0 = Instant::now();
+    let ev = evaluate_auto(&project, args.size)?;
+    let t_eval = t0.elapsed();
+    let settings = Preview3dSettings {
+        mesh,
+        environment,
+        light_yaw: args.light_yaw,
+        light_pitch: args.light_pitch,
+    };
+    let t1 = Instant::now();
+    let preview = glaze_render::write_mesh_preview_png(
+        &args.out,
+        &ev.material,
+        conv,
+        settings,
+        args.preview_size,
+        args.preview_size,
+    )?;
+    let t_render = t1.elapsed();
+    if args.json {
+        let out = serde_json::json!({
+            "out": args.out.display().to_string(),
+            "mesh": mesh.as_str(),
+            "environment": environment.as_str(),
+            "light_yaw": args.light_yaw,
+            "light_pitch": args.light_pitch,
+            "eval_seconds": t_eval.as_secs_f64(),
+            "render_seconds": t_render.as_secs_f64(),
+            "adapter": preview.info.summary(),
+            "software": preview.info.is_software(),
+            "channels": ev.channels,
+        });
+        println!("{}", serde_json::to_string_pretty(&out).unwrap());
+        return Ok(0);
+    }
+    println!(
+        "wrote {} ({}x{}, 3D PBR preview: {} / {}, light yaw {:.0} pitch {:.0}) in {:.2}s (eval) + {:.2}s (render) ({})",
+        args.out.display(),
+        args.preview_size,
+        args.preview_size,
+        mesh.as_str(),
+        environment.as_str(),
+        args.light_yaw,
+        args.light_pitch,
+        t_eval.as_secs_f32(),
+        t_render.as_secs_f32(),
+        preview.info.summary()
+    );
+    if preview.info.is_software() {
+        println!("note: the wgpu adapter is a software rasteriser; no hardware GPU acceleration was used.");
     }
     Ok(0)
 }

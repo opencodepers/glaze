@@ -152,9 +152,70 @@ For a headless or remote machine, `glaze worker run <jobs.json> --report <path> 
 - Streaming evaluation still keeps the seven final maps at full resolution. A measured 4K `brick_wall` run with streaming completed on VM `kfmwklmh6q` (15 GiB visible RAM) in 31.88 s evaluation with peak RSS about 4.6 GiB; see [PERFORMANCE.md](PERFORMANCE.md). Older whole-graph numbers use the six-node `enamel_paint` preset (see [BENCHMARKS.md](BENCHMARKS.md)).
 - Export interchange targets are validated by tests and parsers, not inside Unity, Unreal Engine or USD tools.
 
+## 13. Channels, 3D preview and engine presets (v1.6.0)
+
+### Multi-channel graphs
+
+The right inspector starts with the **Channels** panel. It lists Base colour,
+Roughness, Metallic, Height and Normal, each with a thumbnail, its source
+(`material node 'material'`, `channel node 'ch_rough'` or `generated from height`)
+and a `Channel node` badge when a Channel node wrote it. Click a row to show that
+channel in the 2x2 tiled preview.
+
+To write a channel, add the **Channel** node from the palette (PBR and output
+category), connect an image to `in` and choose the channel parameter. Channel nodes
+override the material node in node order. A graph of Channel nodes without a material
+node starts from neutral defaults. If height is written and normal is not, the normal
+is generated from the final height automatically. Use `normal_from_height` explicitly
+when you want to control the strength as a separate node.
+
+Export the channel set from the Export dialog (**Export channels**, optionally **One
+packed ZIP**) or `glaze channels <file> --out DIR [--packed]`. The loose form writes
+seven PNGs plus `channels.json`; the packed form writes `<Name>_channels.zip`.
+
+### 3D preview
+
+Click the **3D preview** tab above the centre area (or launch with `--view
+preview3d`). Choose Sphere, Plane or Cube and Studio or Outdoor. Drag anywhere in
+the viewport to move the light around the model; the badge under the viewport shows
+live yaw and pitch. **Reset light** returns to yaw -35, pitch 40. Rendering happens on
+a background thread, so the node graph and editor remain responsive while the preview
+updates. The normal convention follows the Live preview control (OpenGL or DirectX).
+
+### One-click presets
+
+In the Export dialog, the **Engine presets** rows have 1024, 2048 and 4096 buttons
+for Unity, Unreal and glTF. Clicking one evaluates the graph at that size and writes
+to `<destination>/<preset>/`:
+
+| Preset | Files | Normal | ORM packing |
+|---|---|---|---|
+| Unity | `T_<Name>_BaseColor.png`, `T_<Name>_Normal.png`, `T_<Name>_ORM.png`, `preset.json` | OpenGL | R=AO, G=roughness, B=metallic |
+| Unreal | `T_<Name>_BC.png`, `T_<Name>_N.png`, `T_<Name>_ORM.png`, `preset.json` | DirectX | R=AO, G=roughness, B=metallic |
+| glTF | `<name>_baseColor.png`, `<name>_normal.png`, `<name>_orm.png`, `preset.json` | OpenGL | R=occlusion, G=roughness, B=metallic |
+
+Base colour is sRGB RGB; normal and ORM are linear. Imports: Unity BaseColor sRGB,
+Normal as Normal Map, ORM linear; Unreal BC sRGB on, N as Normal Map, ORM sRGB off
+with R/G/B as Occlusion/Roughness/Metallic; glTF uses `occlusionTexture` (R) and
+`metallicRoughnessTexture` (G/B). The presets do not create engine material assets
+or meshes. The same exports are available from `glaze preset` and MCP
+`glaze_export_preset`.
+
+Presets at 2048 and 4096 use streaming evaluation, which releases intermediate node
+outputs, but the seven final maps still live in memory; allow several GiB for heavy
+presets at 4096. Packed channel ZIPs are stored without compression.
+
 ## v1.5.0 limits
 
 - The incremental cache is in-process, whole-output, bounded at 2048 entries and not used by the streaming evaluator at 2048 px and above. The measured 5.18x speedup is one uniform-value edit on a 50-node graph at 512 px on VM `m9cf4vpg13`; other edit shapes gain less.
 - Shape curves do not wrap across tile edges automatically; crossing shapes need anchor points on both edges.
 - Undo history is a 200-step snapshot stack and is not saved between sessions. The recovery file overwrites the previous autosave; it is not a version history.
 - No hardware GPU was available; editor panels were captured under Xvfb with llvmpipe. macOS and Windows binaries are CI-built and unsigned.
+
+## 14. v1.6.0 limits
+
+- No hardware GPU was available. The 3D preview and screenshots ran with Mesa llvmpipe (software Vulkan) on the GitHub Actions Ubuntu runner; hardware GPU behaviour and timing are not verified.
+- The editor 3D preview evaluates at 256 px and renders at 420 x 420, scaled to the viewport. Lighting is procedural (studio or outdoor); there are no ray-traced shadows, screen-space reflections or HDRI maps, and mesh/light settings are not saved into the `.glaze` file.
+- Packed channel ZIPs are stored, not compressed. Engine presets write PNG textures and `preset.json`; they do not create engine material assets or meshes. 4096 presets use streaming evaluation but still hold the seven final maps in memory.
+- `custom_function` evaluates one scalar expression per pixel over its two inputs; it has no loops, neighbour sampling, texture lookups, derivatives or vector/matrix values. Invalid expressions fail evaluation and appear in the error list.
+- `slope_blur` and `non_uniform_blur` are sampled blurs (samples parameter), not iterative solvers; `quantize` uses an ordered 4x4 Bayer matrix.

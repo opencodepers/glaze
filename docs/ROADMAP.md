@@ -1,6 +1,6 @@
 # Glaze roadmap
 
-Glaze is built milestone by milestone. Each heading has the form `## vX.Y.Z - Title`; the release workflow reads the title for the matching `vX.Y.Z` tag. v1.0.0 reached parity with the big material tools; v1.1.0, v1.2.0, v1.3.0, v1.4.0 and v1.5.0 continue the 1.x follow-up line.
+Glaze is built milestone by milestone. Each heading has the form `## vX.Y.Z - Title`; the release workflow reads the title for the matching `vX.Y.Z` tag. v1.0.0 reached parity with the big material tools; v1.1.0, v1.2.0, v1.3.0, v1.4.0, v1.5.0 and v1.6.0 continue the 1.x follow-up line.
 
 ## v0.1.0 - Graph core, PBR maps and CLI/MCP
 
@@ -168,9 +168,27 @@ These items remain open and are not half-built:
 - [ ] Bundle a licensed web font if Cudic wants exact Mona Sans glyphs on every OS instead of the Primer system font stack.
 - [x] Larger graph-editor gaps: flattening a layer stack into a single material and nested group editing (layers remain a live stack; groups expand at evaluation). **Nested group enter/leave and flatten shipped in v1.4.0; flattening a layer stack into one material is still open.**
 
-## v1.5.0 - Shape nodes, incremental editing and editing safety
+## v1.6.0 - Multi-channel materials, 3D preview and engine presets
 
 Shipped. This release.
+
+- **Multi-channel graphs.** `channel` nodes write base colour, roughness, metallic, height or normal channels; `Evaluation.channels` reports every channel and its source; Channel nodes override the material node in node order and a missing normal is generated from height. The inspector Channels panel shows a thumbnail, source and `Channel node` badge per channel. `glaze channels` and MCP `glaze_export_channels` export the channel set (with AO and ORM) as separate PNGs plus `channels.json` or as one packed `<name>_channels.zip`. New `--view channels`.
+- **Real 3D PBR preview.** wgpu rasterises a sphere, plane or cube with a depth buffer and a metallic-roughness PBR shader: GGX specular, Lambert diffuse, tangent-space normal mapping, roughness, metallic, AO, ACES tonemapping, a procedural studio or outdoor environment and a light set by draggable yaw/pitch. The editor 3D preview tab renders on a background worker thread with a latest-job slot so the UI does not stall; CLI `preview3d`, MCP `glaze_render_3d`, new `--view preview3d`.
+- **Export presets.** `glaze preset` and the export dialog write one-click Unity, Unreal and glTF presets at 1024, 2048 or 4096: sRGB base colour, OpenGL or DirectX normal and packed ORM (R=AO, G=roughness, B=metallic) plus `preset.json`. The dialog writes to `<destination>/<preset>/`; 2048 and 4096 use streaming evaluation.
+- **Node parity pass.** New `slope_blur`, `non_uniform_blur`, `quantize`, `custom_function` and `channel` nodes (82 built-ins); `curve`, `warp`, `histogram_scan` and `normal_from_height` remain delivered. Remaining gaps are documented in NODES.md and PARITY.md.
+- **Release bar.** Version 1.6.0, CHANGELOG, README, this roadmap, PROGRESS.md, `docs/releases/v1.6.0.md`, EVALUATION/PERFORMANCE/BENCHMARKS/EXPORT/CLI/API/USER_GUIDE, regenerated NODES and MCP references with 46 MCP tools and 82 built-in nodes, fresh dark and light Primer screenshots of the 3D preview and Channels panel, and a measured benchmark of the 3D preview and 4096 preset export with the machine named.
+
+### v1.6.0 known limits
+
+- No hardware GPU was available; 3D previews and screenshots ran on the GitHub Actions Ubuntu runner with Mesa llvmpipe (software Vulkan). macOS and Windows builds are CI-built and unsigned.
+- The 3D preview evaluates at 256 px and renders at 420x420; lighting environments are procedural and there are no ray-traced shadows, SSR or HDRI maps. The 420 px texture is scaled to the viewport.
+- Packed channel ZIPs are stored, not deflated. Engine presets write PNG textures and `preset.json` only, not `.uasset`/Unity material assets or a glTF mesh. 4096 presets use streaming evaluation but still materialise the final maps in memory.
+- `custom_function` is a scalar per-pixel expression (no loops, texture lookups, derivatives or vector types). `non_uniform_blur` samples a golden-angle disc; `slope_blur` follows the gradient direction capped by strength.
+- Still open from earlier releases: optional GPU compute with CPU fallback, cross-project plugin packs, a distributed render queue, flattening a layer stack into one material, free-form group editing and a licensed Mona Sans bundle.
+
+## v1.5.0 - Shape nodes, incremental editing and editing safety
+
+Shipped.
 
 - **Designer shape nodes.** `shape_curve` sums closed cubic bezier shapes with a threshold and an editable control-point viewport in the inspector; `flood_fill` fills connected regions from fixed seeds; `flood_fill_random` fills regions from jittered random seeds with colour and position variation; `tile_generator` adds per-tile `offset_variation` beside its existing rotation and scale variation. All are in the node library, inspector and palette with full parameter panels. Golden-image tests pin 64 px PNG renders in `crates/glaze-core/tests/golden/v150/`.
 - **Incremental evaluation.** `glaze_core::eval::IncrementalEvaluator` keys every node by resolution, seed, node id, type, parameters and upstream keys, then reuses cached outputs for nodes whose key did not change. The editor live preview uses it, so editing one branch does not recompute unrelated branches. `glaze eval --incremental` and the MCP tool `glaze_eval_incremental` report evaluated and cached counts. `scripts/bench_incremental.sh` measures a fixed 50-node graph: on VM `m9cf4vpg13` (Intel Xeon E-2386G, 4 threads, release build), 512 px, editing one uniform value recomputed 2 nodes and reused 48; median full evaluation was 141.59 ms against 27.35 ms incremental (5.18x). This is one graph on one VM, not a general claim. Preview textures are cached by project key, so panning never evaluates.

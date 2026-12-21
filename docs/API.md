@@ -152,3 +152,38 @@ Add `glaze-core = "1.1"` and `glaze-render = "1.1"` as path or git dependencies 
   generator gains `offset_variation`. Library count: 77 built-in nodes.
 - `glaze eval <file> [--incremental] [--repeat N] [--size N] [--json]` and the MCP
   tool `glaze_eval_incremental` expose the evaluator cache from the CLI and MCP.
+
+## Channels, 3D preview and presets (v1.6.0)
+
+- `glaze_core::eval::Evaluation.channels: Vec<ChannelInfo>` lists the five resolved
+  channels (`CHANNEL_NAMES = ["basecolor", "roughness", "metallic", "height", "normal"]`)
+  in canonical order. `ChannelInfo { name, source, explicit }` records where each
+  channel came from. Channel nodes override the material node per channel in node
+  order; a graph with only Channel nodes starts from neutral defaults; when height is
+  explicit and normal is not, the normal is generated from the final height.
+- `glaze_core::export::export_channel_set(&MaterialMaps, name, out_dir, packed, bit_depth, NormalConvention) -> Result<ChannelExportReport>`
+  writes seven PNGs plus `channels.json`, or one stored `<name>_channels.zip` with
+  CRC32 when `packed` is true. Reports list `ChannelFile { channel, file, channels, color_space, size }`.
+- `glaze_core::export::ExportPreset::{Unity, Unreal, Gltf}` with `parse`, `as_str`,
+  `normal_convention` and `notes`;
+  `export_preset(&MaterialMaps, name, ExportPreset, out_dir) -> Result<PresetReport>`
+  writes sRGB base colour, the preset's normal convention and packed ORM (R=AO,
+  G=roughness, B=metallic) plus `preset.json`; `preset_file_names(name, preset)` lists
+  the expected names. Reports are `PresetReport { preset, material, resolution,
+  normal_convention, files, notes, memory_path }` and `PresetFile { file, role,
+  channels, color_space, size }`.
+- `glaze_render::render_mesh_preview(&MaterialMaps, NormalConvention, Preview3dSettings, width, height) -> Result<Preview>`
+  rasterises a `PreviewMesh::{Sphere, Plane, Cube}` with a wgpu PBR pipeline (GGX,
+  normal mapping, AO, ACES) under `PreviewEnvironment::{Studio, Outdoor}` and a light
+  from `Preview3dSettings { mesh, environment, light_yaw, light_pitch }`.
+  `write_mesh_preview_png(path, maps, convention, settings, width, height)` writes a
+  PNG. `Preview` and `RenderInfo` are the existing preview types.
+- `glaze_render::PreviewMesh::parse` / `as_str` and
+  `PreviewEnvironment::parse` / `as_str` accept the CLI names `sphere`, `plane`,
+  `cube`, `studio` and `outdoor`.
+- New built-in nodes: `slope_blur`, `non_uniform_blur`, `quantize`,
+  `custom_function` and `channel` (82 built-in nodes). MCP tools:
+  `glaze_export_channels`, `glaze_export_preset`, `glaze_render_3d` (46 tools total).
+- `glaze_app::AppView::{Preview3d, Channels}` drive the new screenshot/editor views;
+  `glaze_app::export::{run_preset_export, run_channel_export}` back the export dialog
+  preset and channel-set buttons.

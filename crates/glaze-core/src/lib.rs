@@ -55,7 +55,11 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Convenience re-exports of the most used types.
 pub use error::{ErrorKind, GlazeError, Result};
-pub use eval::{evaluate, Evaluation, MaterialMaps, MAP_KEYS};
+pub use eval::{evaluate, ChannelInfo, Evaluation, MaterialMaps, CHANNEL_NAMES, MAP_KEYS};
+pub use export::{
+    export_channel_set, export_preset, preset_file_names, ChannelExportReport, ChannelFile,
+    ExportPreset, PresetFile, PresetReport,
+};
 pub use graph::{
     load_project, load_validated, parse_project_str, save_project, Connection, Layer, Node,
     PortRef, Project,

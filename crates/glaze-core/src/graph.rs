@@ -723,7 +723,8 @@ impl Project {
                     .with_node(materials[1].id.clone()),
                 );
             }
-            if materials.is_empty() {
+            let has_channel_nodes = self.nodes.iter().any(|n| n.node_type == "channel");
+            if materials.is_empty() && !has_channel_nodes {
                 let markers = [
                     "pbr_base_color",
                     "pbr_height",
@@ -738,7 +739,7 @@ impl Project {
                     .collect();
                 if present.is_empty() {
                     errors.push(GlazeError::validation(
-                        "no output node found: add a material node, or pbr_base_color/pbr_height/pbr_roughness/pbr_metallic/pbr_ao markers",
+                        "no output node found: add a material node, Channel nodes, or pbr_base_color/pbr_height/pbr_roughness/pbr_metallic/pbr_ao markers",
                     ).with_subject("graph"));
                 } else {
                     for m in markers {

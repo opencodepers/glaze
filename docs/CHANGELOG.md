@@ -2,6 +2,31 @@
 
 All notable changes to Glaze are documented here. The format follows Keep a Changelog and the project uses semantic versioning. The release workflow publishes the section for the tagged version as the GitHub release body.
 
+## [1.6.0] - 2026-12-21
+
+Multi-channel graphs, a real wgpu 3D PBR preview, one-click Unity/Unreal/glTF presets and a Substance Designer parity pass.
+
+### Added
+
+- **Multi-channel graphs.** New `channel` node writes one input image into a named output channel (`basecolor`, `roughness`, `metallic`, `height`, `normal`). `Evaluation.channels` resolves the five channels in canonical order with the source of each; Channel nodes override the material node per channel in node order, and a graph made only of Channel nodes starts from neutral defaults. When height is written and no normal channel is set, the normal is generated from the final height. The inspector has a **Channels panel** with a thumbnail, source label and `Channel node` badge per channel (click a row to show it in the 2x2 tiled preview). `glaze channels <file> --out DIR [--packed] [--bit-depth 8|16] [--normal opengl|directx] [--size N] [--json]` and MCP `glaze_export_channels` export base colour, roughness, metallic, height, normal, AO and ORM as separate PNGs with `channels.json`, or as one stored `<name>_channels.zip` with CRC32. 2D preview and PNG map export are unchanged. New `--view channels`.
+- **Real 3D PBR preview.** `glaze_render::render_mesh_preview` rasterises the channel set on a sphere, plane or cube with wgpu, a depth buffer and a metallic-roughness PBR shader: GGX specular, Lambert diffuse, tangent-space normal mapping, roughness, metallic, AO, ACES tonemapping, a studio environment (key, fill, rim and softbox reflections) and an outdoor environment (sky dome, horizon haze, ground, sun). The editor has a **3D preview** centre tab with mesh and environment selectors, a draggable light (yaw/pitch), reset-light action and adapter readout; rendering runs on a background worker thread with a latest-job slot, so edits and light drags never stall the UI. CLI `glaze preview3d <file> --out PNG [--mesh sphere|plane|cube] [--env studio|outdoor] [--light-yaw DEG] [--light-pitch DEG] [--preview-size N] [--normal ...] [--size N] [--json]`, MCP `glaze_render_3d`, and new `--view preview3d`. The existing 2D lit preview and thumbnail path are kept.
+- **One-click export presets.** `glaze_core::export::export_preset` and `glaze preset <file> --out DIR --preset unity|unreal|gltf [--size 1024|2048|4096] [--name NAME] [--json]` write base colour (sRGB RGB), normal (OpenGL for Unity/glTF, DirectX for Unreal) and packed ORM (linear RGB: R=AO, G=roughness, B=metallic) plus `preset.json` with file roles, colour spaces, normal convention and memory path. Unity writes `T_<Name>_BaseColor/Normal/ORM.png`; Unreal writes `T_<Name>_BC/N/ORM.png`; glTF writes `<name>_baseColor/normal/orm.png`. The export dialog has one-click Unity/Unreal/glTF buttons for 1024, 2048 and 4096, writing to `<destination>/<preset>/`, plus a channel-set export button (loose or packed ZIP). Sizes of 2048 and 4096 use the existing streaming evaluator (`evaluate_auto`) that releases intermediates; 4096 stays a normal synchronous export and needs several GiB for heavy presets. MCP `glaze_export_preset`.
+- **Node parity pass against Substance Designer.** Five new built-ins (82 total): `slope_blur` (directional or gradient-following slope smear with radius, samples, direction, strength), `non_uniform_blur` (disc blur whose radius varies per pixel from an optional mask, with min radius), `quantize` (discrete steps with ordered 4x4 Bayer dither), `custom_function` (per-pixel scalar expression over `x`, `y` (input A/B), `u`, `v`, `pi` with `+ - * / % ^`, unary minus, `sin cos tan abs sqrt floor ceil frac log exp min max pow step smoothstep clamp`), and `channel`. Already present and documented as delivered: `curve`, `warp`/`warp_color`, `histogram_scan`, `normal_from_height`, `map_splitter`. Remaining gaps (for example flood-fill variants beyond the existing pair, spline/polygon/arc tooling beyond the current shape set, FX-Map-style iterators, dedicated PBR utilities and pixel-processor scripting) are listed in the node reference and parity matrix.
+- **CLI and MCP.** New `glaze channels`, `glaze preset` and `glaze preview3d` commands; MCP tools `glaze_export_channels`, `glaze_export_preset` and `glaze_render_3d` (46 tools total). `glaze nodes` lists 82 built-in nodes.
+- **Docs, screenshots and tests.** New [PROGRESS.md](PROGRESS.md) and [releases/v1.6.0.md](releases/v1.6.0.md); updated README, ROADMAP, PARITY, EXPORT, CLI, API, EVALUATION, PERFORMANCE, BENCHMARKS, USER_GUIDE; regenerated NODES and MCP references; fresh dark and light Primer screenshots `editor-preview3d-dark.png`, `editor-preview3d-light.png`, `editor-channels-dark.png` and `editor-channels-light.png`; new `crates/glaze-core/tests/v160_features.rs` plus renderer WGSL validation and async 3D preview tests.
+
+### Measured
+
+- see benchmarks/preview3d-v1.6.0.json (measured on the GitHub Actions Ubuntu runner; see docs/BENCHMARKS.md)
+
+### Known limits
+
+- No hardware GPU was available: 3D previews were rendered with Mesa llvmpipe (software Vulkan) on the GitHub Actions Ubuntu runner. macOS and Windows builds are CI-built and unsigned.
+- The 3D preview evaluates the channel set at 256 px and renders to a 420x420 texture; it has no ray-traced shadows, screen-space reflections or image-based HDRI maps. Studio and outdoor environments are procedural.
+- Channel-set packed ZIPs are stored (no deflate); engine presets write PNG textures and `preset.json`, not Unity/Unreal material assets and no glTF mesh. 4096 presets use streaming evaluation but still hold the seven final maps in memory.
+- `custom_function` is scalar per pixel and samples only its two inputs at the current pixel; it has no loops, texture lookups, derivatives or vector/matrix types.
+- Still open from earlier releases: optional GPU compute with CPU fallback, cross-project plugin packs, a distributed render queue, flattening a layer stack into one material, free-form group editing, and an optional licensed Mona Sans bundle.
+
 ## [1.5.0] - 2026-12-21
 
 Shape nodes for Designer-style workflows, incremental evaluation and editing safety.

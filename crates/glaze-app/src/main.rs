@@ -10,7 +10,7 @@ use std::path::PathBuf;
 
 fn usage() -> String {
     format!(
-        "glaze-app {}\n\nNative interactive editor for Glaze: node canvas, layers panel, parameter\ninspector, live lit and 2x2 tiled previews, export dialog and linked error list.\n\nUSAGE:\n  glaze-app [OPTIONS]\n\nOPTIONS:\n  --open <FILE>        Open a .glaze project\n  --preset <ID>        Start from a built-in preset (or 'starter')\n  --view <NAME>        Initial state for tests/screenshots: open, edit, export, errors, layers, post, groups, plugins, packs, library, batch, settings
+        "glaze-app {}\n\nNative interactive editor for Glaze: node canvas, layers panel, parameter\ninspector, live lit and 2x2 tiled previews, export dialog and linked error list.\n\nUSAGE:\n  glaze-app [OPTIONS]\n\nOPTIONS:\n  --open <FILE>        Open a .glaze project\n  --preset <ID>        Start from a built-in preset (or 'starter')\n  --view <NAME>        Initial state for tests/screenshots: open, edit, export, errors, layers, post, groups, plugins, packs, library, batch, history, shape, settings, preview3d, channels
   --theme <MODE>       Appearance override: system (default), light or dark
   --library-source <DIR>  Library source folder for the Library panel
   --library-dir <DIR>     Library cache folder (default .glaze-library)
@@ -64,7 +64,7 @@ fn parse_args(args: &[String]) -> Result<Option<AppOptions>, String> {
                 let value = next("--view")?;
                 options.view = AppView::parse(&value).ok_or_else(|| {
                     format!(
-                        "unknown --view '{value}': use open, edit, export, errors, layers, post, groups, plugins, library, batch or settings"
+                        "unknown --view '{value}': use open, edit, export, errors, layers, post, groups, plugins, library, batch, history, shape, settings, preview3d or channels"
                     )
                 })?;
             }
@@ -104,7 +104,11 @@ fn parse_args(args: &[String]) -> Result<Option<AppOptions>, String> {
         i += 1;
     }
     if options.screenshot.is_some() && !frames_set {
-        options.frames = 45;
+        options.frames = if options.view == AppView::Preview3d {
+            400
+        } else {
+            45
+        };
     }
     Ok(Some(options))
 }

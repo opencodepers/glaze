@@ -1061,6 +1061,34 @@ const FILTERS: &[NodeSpec] = &[
             pf("strength", 0.1, 8.0, 2.0, "Edge gain."),
         ],
     },
+    NodeSpec {
+        id: "slope_blur",
+        category: NodeCategory::Filter,
+        doc: "Slope blur: smears pixels along the wrapped slope of the input height, so soft transitions follow ridges and valleys. Direction can follow the slope, the horizontal axis or the vertical axis. Uses wrap-around sampling so the result tiles.",
+        inputs: &[input("in", DataType::Gray, false, "Height or mask to blur along its slope.")],
+        outputs: &[output("out", DataType::Gray, "Slope-blurred value.")],
+        params: &[
+            pf("radius", 0.1, 64.0, 8.0, "Streak half-length in pixels at 512 px."),
+            pi("samples", 2, 33, 9, "Number of taps along the slope."),
+            pe("direction", &["slope", "horizontal", "vertical"], "slope", "Direction to smear along."),
+            pf("strength", 0.0, 4.0, 1.0, "Multiplier for the measured slope before normalising."),
+        ],
+    },
+    NodeSpec {
+        id: "non_uniform_blur",
+        category: NodeCategory::Filter,
+        doc: "Non-uniform blur: a wrapped disc blur whose radius follows an optional mask, so some areas stay sharp while others blur. Without a mask every pixel uses the full radius. Deterministic disc taps keep the result tileable.",
+        inputs: &[
+            input("in", DataType::Gray, false, "Image to blur."),
+            input("mask", DataType::Gray, true, "Optional blur amount field; 0 keeps the input sharp, 1 uses the full radius."),
+        ],
+        outputs: &[output("out", DataType::Gray, "Non-uniformly blurred value.")],
+        params: &[
+            pf("radius", 0.1, 64.0, 6.0, "Maximum blur radius in pixels at 512 px."),
+            pi("samples", 4, 64, 16, "Number of disc taps inside the radius."),
+            pf("min_radius", 0.0, 1.0, 0.0, "Blur fraction kept where the mask is zero."),
+        ],
+    },
 ];
 
 const ADJUSTMENTS: &[NodeSpec] = &[
@@ -1134,6 +1162,28 @@ const ADJUSTMENTS: &[NodeSpec] = &[
         inputs: &[input("in", DataType::Gray, false, "Input value.")],
         outputs: &[output("out", DataType::Gray, "Posterised value.")],
         params: &[pi("steps", 2, 64, 6, "Number of output levels.")],
+    },
+    NodeSpec {
+        id: "quantize",
+        category: NodeCategory::Adjustment,
+        doc: "Quantize: reduces a grayscale value to a chosen number of evenly spaced levels with optional ordered dithering. Use it for stepped masks, pixel-art looks and controlled height bands.",
+        inputs: &[input("in", DataType::Gray, false, "Input value.")],
+        outputs: &[output("out", DataType::Gray, "Quantized value.")],
+        params: &[
+            pi("steps", 2, 64, 8, "Number of output levels."),
+            pf("dither", 0.0, 1.0, 0.0, "Ordered dither strength in level units; 0 gives clean bands."),
+        ],
+    },
+    NodeSpec {
+        id: "custom_function",
+        category: NodeCategory::Adjustment,
+        doc: "Custom function: evaluates a small arithmetic expression per pixel. Variables: x (input), y (optional second input, default 0.5), u and v (tile coordinates), pi. Operators: + - * / % ^ and parentheses. Functions: sin, cos, tan, abs, sqrt, floor, ceil, frac, clamp(a,b,c), min(a,b), max(a,b), pow(a,b), smoothstep(a,b,c), step(a,b), log, exp. The result is clamped to 0..1.",
+        inputs: &[
+            input("in", DataType::Gray, false, "Input value bound to x."),
+            input("b", DataType::Gray, true, "Optional second value bound to y; unconnected uses 0.5."),
+        ],
+        outputs: &[output("out", DataType::Gray, "Expression result, clamped to 0..1.")],
+        params: &[pt("expression", "clamp(x * 1.15 + 0.1 * sin(x * 12.566), 0, 1)", "Expression using x, y, u, v and pi.")],
     },
 ];
 
@@ -1436,6 +1486,14 @@ const PBR: &[NodeSpec] = &[
             pf("radius", 1.0, 128.0, 8.0, "Blur radius in pixels at 512 px."),
             pf("intensity", 0.1, 16.0, 3.0, "Darkening strength in concave areas."),
         ],
+    },
+    NodeSpec {
+        id: "channel",
+        category: NodeCategory::Pbr,
+        doc: "Channel output: writes its input into a named material channel (base colour, roughness, metallic, height or normal). Use several Channel nodes to build a multi-channel graph without a material node. An explicit material node still supplies channels that no Channel node overrides. Missing normal is generated from the final height.",
+        inputs: &[input("in", DataType::Color, false, "Value written into the selected channel. Gray inputs are promoted.")],
+        outputs: &[],
+        params: &[pe("channel", &["basecolor", "roughness", "metallic", "height", "normal"], "basecolor", "Target material channel.")],
     },
     NodeSpec {
         id: "material",
@@ -1898,6 +1956,17 @@ pub fn node_example(id: &str) -> Option<&'static str> {
             r##"{"id":"finish","type":"tonemap","params":{"exposure":0.2,"mode":"aces","saturation":0.95}}"##
         }
         "map_splitter" => r##"{"id":"maps","type":"map_splitter","params":{"normal_strength":4}}"##,
+        "slope_blur" => {
+            r##"{"id":"slope_soft","type":"slope_blur","params":{"radius":8,"samples":9,"direction":"slope","strength":1.0}}"##
+        }
+        "non_uniform_blur" => {
+            r##"{"id":"variable_soft","type":"non_uniform_blur","params":{"radius":6,"samples":16,"min_radius":0.0}}"##
+        }
+        "quantize" => r##"{"id":"bands","type":"quantize","params":{"steps":8,"dither":0.0}}"##,
+        "custom_function" => {
+            r##"{"id":"custom","type":"custom_function","params":{"expression":"clamp(x * 1.15 + 0.1 * sin(x * 12.566), 0, 1)"}}"##
+        }
+        "channel" => r##"{"id":"base_channel","type":"channel","params":{"channel":"basecolor"}}"##,
         _ => return None,
     })
 }
@@ -2010,6 +2079,15 @@ pub fn node_reference_markdown(version: &str) -> String {
             }
         }
     }
+    out.push_str("\n## Substance Designer parity and remaining gaps\n\n");
+    out.push_str("This section is generated with the node reference so the gaps stay next to the library. It compares the built-in node set with Adobe Substance 3D Designer's node list using published documentation only; no Substance graph format or `.sbs` file is imported.\n\n");
+    out.push_str("Delivered Designer-style nodes in this library: `curve`, `warp` and `warp_color`, `slope_blur`, `non_uniform_blur`, `histogram_scan`, `quantize`, `custom_function`, `normal_from_height`, `blur`, `directional_blur`, `sharpen`, `levels`, `threshold`, `gradient_map`, `blend`, `invert`, `transform`, `tile_generator`, `shape_curve`, `flood_fill`, `flood_fill_random`, `map_splitter` and the PBR outputs including `channel`.\n\n");
+    out.push_str("Remaining gaps after v1.6.0 (open, not stubs):\n\n");
+    out.push_str("- FX-Map-style iterator graphs (repeat/while maps), spline and polygon tooling beyond the current shape and scatter nodes, and the full Designer shape primitive library.\n");
+    out.push_str("- Dedicated PBR utility nodes such as bent normals, curvature baking, thickness maps, ambient occlusion from arbitrary meshes and normal-to-height conversion.\n");
+    out.push_str("- Pixel-processor scripting: `custom_function` evaluates one scalar expression per pixel over its two inputs at the current pixel, without loops, vector/matrix types, neighbour lookups, texture sampling or derivatives.\n");
+    out.push_str("- Procedural 3D/volumetric nodes, mesh/height-to-normal baking beyond `normal_from_height` and `ao_from_height`, and Substance's built-in graph/asset library (Glaze ships 26 presets and preset packs instead).\n");
+    out.push_str("- Substance's `.sbs`/`.sbsar` formats are proprietary and not supported; Glaze uses its documented `.glaze` v3 format.\n");
     out
 }
 
@@ -2064,6 +2142,11 @@ mod tests {
                 "color_grade",
                 "tonemap",
                 "map_splitter",
+                "slope_blur",
+                "non_uniform_blur",
+                "quantize",
+                "custom_function",
+                "channel",
             ]
             .contains(&s.id)
             {
@@ -2074,7 +2157,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(specs.len(), 77, "node count");
+        assert_eq!(specs.len(), 82, "node count");
     }
 
     #[test]
@@ -2154,6 +2237,11 @@ mod tests {
             "color_grade",
             "tonemap",
             "map_splitter",
+            "slope_blur",
+            "non_uniform_blur",
+            "quantize",
+            "custom_function",
+            "channel",
         ] {
             assert!(node_spec(id).is_some(), "missing node type {id}");
         }

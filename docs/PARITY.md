@@ -1,6 +1,6 @@
 # Parity matrix
 
-This matrix compares Glaze 1.1.0 with established material authoring tools using **published documentation only**. `Documented` means the linked official documentation describes the capability (with the scope in the cell). `Unknown` means this review did not verify the capability in published documentation; it is **not** a claim that the tool lacks it. No speed comparison is made, and no performance numbers for other tools are reproduced.
+This matrix compares Glaze 1.6.0 with established material authoring tools using **published documentation only**. `Documented` means the linked official documentation describes the capability (with the scope in the cell). `Unknown` means this review did not verify the capability in published documentation; it is **not** a claim that the tool lacks it. No speed comparison is made, and no performance numbers for other tools are reproduced.
 
 Sources reviewed (official documentation entry points, December 2026):
 
@@ -15,22 +15,24 @@ Glaze claims are backed by this repository's docs, tests and fixtures.
 
 | Capability | Glaze 1.1.0 | Blender | Substance 3D Designer | Material Maker | ArmorPaint |
 |---|---|---|---|---|---|
-| Node-graph procedural material authoring | Documented — 74 built-in tileable nodes in eight categories ([NODES.md](NODES.md)) | Documented (shader node editor) | Documented (node graphs) | Documented (node-based PBR materials) | Unknown |
+| Node-graph procedural material authoring | Documented — 82 built-in tileable nodes in eight categories ([NODES.md](NODES.md)), including v1.6.0 slope blur, non-uniform blur, quantize and custom function | Documented (shader node editor) | Documented (node graphs) | Documented (node-based PBR materials) | Unknown |
 | Tileable / seamless map generation | Documented (`tile-check`, seamless eval) | Documented (procedural shader nodes; baking) | Documented (procedural graphs) | Documented (tileable textures) | Unknown |
 | PBR map outputs (basecolour, height, normal, roughness, metallic, AO, ORM) | Documented ([FORMAT.md](FORMAT.md)) | Documented (shader/bake outputs) | Documented (PBR map export) | Documented (PBR maps) | Unknown |
 | 8/16-bit PNG plus EXR/TIFF export | Documented ([EXPORT.md](EXPORT.md)) | Documented (render/bake formats) | Unknown | Unknown | Unknown |
-| Engine-specific export presets (Unity, Unreal, glTF, USD, generic) | Documented ([EXPORT.md](EXPORT.md)) | Unknown | Unknown | Unknown | Unknown |
+| Engine-specific export presets (Unity, Unreal, glTF, USD, generic) | Documented — one-click Unity/Unreal/glTF presets at 1024/2048/4096 with base colour, normal and packed ORM ([EXPORT.md](EXPORT.md)) | Unknown | Unknown | Unknown | Unknown |
 | Material layer stack with blend modes and masks | Documented ([GROUPS.md](GROUPS.md) links layers; format v2) | Unknown (node trees, not a layer stack) | Unknown | Unknown | Documented (paint layers) |
 | Reusable node groups with exposed ports/parameters | Documented ([GROUPS.md](GROUPS.md)) | Documented (node groups) | Unknown | Unknown | Unknown |
 | Declarative data-only plugins (no native code) | Documented — 1 JSON node spec ([PLUGINS.md](PLUGINS.md)) | Unknown | Unknown | Unknown | Unknown |
 | Saved format with published spec and lossless version migration | Documented — stable v3, v1/v2 migration ([FORMAT.md](FORMAT.md), [MIGRATION.md](MIGRATION.md)) | Documented (`.blend` versions are documented; migration paths vary) | Unknown | Unknown | Unknown |
 | Local material library with thumbnails, search, ratings, favourites, portable packs and watch folders | Documented ([LIBRARY.md](LIBRARY.md)) | Unknown | Unknown | Unknown | Unknown |
 | Batch jobs with parallel workers, report, resume by job id, per-job logs and progress | Documented ([BATCH.md](BATCH.md)) | Documented (command-line batch rendering; resume/log details Unknown) | Unknown | Unknown | Unknown |
-| Native desktop editor with node canvas, layers, groups, library and batch panels | Documented; run under Xvfb + llvmpipe only ([USER_GUIDE.md](USER_GUIDE.md)) | Documented (desktop UI) | Documented (desktop UI) | Documented (desktop UI) | Documented (desktop UI) |
+| Native desktop editor with node canvas, 3D preview, Channels panel, layers, groups, library and batch panels | Documented; run under Xvfb + llvmpipe only ([USER_GUIDE.md](USER_GUIDE.md)) | Documented (desktop UI) | Documented (desktop UI) | Documented (desktop UI) | Documented (desktop UI) |
 | Linux editor package (`.deb` inside Linux archive) | Documented; package built/inspected, not installed here | Unknown | Unknown | Unknown | Unknown |
 | Command-line interface | Documented ([CLI.md](CLI.md)) | Documented (command line) | Unknown | Unknown | Unknown |
-| Built-in MCP server for AI/tool clients (42 tools) | Documented ([MCP.md](MCP.md)) | Unknown | Unknown | Unknown | Unknown |
+| Built-in MCP server for AI/tool clients (46 tools) | Documented ([MCP.md](MCP.md)) | Unknown | Unknown | Unknown | Unknown |
 | Rust library API | Documented ([API.md](API.md)) | Unknown (Python API documented) | Unknown | Unknown | Unknown |
+| Multi-channel output graphs (base colour, roughness, metallic, height, normal) | Documented — Channel node, Channels panel, normal from height, channel-set ZIP ([USER_GUIDE.md](USER_GUIDE.md), [EXPORT.md](EXPORT.md)) | Unknown | Documented (PBR map outputs) | Unknown | Unknown |
+| Real 3D mesh preview with PBR shading and draggable light | Documented — wgpu sphere/plane/cube, studio/outdoor environments, background worker ([USER_GUIDE.md](USER_GUIDE.md)) | Documented (3D viewport/shader preview) | Documented (3D view) | Unknown | Unknown |
 | Headless CPU evaluation without a GPU | Documented (maps, export, library, batch, migration) | Documented (background/CPU rendering; shader evaluation details Unknown) | Unknown | Unknown | Unknown |
 | Optional GPU compute path for material evaluation | **Not shipped** (after v1.1.0) | Unknown | Unknown | Unknown | Unknown |
 | Multi-threaded evaluation inside one job | Documented — independent graph nodes on CPU threads; serial chains stay serial ([API.md](API.md), [PERFORMANCE.md](PERFORMANCE.md)) | Unknown | Unknown | Unknown | Unknown |
@@ -55,7 +57,9 @@ Compact HTML-ready table for the website (copy as-is; the same statuses as above
 <table>
   <thead><tr><th>Feature</th><th>Glaze</th><th>Blender</th><th>Substance 3D Designer</th><th>Material Maker</th><th>ArmorPaint</th></tr></thead>
   <tbody>
-    <tr><td>Node-graph procedural materials</td><td>Yes (74 nodes)</td><td>Documented</td><td>Documented</td><td>Documented</td><td>Unknown</td></tr>
+    <tr><td>Node-graph procedural materials</td><td>Yes (82 nodes)</td><td>Documented</td><td>Documented</td><td>Documented</td><td>Unknown</td></tr>
+    <tr><td>Multi-channel graphs (base colour, roughness, metallic, height, normal)</td><td>Yes</td><td>Unknown</td><td>Documented</td><td>Unknown</td><td>Unknown</td></tr>
+    <tr><td>Real 3D mesh preview (wgpu PBR, draggable light)</td><td>Yes (llvmpipe only; no hardware GPU verified)</td><td>Documented</td><td>Documented</td><td>Unknown</td><td>Unknown</td></tr>
     <tr><td>PBR map export</td><td>Yes (7 maps, 8/16-bit, EXR/TIFF)</td><td>Documented</td><td>Documented</td><td>Documented</td><td>Unknown</td></tr>
     <tr><td>Engine presets (Unity, Unreal, glTF, USD)</td><td>Yes</td><td>Unknown</td><td>Unknown</td><td>Unknown</td><td>Unknown</td></tr>
     <tr><td>Material layers</td><td>Yes</td><td>Unknown</td><td>Unknown</td><td>Unknown</td><td>Documented</td></tr>
@@ -66,7 +70,7 @@ Compact HTML-ready table for the website (copy as-is; the same statuses as above
     <tr><td>Batch: parallel workers, resume, logs, progress</td><td>Yes</td><td>Documented (batch rendering)</td><td>Unknown</td><td>Unknown</td><td>Unknown</td></tr>
     <tr><td>Desktop editor</td><td>Yes (Xvfb/llvmpipe only; macOS/Windows built, not launched)</td><td>Documented</td><td>Documented</td><td>Documented</td><td>Documented</td></tr>
     <tr><td>CLI</td><td>Yes</td><td>Documented</td><td>Unknown</td><td>Unknown</td><td>Unknown</td></tr>
-    <tr><td>MCP server</td><td>Yes (42 tools)</td><td>Unknown</td><td>Unknown</td><td>Unknown</td><td>Unknown</td></tr>
+    <tr><td>MCP server</td><td>Yes (46 tools)</td><td>Unknown</td><td>Unknown</td><td>Unknown</td><td>Unknown</td></tr>
     <tr><td>Headless CPU map evaluation</td><td>Yes</td><td>Documented</td><td>Unknown</td><td>Unknown</td><td>Unknown</td></tr>
     <tr><td>Multi-threaded inside-job evaluation</td><td>Yes (independent graph nodes; serial chains stay serial)</td><td>Unknown</td><td>Unknown</td><td>Unknown</td><td>Unknown</td></tr>
     <tr><td>GPU compute material evaluation</td><td>Not shipped (after v1.1.0)</td><td>Unknown</td><td>Unknown</td><td>Unknown</td><td>Unknown</td></tr>

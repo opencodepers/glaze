@@ -116,7 +116,11 @@ for spec in \
   "editor-batch:brick_wall:batch:" \
   "editor-packs:brick_wall:packs:" \
   "editor-shape:brick_wall:shape:" \
-  "editor-history:brick_wall:history:"; do
+  "editor-history:brick_wall:history:" \
+  "editor-preview3d-dark:engine_trim:preview3d:dark" \
+  "editor-preview3d-light:engine_trim:preview3d:light" \
+  "editor-channels-dark:engine_trim:channels:dark" \
+  "editor-channels-light:engine_trim:channels:light"; do
   IFS=: read -r name preset view theme <<< "$spec"
   echo "-- ${name}.png (preset ${preset}, view ${view}${theme:+, theme ${theme}})"
   if [ -n "$theme" ]; then
@@ -132,4 +136,4 @@ done
 # Keep the generated batch report and outputs out of the repository tree.
 rm -f examples/batch/batch-report.json
 rm -rf batch-out examples/batch/batch-logs "$LIB_CACHE" "$STATE_DIR"
-echo "Editor screenshots built: editor-open.png, editor-light.png, editor-dark.png, editor-node-edit.png, editor-export.png, editor-export-panel.png, editor-errors.png, editor-masks.png, editor-scatter.png, editor-layers.png, editor-post.png, editor-groups.png, editor-plugins.png, editor-library.png, editor-batch.png, editor-packs.png, editor-shape.png, editor-history.png"
+echo "Editor screenshots built: editor-open.png, editor-light.png, editor-dark.png, editor-node-edit.png, editor-export.png, editor-export-panel.png, editor-errors.png, editor-masks.png, editor-scatter.png, editor-layers.png, editor-post.png, editor-groups.png, editor-plugins.png, editor-library.png, editor-batch.png, editor-packs.png, editor-shape.png, editor-history.png, editor-preview3d-dark.png, editor-preview3d-light.png, editor-channels-dark.png, editor-channels-light.png"

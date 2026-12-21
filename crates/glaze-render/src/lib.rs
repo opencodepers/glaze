@@ -20,6 +20,11 @@ use glaze_core::export::NormalConvention;
 use glaze_core::image::Image;
 use std::sync::mpsc;
 
+pub mod p3d;
+pub use p3d::{
+    render_mesh_preview, write_mesh_preview_png, Preview3dSettings, PreviewEnvironment, PreviewMesh,
+};
+
 const SHADER: &str = r#"
 struct VsOut {
     @builtin(position) pos: vec4<f32>,
@@ -603,5 +608,12 @@ mod tests {
         assert!(SHADER.contains("fn vs_main"));
         assert!(SHADER.contains("fn fs_main"));
         assert!(SHADER.contains("distribution_ggx"));
+    }
+
+    #[test]
+    fn mesh_shader_is_wgsl_with_named_entries() {
+        assert!(p3d::SHADER.contains("fn vs_main"));
+        assert!(p3d::SHADER.contains("fn fs_main"));
+        assert!(p3d::SHADER.contains("environment"));
     }
 }

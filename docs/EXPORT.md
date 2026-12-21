@@ -293,3 +293,55 @@ tests and showcase.
   import, and no node graph reconstruction from imported textures.
 - No multi-material, UDIM, texture arrays, virtual textures, KTX2/Basis or DDS output.
 - `glaze export` does not render lit or tiled previews and needs no GPU.
+
+## One-click engine presets (v1.6.0)
+
+`glaze preset <file> --out DIR --preset unity|unreal|gltf [--size N] [--name NAME]`,
+the export dialog **Engine presets** buttons (1024, 2048, 4096) and MCP
+`glaze_export_preset` write exactly these files plus `preset.json`:
+
+| Preset | Base colour (sRGB RGB) | Normal | Packed ORM (linear RGB) |
+|---|---|---|---|
+| Unity | `T_<Name>_BaseColor.png` | `T_<Name>_Normal.png`, OpenGL (green up) | `T_<Name>_ORM.png`: R=AO, G=roughness, B=metallic |
+| Unreal | `T_<Name>_BC.png` | `T_<Name>_N.png`, DirectX (green down) | `T_<Name>_ORM.png`: R=AO, G=roughness, B=metallic |
+| glTF | `<name>_baseColor.png` | `<name>_normal.png`, OpenGL | `<name>_orm.png`: R=occlusion, G=roughness, B=metallic |
+
+`preset.json` records `preset`, `material`, `resolution`, `normal_convention`,
+`files` (file, role, channels, color_space, size), `notes` and `memory_path`.
+The export dialog writes into `<destination>/<preset>/`; the CLI writes into `--out`.
+The presets are texture sets, not Unity materials, Unreal `.uasset` files or glTF
+meshes. Unity's HDRP MaskMap (R=metallic, G=AO, B=detail, A=smoothness) is not
+repacked; split ORM by hand if a project uses HDRP's mask layout.
+
+Sizes 2048 and 4096 call `evaluate_auto`, which uses streaming evaluation and drops
+intermediate node outputs; 4096 still materialises the seven final maps, tiled
+preview buffers and PNG encoding. On memory-limited machines use `--size 2048` or
+lower. Presets are PNG only (base colour and ORM 8-bit, normal 8-bit); the general
+`glaze export` path remains available for 16-bit PNG, EXR and TIFF.
+
+## Channel sets (v1.6.0)
+
+`glaze channels <file> --out DIR` and MCP `glaze_export_channels` export the resolved
+channel set. Loose output:
+
+- `basecolor.png` (sRGB RGB, 8-bit)
+- `roughness.png`, `metallic.png`, `height.png`, `normal.png`, `ao.png`, `orm.png`
+  (linear; data channels use `--bit-depth 8|16`; normal uses the selected convention)
+- `channels.json` with format `glaze-channels`, version 1, material, resolution,
+  normal convention, data depth and each file's channel description
+
+`--packed` writes one stored (uncompressed) `<Name>_channels.zip` with CRC32
+containing the same eight entries and writes no loose files. Channel source labels
+(`material node`, `channel node`, `generated from height`) are returned by the CLI
+`--json` output and shown in the editor Channels panel.
+
+## Tiled 4096 path
+
+For large outputs Glaze uses the existing streaming evaluator at 2048 px and above:
+it evaluates node waves and releases intermediate images that no later node needs,
+pinning only the material/Channel inputs. It is bit-identical to full evaluation
+and is shared by `glaze render`, `glaze export`, `glaze preset`, `glaze channels`
+and the editor export dialog. It is not tile-based output: the final seven maps are
+held at full resolution before PNG encoding, so a heavy 21-node preset at 4096 can
+need several GiB. There is no separate tiled file writer; reduce `--size` on a
+memory-limited machine. See [PERFORMANCE.md](PERFORMANCE.md) for the measured 4K run.

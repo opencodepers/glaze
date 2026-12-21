@@ -20,7 +20,7 @@ use glaze_core::batch::{
     self, BatchJob, BatchJobFile, BatchJobStatus, BatchProgress, BatchReport, BatchRunOptions,
 };
 use glaze_core::color::{parse_hex, to_hex};
-use glaze_core::eval::{EvalStats, IncrementalEvaluator};
+use glaze_core::eval::{evaluate_auto, EvalStats, IncrementalEvaluator};
 use glaze_core::export::{normal_for_convention, NormalConvention};
 use glaze_core::graph::{load_project, save_project, Node, PortRef, Project};
 use glaze_core::groups::{self, GROUP_NODE_TYPE};
@@ -36,12 +36,13 @@ use glaze_core::plugins::{
 };
 use glaze_core::presets::{load_preset, starter_project, PRESETS};
 use glaze_core::MAP_KEYS;
+use glaze_render::{Preview3dSettings, PreviewEnvironment, PreviewMesh};
 use serde_json::{json, Value as Json};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 
 /// Starting screen state used by the screenshot and smoke runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,6 +61,8 @@ pub enum AppView {
     History,
     Shape,
     Settings,
+    Preview3d,
+    Channels,
 }
 
 impl AppView {
@@ -79,6 +82,8 @@ impl AppView {
             "history" | "recent" | "autosave" => Some(AppView::History),
             "shape" | "curve" | "shape-curve" => Some(AppView::Shape),
             "settings" | "appearance" => Some(AppView::Settings),
+            "preview3d" | "preview-3d" | "3d" | "3d-preview" => Some(AppView::Preview3d),
+            "channels" | "channel-set" => Some(AppView::Channels),
             _ => None,
         }
     }
@@ -99,6 +104,8 @@ impl AppView {
             AppView::History => "history",
             AppView::Shape => "shape",
             AppView::Settings => "settings",
+            AppView::Preview3d => "preview3d",
+            AppView::Channels => "channels",
         }
     }
 }
@@ -161,18 +168,129 @@ pub struct RunStatus {
     pub error: Option<String>,
 }
 
+struct ChannelPreview {
+    name: String,
+    label: &'static str,
+    texture: egui::TextureHandle,
+    source: String,
+    explicit: bool,
+}
+
 #[derive(Default)]
 struct PreviewState {
     lit: Option<egui::TextureHandle>,
     tiled: Option<egui::TextureHandle>,
-    key: Option<(Project, String, Option<usize>)>,
+    key: Option<(Project, String, Option<usize>, NormalConvention)>,
     eval_error: Option<Problem>,
     lit_error: Option<String>,
     info: Option<String>,
     software: bool,
     eval_res: usize,
+    channels: Vec<ChannelPreview>,
     inc: IncrementalEvaluator,
     stats: EvalStats,
+}
+
+/// Identity of one requested 3D preview render. Floats are stored in tenths so the
+/// key is exact and comparable.
+#[derive(Clone, PartialEq)]
+struct Preview3dKey {
+    project: Project,
+    convention: NormalConvention,
+    mesh: PreviewMesh,
+    environment: PreviewEnvironment,
+    yaw_tenths: i32,
+    pitch_tenths: i32,
+}
+
+struct Preview3dJob {
+    key: Preview3dKey,
+    project: Project,
+    convention: NormalConvention,
+    settings: Preview3dSettings,
+    size: usize,
+}
+
+struct Preview3dImage {
+    image: Image,
+    info: String,
+    software: bool,
+}
+
+struct Preview3dResult {
+    key: Preview3dKey,
+    outcome: std::result::Result<Preview3dImage, String>,
+}
+
+#[derive(Default)]
+struct Preview3dShared {
+    job: Mutex<Option<Preview3dJob>>,
+    result: Mutex<Option<Preview3dResult>>,
+    cv: Condvar,
+}
+
+struct Preview3dState {
+    settings: Preview3dSettings,
+    shared: Arc<Preview3dShared>,
+    texture: Option<egui::TextureHandle>,
+    applied_key: Option<Preview3dKey>,
+    submitted_key: Option<Preview3dKey>,
+    error: Option<String>,
+    info: Option<String>,
+    software: bool,
+}
+
+impl Preview3dState {
+    fn new() -> Self {
+        let shared = Arc::new(Preview3dShared::default());
+        spawn_preview3d_worker(shared.clone());
+        Self {
+            settings: Preview3dSettings::default(),
+            shared,
+            texture: None,
+            applied_key: None,
+            submitted_key: None,
+            error: None,
+            info: None,
+            software: false,
+        }
+    }
+}
+
+/// Background worker for the 3D preview. It always renders the latest queued job on
+/// its own thread, so graph edits and light drags never block the editor UI.
+fn spawn_preview3d_worker(shared: Arc<Preview3dShared>) {
+    let _ = std::thread::Builder::new()
+        .name("glaze-preview3d".to_string())
+        .spawn(move || loop {
+            let job = {
+                let mut slot = shared.job.lock().unwrap();
+                while slot.is_none() {
+                    slot = shared.cv.wait(slot).unwrap();
+                }
+                slot.take().unwrap()
+            };
+            let outcome = (|| -> std::result::Result<Preview3dImage, String> {
+                let ev = evaluate_auto(&job.project, Some(job.size)).map_err(|e| e.one_line())?;
+                let preview = glaze_render::render_mesh_preview(
+                    &ev.material,
+                    job.convention,
+                    job.settings,
+                    420,
+                    420,
+                )
+                .map_err(|e| e.one_line())?;
+                Ok(Preview3dImage {
+                    image: preview.image,
+                    info: preview.info.summary(),
+                    software: preview.info.is_software(),
+                })
+            })();
+            *shared.result.lock().unwrap() = Some(Preview3dResult {
+                key: job.key,
+                outcome,
+            });
+        });
 }
 
 type LibraryWorkerResult = Result<(LibraryIndex, ThumbnailReport), String>;
@@ -243,6 +361,8 @@ struct GlazeApp {
     status: String,
     file_error: Option<Problem>,
     preview: PreviewState,
+    preview3d: Preview3dState,
+    show_3d_center: bool,
     preview_map: usize,
     /// Layer blend preview scope: None = all active layers, Some(k) = base plus the
     /// first k layers in the stack.
@@ -431,6 +551,8 @@ impl GlazeApp {
             status: "Ready".to_string(),
             file_error: None,
             preview: PreviewState::default(),
+            preview3d: Preview3dState::new(),
+            show_3d_center: false,
             preview_map: 0,
             preview_layers: None,
             preview_convention: NormalConvention::OpenGl,
@@ -819,6 +941,67 @@ impl GlazeApp {
                     self.active_theme.as_str()
                 );
             }
+            AppView::Preview3d => {
+                self.show_3d_center = true;
+                self.preview3d.settings = Preview3dSettings::default();
+                let _ = self.editor.select(None);
+                self.status = "3D preview: sphere in a studio environment. Drag the viewport to move the light.".to_string();
+            }
+            AppView::Channels => {
+                self.show_3d_center = false;
+                let existing: Vec<String> = self
+                    .editor
+                    .project()
+                    .nodes
+                    .iter()
+                    .filter(|n| n.node_type == "channel")
+                    .map(|n| n.id.clone())
+                    .collect();
+                let mut selected = existing.first().cloned();
+                if existing.is_empty() {
+                    let conns = self.editor.project().connections.clone();
+                    let targets = [
+                        ("roughness", "roughness", "ch_rough", [1130.0, 180.0]),
+                        ("height", "height", "ch_height", [1130.0, 300.0]),
+                        ("metallic", "metallic", "ch_metal", [1130.0, 420.0]),
+                    ];
+                    for (port, channel, id, pos) in targets {
+                        let Some(conn) = conns
+                            .iter()
+                            .find(|c| c.to_node == "material" && c.to_port == port)
+                            .cloned()
+                        else {
+                            continue;
+                        };
+                        let node = Node::new(id, "channel")
+                            .with_param("channel", channel)
+                            .with_position(pos[0], pos[1]);
+                        if self.editor.add_node(node).is_ok()
+                            && self
+                                .editor
+                                .connect(&conn.from_node, &conn.from_port, id, "in")
+                                .is_ok()
+                            && selected.is_none()
+                        {
+                            selected = Some(id.to_string());
+                        }
+                    }
+                }
+                if let Some(id) = &selected {
+                    let _ = self.editor.select(Some(id));
+                }
+                let channel_count = self
+                    .editor
+                    .project()
+                    .nodes
+                    .iter()
+                    .filter(|n| n.node_type == "channel")
+                    .count();
+                self.status = format!(
+                    "Channels view: {channel_count} Channel node(s) write named channels; the Channels panel lists all five channels with previews"
+                );
+                self.canvas.request_fit();
+            }
         }
         self.canvas.request_fit();
     }
@@ -1013,13 +1196,45 @@ impl GlazeApp {
         ctx.load_texture(name, color_image, egui::TextureOptions::LINEAR)
     }
 
-    fn refresh_preview(&mut self, ctx: &egui::Context) {
+    fn preview_project(&self) -> Project {
         let mut project = self.editor.project().clone();
         if let Some(k) = self.preview_layers {
             project.layers.truncate(k);
         }
+        project
+    }
+
+    fn preview3d_key(&self) -> Preview3dKey {
+        Preview3dKey {
+            project: self.preview_project(),
+            convention: self.preview_convention,
+            mesh: self.preview3d.settings.mesh,
+            environment: self.preview3d.settings.environment,
+            yaw_tenths: (self.preview3d.settings.light_yaw * 10.0).round() as i32,
+            pitch_tenths: (self.preview3d.settings.light_pitch * 10.0).round() as i32,
+        }
+    }
+
+    fn channel_label(name: &str) -> &'static str {
+        match name {
+            "basecolor" => "Base colour",
+            "roughness" => "Roughness",
+            "metallic" => "Metallic",
+            "height" => "Height",
+            "normal" => "Normal",
+            _ => "Channel",
+        }
+    }
+
+    fn refresh_preview(&mut self, ctx: &egui::Context) {
+        let project = self.preview_project();
         let map_key = MAP_KEYS[self.preview_map].to_string();
-        let key = (project.clone(), map_key.clone(), self.preview_layers);
+        let key = (
+            project.clone(),
+            map_key.clone(),
+            self.preview_layers,
+            self.preview_convention,
+        );
         if self.preview.key.as_ref() == Some(&key) {
             return;
         }
@@ -1041,6 +1256,30 @@ impl GlazeApp {
                     "glaze-tiled-preview",
                     &tiled,
                 ));
+                let mut channel_thumbs = Vec::new();
+                for info in &ev.channels {
+                    let channel_img = if info.name == "normal" {
+                        normal_for_convention(&ev.material, self.preview_convention)
+                    } else {
+                        ev.material
+                            .map(&info.name)
+                            .cloned()
+                            .unwrap_or_else(|| ev.material.base_color.clone())
+                    };
+                    let tex = Self::preview_texture_from_image(
+                        ctx,
+                        &format!("glaze-channel-{}", info.name),
+                        &channel_img,
+                    );
+                    channel_thumbs.push(ChannelPreview {
+                        name: info.name.clone(),
+                        label: Self::channel_label(&info.name),
+                        texture: tex,
+                        source: info.source.clone(),
+                        explicit: info.explicit,
+                    });
+                }
+                self.preview.channels = channel_thumbs;
                 match glaze_render::render_lit_preview(
                     &ev.material,
                     self.preview_convention,
@@ -1073,9 +1312,59 @@ impl GlazeApp {
                 self.preview.lit = None;
                 self.preview.tiled = None;
                 self.preview.info = None;
+                self.preview.channels.clear();
                 self.preview.eval_res = size;
                 self.preview.key = Some(key);
             }
+        }
+    }
+
+    /// Collect a finished 3D render and queue a new one when the graph, convention or
+    /// light/mesh/environment settings changed. Runs every frame; never blocks.
+    fn poll_preview3d(&mut self, ctx: &egui::Context) {
+        let current = self.preview3d_key();
+        let result = self.preview3d.shared.result.lock().unwrap().take();
+        if let Some(res) = result {
+            if res.key == current {
+                match res.outcome {
+                    Ok(img) => {
+                        self.preview3d.texture = Some(Self::preview_texture_from_image(
+                            ctx,
+                            "glaze-3d-preview",
+                            &img.image,
+                        ));
+                        self.preview3d.info = Some(img.info);
+                        self.preview3d.software = img.software;
+                        self.preview3d.error = None;
+                        self.preview3d.applied_key = Some(current.clone());
+                        self.preview3d.submitted_key = None;
+                    }
+                    Err(err) => {
+                        self.preview3d.error = Some(err);
+                        self.preview3d.texture = None;
+                        self.preview3d.info = None;
+                        self.preview3d.applied_key = Some(current.clone());
+                        self.preview3d.submitted_key = None;
+                    }
+                }
+            } else if self.preview3d.submitted_key.as_ref() == Some(&res.key) {
+                self.preview3d.submitted_key = None;
+            }
+        }
+        if self.preview3d.applied_key.as_ref() != Some(&current) {
+            if self.preview3d.submitted_key.as_ref() != Some(&current) {
+                let job = Preview3dJob {
+                    key: current.clone(),
+                    project: self.preview_project(),
+                    convention: self.preview_convention,
+                    settings: self.preview3d.settings,
+                    size: 256,
+                };
+                *self.preview3d.shared.job.lock().unwrap() = Some(job);
+                self.preview3d.shared.cv.notify_one();
+                self.preview3d.submitted_key = Some(current);
+            }
+            ctx.request_repaint_after(std::time::Duration::from_millis(60));
         }
     }
 
@@ -2138,6 +2427,269 @@ impl GlazeApp {
                     Err(e) => self.status = e.one_line(),
                 }
             }
+        }
+    }
+
+    // ---- UI: channels panel ----------------------------------------------------
+    fn channels_panel_ui(&mut self, ui: &mut Ui) {
+        let p = primer::pal(ui);
+        ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+            primer::paint_icon(ui.painter(), rect, "stack-16", p.fg_muted);
+            ui.add_space(2.0);
+            ui.label(
+                RichText::new("Channels")
+                    .font(primer::semibold_font(primer::TEXT_SM))
+                    .color(p.fg_default),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                primer::badge(
+                    ui,
+                    &format!("{} / 5", self.preview.channels.len()),
+                    p.fg_muted,
+                    p.bg_neutral_muted,
+                );
+            });
+        });
+        ui.add_space(4.0);
+        if self.preview.channels.is_empty() {
+            primer::muted(
+                ui,
+                "Channel thumbnails appear when the graph evaluates: base colour, roughness, metallic, height and normal.",
+            );
+            return;
+        }
+        let mut pick: Option<String> = None;
+        for ch in &self.preview.channels {
+            let card = primer::card(ui)
+                .inner_margin(egui::Margin::same(6.0))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.add(egui::Image::new((ch.texture.id(), egui::vec2(40.0, 40.0))));
+                        ui.add_space(4.0);
+                        ui.vertical(|ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(ch.label)
+                                        .font(primer::medium_font(primer::TEXT_SM))
+                                        .color(p.fg_default),
+                                );
+                                if ch.explicit {
+                                    primer::badge(
+                                        ui,
+                                        "Channel node",
+                                        p.fg_accent,
+                                        p.bg_accent_muted,
+                                    );
+                                }
+                            });
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(ch.source.clone()).small().color(p.fg_muted),
+                                )
+                                .truncate(),
+                            );
+                        });
+                    });
+                });
+            let resp = card
+                .response
+                .interact(egui::Sense::click())
+                .on_hover_text(format!(
+                    "{} - source: {}. Click to show this channel in the 2x2 tiled preview.",
+                    ch.label, ch.source
+                ));
+            if resp.clicked() {
+                pick = Some(ch.name.clone());
+            }
+            ui.add_space(4.0);
+        }
+        if let Some(name) = pick {
+            let key = if name == "basecolor" {
+                "basecolor"
+            } else {
+                name.as_str()
+            };
+            if let Some(idx) = MAP_KEYS.iter().position(|k| *k == key) {
+                self.preview_map = idx;
+                self.preview.key = None;
+            }
+        }
+    }
+
+    // ---- UI: 3D preview viewport ---------------------------------------------
+    fn preview3d_center_ui(&mut self, ui: &mut Ui) {
+        let p = primer::pal(ui);
+        let mut settings_changed = false;
+        ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
+            primer::paint_icon(ui.painter(), rect, "apps-16", p.fg_muted);
+            ui.add_space(2.0);
+            ui.label(
+                RichText::new("3D preview")
+                    .font(primer::semibold_font(primer::TEXT_MD))
+                    .color(p.fg_default),
+            );
+            primer::badge(
+                ui,
+                self.preview3d.settings.mesh.as_str(),
+                p.fg_accent,
+                p.bg_accent_muted,
+            );
+            primer::badge(
+                ui,
+                self.preview3d.settings.environment.as_str(),
+                p.fg_muted,
+                p.bg_neutral_muted,
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                primer::caption(ui, "wgpu PBR - GGX, normal map, AO");
+            });
+        });
+        ui.add_space(6.0);
+        ui.horizontal_wrapped(|ui| {
+            primer::caption(ui, "MESH");
+            for (mesh, label) in [
+                (PreviewMesh::Sphere, "Sphere"),
+                (PreviewMesh::Plane, "Plane"),
+                (PreviewMesh::Cube, "Cube"),
+            ] {
+                if primer::tab(
+                    ui,
+                    self.preview3d.settings.mesh == mesh,
+                    label,
+                    "package-16",
+                )
+                .clicked()
+                    && self.preview3d.settings.mesh != mesh
+                {
+                    self.preview3d.settings.mesh = mesh;
+                    settings_changed = true;
+                }
+            }
+            primer::hspace(ui, 8.0);
+            primer::caption(ui, "ENVIRONMENT");
+            for (env, label, icon) in [
+                (PreviewEnvironment::Studio, "Studio", "paintbrush-16"),
+                (PreviewEnvironment::Outdoor, "Outdoor", "sun-16"),
+            ] {
+                if primer::tab(ui, self.preview3d.settings.environment == env, label, icon)
+                    .clicked()
+                    && self.preview3d.settings.environment != env
+                {
+                    self.preview3d.settings.environment = env;
+                    settings_changed = true;
+                }
+            }
+            primer::hspace(ui, 8.0);
+            if primer::small_button_icon(ui, "Reset light", "sync-16")
+                .on_hover_text("Reset the light to yaw -35, pitch 40")
+                .clicked()
+            {
+                let defaults = Preview3dSettings::default();
+                self.preview3d.settings.light_yaw = defaults.light_yaw;
+                self.preview3d.settings.light_pitch = defaults.light_pitch;
+                settings_changed = true;
+            }
+        });
+        ui.add_space(4.0);
+        primer::caption(
+            ui,
+            "Drag inside the viewport to move the light around the model. The channel set is evaluated at 256 px; the normal convention follows the Live preview control.",
+        );
+        ui.add_space(8.0);
+        let avail = ui.available_size();
+        let side = (avail.x - 16.0).min(avail.y - 62.0).clamp(220.0, 640.0);
+        let half = ((avail.x - side) * 0.5).max(0.0);
+        ui.horizontal(|ui| {
+            ui.add_space(half);
+            ui.vertical(|ui| {
+                let (rect, resp) =
+                    ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::click_and_drag());
+                let rounding = egui::Rounding::same(8.0);
+                ui.painter().rect_filled(rect, rounding, p.canvas_bg);
+                if let Some(tex) = &self.preview3d.texture {
+                    ui.painter().image(
+                        tex.id(),
+                        rect,
+                        egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+                        egui::Color32::WHITE,
+                    );
+                } else if let Some(err) = &self.preview3d.error {
+                    ui.painter().text(
+                        rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        format!("3D preview unavailable\n{err}"),
+                        primer::medium_font(primer::TEXT_SM),
+                        p.fg_danger,
+                    );
+                } else {
+                    ui.painter().text(
+                        rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        "Rendering 3D preview...",
+                        primer::medium_font(primer::TEXT_SM),
+                        p.fg_muted,
+                    );
+                }
+                ui.painter().rect_stroke(
+                    rect,
+                    rounding,
+                    egui::Stroke::new(1.0_f32, p.border_muted),
+                );
+                if resp.dragged() {
+                    let delta = resp.drag_delta();
+                    self.preview3d.settings.light_yaw -= delta.x * 0.45;
+                    self.preview3d.settings.light_pitch =
+                        (self.preview3d.settings.light_pitch + delta.y * 0.35).clamp(-10.0, 85.0);
+                    settings_changed = true;
+                }
+                if resp.hovered() || resp.dragged() {
+                    let cursor = if resp.dragged() {
+                        egui::CursorIcon::Grabbing
+                    } else {
+                        egui::CursorIcon::Grab
+                    };
+                    ui.ctx().set_cursor_icon(cursor);
+                }
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    primer::badge(
+                        ui,
+                        &format!(
+                            "Light yaw {:.0} / pitch {:.0}",
+                            self.preview3d.settings.light_yaw, self.preview3d.settings.light_pitch
+                        ),
+                        p.fg_muted,
+                        p.bg_neutral_muted,
+                    );
+                    if let Some(info) = &self.preview3d.info {
+                        let text = if self.preview3d.software {
+                            format!("{info} - software rasteriser")
+                        } else {
+                            info.clone()
+                        };
+                        ui.add(
+                            egui::Label::new(RichText::new(text).small().color(
+                                if self.preview3d.software {
+                                    p.fg_attention
+                                } else {
+                                    p.fg_muted
+                                },
+                            ))
+                            .truncate(),
+                        );
+                    } else {
+                        primer::caption(ui, "Background worker rendering");
+                    }
+                });
+                if let Some(err) = &self.preview3d.error {
+                    primer::notice(ui, primer::NoticeKind::Danger, err);
+                }
+            });
+        });
+        if settings_changed {
+            ui.ctx().request_repaint();
         }
     }
 
@@ -5470,7 +6022,14 @@ impl GlazeApp {
         };
 
         if let Some(path) = self.options.screenshot.clone() {
-            if !self.screenshot_requested && self.frame >= 8 && self.preview.key.is_some() {
+            let p3d_ready = self.options.view != AppView::Preview3d
+                || (self.preview3d.texture.is_some()
+                    && self.preview3d.applied_key.as_ref() == Some(&self.preview3d_key()));
+            if !self.screenshot_requested
+                && self.frame >= 8
+                && self.preview.key.is_some()
+                && p3d_ready
+            {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot);
                 self.screenshot_requested = true;
             }
@@ -5544,6 +6103,7 @@ impl eframe::App for GlazeApp {
         self.handle_shortcuts(ctx);
         self.autosave_tick();
         self.refresh_preview(ctx);
+        self.poll_preview3d(ctx);
         if ctx.input(|i| i.pointer.primary_released()) {
             // release is handled in the canvas; nothing else to do here
         }
@@ -5635,16 +6195,21 @@ impl eframe::App for GlazeApp {
                     .inner_margin(egui::Margin::symmetric(12.0, 10.0)),
             )
             .show(ctx, |ui| {
-                let shape_curve_selected = self
+                let selected_type = self
                     .editor
                     .selected()
                     .and_then(|id| self.editor.project().node(id))
-                    .map(|node| node.node_type == "shape_curve")
-                    .unwrap_or(false);
+                    .map(|node| node.node_type.clone());
+                let shape_curve_selected = selected_type.as_deref() == Some("shape_curve");
+                let channel_selected = selected_type.as_deref() == Some("channel");
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        if shape_curve_selected {
+                        self.channels_panel_ui(ui);
+                        ui.add_space(8.0);
+                        primer::thin_rule(ui);
+                        ui.add_space(8.0);
+                        if shape_curve_selected || channel_selected {
                             self.inspector_ui(ui);
                             ui.add_space(8.0);
                             primer::thin_rule(ui);
@@ -5676,6 +6241,45 @@ impl eframe::App for GlazeApp {
         egui::CentralPanel::default()
             .frame(egui::Frame::none().fill(p.canvas_bg))
             .show(ctx, |ui| {
+                egui::Frame::none()
+                    .fill(p.bg_default)
+                    .inner_margin(egui::Margin::symmetric(12.0, 6.0))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            if primer::tab(ui, !self.show_3d_center, "Graph", "workflow-16")
+                                .clicked()
+                            {
+                                self.show_3d_center = false;
+                            }
+                            if primer::tab(ui, self.show_3d_center, "3D preview", "apps-16")
+                                .clicked()
+                            {
+                                self.show_3d_center = true;
+                            }
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if self.show_3d_center {
+                                        primer::caption(
+                                            ui,
+                                            "Sphere, plane and cube - draggable light",
+                                        );
+                                    } else {
+                                        primer::caption(ui, "Node graph");
+                                    }
+                                },
+                            );
+                        });
+                    });
+                if self.show_3d_center {
+                    egui::Frame::none()
+                        .fill(p.canvas_bg)
+                        .inner_margin(egui::Margin::same(14.0))
+                        .show(ui, |ui| {
+                            self.preview3d_center_ui(ui);
+                        });
+                    return;
+                }
                 if !group_stack.is_empty() {
                     let mut back = false;
                     let mut close = false;

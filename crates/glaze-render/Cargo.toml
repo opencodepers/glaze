@@ -13,3 +13,6 @@ glaze-core.workspace = true
 png.workspace = true
 pollster = "0.3"
 wgpu = "22"
+
+[dev-dependencies]
+naga = { version = "22", features = ["wgsl-in"] }

@@ -159,3 +159,73 @@ this VM.
 - **Undo history depth.** The status bar shows `History: N undo / M redo`, and the
   History panel shows both counts with Undo and Redo buttons. History covers node,
   connection, parameter, layer and group edits (200-step limit).
+
+## Channels, 3D preview and new nodes (v1.6.0)
+
+### Channel resolution
+
+`Evaluation.channels` contains five entries in canonical order: base colour,
+roughness, metallic, height and normal. Each `ChannelInfo` records `source` and an
+`explicit` flag. Resolution runs in three steps:
+
+1. Pick the base map set. A `material` node supplies it. If there is no `material`
+   node but there are `channel` nodes, the base is neutral: base colour 0.5 grey,
+   roughness 0.5, metallic 0, height 0.5, AO 1 and a flat generated normal. Legacy
+   `pbr_*` output markers still work when no Channel node is present.
+2. Apply `channel` nodes in project order. Each reads its `in` image and writes its
+   `channel` parameter (`basecolor`, `roughness`, `metallic`, `height`, `normal`).
+   The last node for a channel wins and marks that channel `explicit`.
+3. If height was explicitly written and normal was not, regenerate the normal from
+   the final height (strength 4). Repack ORM from AO, roughness and metallic.
+
+Streaming evaluation pins the upstream node feeding each `channel` node so the
+channel inputs survive until resolution. Layer stacks blend over the base material
+and are reported as `layers over base material` in the channel list (normal stays
+as resolved).
+
+### 3D preview worker
+
+The editor keeps one background thread (`glaze-preview3d`) with a mutex/condvar job
+slot and a single result slot. On each frame `poll_preview3d` takes a finished result
+whose key matches the current project (layers truncated by the preview scope),
+normal convention, mesh, environment and rounded light yaw/pitch, uploads it as an
+`egui` texture and then queues at most one latest job if the key changed. A slow
+render is superseded by the newest job instead of queueing up. The worker evaluates
+the project at 256 px and calls `render_mesh_preview` at 420x420. A drag changes the
+key immediately, so the previous texture stays visible until the new render arrives;
+the UI never waits on the worker.
+
+The renderer opens a wgpu adapter and device per render, uploads base colour (sRGB),
+normal, roughness, metallic and AO textures with repeat sampling, draws the mesh with
+a depth buffer and reads back an sRGB target. The WGSL module is parsed and validated
+by a unit test through naga; the GPU path itself is exercised on CI with llvmpipe.
+
+### New node semantics
+
+- `slope_blur`: Sobel gradient at each pixel. `direction=slope` walks along the
+gradient unit vector scaled by `clamp(gradient_magnitude * strength * 8, 0.05, 1)`;
+`horizontal` and `vertical` use fixed axes. Averages `samples` evenly spaced taps over
+`+-radius` pixels evaluated at 512 px and scaled to the render size.
+- `non_uniform_blur`: golden-angle disc of `samples` taps plus the centre pixel. Mask
+  value `m` (0 when unconnected) scales the radius by
+  `min_radius + (1 - min_radius) * m`.
+- `quantize`: adds an ordered 4x4 Bayer offset scaled by `dither` before rounding to
+  `steps` levels.
+- `custom_function`: parses the expression once per node evaluation. Variables: `x`
+  (input `in`), `y` (input `b`, 0.5 when unconnected), `u`, `v` (pixel centre over
+  resolution), `pi`. Grammar: `+ - * / %`, unary `+/-`, right-associative `^`, and
+  calls `sin cos tan abs sqrt floor ceil frac log exp min max pow step smoothstep
+  clamp`. Non-finite results clamp to 0; invalid expressions fail evaluation with a
+  `custom function:` message.
+
+### Benchmark method (v1.6.0)
+
+`scripts/bench_v160.sh` builds the release CLI, runs `glaze preview3d` on
+`examples/materials/engine_trim.glaze` three times at map size 256 and preview size
+768 (sphere, studio, default light) and runs `glaze preset ... --preset unity --size
+4096` once, reading the measured eval and render/export seconds from the command's
+`--json` output. It records the CPU model and logical CPU count from the runner and
+the wgpu adapter name from the preview JSON. The committed result is
+`benchmarks/preview3d-v1.6.0.json`; its numbers and machine are quoted in
+[BENCHMARKS.md](BENCHMARKS.md) and the release notes. It is one preset on one CI
+runner with a software Vulkan rasteriser; it is not a hardware GPU claim.

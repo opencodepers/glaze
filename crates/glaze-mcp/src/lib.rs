@@ -2,7 +2,7 @@
 //! # glaze-mcp
 //!
 //! Model Context Protocol (MCP) server for Glaze. It speaks newline-delimited JSON-RPC
-//! 2.0 on stdin/stdout and exposes 42 tools for browsing the node library, creating and
+//! 2.0 on stdin/stdout and exposes 46 tools for browsing the node library, creating and
 //! editing projects and layer stacks, validating graphs, rendering maps and previews,
 //! checking tiling, listing presets, exporting map sets and engine interchange materials,
 //! working with groups/plugins and scanning and using the material library.
@@ -13,7 +13,7 @@
 
 use glaze_core::error::{GlazeError, Result};
 use glaze_core::eval::{evaluate_auto, MaterialMaps};
-use glaze_core::export::{self, NormalConvention};
+use glaze_core::export::{self, ExportPreset, NormalConvention};
 use glaze_core::graph::{load_project, load_validated, save_project, Node, Project};
 use glaze_core::groups::{
     create_group, expand_groups, node_inputs, node_outputs, ungroup, GROUP_NODE_TYPE,
@@ -27,6 +27,7 @@ use glaze_core::plugins::{
 };
 use glaze_core::presets::{load_preset, starter_project, PRESETS};
 use glaze_core::tile::{all_seamless, tile_check_maps};
+use glaze_render::{Preview3dSettings, PreviewEnvironment, PreviewMesh};
 use serde_json::{json, Value as Json};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -36,7 +37,7 @@ pub const PROTOCOL_VERSION: &str = "2024-11-05";
 /// Server name reported in `initialize`.
 pub const SERVER_NAME: &str = "glaze";
 /// Number of tools exposed through `tools/list`.
-pub const TOOL_COUNT: usize = 43;
+pub const TOOL_COUNT: usize = 46;
 
 /// Run the stdio JSON-RPC loop until stdin closes.
 pub fn serve_stdio() -> std::io::Result<()> {
@@ -374,6 +375,44 @@ pub fn tool_definitions() -> Vec<Json> {
             }),
             &["path", "out"],
         ),
+    );
+    add(
+        "glaze_export_channels",
+        "Export the resolved graph channel set (basecolor, roughness, metallic, height, normal, plus ao and orm) at the chosen resolution as separate PNG files with channels.json, or as one packed <name>_channels.zip archive.",
+        schema(json!({
+            "path": path,
+            "out_dir": {"type": "string"},
+            "packed": {"type": "boolean", "default": false, "description": "Write one <name>_channels.zip instead of separate files."},
+            "bit_depth": {"type": "integer", "enum": [8, 16], "default": 8},
+            "normal_convention": {"type": "string", "enum": ["opengl", "directx"], "default": "opengl"},
+            "size": {"type": "integer", "minimum": 64, "maximum": 4096, "description": "Override project resolution; 2048 and 4096 use streaming evaluation."}
+        }), &["path", "out_dir"]),
+    );
+    add(
+        "glaze_export_preset",
+        "One-click engine preset export for unity, unreal or gltf. Writes base colour (sRGB), normal in the preset convention (OpenGL for Unity/glTF, DirectX for Unreal) and packed ORM (R=AO, G=roughness, B=metallic) plus preset.json. Use 1024, 2048 or 4096.",
+        schema(json!({
+            "path": path,
+            "out_dir": {"type": "string"},
+            "preset": {"type": "string", "enum": ["unity", "unreal", "gltf"]},
+            "size": {"type": "integer", "enum": [1024, 2048, 4096], "description": "Output resolution (default: project resolution)."},
+            "name": {"type": "string", "description": "Material name used for file names (default: project name)."}
+        }), &["path", "out_dir", "preset"]),
+    );
+    add(
+        "glaze_render_3d",
+        "Render the channel set on a 3D mesh (sphere, plane, cube) with the wgpu PBR shader: GGX lighting, tangent-space normal mapping, roughness, metallic, AO and a studio or outdoor environment. Light direction is draggable in the editor and set by light_yaw/light_pitch here.",
+        schema(json!({
+            "path": path,
+            "out": {"type": "string", "description": "Output PNG path."},
+            "mesh": {"type": "string", "enum": ["sphere", "plane", "cube"], "default": "sphere"},
+            "environment": {"type": "string", "enum": ["studio", "outdoor"], "default": "studio"},
+            "light_yaw": {"type": "number", "default": -35.0},
+            "light_pitch": {"type": "number", "default": 40.0},
+            "preview_size": {"type": "integer", "minimum": 64, "maximum": 2048, "default": 768},
+            "normal_convention": {"type": "string", "enum": ["opengl", "directx"], "default": "opengl"},
+            "size": {"type": "integer", "minimum": 64, "maximum": 4096, "description": "Map resolution to evaluate at."}
+        }), &["path", "out"]),
     );
     add(
         "glaze_tile_check",
@@ -1731,6 +1770,91 @@ pub fn call_tool(name: &str, args: &Json) -> Result<Json> {
                 "software": preview.info.is_software()
             }))
         }
+        "glaze_export_channels" => {
+            let path = PathBuf::from(arg_str(args, "path")?);
+            let out_dir = PathBuf::from(arg_str(args, "out_dir")?);
+            let packed = opt_bool(args, "packed", false)?;
+            let depth = bit_depth(args)?;
+            let conv = convention(args)?;
+            let (project, maps, res) = evaluate_at(&path, opt_size(args, "size")?)?;
+            let report =
+                export::export_channel_set(&maps, &project.name, &out_dir, packed, depth, conv)?;
+            Ok(json!({
+                "path": path.display().to_string(),
+                "out_dir": out_dir.display().to_string(),
+                "map_resolution": res,
+                "report": report
+            }))
+        }
+        "glaze_export_preset" => {
+            let path = PathBuf::from(arg_str(args, "path")?);
+            let out_dir = PathBuf::from(arg_str(args, "out_dir")?);
+            let preset = ExportPreset::parse(arg_str(args, "preset")?)?;
+            let (project, maps, res) = evaluate_at(&path, opt_size(args, "size")?)?;
+            let name = opt_str(args, "name")
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| project.name.clone());
+            let report = export::export_preset(&maps, &name, preset, &out_dir)?;
+            Ok(json!({
+                "path": path.display().to_string(),
+                "out_dir": out_dir.display().to_string(),
+                "map_resolution": res,
+                "report": report
+            }))
+        }
+        "glaze_render_3d" => {
+            let path = PathBuf::from(arg_str(args, "path")?);
+            let out_path = PathBuf::from(arg_str(args, "out")?);
+            let conv = convention(args)?;
+            let psize = preview_size(args)?;
+            let mesh_text = opt_str(args, "mesh").unwrap_or("sphere");
+            let env_text = opt_str(args, "environment").unwrap_or("studio");
+            let mesh = PreviewMesh::parse(mesh_text).ok_or_else(|| {
+                GlazeError::usage(format!(
+                    "unknown mesh '{mesh_text}': use sphere, plane or cube"
+                ))
+            })?;
+            let environment = PreviewEnvironment::parse(env_text).ok_or_else(|| {
+                GlazeError::usage(format!(
+                    "unknown environment '{env_text}': use studio or outdoor"
+                ))
+            })?;
+            let yaw = args
+                .get("light_yaw")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(-35.0);
+            let pitch = args
+                .get("light_pitch")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(40.0);
+            let (_, maps, res) = evaluate_at(&path, opt_size(args, "size")?)?;
+            let settings = Preview3dSettings {
+                mesh,
+                environment,
+                light_yaw: yaw,
+                light_pitch: pitch,
+            };
+            let preview = glaze_render::write_mesh_preview_png(
+                &out_path, &maps, conv, settings, psize, psize,
+            )?;
+            Ok(json!({
+                "path": out_path.display().to_string(),
+                "width": psize,
+                "height": psize,
+                "mesh": mesh.as_str(),
+                "environment": environment.as_str(),
+                "light_yaw": yaw,
+                "light_pitch": pitch,
+                "map_resolution": res,
+                "normal_convention": conv.as_str(),
+                "adapter": preview.info.adapter,
+                "backend": preview.info.backend,
+                "device_type": preview.info.device_type,
+                "software": preview.info.is_software()
+            }))
+        }
         "glaze_tile_check" => {
             let path = PathBuf::from(arg_str(args, "path")?);
             let (_, maps, res) = evaluate_at(&path, opt_size(args, "size")?)?;
@@ -2136,6 +2260,10 @@ pub fn tools_markdown() -> String {
     s.push_str("- `glaze_scan_library` indexes all built-in presets, every `.glaze` file under `source_dir` recursively and every saved group, writes `index.json` under `library_dir` (default `GLAZE_LIBRARY_DIR` or `.glaze-library`) and never changes source files. Skipped files include a reason.\n");
     s.push_str("- `glaze_list_library` lists and searches entries in deterministic order by query, tag, category, preset and group source; it scans automatically when no index exists. `glaze_get_library_entry` returns one entry's metadata and cached thumbnail path.\n");
     s.push_str("- `glaze_create_project_from_library` creates a valid `.glaze` project from a preset, project or saved-group entry so an agent can build on a library material. Thumbnails are real base-colour renders cached by the CLI or editor; the MCP tools index entries and report thumbnail status without pretending a thumbnail exists.\n\n");
+    s.push_str("## Channels, presets and 3D preview (v1.6.0)\n\n");
+    s.push_str("- `glaze_export_channels` exports the resolved channel set (base color, roughness, metallic, height, normal plus ao and orm) as separate PNGs with `channels.json`, or as one `<name>_channels.zip` with `packed=true`. Channel nodes in the graph override the material node per channel; a missing normal is generated from height.\n");
+    s.push_str("- `glaze_export_preset` writes the one-click Unity, Unreal or glTF preset at 1024, 2048 or 4096: base colour (sRGB), normal (OpenGL for Unity/glTF, DirectX for Unreal) and packed ORM (R=AO, G=roughness, B=metallic) plus `preset.json`. The material name is used for file names (`--name` equivalent: `name`).\n");
+    s.push_str("- `glaze_render_3d` rasterises the channel set on a sphere, plane or cube with the wgpu PBR shader (GGX, normal mapping, AO, studio or outdoor environment) and a light direction set by `light_yaw` and `light_pitch`.\n\n");
     s.push_str("## Limits\n\n");
     s.push_str("- Paths only: there is no tool that returns an image inline; render tools write PNG files and return their paths.\n");
     s.push_str("- No undo history is kept by the MCP server; the client owns rollback.\n");
@@ -2179,6 +2307,9 @@ mod tests {
             "glaze_export",
             "glaze_list_export_targets",
             "glaze_export_interchange",
+            "glaze_export_channels",
+            "glaze_export_preset",
+            "glaze_render_3d",
             "glaze_read_material",
             "glaze_import_material",
             "glaze_scan_library",

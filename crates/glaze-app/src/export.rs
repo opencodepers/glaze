@@ -10,7 +10,7 @@ use eframe::egui;
 use egui::RichText;
 use glaze_core::error::{GlazeError, Result};
 use glaze_core::eval::evaluate_auto;
-use glaze_core::export::{self, NormalConvention};
+use glaze_core::export::{self, ChannelExportReport, ExportPreset, NormalConvention, PresetReport};
 use glaze_core::graph::Project;
 use glaze_core::interchange::{self, ColorSpaceMode, ExportRequest, ExportTarget, ImageFormat};
 use glaze_core::MAP_KEYS;
@@ -217,6 +217,55 @@ pub fn run_export(project: &Project, settings: &ExportSettings) -> Result<Export
     })
 }
 
+/// One-click engine preset export: evaluates at 1024, 2048 or 4096 and writes the
+/// preset into `<out_dir>/<preset>/`.
+pub fn run_preset_export(
+    project: &Project,
+    out_dir: &std::path::Path,
+    preset: ExportPreset,
+    size: u32,
+) -> Result<PresetReport> {
+    if !(64..=4096).contains(&size) {
+        return Err(GlazeError::usage(format!(
+            "size {size} is outside the allowed range 64..=4096"
+        )));
+    }
+    project.validate_strict()?;
+    let ev = evaluate_auto(project, Some(size as usize))?;
+    export::export_preset(
+        &ev.material,
+        &project.name,
+        preset,
+        &out_dir.join(preset.as_str()),
+    )
+}
+
+/// Channel set export from the panel: writes into `<out_dir>/channels/` either as
+/// separate PNGs with channels.json or as one packed ZIP.
+pub fn run_channel_export(
+    project: &Project,
+    out_dir: &std::path::Path,
+    packed: bool,
+    size: u32,
+    convention: NormalConvention,
+) -> Result<ChannelExportReport> {
+    if !(64..=4096).contains(&size) {
+        return Err(GlazeError::usage(format!(
+            "size {size} is outside the allowed range 64..=4096"
+        )));
+    }
+    project.validate_strict()?;
+    let ev = evaluate_auto(project, Some(size as usize))?;
+    export::export_channel_set(
+        &ev.material,
+        &project.name,
+        &out_dir.join("channels"),
+        packed,
+        8,
+        convention,
+    )
+}
+
 /// State of the export panel window.
 #[derive(Debug, Clone)]
 pub struct ExportDialog {
@@ -224,6 +273,10 @@ pub struct ExportDialog {
     pub settings: ExportSettings,
     pub last_result: Option<Result<ExportSummary>>,
     pub out_dir_text: String,
+    /// Channel-set export option: one packed ZIP instead of separate PNG files.
+    pub channel_packed: bool,
+    /// Result message of the last one-click preset or channel-set export.
+    pub quick_result: Option<std::result::Result<String, String>>,
     initialized_for: Option<String>,
 }
 
@@ -234,6 +287,8 @@ impl Default for ExportDialog {
             settings: ExportSettings::for_project(&Project::empty("Untitled")),
             last_result: None,
             out_dir_text: String::new(),
+            channel_packed: false,
+            quick_result: None,
             initialized_for: None,
         }
     }
@@ -254,6 +309,7 @@ impl ExportDialog {
         }
         self.settings.size = project.resolution.clamp(64, 4096);
         self.last_result = None;
+        self.quick_result = None;
         self.show = true;
     }
 
@@ -292,6 +348,99 @@ impl ExportDialog {
                     });
                 });
                 primer::caption(ui, format!("Project: {}", project.name));
+                ui.add_space(8.0);
+                primer::subheading(ui, "Engine presets (one click)");
+                primer::caption(
+                    ui,
+                    format!(
+                        "Writes base colour, normal and packed ORM to {}/<preset>/",
+                        self.settings.out_dir.display()
+                    ),
+                );
+                ui.add_space(4.0);
+                for (preset, label) in [
+                    (ExportPreset::Unity, "Unity"),
+                    (ExportPreset::Unreal, "Unreal"),
+                    (ExportPreset::Gltf, "glTF"),
+                ] {
+                    ui.horizontal(|ui| {
+                        ui.add_sized(
+                            [64.0, 24.0],
+                            egui::Label::new(RichText::new(label).small().color(p.fg_default)),
+                        );
+                        for size in [1024u32, 2048, 4096] {
+                            if primer::small_button_icon(ui, &size.to_string(), "download-16")
+                                .on_hover_text(format!(
+                                    "Export {} preset at {size} px (base colour, normal, ORM)",
+                                    preset.as_str()
+                                ))
+                                .clicked()
+                            {
+                                let result = run_preset_export(
+                                    project,
+                                    &self.settings.out_dir,
+                                    preset,
+                                    size,
+                                )
+                                .map(|r| {
+                                    format!(
+                                        "{} preset at {} px: {} file(s) in {}/{} ({})",
+                                        r.preset,
+                                        r.resolution,
+                                        r.files.len(),
+                                        self.settings.out_dir.display(),
+                                        preset.as_str(),
+                                        r.memory_path
+                                    )
+                                })
+                                .map_err(|e| e.one_line());
+                                self.quick_result = Some(result);
+                            }
+                        }
+                        ui.label(
+                            RichText::new(preset.normal_convention().as_str())
+                                .small()
+                                .color(p.fg_muted),
+                        );
+                    });
+                }
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    primer::caption(ui, format!("Channel set at {} px:", self.settings.size));
+                    primer::toggle(ui, &mut self.channel_packed, "One packed ZIP");
+                    if primer::small_button_icon(ui, "Export channels", "download-16").clicked() {
+                        let result = run_channel_export(
+                            project,
+                            &self.settings.out_dir,
+                            self.channel_packed,
+                            self.settings.size,
+                            self.settings.convention,
+                        )
+                        .map(|r| {
+                            if let Some(archive) = r.archive {
+                                format!(
+                                    "Channel set packed into {}/channels/{archive}",
+                                    self.settings.out_dir.display()
+                                )
+                            } else {
+                                format!(
+                                    "Channel set: {} PNG files + channels.json in {}/channels",
+                                    r.files.len(),
+                                    self.settings.out_dir.display()
+                                )
+                            }
+                        })
+                        .map_err(|e| e.one_line());
+                        self.quick_result = Some(result);
+                    }
+                });
+                if let Some(result) = &self.quick_result {
+                    ui.add_space(4.0);
+                    match result {
+                        Ok(text) => primer::notice(ui, primer::NoticeKind::Success, text),
+                        Err(text) => primer::notice(ui, primer::NoticeKind::Danger, text),
+                    }
+                }
                 ui.add_space(8.0);
                 primer::thin_rule(ui);
                 ui.add_space(8.0);
@@ -596,6 +745,38 @@ mod tests {
         assert_eq!(normal.file, "T_App_Export_N.png");
         assert_eq!(normal.bit_depth, 16);
         assert_eq!(normal.color_space, "linear");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn quick_preset_and_channel_exports_write_into_subfolders() {
+        let project = starter_project("App Quick", 64);
+        let dir = temp_dir("quick");
+        let preset = run_preset_export(&project, &dir, ExportPreset::Unity, 64).unwrap();
+        assert_eq!(preset.preset, "unity");
+        assert!(dir
+            .join("unity")
+            .join("T_App_Quick_BaseColor.png")
+            .is_file());
+        assert!(dir.join("unity").join("T_App_Quick_Normal.png").is_file());
+        assert!(dir.join("unity").join("T_App_Quick_ORM.png").is_file());
+        let unreal = run_preset_export(&project, &dir, ExportPreset::Unreal, 64).unwrap();
+        assert_eq!(unreal.normal_convention, NormalConvention::DirectX);
+        assert!(dir.join("unreal").join("T_App_Quick_N.png").is_file());
+        assert!(run_preset_export(&project, &dir, ExportPreset::Gltf, 4097)
+            .unwrap_err()
+            .message
+            .contains("outside"));
+        let loose =
+            run_channel_export(&project, &dir, false, 64, NormalConvention::OpenGl).unwrap();
+        assert_eq!(loose.files.len(), 7);
+        assert!(dir.join("channels").join("channels.json").is_file());
+        let packed =
+            run_channel_export(&project, &dir, true, 64, NormalConvention::OpenGl).unwrap();
+        assert!(packed.archive.is_some());
+        let archive = packed.archive.unwrap();
+        let bytes = std::fs::read(dir.join("channels").join(&archive)).unwrap();
+        assert_eq!(&bytes[..4], b"PK\x03\x04");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

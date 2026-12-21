@@ -1,8 +1,8 @@
 # Glaze node reference
 
-Generated from the `glaze-core` node registry for Glaze v1.5.0. Do not edit by hand; run `scripts/gen-nodes-doc.sh`.
+Generated from the `glaze-core` node registry for Glaze v1.6.0. Do not edit by hand; run `scripts/gen-nodes-doc.sh`.
 
-The library has **77 node types** in eight categories. Port types are `gray` (single channel linear data) and `color` (RGB). A `gray` output can connect to a `color` input (it is promoted by replication); a `color` output cannot connect to a `gray` input.
+The library has **82 node types** in eight categories. Port types are `gray` (single channel linear data) and `color` (RGB). A `gray` output can connect to a `color` input (it is promoted by replication); a `color` output cannot connect to a `gray` input.
 
 All generators tile on the unit square. Pixel-sized parameters (blur radii, AO radius) are specified at 512 px and scaled to the render resolution.
 
@@ -1024,6 +1024,52 @@ Edge detection with wrapped Sobel gradient magnitude or a Laplacian. Bright wher
 | `mode` | enum | sobel | sobel, laplacian | Edge detector. |
 | `strength` | float | 2 | 0.1..=8 | Edge gain. |
 
+### `slope_blur`
+
+Slope blur: smears pixels along the wrapped slope of the input height, so soft transitions follow ridges and valleys. Direction can follow the slope, the horizontal axis or the vertical axis. Uses wrap-around sampling so the result tiles.
+
+**Inputs:**
+
+- `in` (`gray`) - Height or mask to blur along its slope.
+
+**Outputs:**
+
+- `out` (`gray`) - Slope-blurred value.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `radius` | float | 8 | 0.1..=64 | Streak half-length in pixels at 512 px. |
+| `samples` | int | 9 | 2..=33 | Number of taps along the slope. |
+| `direction` | enum | slope | slope, horizontal, vertical | Direction to smear along. |
+| `strength` | float | 1 | 0..=4 | Multiplier for the measured slope before normalising. |
+
+**Example:** `{"id":"slope_soft","type":"slope_blur","params":{"radius":8,"samples":9,"direction":"slope","strength":1.0}}`
+
+### `non_uniform_blur`
+
+Non-uniform blur: a wrapped disc blur whose radius follows an optional mask, so some areas stay sharp while others blur. Without a mask every pixel uses the full radius. Deterministic disc taps keep the result tileable.
+
+**Inputs:**
+
+- `in` (`gray`) - Image to blur.
+- `mask` (`gray`, optional) - Optional blur amount field; 0 keeps the input sharp, 1 uses the full radius.
+
+**Outputs:**
+
+- `out` (`gray`) - Non-uniformly blurred value.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `radius` | float | 6 | 0.1..=64 | Maximum blur radius in pixels at 512 px. |
+| `samples` | int | 16 | 4..=64 | Number of disc taps inside the radius. |
+| `min_radius` | float | 0 | 0..=1 | Blur fraction kept where the mask is zero. |
+
+**Example:** `{"id":"variable_soft","type":"non_uniform_blur","params":{"radius":6,"samples":16,"min_radius":0.0}}`
+
 ## Adjustments
 
 ### `levels`
@@ -1154,6 +1200,48 @@ Quantises grayscale into a fixed number of evenly spaced steps.
 | Name | Type | Default | Range / values | Description |
 |---|---|---|---|---|
 | `steps` | int | 6 | 2..=64 | Number of output levels. |
+
+### `quantize`
+
+Quantize: reduces a grayscale value to a chosen number of evenly spaced levels with optional ordered dithering. Use it for stepped masks, pixel-art looks and controlled height bands.
+
+**Inputs:**
+
+- `in` (`gray`) - Input value.
+
+**Outputs:**
+
+- `out` (`gray`) - Quantized value.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `steps` | int | 8 | 2..=64 | Number of output levels. |
+| `dither` | float | 0 | 0..=1 | Ordered dither strength in level units; 0 gives clean bands. |
+
+**Example:** `{"id":"bands","type":"quantize","params":{"steps":8,"dither":0.0}}`
+
+### `custom_function`
+
+Custom function: evaluates a small arithmetic expression per pixel. Variables: x (input), y (optional second input, default 0.5), u and v (tile coordinates), pi. Operators: + - * / % ^ and parentheses. Functions: sin, cos, tan, abs, sqrt, floor, ceil, frac, clamp(a,b,c), min(a,b), max(a,b), pow(a,b), smoothstep(a,b,c), step(a,b), log, exp. The result is clamped to 0..1.
+
+**Inputs:**
+
+- `in` (`gray`) - Input value bound to x.
+- `b` (`gray`, optional) - Optional second value bound to y; unconnected uses 0.5.
+
+**Outputs:**
+
+- `out` (`gray`) - Expression result, clamped to 0..1.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `expression` | text | `clamp(x * 1.15 + 0.1 * sin(x * 12.566), 0, 1)` | text | Expression using x, y, u, v and pi. |
+
+**Example:** `{"id":"custom","type":"custom_function","params":{"expression":"clamp(x * 1.15 + 0.1 * sin(x * 12.566), 0, 1)"}}`
 
 ## Operations
 
@@ -1635,6 +1723,24 @@ Derives ambient occlusion from a height field: concave areas where a wrapped blu
 | `radius` | float | 8 | 1..=128 | Blur radius in pixels at 512 px. |
 | `intensity` | float | 3 | 0.1..=16 | Darkening strength in concave areas. |
 
+### `channel`
+
+Channel output: writes its input into a named material channel (base colour, roughness, metallic, height or normal). Use several Channel nodes to build a multi-channel graph without a material node. An explicit material node still supplies channels that no Channel node overrides. Missing normal is generated from the final height.
+
+**Inputs:**
+
+- `in` (`color`) - Value written into the selected channel. Gray inputs are promoted.
+
+**Outputs:** none (terminal output node)
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `channel` | enum | basecolor | basecolor, roughness, metallic, height, normal | Target material channel. |
+
+**Example:** `{"id":"base_channel","type":"channel","params":{"channel":"basecolor"}}`
+
 ### `material`
 
 Master PBR output. Gathers base colour, height, roughness, metallic and ambient occlusion; if normal is left unconnected it is generated from height. Also packs ORM: R = AO, G = roughness, B = metallic. When present it is the map set used for export.
@@ -1664,6 +1770,20 @@ Master PBR output. Gathers base colour, height, roughness, metallic and ambient 
 |---|---|---|---|---|
 | `normal_strength` | float | 4 | 0.1..=16 | Strength used when the normal is generated from height. |
 
+## Substance Designer parity and remaining gaps
+
+This section is generated with the node reference so the gaps stay next to the library. It compares the built-in node set with Adobe Substance 3D Designer's node list using published documentation only; no Substance graph format or `.sbs` file is imported.
+
+Delivered Designer-style nodes in this library: `curve`, `warp` and `warp_color`, `slope_blur`, `non_uniform_blur`, `histogram_scan`, `quantize`, `custom_function`, `normal_from_height`, `blur`, `directional_blur`, `sharpen`, `levels`, `threshold`, `gradient_map`, `blend`, `invert`, `transform`, `tile_generator`, `shape_curve`, `flood_fill`, `flood_fill_random`, `map_splitter` and the PBR outputs including `channel`.
+
+Remaining gaps after v1.6.0 (open, not stubs):
+
+- FX-Map-style iterator graphs (repeat/while maps), spline and polygon tooling beyond the current shape and scatter nodes, and the full Designer shape primitive library.
+- Dedicated PBR utility nodes such as bent normals, curvature baking, thickness maps, ambient occlusion from arbitrary meshes and normal-to-height conversion.
+- Pixel-processor scripting: `custom_function` evaluates one scalar expression per pixel over its two inputs at the current pixel, without loops, vector/matrix types, neighbour lookups, texture sampling or derivatives.
+- Procedural 3D/volumetric nodes, mesh/height-to-normal baking beyond `normal_from_height` and `ao_from_height`, and Substance's built-in graph/asset library (Glaze ships 26 presets and preset packs instead).
+- Substance's `.sbs`/`.sbsar` formats are proprietary and not supported; Glaze uses its documented `.glaze` v3 format.
+
 ## Plugin-supplied nodes
 
 Plugin nodes come from the plain JSON specs in the plugins folder (see `docs/PLUGINS.md`). Active registry for this reference: **1 plugin node type(s)** from **1 plugin(s)**. Plugin nodes are expanded to their template before evaluation and are marked `[plugin]` in `glaze nodes`.
@@ -1690,4 +1810,4 @@ Seamless checker-style tile height and mask. Composes the built-in tiles generat
 | `bevel` | float | 0.06 | 0.01..=0.25 | Bevel width from the mortar edge to the tile top. |
 | `variation` | float | 0.25 | 0..=0.8 | Per-tile height variation. |
 
-Generated from the active registry for Glaze v1.5.0.
+Generated from the active registry for Glaze v1.6.0.

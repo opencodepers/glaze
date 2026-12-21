@@ -1,6 +1,6 @@
 # Glaze MCP server
 
-The `glaze-mcp` binary (also available as `glaze mcp`) is a Model Context Protocol server over stdio. It implements protocol revision `2024-11-05` and exposes **43 tools**.
+The `glaze-mcp` binary (also available as `glaze mcp`) is a Model Context Protocol server over stdio. It implements protocol revision `2024-11-05` and exposes **46 tools**.
 
 ## Transport and startup
 
@@ -240,6 +240,47 @@ Render a lit PBR preview PNG with wgpu using the material maps (2x2 tiles, PBR s
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
+| `normal_convention` | string | no |  Values: opengl, directx. |
+| `out` | string | yes | Output PNG path. |
+| `path` | string (.glaze) | yes | Path to a .glaze project file. |
+| `preview_size` | integer | no |  Default: 768. |
+| `size` | integer | no | Map resolution to evaluate at. |
+
+### `glaze_export_channels`
+
+Export the resolved graph channel set (basecolor, roughness, metallic, height, normal, plus ao and orm) at the chosen resolution as separate PNG files with channels.json, or as one packed <name>_channels.zip archive.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `bit_depth` | integer | no |  Values: . |
+| `normal_convention` | string | no |  Values: opengl, directx. |
+| `out_dir` | string | yes |  |
+| `packed` | boolean | no | Write one <name>_channels.zip instead of separate files. Default: false. |
+| `path` | string (.glaze) | yes | Path to a .glaze project file. |
+| `size` | integer | no | Override project resolution; 2048 and 4096 use streaming evaluation. |
+
+### `glaze_export_preset`
+
+One-click engine preset export for unity, unreal or gltf. Writes base colour (sRGB), normal in the preset convention (OpenGL for Unity/glTF, DirectX for Unreal) and packed ORM (R=AO, G=roughness, B=metallic) plus preset.json. Use 1024, 2048 or 4096.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | no | Material name used for file names (default: project name). |
+| `out_dir` | string | yes |  |
+| `path` | string (.glaze) | yes | Path to a .glaze project file. |
+| `preset` | string | yes |  Values: unity, unreal, gltf. |
+| `size` | integer | no | Output resolution (default: project resolution). Values: . |
+
+### `glaze_render_3d`
+
+Render the channel set on a 3D mesh (sphere, plane, cube) with the wgpu PBR shader: GGX lighting, tangent-space normal mapping, roughness, metallic, AO and a studio or outdoor environment. Light direction is draggable in the editor and set by light_yaw/light_pitch here.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `environment` | string | no |  Values: studio, outdoor. |
+| `light_pitch` | number | no |  Default: 40.0. |
+| `light_yaw` | number | no |  Default: -35.0. |
+| `mesh` | string | no |  Values: sphere, plane, cube. |
 | `normal_convention` | string | no |  Values: opengl, directx. |
 | `out` | string | yes | Output PNG path. |
 | `path` | string (.glaze) | yes | Path to a .glaze project file. |
@@ -518,6 +559,12 @@ Evaluate a project with the incremental evaluator. Run one or more passes over t
 - `glaze_list_library` lists and searches entries in deterministic order by query, tag, category, preset and group source; it scans automatically when no index exists. `glaze_get_library_entry` returns one entry's metadata and cached thumbnail path.
 - `glaze_create_project_from_library` creates a valid `.glaze` project from a preset, project or saved-group entry so an agent can build on a library material. Thumbnails are real base-colour renders cached by the CLI or editor; the MCP tools index entries and report thumbnail status without pretending a thumbnail exists.
 
+## Channels, presets and 3D preview (v1.6.0)
+
+- `glaze_export_channels` exports the resolved channel set (base color, roughness, metallic, height, normal plus ao and orm) as separate PNGs with `channels.json`, or as one `<name>_channels.zip` with `packed=true`. Channel nodes in the graph override the material node per channel; a missing normal is generated from height.
+- `glaze_export_preset` writes the one-click Unity, Unreal or glTF preset at 1024, 2048 or 4096: base colour (sRGB), normal (OpenGL for Unity/glTF, DirectX for Unreal) and packed ORM (R=AO, G=roughness, B=metallic) plus `preset.json`. The material name is used for file names (`--name` equivalent: `name`).
+- `glaze_render_3d` rasterises the channel set on a sphere, plane or cube with the wgpu PBR shader (GGX, normal mapping, AO, studio or outdoor environment) and a light direction set by `light_yaw` and `light_pitch`.
+
 ## Limits
 
 - Paths only: there is no tool that returns an image inline; render tools write PNG files and return their paths.
@@ -526,4 +573,4 @@ Evaluate a project with the incremental evaluator. Run one or more passes over t
 - A single server process handles one request at a time in arrival order.
 - Node reference for tool responses: see `docs/NODES.md` (generated from the same registry).
 
-<!-- Generated with `glaze mcp-docs` (77 node types, 43 tools). -->
+<!-- Generated with `glaze mcp-docs` (82 node types, 46 tools). -->
