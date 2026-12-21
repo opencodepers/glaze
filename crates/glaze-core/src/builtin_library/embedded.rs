@@ -1,0 +1,119 @@
+//! Embedded copies of the built-in material projects.
+//!
+//! The pack folder and these copies stay in sync; the embedded copies let a
+//! released binary find the built-in library even when `packs/` is not next to it.
+
+pub const EMBEDDED_PROJECTS: &[(&str, &str)] = &[
+    (
+        "brushed_steel",
+        include_str!("../../../../packs/material-library/materials/brushed_steel.glaze"),
+    ),
+    (
+        "cast_iron",
+        include_str!("../../../../packs/material-library/materials/cast_iron.glaze"),
+    ),
+    (
+        "copper_patina",
+        include_str!("../../../../packs/material-library/materials/copper_patina.glaze"),
+    ),
+    (
+        "rusted_metal",
+        include_str!("../../../../packs/material-library/materials/rusted_metal.glaze"),
+    ),
+    (
+        "painted_metal",
+        include_str!("../../../../packs/material-library/materials/painted_metal.glaze"),
+    ),
+    (
+        "oak_parquet",
+        include_str!("../../../../packs/material-library/materials/oak_parquet.glaze"),
+    ),
+    (
+        "wood_planks",
+        include_str!("../../../../packs/material-library/materials/wood_planks.glaze"),
+    ),
+    (
+        "laminated_floor",
+        include_str!("../../../../packs/material-library/materials/laminated_floor.glaze"),
+    ),
+    (
+        "marble",
+        include_str!("../../../../packs/material-library/materials/marble.glaze"),
+    ),
+    (
+        "sandstone",
+        include_str!("../../../../packs/material-library/materials/sandstone.glaze"),
+    ),
+    (
+        "cobblestone",
+        include_str!("../../../../packs/material-library/materials/cobblestone.glaze"),
+    ),
+    (
+        "concrete",
+        include_str!("../../../../packs/material-library/materials/concrete.glaze"),
+    ),
+    (
+        "terrazzo_tiles",
+        include_str!("../../../../packs/material-library/materials/terrazzo_tiles.glaze"),
+    ),
+    (
+        "brick_wall",
+        include_str!("../../../../packs/material-library/materials/brick_wall.glaze"),
+    ),
+    (
+        "fabric_weave",
+        include_str!("../../../../packs/material-library/materials/fabric_weave.glaze"),
+    ),
+    (
+        "burlap",
+        include_str!("../../../../packs/material-library/materials/burlap.glaze"),
+    ),
+    (
+        "velvet",
+        include_str!("../../../../packs/material-library/materials/velvet.glaze"),
+    ),
+    (
+        "mossy_ground",
+        include_str!("../../../../packs/material-library/materials/mossy_ground.glaze"),
+    ),
+    (
+        "terrain_material",
+        include_str!("../../../../packs/material-library/materials/terrain_material.glaze"),
+    ),
+    (
+        "asphalt",
+        include_str!("../../../../packs/material-library/materials/asphalt.glaze"),
+    ),
+    (
+        "frosted_glass",
+        include_str!("../../../../packs/material-library/materials/frosted_glass.glaze"),
+    ),
+    (
+        "stained_glass",
+        include_str!("../../../../packs/material-library/materials/stained_glass.glaze"),
+    ),
+    (
+        "glazed_ceramic",
+        include_str!("../../../../packs/material-library/materials/glazed_ceramic.glaze"),
+    ),
+    (
+        "terracotta",
+        include_str!("../../../../packs/material-library/materials/terracotta.glaze"),
+    ),
+    (
+        "tree_bark",
+        include_str!("../../../../packs/material-library/materials/tree_bark.glaze"),
+    ),
+    (
+        "cork",
+        include_str!("../../../../packs/material-library/materials/cork.glaze"),
+    ),
+];
+
+/// JSON text of one embedded built-in material project.
+pub fn project_json(id: &str) -> Option<&'static str> {
+    EMBEDDED_PROJECTS
+        .iter()
+        .find(|(key, _)| *key == id)
+        .map(|(_, text)| *text)
+}

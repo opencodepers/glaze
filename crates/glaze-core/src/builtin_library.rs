@@ -6,9 +6,11 @@
 //! search the library, and export any entry as an editable `.glaze` project.
 
 use crate::error::{GlazeError, Result};
-use crate::graph::{load_validated, Project};
+use crate::graph::{load_validated, parse_project_str, Project};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+
+mod embedded;
 
 /// Id of the built-in material library pack.
 pub const BUILTIN_LIBRARY_ID: &str = "material-library";
@@ -179,9 +181,29 @@ fn find_builtin(id: &str) -> Result<BuiltinMaterial> {
 }
 
 /// Load and strictly validate one built-in material project.
+///
+/// Uses the pack file when it is present, and falls back to the copy embedded in
+/// the binary when the `packs/material-library/` folder is not next to the
+/// executable (for example a binary copied out of a release archive).
 pub fn load_builtin_project(id: &str) -> Result<Project> {
     let material = find_builtin(id)?;
-    load_validated(&material.project_path)
+    load_builtin_source(&material)
+}
+
+fn load_builtin_source(material: &BuiltinMaterial) -> Result<Project> {
+    if material.project_path.is_file() {
+        return load_validated(&material.project_path);
+    }
+    let text = embedded::project_json(&material.id).ok_or_else(|| {
+        GlazeError::io(format!(
+            "built-in material '{}' is missing from '{}' and from the embedded library",
+            material.id,
+            material.project_path.display()
+        ))
+    })?;
+    let project = parse_project_str(text)?;
+    project.validate_strict()?;
+    Ok(project)
 }
 
 /// Write one built-in material as an editable `.glaze` project.
@@ -207,7 +229,7 @@ pub fn export_builtin_project(id: &str, out: &Path) -> Result<PathBuf> {
             })?;
         }
     }
-    let project = load_validated(&material.project_path)?;
+    let project = load_builtin_source(&material)?;
     crate::graph::save_project(&destination, &project)?;
     Ok(destination)
 }
@@ -330,6 +352,24 @@ mod tests {
         let organic = search_builtin("bark", None);
         assert!(organic.iter().any(|m| m.id == "tree_bark"));
         assert!(search_builtin("no-such-material-xyz", None).is_empty());
+    }
+
+    #[test]
+    fn embedded_projects_match_pack_files_and_validate() {
+        assert_eq!(embedded::EMBEDDED_PROJECTS.len(), builtin_materials().len());
+        for material in builtin_materials() {
+            let embedded_text = embedded::project_json(&material.id)
+                .unwrap_or_else(|| panic!("missing embedded {}", material.id));
+            let disk_text = std::fs::read_to_string(&material.project_path)
+                .unwrap_or_else(|e| panic!("read {}: {e}", material.project_path.display()));
+            assert_eq!(
+                embedded_text, disk_text,
+                "{} differs from pack file",
+                material.id
+            );
+            let project = load_builtin_source(&material).unwrap();
+            assert!(project.animation.is_none());
+        }
     }
 
     #[test]
