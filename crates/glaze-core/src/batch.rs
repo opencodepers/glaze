@@ -619,14 +619,15 @@ fn expand_directory_jobs(model: &mut BatchJobFile, base: &Path) -> Result<()> {
                     Some(prefix) if !prefix.is_empty() => format!("{prefix}__{stem}"),
                     _ => stem.clone(),
                 });
+                // Keep manifest paths portable: expanded entries always use `/`.
                 child.project = Path::new(&job.project)
                     .join(file.file_name().unwrap_or_default())
                     .to_string_lossy()
-                    .to_string();
+                    .replace('\\', "/");
                 child.out = Path::new(&job.out)
                     .join(&stem)
                     .to_string_lossy()
-                    .to_string();
+                    .replace('\\', "/");
                 expanded.push(child);
             }
         } else {

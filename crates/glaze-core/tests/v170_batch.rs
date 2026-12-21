@@ -16,6 +16,10 @@ fn project(name: &str) -> PathBuf {
         .join(format!("{name}.glaze"))
 }
 
+fn toml_path(path: &Path) -> String {
+    path.display().to_string().replace('\\', "/")
+}
+
 fn temp_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("glaze-v170-batch-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -219,8 +223,8 @@ format = "png8"
 size = 64
 channels = ["basecolor", "roughness", "metallic", "normal", "height"]
 "#,
-        p.display(),
-        p.display()
+        toml_path(&p),
+        toml_path(&p)
     );
     let path = dir.join("batch.toml");
     std::fs::write(&path, text).unwrap();
@@ -270,7 +274,7 @@ fn old_json_manifest_still_validates_and_runs() {
     "maps": ["basecolor", "height"]
   }}]
 }}"#,
-        p.display()
+        toml_path(&p)
     );
     let path = dir.join("jobs.json");
     std::fs::write(&path, text).unwrap();

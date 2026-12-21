@@ -7043,7 +7043,6 @@ impl eframe::App for GlazeApp {
         self.poll_workers(ctx);
         self.check_library_watch(ctx);
         if self.show_library_panel
-            && !self.library.builtin
             && !self.library.loading
             && !self.library.worker_started
             && !self.library.worker_done
