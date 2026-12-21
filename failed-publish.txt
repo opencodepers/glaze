@@ -1,0 +1,21 @@
+1:Verify assets and publish release	Publish GitHub release	﻿2026-12-21T17:57:17.1559438Z ##[group]Run set -euo pipefail
+2:Verify assets and publish release	Publish GitHub release	2026-12-21T17:57:17.1559749Z ^[[36;1mset -euo pipefail^[[0m
+3:Verify assets and publish release	Publish GitHub release	2026-12-21T17:57:17.1560008Z ^[[36;1mif gh release view "$TAG" >/dev/null 2>&1; then^[[0m
+4:Verify assets and publish release	Publish GitHub release	2026-12-21T17:57:17.1560347Z ^[[36;1m  echo "Release $TAG already exists; uploading assets"^[[0m
+5:Verify assets and publish release	Publish GitHub release	2026-12-21T17:57:17.1560671Z ^[[36;1m  gh release upload "$TAG" assets/* --clobber^[[0m
+6:Verify assets and publish release	Publish GitHub release	2026-12-21T17:57:17.1561023Z ^[[36;1m  gh release edit "$TAG" --title "$TITLE" --notes-file release_body.md^[[0m
+7:Verify assets and publish release	Publish GitHub release	2026-12-21T17:57:17.1561339Z ^[[36;1melse^[[0m
+8:Verify assets and publish release	Publish GitHub release	2026-12-21T17:57:17.1561666Z ^[[36;1m  gh release create "$TAG" assets/* --title "$TITLE" --notes-file release_body.md --verify-tag^[[0m
+9:Verify assets and publish release	Publish GitHub release	2026-12-21T17:57:17.1562022Z ^[[36;1mfi^[[0m
+10:Verify assets and publish release	Publish GitHub release	2026-12-21T17:57:17.1562212Z ^[[36;1mecho "Published release $TAG"^[[0m
+11:Verify assets and publish release	Publish GitHub release	2026-12-21T17:57:17.1562596Z ^[[36;1mgh release view "$TAG" --json name,url,assets --jq '{name,url,assets:[.assets[]|{name,size}]}'^[[0m
+12:Verify assets and publish release	Publish GitHub release	2026-12-21T17:57:17.1595646Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+13:Verify assets and publish release	Publish GitHub release	2026-12-21T17:57:17.1595945Z env:
+14:Verify assets and publish release	Publish GitHub release	2026-12-21T17:57:17.1596165Z   CARGO_TERM_COLOR: always
+15:Verify assets and publish release	Publish GitHub release	2026-12-21T17:57:17.1598412Z   GH_TOKEN: ***
+16:Verify assets and publish release	Publish GitHub release	2026-12-21T17:57:17.1598613Z   TAG: v1.7.0
+17:Verify assets and publish release	Publish GitHub release	2026-12-21T17:57:17.1598945Z   TITLE: Glaze v1.7.0 "Displacement, animated materials, built-in library and batch manifests"
+18:Verify assets and publish release	Publish GitHub release	2026-12-21T17:57:17.1599318Z ##[endgroup]
+19:Verify assets and publish release	Publish GitHub release	2026-12-21T17:57:21.3229835Z Post "https://uploads.github.com/repos/opencodepers/glaze/releases/491618968/assets?label=&name=screenshots": read assets/screenshots: is a directory
+20:Verify assets and publish release	Publish GitHub release	2026-12-21T17:57:21.3262697Z ##[error]Process completed with exit code 1.
+20 failed-publish.txt
