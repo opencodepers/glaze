@@ -309,3 +309,23 @@ value. Median of 7 runs: full evaluation **141.59 ms**, incremental pass **27.35
 [`benchmarks/incremental-v1.5.0.json`](../benchmarks/incremental-v1.5.0.json). See
 [EVALUATION.md](EVALUATION.md) for method, cache keys and limits. This is not a general
 speedup claim.
+
+## 3D preview and 4096 preset measured in v1.6.0
+
+`scripts/bench_v160.sh` on the GitHub Actions Ubuntu runner `ip-10-0-139-54`
+(Intel Xeon 6975P-C, 4 logical CPUs, Linux 7.0.0-1021-aws x86_64, wgpu adapter
+`llvmpipe (LLVM 22.1.2, 256 bits) (Vulkan, Cpu)` — software rasteriser, no hardware
+GPU), 2026-12-21, release build:
+
+- `engine_trim` 3D preview (sphere, studio, 256 px maps, 768 px PNG), 3 runs:
+  3.5981 s first run (includes wgpu adapter/device init), then 0.1598 s and 0.1547 s;
+  median **0.1598 s** = 0.0751 s CPU evaluation + 0.0809 s wgpu render. The editor
+  evaluates at 256 px and renders at 420x420 on a background worker, so these
+  numbers bound one worker job, not UI latency.
+- `engine_trim` Unity preset at 4096 px, 1 run: **56.9635 s** total = 55.634 s
+  streaming evaluation + 1.3295 s export; 4 files, 33,763,925 bytes; memory path
+  `streaming evaluation (intermediates released)`.
+
+Committed in [`benchmarks/preview3d-v1.6.0.json`](../benchmarks/preview3d-v1.6.0.json);
+see [BENCHMARKS.md](BENCHMARKS.md) for the table and limits. Single graph, single
+runner, software Vulkan: this is not a hardware GPU claim.

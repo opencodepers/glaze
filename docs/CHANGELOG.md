@@ -17,7 +17,7 @@ Multi-channel graphs, a real wgpu 3D PBR preview, one-click Unity/Unreal/glTF pr
 
 ### Measured
 
-- see benchmarks/preview3d-v1.6.0.json (measured on the GitHub Actions Ubuntu runner; see docs/BENCHMARKS.md)
+- 3D preview and 4096 preset export, measured by `scripts/bench_v160.sh` on the GitHub Actions Ubuntu runner `ip-10-0-139-54` (Intel Xeon 6975P-C, 4 logical CPUs, Linux 7.0.0-1021-aws x86_64, wgpu adapter `llvmpipe (LLVM 22.1.2, 256 bits) (Vulkan, Cpu)` — software rasteriser, no hardware GPU): `engine_trim` sphere/studio preview at 256 px maps and 768 px image, 3 runs, median **159.8 ms** total (75.1 ms evaluation + 80.9 ms render), first run 3.598 s including adapter/device init; `engine_trim` Unity preset at 4096 px, 1 run, **56.96 s** total (55.63 s streaming evaluation + 1.33 s export), 4 files, 33,763,925 bytes, memory path `streaming evaluation (intermediates released)`. Committed in `benchmarks/preview3d-v1.6.0.json`; method and limits in docs/BENCHMARKS.md. Single graph and single runner; not a hardware GPU claim.
 
 ### Known limits
 

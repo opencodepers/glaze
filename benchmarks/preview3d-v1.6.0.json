@@ -1,9 +1,52 @@
 {
   "release": "1.6.0",
-  "status": "pending CI measurement",
+  "measured_utc": "2026-12-21T02:13:19Z",
   "machine": {
-    "note": "Placeholder until the GitHub Actions Ubuntu runner benchmark job completes; see scripts/bench_v160.sh."
+    "host": "ip-10-0-139-54",
+    "cpu_model": "Intel(R) Xeon(R) 6975P-C",
+    "logical_cpus": 4,
+    "platform": "Linux-7.0.0-1021-aws-x86_64-with-glibc2.43",
+    "wgpu_adapter": "llvmpipe (LLVM 22.1.2, 256 bits) (Vulkan, Cpu)",
+    "wgpu_backend": "Vulkan (llvmpipe, CPU)",
+    "software_rasteriser": true,
+    "note": "Headless GitHub Actions Ubuntu runner. wgpu previews use Mesa llvmpipe (software Vulkan, CPU) unless software is false; CPU evaluation does not use the GPU. One preset/graph; not a hardware GPU claim."
   },
-  "preview_3d": {},
-  "preset_4096": {}
+  "preview_3d": {
+    "graph": "examples/materials/engine_trim.glaze",
+    "mesh": "sphere",
+    "environment": "studio",
+    "map_resolution": 256,
+    "preview_size": 768,
+    "runs": 3,
+    "total_seconds": [
+      3.5981,
+      0.1598,
+      0.1547
+    ],
+    "eval_seconds": [
+      0.0751,
+      0.0789,
+      0.0744
+    ],
+    "render_seconds": [
+      3.523,
+      0.0809,
+      0.0804
+    ],
+    "median_total_seconds": 0.1598,
+    "median_eval_seconds": 0.0751,
+    "median_render_seconds": 0.0809
+  },
+  "preset_4096": {
+    "graph": "examples/materials/engine_trim.glaze",
+    "preset": "unity",
+    "map_resolution": 4096,
+    "runs": 1,
+    "eval_seconds": 55.634,
+    "export_seconds": 1.3295,
+    "total_seconds": 56.9635,
+    "files": 4,
+    "output_bytes": 33763925,
+    "memory_path": "streaming evaluation (intermediates released)"
+  }
 }

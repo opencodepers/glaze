@@ -71,3 +71,14 @@ Limits on this measurement, stated plainly:
 - The 21-node `brick_wall` preset at 4096×4096 was **killed by memory pressure** on this 7.8 GiB VM (exit 137, OOM) and is not reported as a completed run. The 4K target was measured on the six-node preset instead.
 - Multi-threaded inside-job evaluation shipped in v1.1.0 for independent graph nodes; serial chains and layer blending stay serial. An optional GPU compute path with CPU fallback is still open on the "After v1.1.0" list in [ROADMAP.md](ROADMAP.md).
 - Numbers are single runs on this VM, not a guarantee for other machines.
+
+## v1.6.0 3D preview and 4096 preset export
+
+`scripts/bench_v160.sh` ran on the GitHub Actions `ubuntu-latest` runner `ip-10-0-139-54` on 2026-12-21: Intel Xeon 6975P-C, 4 logical CPUs, Linux 7.0.0-1021-aws x86_64 with glibc 2.43, no hardware GPU; the wgpu adapter is `llvmpipe (LLVM 22.1.2, 256 bits) (Vulkan, Cpu)`, a Mesa software Vulkan rasteriser. Release build (`cargo build --release -p glaze-cli --locked`). Results are committed in [`benchmarks/preview3d-v1.6.0.json`](../benchmarks/preview3d-v1.6.0.json).
+
+| Measurement | Command | Runs | Result |
+|---|---|---|---|
+| 3D preview, 256 px maps to 768 px PNG, sphere/studio | `glaze preview3d examples/materials/engine_trim.glaze --mesh sphere --env studio --size 256 --preview-size 768 --json` | 3 | Total 3.5981 s / 0.1598 s / 0.1547 s; **median 0.1598 s** = 0.0751 s evaluation + 0.0809 s wgpu render |
+| 4096 Unity preset | `glaze preset examples/materials/engine_trim.glaze --preset unity --size 4096 --out DIR --json` | 1 | **56.9635 s** = 55.634 s streaming evaluation + 1.3295 s export; 4 files, 33,763,925 bytes |
+
+Limits: the first preview run includes wgpu adapter/device initialisation (3.60 s); the median reflects a warm process. The 3D preview evaluates the channel set with the CPU evaluator and only the final mesh rasterisation uses wgpu (llvmpipe on CPU here). The 4096 preset uses `evaluate_auto` streaming (`streaming evaluation (intermediates released)`) but still holds the final maps and PNG encode buffers. One graph and one runner only: these are not hardware GPU claims and not a comparison with another tool.

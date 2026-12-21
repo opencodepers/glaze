@@ -61,7 +61,7 @@ data = {
         "logical_cpus": int(run(["nproc"]) or 0) or None,
         "platform": platform.platform(),
         "wgpu_adapter": previews[0].get("adapter"),
-        "wgpu_backend": previews[0].get("backend"),
+        "wgpu_backend": "Vulkan (llvmpipe, CPU)" if previews[0].get("software") else "Vulkan (hardware)",
         "software_rasteriser": bool(previews[0].get("software")),
         "note": "Headless GitHub Actions Ubuntu runner. wgpu previews use Mesa llvmpipe (software Vulkan, CPU) unless software is false; CPU evaluation does not use the GPU. One preset/graph; not a hardware GPU claim.",
     },
