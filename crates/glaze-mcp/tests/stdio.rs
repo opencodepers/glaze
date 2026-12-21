@@ -361,6 +361,8 @@ fn mcp_validates_plugins_and_creates_and_expands_groups() {
     )
     .unwrap();
     let bad_s = bad.to_str().unwrap();
+    std::fs::copy(&workspace_plugin, plugins_dir.join("good.json")).unwrap();
+    std::fs::copy(&bad, plugins_dir.join("bad.json")).unwrap();
 
     let mut child = Command::new(env!("CARGO_BIN_EXE_glaze-mcp"))
         .env("GLAZE_PLUGINS_DIR", &plugins_dir)
@@ -389,9 +391,7 @@ fn mcp_validates_plugins_and_creates_and_expands_groups() {
             stdin,
             &json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"glaze_validate_plugin","arguments":{"path":bad_s}}}),
         );
-        // 4: list plugins with an installed good file plus a bad file copied in
-        std::fs::copy(&workspace_plugin, plugins_dir.join("good.json")).unwrap();
-        std::fs::copy(&bad, plugins_dir.join("bad.json")).unwrap();
+        // 4: list plugins with an installed good file plus a bad file in the folder
         send(
             stdin,
             &json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"glaze_list_plugins","arguments":{}}}),
