@@ -52,8 +52,6 @@ jobs:
             on && substr($0, 1, 1) == "[" && index($0, "]:") > 0 { exit }
             on { print }
           ' docs/CHANGELOG.md | sed -e :a -e '/^[[:space:]]*$/{$d;N;ba' -e '}' > release_body.md
-          # Release notes render at repository root; docs live in docs/, so make
-          # bare Markdown doc links resolve (for example FORMAT.md -> docs/FORMAT.md).
           sed -E -i 's/\]\(([A-Za-z0-9_.-]+\.md)\)/](docs\/\1)/g' release_body.md
           test -s release_body.md
           echo "--- title ---"; echo "Glaze v${VERSION} \"${TITLE}\""
@@ -103,7 +101,7 @@ jobs:
           V="${{ needs.meta.outputs.version }}"
           NAME="glaze-v${V}-${{ matrix.target }}"
           STAGE="dist/${NAME}"
-          mkdir -p "$STAGE/docs" "$STAGE/examples/materials" "$STAGE/examples/library" "$STAGE/examples/batch" "$STAGE/examples/migrations" "$STAGE/plugins"
+          mkdir -p "$STAGE/docs" "$STAGE/examples/materials" "$STAGE/examples/library" "$STAGE/examples/batch" "$STAGE/examples/migrations" "$STAGE/plugins" "$STAGE/packs"
           if [ "${{ runner.os }}" = "Windows" ]; then
             cp target/release/glaze.exe "$STAGE/"
             cp target/release/glaze-mcp.exe "$STAGE/"
@@ -112,9 +110,10 @@ jobs:
             cp docs/*.md "$STAGE/docs/"
             cp examples/materials/*.glaze "$STAGE/examples/materials/"
             cp examples/library/*.glaze examples/library/README.md "$STAGE/examples/library/"
-            cp examples/batch/jobs.json "$STAGE/examples/batch/"
+            cp examples/batch/jobs.json examples/batch/jobs.toml "$STAGE/examples/batch/"
             cp examples/migrations/*.glaze "$STAGE/examples/migrations/"
             cp plugins/*.json "$STAGE/plugins/"
+            cp -r packs/material-library "$STAGE/packs/material-library"
             7z a -tzip "dist/${NAME}.zip" "./${STAGE}" > /dev/null
           else
             cp target/release/glaze "$STAGE/"
@@ -124,9 +123,10 @@ jobs:
             cp docs/*.md "$STAGE/docs/"
             cp examples/materials/*.glaze "$STAGE/examples/materials/"
             cp examples/library/*.glaze examples/library/README.md "$STAGE/examples/library/"
-            cp examples/batch/jobs.json "$STAGE/examples/batch/"
+            cp examples/batch/jobs.json examples/batch/jobs.toml "$STAGE/examples/batch/"
             cp examples/migrations/*.glaze "$STAGE/examples/migrations/"
             cp plugins/*.json "$STAGE/plugins/"
+            cp -r packs/material-library "$STAGE/packs/material-library"
             if [ "${{ runner.os }}" = "Linux" ]; then
               DEB="dist/deb/glaze_${V}_amd64"
               mkdir -p "$DEB/DEBIAN" "$DEB/usr/bin" "$DEB/usr/share/applications" "$DEB/usr/share/doc/glaze"
@@ -231,6 +231,8 @@ jobs:
           test -f "../smoke/glaze-v${V}-source/Cargo.toml"
           test -f "../smoke/glaze-v${V}-linux-x86_64/examples/library/brick_sample.glaze"
           test -f "../smoke/glaze-v${V}-linux-x86_64/examples/batch/jobs.json"
+          test -f "../smoke/glaze-v${V}-linux-x86_64/examples/batch/jobs.toml"
+          test -f "../smoke/glaze-v${V}-linux-x86_64/packs/material-library/pack.json"
           test -f "../smoke/glaze-v${V}-linux-x86_64/examples/migrations/brick_wall_v1.glaze"
           test -f "../smoke/glaze-v${V}-linux-x86_64/glaze_${V}_amd64.deb"
           "../smoke/glaze-v${V}-linux-x86_64/glaze" --version
@@ -247,12 +249,14 @@ jobs:
           TITLE: ${{ needs.meta.outputs.title }}
         run: |
           set -euo pipefail
+          mapfile -t RELEASE_ASSETS < <(find assets -maxdepth 1 -type f | sort)
+          printf 'Release asset: %s\n' "${RELEASE_ASSETS[@]}"
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release $TAG already exists; uploading assets"
-            gh release upload "$TAG" assets/* --clobber
+            gh release upload "$TAG" "${RELEASE_ASSETS[@]}" --clobber
             gh release edit "$TAG" --title "$TITLE" --notes-file release_body.md
           else
-            gh release create "$TAG" assets/* --title "$TITLE" --notes-file release_body.md --verify-tag
+            gh release create "$TAG" "${RELEASE_ASSETS[@]}" --title "$TITLE" --notes-file release_body.md --verify-tag
           fi
           echo "Published release $TAG"
           gh release view "$TAG" --json name,url,assets --jq '{name,url,assets:[.assets[]|{name,size}]}'
