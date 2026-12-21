@@ -1,11 +1,11 @@
 {
   "release": "1.7.0",
-  "measured_utc": "2026-12-21T08:01:09Z",
+  "measured_utc": "2026-12-21T17:34:35Z",
   "machine": {
-    "host": "runnervmee2he",
-    "cpu_model": "AMD EPYC 7763 64-Core Processor",
+    "host": "ip-10-0-130-65",
+    "cpu_model": "Intel(R) Xeon(R) 6975P-C",
     "logical_cpus": 4,
-    "platform": "Linux-7.0.0-1024-azure-x86_64-with-glibc2.43",
+    "platform": "Linux-7.0.0-1021-aws-x86_64-with-glibc2.43",
     "wgpu_adapter": "llvmpipe (LLVM 22.1.2, 256 bits) (Vulkan, Cpu)",
     "wgpu_backend": "Vulkan (llvmpipe, CPU)",
     "software_rasteriser": true,
@@ -23,23 +23,23 @@
     "preview_size": 512,
     "runs": 3,
     "total_seconds": [
-      3.1664,
-      0.1426,
-      0.1421
+      3.3023,
+      0.1147,
+      0.1165
     ],
     "eval_seconds": [
-      0.0484,
-      0.0478,
-      0.0478
+      0.0436,
+      0.043,
+      0.0438
     ],
     "render_seconds": [
-      3.1179,
-      0.0947,
-      0.0942
+      3.2587,
+      0.0717,
+      0.0726
     ],
-    "median_total_seconds": 0.1426,
-    "median_eval_seconds": 0.0478,
-    "median_render_seconds": 0.0947
+    "median_total_seconds": 0.1165,
+    "median_eval_seconds": 0.0436,
+    "median_render_seconds": 0.0726
   },
   "reference_preview": {
     "graph": "examples/materials/engine_trim.glaze",
@@ -50,20 +50,20 @@
     "preview_size": 768,
     "runs": 2,
     "total_seconds": [
-      0.1973,
-      0.1987
+      0.1622,
+      0.1618
     ],
-    "median_total_seconds": 0.198
+    "median_total_seconds": 0.162
   },
   "animation_png_only": {
     "frames": 12,
     "fps": 24,
     "duration": 4.0,
     "preview_size": 384,
-    "eval_seconds": 0.2469,
-    "render_seconds": 0.7281,
-    "total_seconds": 0.9786,
-    "per_frame_seconds": 0.0815,
+    "eval_seconds": 0.2252,
+    "render_seconds": 0.5603,
+    "total_seconds": 0.7872,
+    "per_frame_seconds": 0.0656,
     "output_bytes": {},
     "files": 0
   },
@@ -72,13 +72,13 @@
     "fps": 24,
     "duration": 4.0,
     "preview_size": 384,
-    "eval_seconds": 0.4844,
-    "render_seconds": 1.4775,
-    "total_seconds": 2.2576,
-    "per_frame_seconds": 0.0941,
+    "eval_seconds": 0.445,
+    "render_seconds": 1.133,
+    "total_seconds": 1.8098,
+    "per_frame_seconds": 0.0754,
     "output_bytes": {
-      "mp4": 13012,
-      "gif": 308838
+      "mp4": 12955,
+      "gif": 309363
     },
     "files": 2
   },
@@ -101,14 +101,14 @@
       9216,
       9216
     ],
-    "wall_seconds": 0.493,
+    "wall_seconds": 0.3571,
     "output_bytes": 2097540,
     "files": 7
   },
   "batch": {
     "manifest": "TOML, 4 materials, unity preset, 512 px, basecolor/normal/orm",
     "workers": 2,
-    "wall_seconds": 0.9459,
+    "wall_seconds": 0.7932,
     "report": {
       "total_jobs": 4,
       "ok": 4,
