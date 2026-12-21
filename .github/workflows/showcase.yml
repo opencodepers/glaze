@@ -43,6 +43,15 @@ jobs:
         env:
           MAP_SIZE: "512"
           PREVIEW_SIZE: "768"
+      - name: Capture 3D preview and Channels panel screenshots
+        run: |
+          set -euo pipefail
+          SHOT() { name="$1"; view="$2"; theme="$3"; xvfb-run -a -s "-screen 0 1280x800x24" ./target/release/glaze-app --preset engine_trim --view "$view" --theme "$theme" --size 1280x800 --screenshot "examples/renders/${name}.png"; }
+          SHOT editor-preview3d-dark preview3d dark
+          SHOT editor-preview3d-light preview3d light
+          SHOT editor-channels-dark channels dark
+          SHOT editor-channels-light channels light
+          for n in editor-preview3d-dark editor-preview3d-light editor-channels-dark editor-channels-light; do test -s "examples/renders/${n}.png"; done
       - name: Check showcase inventory
         run: |
           set -euo pipefail
@@ -58,7 +67,7 @@ jobs:
           for id in tile_generator scatter_points scatter_splines splatter starburst pavement brick_variants rounded_polygon arcs rings curve_remap histogram_scan distance slope cavity curvature edge_wear position_mask gradient_mask post_levels box_blur finish_sharpen normal_from_height ao_from_height color_grade tonemap map_splitter; do
             test -s "examples/renders/node_${id}.png"
           done
-          for name in editor-open editor-light editor-dark editor-node-edit editor-export editor-export-panel editor-errors editor-masks editor-scatter editor-layers editor-post editor-groups editor-plugins editor-library editor-batch editor-packs; do
+          for name in editor-open editor-light editor-dark editor-node-edit editor-export editor-export-panel editor-errors editor-masks editor-scatter editor-layers editor-post editor-groups editor-plugins editor-library editor-batch editor-packs editor-preview3d-dark editor-preview3d-light editor-channels-dark editor-channels-light; do
             test -s "examples/renders/${name}.png"
           done
           for f in examples/renders/library/brick_sample.png examples/renders/library/painted_metal_sample.png examples/renders/library/wood_sample.png examples/renders/library/terrain_sample.png; do
@@ -67,6 +76,27 @@ jobs:
       - name: Upload showcase artifact
         uses: actions/upload-artifact@v4
         with:
-          name: glaze-showcase-v1.4.0
+          name: glaze-showcase-v1.6.0
           path: examples/renders
+          if-no-files-found: error
+
+  benchmark-v160:
+    name: Benchmark 3D preview and 4096 preset (Linux, llvmpipe)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install software Vulkan (lavapipe)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1
+      - name: Build release CLI
+        run: cargo build --release -p glaze-cli --locked
+      - name: Measure 3D preview and 4096 preset export
+        run: bash scripts/bench_v160.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bench-v160
+          path: benchmarks/preview3d-v1.6.0.json
           if-no-files-found: error
