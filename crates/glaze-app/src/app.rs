@@ -5753,7 +5753,7 @@ impl GlazeApp {
             ui,
             format!(
                 "{} finished materials in editable packs · {} · search by name, tag or description",
-                builtin_library::MIN_BUILTIN_MATERIALS,
+                builtin_library::builtin_materials().len(),
                 builtin_library::BUILTIN_LIBRARY_ID
             ),
         );
