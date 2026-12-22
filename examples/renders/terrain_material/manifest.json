@@ -1,7 +1,7 @@
 {
   "format": "glaze-maps",
   "version": 1,
-  "generator": "glaze 0.6.0",
+  "generator": "glaze 2.0.0",
   "material": "Terrain Material",
   "resolution": 512,
   "seed": 606,

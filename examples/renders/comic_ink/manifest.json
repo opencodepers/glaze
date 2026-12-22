@@ -1,7 +1,7 @@
 {
   "format": "glaze-maps",
   "version": 1,
-  "generator": "glaze 1.0.0",
+  "generator": "glaze 2.0.0",
   "material": "Comic Ink",
   "resolution": 512,
   "seed": 5,
