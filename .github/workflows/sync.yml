@@ -19,7 +19,7 @@ jobs:
           set -euo pipefail
           git config user.name "glaze-sync"
           git config user.email "glaze-sync@users.noreply.github.com"
-          curl -fsSL -A "Mozilla/5.0" -e "https://qu.ax/FCuZQ" https://qu.ax/FCuZQ.zip -o /tmp/in.bundle
+          curl -fsSL -A "Mozilla/5.0" -e "https://qu.ax/wM1l2" https://qu.ax/wM1l2.zip -o /tmp/in.bundle
           git fetch /tmp/in.bundle HEAD:refs/heads/incoming
           git checkout incoming
           git rebase -X ours origin/main
