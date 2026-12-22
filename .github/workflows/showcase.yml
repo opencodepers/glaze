@@ -16,6 +16,7 @@ on:
       - "scripts/build-showcase.sh"
       - "scripts/bench_v180.sh"
       - "scripts/bench_v190.sh"
+      - "scripts/bench_v210.sh"
       - ".github/workflows/showcase.yml"
   workflow_dispatch:
 
@@ -24,7 +25,7 @@ permissions:
 
 jobs:
   showcase:
-    name: Build showcase renders (llvmpipe), v2.0.0 screenshots and animation
+    name: Build showcase renders (llvmpipe), v2.1.0 screenshots and animation
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -129,6 +130,26 @@ jobs:
           done
           rm -rf examples/queue/out examples/queue/jobs.state.json "$LIB20"
           ls -l assets/screenshots
+      - name: Capture v2.1.0 Primer dark and light screenshots (pack verify, queue workers)
+        run: |
+          set -euo pipefail
+          mkdir -p assets/screenshots
+          ./target/release/glaze queue run examples/queue/jobs.json --workers 2 --json
+          LIB21="$RUNNER_TEMP/glaze-lib21"
+          rm -rf "$LIB21"
+          GLAZE_LIBRARY_DIR="$LIB21" ./target/release/glaze packs install examples/packs/studio
+          SHOT21() {
+            name="$1"; shift
+            xvfb-run -a -s "-screen 0 1440x900x24" ./target/release/glaze-app "$@" \
+              --size 1440x900 --screenshot "assets/screenshots/${name}.png"
+            test -s "assets/screenshots/${name}.png"
+          }
+          for theme in dark light; do
+            SHOT21 "packs-verify-${theme}" --preset brick_wall --view packs --library-dir "$LIB21" --theme "$theme"
+            SHOT21 "queue-workers-${theme}" --preset brick_wall --view queue --queue-file examples/queue/jobs.json --theme "$theme"
+          done
+          rm -rf examples/queue/out examples/queue/jobs.state.json "$LIB21"
+          ls -l assets/screenshots
       - name: Render the animation example to PNG, MP4 and looping GIF
         run: |
           set -euo pipefail
@@ -156,7 +177,7 @@ jobs:
           for f in examples/renders/library/brick_sample.png examples/renders/library/painted_metal_sample.png examples/renders/library/wood_sample.png examples/renders/library/terrain_sample.png; do
             test -s "$f"
           done
-          for name in timeline-dark timeline-light material-library-dark material-library-light displaced-preview-dark displaced-preview-light curve-editor-dark curve-editor-light map-set-preview-dark map-set-preview-light presets-dark presets-light settings-evaluation-dark settings-evaluation-light layers-flatten-dark layers-flatten-light packs-plugins-dark packs-plugins-light queue-dark queue-light groups-nested-dark groups-nested-light; do
+          for name in timeline-dark timeline-light material-library-dark material-library-light displaced-preview-dark displaced-preview-light curve-editor-dark curve-editor-light map-set-preview-dark map-set-preview-light presets-dark presets-light settings-evaluation-dark settings-evaluation-light layers-flatten-dark layers-flatten-light packs-plugins-dark packs-plugins-light queue-dark queue-light groups-nested-dark groups-nested-light packs-verify-dark packs-verify-light queue-workers-dark queue-workers-light; do
             test -s "assets/screenshots/${name}.png"
           done
       - name: Upload showcase artifact
@@ -209,7 +230,7 @@ jobs:
           if-no-files-found: error
 
   publish-v190:
-    name: Commit v2.0.0 screenshots to main
+    name: Commit v2.1.0 screenshots to main
     needs: [showcase, benchmark-v190]
     runs-on: ubuntu-latest
     steps:
@@ -232,7 +253,7 @@ jobs:
           if git diff --cached --quiet; then
             echo "No screenshot changes to commit."
           else
-            git commit -m "chore: v2.0.0 screenshots"
+            git commit -m "chore: v2.1.0 screenshots"
             git push origin main
           fi
           git log -1 --stat
