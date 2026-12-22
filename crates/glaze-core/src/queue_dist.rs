@@ -319,20 +319,32 @@ pub fn run_worker_with_drop(
     worker_id: &str,
     drop_after_tasks: Option<usize>,
 ) -> Result<()> {
+    use std::net::ToSocketAddrs;
+    let addrs: Vec<std::net::SocketAddr> = coordinator
+        .to_socket_addrs()
+        .map_err(|e| {
+            GlazeError::io(format!(
+                "cannot connect worker to coordinator '{coordinator}': {e}"
+            ))
+        })?
+        .collect();
     let mut last_err = None;
     let mut stream = None;
-    for attempt in 0..20 {
-        match TcpStream::connect(coordinator) {
-            Ok(s) => {
-                stream = Some(s);
-                break;
-            }
-            Err(e) => {
-                last_err = Some(e);
-                if attempt < 19 {
-                    std::thread::sleep(Duration::from_millis(100));
+    for attempt in 0..10 {
+        for addr in &addrs {
+            match TcpStream::connect_timeout(addr, Duration::from_millis(350)) {
+                Ok(s) => {
+                    stream = Some(s);
+                    break;
                 }
+                Err(e) => last_err = Some(e),
             }
+        }
+        if stream.is_some() {
+            break;
+        }
+        if attempt < 9 {
+            std::thread::sleep(Duration::from_millis(150));
         }
     }
     let stream = stream.ok_or_else(|| {

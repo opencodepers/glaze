@@ -181,5 +181,6 @@ fn worker_registry_survives_missing_coordinator_error() {
         "{}",
         err.message
     );
-    assert!(started.elapsed() < Duration::from_secs(5));
+    // Windows connect retries can wait up to a few seconds before the OS reports refusal.
+    assert!(started.elapsed() < Duration::from_secs(8));
 }
