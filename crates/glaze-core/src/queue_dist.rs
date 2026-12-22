@@ -992,6 +992,9 @@ pub fn run_queue_on_listener(
         loop {
             match listener.accept() {
                 Ok((stream, _addr)) => {
+                    // Windows inherits the non-blocking mode from the listener on
+                    // accept; worker handlers need blocking reads and writes.
+                    let _ = stream.set_nonblocking(false);
                     let s = shared.clone();
                     let cb = progress.clone();
                     handlers.push(std::thread::spawn(move || worker_handler(stream, s, cb)));
