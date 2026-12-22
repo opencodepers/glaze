@@ -423,3 +423,62 @@ MCP `glaze_queue_run`/`glaze_queue_status`. See [BATCH.md](BATCH.md).
 - **Still no hardware GPU.** v2.1.0 numbers come from the software Vulkan VM
   `p025s2ywg0` (AMD Ryzen 7 3800X, 4 logical CPUs, llvmpipe on CPU); no hardware GPU,
   other-machine or competitor claims are made.
+
+
+## 21. Iteration, shapes, scripting, volumes and queue security (v2.2.0)
+
+### Iterate view and graph iteration
+
+Open `--view iterate` (or the **Iterate** tab) on `examples/materials/v220_scripted_cells.glaze`. The view selects the `graph_iterate` node; the inspector shows its embedded subgraph text parameter with a multiline editor. Edit the embedded `.glaze` project JSON, or use the node in any graph and connect its result to a material. `graph_iterate` runs the embedded graph up to 32 times and feeds the previous result into the subgraph through the `graph_input` node. The embedded text is limited to 2 MB and nested iteration is limited to depth 8. `scatter_shape` (Generator) distributes deterministic shapes over the filled area of an input shape or mask with count, seed, size, rotation, jitter and softness. Both are normal nodes, so they work in the editor, CLI batch (`glaze batch run`, `glaze render`) and MCP tool calls.
+
+The twelve new shape nodes (`shape_ellipse`, `shape_rectangle`, `shape_triangle`, `shape_trapezoid`, `shape_parallelogram`, `shape_rhombus`, `shape_star`, `shape_pie`, `shape_teardrop`, `shape_cross`, `shape_petal`, `shape_heart`) are in the Generator tab next to the existing shape nodes. All are tileable and deterministic.
+
+### Script panel and `pixel_script`
+
+Open `--view script` (or the **Scripting** tab) on `examples/materials/v220_scripted_cells.glaze`. The panel edits the `script` parameter of the selected `pixel_script` node, shows a compact API reference, a `valid`/`error` badge and any errors linked to that node. The script runs once per pixel.
+
+**API (also printed by `glaze_core::script::SCRIPT_API`):**
+
+- Inputs: `in_a` (required gray input), `in_b` (optional gray input, default 0.5).
+- Builtins: `u`, `v` (pixel centre in 0..1), `x`, `y` (pixel index), `size` (resolution in pixels), `pi`, `tau`.
+- Functions: `sin cos tan asin acos atan atan2 abs sqrt floor ceil round fract frac log exp sign min max pow step smoothstep clamp mix lerp hypot sample_a(dx,dy) sample_b(dx,dy)`. `sample_a`/`sample_b` read a wrapped neighbour input at an offset in pixels.
+- Syntax: `let name = expr;`, `name = expr;`, `if (cond) { ... } else { ... }`, `while (cond) { ... }`, `return expr;`, `//` and `#` line comments.
+- Limits: script text up to 4096 characters, nesting up to 48, up to 512 statements and 256 `while` iterations per pixel. The result is clamped to 0..1.
+
+Syntax errors are validation errors on parameter `script`; runtime errors (unknown name, bad call, division by zero, limits) are evaluation errors attached to the node and the `script` parameter. Errors appear in the node canvas as a red `ERROR` badge, in the inspector error banner, in the Script panel, and in the linked error list. The node never runs arbitrary code, files or network access.
+
+### Volume panel and volumetric nodes
+
+Open `--view volume` on `examples/materials/v220_volumetric.glaze`. The left panel lists the volumetric and mesh AO nodes (`volume_noise`, `volume_sphere`, `volume_fog`, `mesh_ao`) with their parameters, and the 3D viewport previews the material on a displaced mesh. The three volumetric nodes are deterministic tileable generators: they sample 3D fields and output normal gray/color maps that feed material graphs and the 3D preview.
+
+`mesh_ao` (Post) bakes horizon-sampled ambient occlusion from the tile-wrapped height-field mesh with radius, strength and sample controls. It works from the height field of a material, not from arbitrary imported 3D mesh files.
+
+### Queue shared secret and optional TLS
+
+Generate a self-signed certificate and key for tests or a small trusted deployment:
+
+```bash
+glaze queue cert --out out/queue-cert --host localhost
+export GLAZE_QUEUE_SECRET='choose-a-strong-secret'
+glaze queue run examples/queue/jobs.json --workers 2 --json \
+  --tls-cert out/queue-cert/cert.pem --tls-key out/queue-cert/key.pem \
+  --tls-ca out/queue-cert/cert.pem
+```
+
+Start remote workers with the same secret and CA:
+
+```bash
+glaze queue worker --coordinator 127.0.0.1:47800 --id remote-1 \
+  --secret "$GLAZE_QUEUE_SECRET" --tls-ca out/queue-cert/cert.pem
+```
+
+A wrong or missing secret is refused before any task is sent (`invalid shared secret`), with a non-zero worker exit and a clear error. `--secret` and `--tls-ca` also read `GLAZE_QUEUE_SECRET` and `GLAZE_QUEUE_TLS_CA`; `--tls-server-name` overrides the checked server name (fallback `GLAZE_QUEUE_TLS_SERVER_NAME`). Without TLS flags the queue stays plain TCP with no authentication, as before.
+
+**Encryption notes, stated plainly:** with TLS on, credentials, task JSON (including document JSON) and tile pixel payloads are encrypted in transit, and workers verify the coordinator certificate against the supplied CA and name. With TLS off (default), all of that including the shared secret in the `Hello` message is plain TCP and not encrypted. Queue state and output files at rest are not encrypted. There is no worker authorization beyond the shared secret, no certificate rotation or revocation, and no TLS client certificates.
+
+### v2.2.0 limits
+
+- `mesh_ao` works on the height-field mesh, not arbitrary imported 3D mesh files. `.sbs` and `.sbsar` import is not supported.
+- `pixel_script` has no arrays, pointers, file/network access or vector types and is bounded by the limits above.
+- Queue encryption covers only the TLS transport. State/output files are not encrypted at rest; plain mode is unencrypted including the shared secret; no cert rotation/revocation or client certificates; no priority or heartbeat reconnection.
+- No hardware GPU was available; all v2.2.0 measured numbers come from VM `p025s2ywg0` (AMD Ryzen 7 3800X 8-Core, 4 logical CPUs, llvmpipe on CPU). See [BENCHMARKS.md](BENCHMARKS.md).

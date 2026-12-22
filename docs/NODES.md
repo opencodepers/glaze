@@ -1,8 +1,8 @@
 # Glaze node reference
 
-Generated from the `glaze-core` node registry for Glaze v2.1.0. Do not edit by hand; run `scripts/gen-nodes-doc.sh`.
+Generated from the `glaze-core` node registry for Glaze v2.2.0. Do not edit by hand; run `scripts/gen-nodes-doc.sh`.
 
-The library has **96 node types** in eight categories. Port types are `gray` (single channel linear data) and `color` (RGB). A `gray` output can connect to a `color` input (it is promoted by replication); a `color` output cannot connect to a `gray` input.
+The library has **116 node types** in eight categories. Port types are `gray` (single channel linear data) and `color` (RGB). A `gray` output can connect to a `color` input (it is promoted by replication); a `color` output cannot connect to a `gray` input.
 
 All generators tile on the unit square. Pixel-sized parameters (blur radii, AO radius) are specified at 512 px and scaled to the render resolution.
 
@@ -894,6 +894,438 @@ Path scatter: places evenly spaced circles, squares, diamonds or stars along a s
 
 **Example:** `{"id":"path_dots","type":"path_scatter","params":{"points":"0.10,0.50;0.35,0.18;0.66,0.80;0.90,0.42","shape":"circle","count":8,"size":0.07,"softness":0.02,"jitter":0.2,"seed":1}}`
 
+### `graph_iterate`
+
+Graph iterator: evaluates an embedded .glaze subgraph a fixed number of times and feeds each result into the next pass through the subgraph's `graph_input` node. The subgraph must contain one material node whose base colour is the iteration result. Outputs the final colour and its luminance. Use it for repeated feedback, cellular growth and recursive blending.
+
+**Inputs:**
+
+- `in` (`color`, optional) - Initial image fed into the first pass (optional; mid grey when unconnected).
+
+**Outputs:**
+
+- `out` (`gray`) - Luminance of the final iteration result.
+- `color` (`color`) - Colour of the final iteration result.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `graph` | text | `` | text | Serialized .glaze project that holds the iterated subgraph; include a `graph_input` node for the previous result and one material node for the output. |
+| `iterations` | int | 3 | 1..=32 | Number of times the embedded subgraph runs. |
+
+**Example:** `{"id":"iterate","type":"graph_iterate","params":{"iterations":4,"graph":"<serialized .glaze project with a graph_input node>"}}`
+
+### `scatter_shape`
+
+Scatter over shape: places a chosen number of deterministic shapes inside the filled area of an input shape or mask. Candidate points are accepted only where the input mask is on; shapes wrap across the tile edges and can be jittered in position, size and rotation. Outputs the scattered shape mask and a per-shape coloured image.
+
+**Inputs:**
+
+- `shape` (`gray`) - Shape or mask that limits where shapes may be placed.
+
+**Outputs:**
+
+- `out` (`gray`) - Scattered shape mask, 1 inside a shape.
+- `color` (`color`) - Per-shape colour over a dark background.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `count` | int | 24 | 1..=256 | Number of shapes to place inside the input mask. |
+| `shape` | enum | circle | circle, square, diamond, star, triangle, hexagon | Shape kind to scatter. |
+| `size` | float | 0.07 | 0.01..=0.4 | Shape radius in tile units. |
+| `softness` | float | 0.02 | 0.001..=0.25 | Edge softness in tile units. |
+| `jitter` | float | 0.45 | 0..=1 | Random position, size and rotation jitter per shape. |
+| `rotation` | float | 0 | 0..=360 | Base shape rotation in degrees. |
+| `color_a` | color | #f0d9a8 | #rrggbb | First shape colour. |
+| `color_b` | color | #4f8a8b | #rrggbb | Second shape colour. |
+| `variation` | float | 0.4 | 0..=1 | Per-shape colour blend and brightness variation. |
+| `seed` | int | 1 | 0..=1000000 | Seed for placement, size, rotation and colour. |
+
+**Example:** `{"id":"scatter","type":"scatter_shape","params":{"count":24,"shape":"circle","size":0.07,"jitter":0.45,"seed":1}}`
+
+### `shape_ellipse`
+
+Shape ellipse: repeating grid of etched ellipse primitives with configurable aspect ratio, rotation, edge softness and an outline band channel. Tiles seamlessly.
+
+**Inputs:** none
+
+**Outputs:**
+
+- `out` (`gray`) - Filled ellipse mask, 1 inside.
+- `edge` (`gray`) - Outline band inside the ellipse edge.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `repeat_x` | int | 3 | 1..=16 | Ellipses per row. |
+| `repeat_y` | int | 3 | 1..=16 | Ellipses per column. |
+| `size` | float | 0.8 | 0.05..=1 | Ellipse radius as a fraction of the cell. |
+| `aspect` | float | 1 | 0.2..=5 | Width divided by height. |
+| `softness` | float | 0.04 | 0..=0.5 | Edge softness as a fraction of the cell. |
+| `edge_width` | float | 0.12 | 0..=0.5 | Outline band width as a fraction of the radius. |
+| `rotation` | float | 0 | 0..=360 | Rotation in degrees inside each cell. |
+
+**Example:** `{"id":"ellipses","type":"shape_ellipse","params":{"repeat_x":3,"repeat_y":3,"aspect":1.6,"rotation":25}}`
+
+### `shape_rectangle`
+
+Shape rectangle: repeating grid of rounded rectangle primitives with aspect ratio, corner radius, rotation, edge softness and an outline band channel. Tiles seamlessly.
+
+**Inputs:** none
+
+**Outputs:**
+
+- `out` (`gray`) - Filled rectangle mask, 1 inside.
+- `edge` (`gray`) - Outline band inside the rectangle edge.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `repeat_x` | int | 3 | 1..=16 | Rectangles per row. |
+| `repeat_y` | int | 3 | 1..=16 | Rectangles per column. |
+| `size` | float | 0.8 | 0.05..=1 | Rectangle half-size as a fraction of the cell. |
+| `aspect` | float | 1 | 0.2..=5 | Width divided by height. |
+| `corner` | float | 0.12 | 0..=0.5 | Corner radius as a fraction of the smaller half-size. |
+| `softness` | float | 0.04 | 0..=0.5 | Edge softness as a fraction of the cell. |
+| `edge_width` | float | 0.12 | 0..=0.5 | Outline band width as a fraction of the radius. |
+| `rotation` | float | 0 | 0..=360 | Rotation in degrees inside each cell. |
+
+**Example:** `{"id":"rects","type":"shape_rectangle","params":{"repeat_x":3,"repeat_y":3,"aspect":1.5,"corner":0.15}}`
+
+### `shape_triangle`
+
+Shape triangle: repeating grid of isosceles triangle primitives with apex position, rotation, edge softness and an outline band channel. Tiles seamlessly.
+
+**Inputs:** none
+
+**Outputs:**
+
+- `out` (`gray`) - Filled triangle mask, 1 inside.
+- `edge` (`gray`) - Outline band inside the triangle edge.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `repeat_x` | int | 3 | 1..=16 | Triangles per row. |
+| `repeat_y` | int | 3 | 1..=16 | Triangles per column. |
+| `size` | float | 0.85 | 0.05..=1 | Triangle radius as a fraction of the cell. |
+| `apex` | float | 0.5 | 0..=1 | Horizontal apex position between the base corners. |
+| `softness` | float | 0.04 | 0..=0.5 | Edge softness as a fraction of the cell. |
+| `edge_width` | float | 0.12 | 0..=0.5 | Outline band width as a fraction of the radius. |
+| `rotation` | float | 0 | 0..=360 | Rotation in degrees inside each cell. |
+
+**Example:** `{"id":"triangles","type":"shape_triangle","params":{"repeat_x":3,"repeat_y":3,"rotation":15}}`
+
+### `shape_trapezoid`
+
+Shape trapezoid: repeating grid of trapezoid primitives with configurable top width, rotation, edge softness and an outline band channel. Tiles seamlessly.
+
+**Inputs:** none
+
+**Outputs:**
+
+- `out` (`gray`) - Filled trapezoid mask, 1 inside.
+- `edge` (`gray`) - Outline band inside the trapezoid edge.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `repeat_x` | int | 3 | 1..=16 | Trapezoids per row. |
+| `repeat_y` | int | 3 | 1..=16 | Trapezoids per column. |
+| `size` | float | 0.85 | 0.05..=1 | Trapezoid half-size as a fraction of the cell. |
+| `top_width` | float | 0.45 | 0..=1 | Top edge width relative to the bottom edge. |
+| `softness` | float | 0.04 | 0..=0.5 | Edge softness as a fraction of the cell. |
+| `edge_width` | float | 0.12 | 0..=0.5 | Outline band width as a fraction of the size. |
+| `rotation` | float | 0 | 0..=360 | Rotation in degrees inside each cell. |
+
+**Example:** `{"id":"trapezoids","type":"shape_trapezoid","params":{"repeat_x":3,"repeat_y":3,"top_width":0.4}}`
+
+### `shape_parallelogram`
+
+Shape parallelogram: repeating grid of slanted parallelogram primitives with configurable skew, rotation, edge softness and an outline band channel. Tiles seamlessly.
+
+**Inputs:** none
+
+**Outputs:**
+
+- `out` (`gray`) - Filled parallelogram mask, 1 inside.
+- `edge` (`gray`) - Outline band inside the parallelogram edge.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `repeat_x` | int | 3 | 1..=16 | Parallelograms per row. |
+| `repeat_y` | int | 3 | 1..=16 | Parallelograms per column. |
+| `size` | float | 0.8 | 0.05..=1 | Parallelogram half-size as a fraction of the cell. |
+| `skew` | float | 0.35 | 0..=0.9 | Horizontal slant as a fraction of the height. |
+| `softness` | float | 0.04 | 0..=0.5 | Edge softness as a fraction of the cell. |
+| `edge_width` | float | 0.12 | 0..=0.5 | Outline band width as a fraction of the size. |
+| `rotation` | float | 0 | 0..=360 | Rotation in degrees inside each cell. |
+
+**Example:** `{"id":"slants","type":"shape_parallelogram","params":{"repeat_x":3,"repeat_y":3,"skew":0.35}}`
+
+### `shape_rhombus`
+
+Shape rhombus: repeating grid of diamond or rhombus primitives with aspect ratio, rotation, edge softness and an outline band channel. Tiles seamlessly.
+
+**Inputs:** none
+
+**Outputs:**
+
+- `out` (`gray`) - Filled rhombus mask, 1 inside.
+- `edge` (`gray`) - Outline band inside the rhombus edge.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `repeat_x` | int | 3 | 1..=16 | Rhombuses per row. |
+| `repeat_y` | int | 3 | 1..=16 | Rhombuses per column. |
+| `size` | float | 0.85 | 0.05..=1 | Rhombus half-size as a fraction of the cell. |
+| `aspect` | float | 1 | 0.2..=5 | Width divided by height. |
+| `softness` | float | 0.04 | 0..=0.5 | Edge softness as a fraction of the cell. |
+| `edge_width` | float | 0.12 | 0..=0.5 | Outline band width as a fraction of the size. |
+| `rotation` | float | 0 | 0..=360 | Rotation in degrees inside each cell. |
+
+**Example:** `{"id":"rhombs","type":"shape_rhombus","params":{"repeat_x":3,"repeat_y":3,"aspect":0.7}}`
+
+### `shape_star`
+
+Shape star: repeating grid of pointed star primitives with configurable point count, inner radius, rotation, edge softness and an outline band channel. Tiles seamlessly.
+
+**Inputs:** none
+
+**Outputs:**
+
+- `out` (`gray`) - Filled star mask, 1 inside.
+- `edge` (`gray`) - Outline band inside the star edge.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `repeat_x` | int | 3 | 1..=16 | Stars per row. |
+| `repeat_y` | int | 3 | 1..=16 | Stars per column. |
+| `points` | int | 5 | 3..=16 | Number of star points. |
+| `size` | float | 0.85 | 0.05..=1 | Outer star radius as a fraction of the cell. |
+| `inner` | float | 0.45 | 0.05..=0.95 | Inner radius ratio between the points. |
+| `softness` | float | 0.04 | 0..=0.5 | Edge softness as a fraction of the cell. |
+| `edge_width` | float | 0.12 | 0..=0.5 | Outline band width as a fraction of the radius. |
+| `rotation` | float | 0 | 0..=360 | Rotation in degrees inside each cell. |
+
+**Example:** `{"id":"stars","type":"shape_star","params":{"repeat_x":3,"repeat_y":3,"points":5,"inner":0.45}}`
+
+### `shape_pie`
+
+Shape pie: repeating grid of filled circle sectors with start angle, sweep angle, rotation, edge softness and an outline band channel. Tiles seamlessly.
+
+**Inputs:** none
+
+**Outputs:**
+
+- `out` (`gray`) - Filled pie sector mask, 1 inside.
+- `edge` (`gray`) - Outline band inside the pie edge.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `repeat_x` | int | 3 | 1..=16 | Pie sectors per row. |
+| `repeat_y` | int | 3 | 1..=16 | Pie sectors per column. |
+| `size` | float | 0.85 | 0.05..=1 | Circle radius as a fraction of the cell. |
+| `start_angle` | float | 0 | 0..=360 | Start angle in degrees. |
+| `sweep` | float | 240 | 1..=360 | Sweep angle in degrees. |
+| `softness` | float | 0.04 | 0..=0.5 | Edge softness as a fraction of the cell. |
+| `edge_width` | float | 0.12 | 0..=0.5 | Outline band width as a fraction of the radius. |
+| `rotation` | float | 0 | 0..=360 | Rotation in degrees inside each cell. |
+
+**Example:** `{"id":"pies","type":"shape_pie","params":{"repeat_x":3,"repeat_y":3,"sweep":240}}`
+
+### `shape_teardrop`
+
+Shape teardrop: repeating grid of teardrop primitives with a round body and a pointed tip, controllable point length, rotation, edge softness and an outline band channel. Tiles seamlessly.
+
+**Inputs:** none
+
+**Outputs:**
+
+- `out` (`gray`) - Filled teardrop mask, 1 inside.
+- `edge` (`gray`) - Outline band inside the teardrop edge.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `repeat_x` | int | 3 | 1..=16 | Teardrops per row. |
+| `repeat_y` | int | 3 | 1..=16 | Teardrops per column. |
+| `size` | float | 0.8 | 0.05..=1 | Teardrop radius as a fraction of the cell. |
+| `point_length` | float | 0.6 | 0..=1 | Length of the pointed tip relative to the radius. |
+| `softness` | float | 0.04 | 0..=0.5 | Edge softness as a fraction of the cell. |
+| `edge_width` | float | 0.12 | 0..=0.5 | Outline band width as a fraction of the radius. |
+| `rotation` | float | 0 | 0..=360 | Rotation in degrees inside each cell. |
+
+**Example:** `{"id":"drops","type":"shape_teardrop","params":{"repeat_x":3,"repeat_y":3,"point_length":0.6}}`
+
+### `shape_cross`
+
+Shape cross: repeating grid of plus-sign cross primitives with configurable arm thickness and length, rotation, edge softness and an outline band channel. Tiles seamlessly.
+
+**Inputs:** none
+
+**Outputs:**
+
+- `out` (`gray`) - Filled cross mask, 1 inside.
+- `edge` (`gray`) - Outline band inside the cross edge.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `repeat_x` | int | 3 | 1..=16 | Crosses per row. |
+| `repeat_y` | int | 3 | 1..=16 | Crosses per column. |
+| `size` | float | 0.85 | 0.05..=1 | Cross arm half-length as a fraction of the cell. |
+| `thickness` | float | 0.35 | 0.05..=0.9 | Arm thickness relative to the arm length. |
+| `softness` | float | 0.04 | 0..=0.5 | Edge softness as a fraction of the cell. |
+| `edge_width` | float | 0.12 | 0..=0.5 | Outline band width as a fraction of the radius. |
+| `rotation` | float | 0 | 0..=360 | Rotation in degrees inside each cell. |
+
+**Example:** `{"id":"crosses","type":"shape_cross","params":{"repeat_x":3,"repeat_y":3,"thickness":0.35}}`
+
+### `shape_petal`
+
+Shape petal: repeating grid of lens-shaped petal primitives formed by two circular arcs, with sharpness control, rotation, edge softness and an outline band channel. Tiles seamlessly.
+
+**Inputs:** none
+
+**Outputs:**
+
+- `out` (`gray`) - Filled petal mask, 1 inside.
+- `edge` (`gray`) - Outline band inside the petal edge.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `repeat_x` | int | 3 | 1..=16 | Petals per row. |
+| `repeat_y` | int | 3 | 1..=16 | Petals per column. |
+| `size` | float | 0.85 | 0.05..=1 | Petal half-length as a fraction of the cell. |
+| `sharpness` | float | 0.6 | 0.1..=1 | Petal curvature; larger values make a fuller shape. |
+| `softness` | float | 0.04 | 0..=0.5 | Edge softness as a fraction of the cell. |
+| `edge_width` | float | 0.12 | 0..=0.5 | Outline band width as a fraction of the radius. |
+| `rotation` | float | 0 | 0..=360 | Rotation in degrees inside each cell. |
+
+**Example:** `{"id":"petals","type":"shape_petal","params":{"repeat_x":3,"repeat_y":3,"sharpness":0.6}}`
+
+### `shape_heart`
+
+Shape heart: repeating grid of heart primitives with configurable fullness, rotation, edge softness and an outline band channel. Tiles seamlessly.
+
+**Inputs:** none
+
+**Outputs:**
+
+- `out` (`gray`) - Filled heart mask, 1 inside.
+- `edge` (`gray`) - Outline band inside the heart edge.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `repeat_x` | int | 3 | 1..=16 | Hearts per row. |
+| `repeat_y` | int | 3 | 1..=16 | Hearts per column. |
+| `size` | float | 0.8 | 0.05..=1 | Heart radius as a fraction of the cell. |
+| `fullness` | float | 0.6 | 0.2..=1 | Heart width and lobe fullness. |
+| `softness` | float | 0.04 | 0..=0.5 | Edge softness as a fraction of the cell. |
+| `edge_width` | float | 0.12 | 0..=0.5 | Outline band width as a fraction of the radius. |
+| `rotation` | float | 0 | 0..=360 | Rotation in degrees inside each cell. |
+
+**Example:** `{"id":"hearts","type":"shape_heart","params":{"repeat_x":3,"repeat_y":3,"fullness":0.6}}`
+
+### `volume_noise`
+
+Volumetric noise: seamless 3D fractal value noise sampled on a sliced volume and projected to a grayscale map. Change depth to move the slice through the volume; use several slices for animated or stacked 3D patterns.
+
+**Inputs:** none
+
+**Outputs:**
+
+- `out` (`gray`) - Projected 3D noise value.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `scale` | int | 4 | 1..=32 | Noise cells per tile in 3D. |
+| `octaves` | int | 3 | 1..=6 | Number of 3D noise octaves. |
+| `depth` | float | 0.5 | 0..=1 | Depth slice through the 3D noise volume. |
+| `contrast` | float | 1.3 | 0.1..=4 | Contrast around 0.5. |
+| `seed` | int | 1 | 0..=1000000 | Random seed. |
+
+**Example:** `{"id":"vnoise","type":"volume_noise","params":{"scale":4,"octaves":3,"depth":0.5,"seed":1}}`
+
+### `volume_sphere`
+
+Volumetric primitive: repeats a 3D sphere, torus or cube solid through the volume depth and integrates its density along each pixel's depth ray. Outputs the accumulated density mask and the weighted mean depth, so the solid reads as a 3D shape in the material and viewport.
+
+**Inputs:** none
+
+**Outputs:**
+
+- `out` (`gray`) - Integrated density along the depth ray.
+- `depth` (`gray`) - Density-weighted mean depth in 0..1.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `shape` | enum | sphere | sphere, torus, cube | 3D solid primitive. |
+| `repeat_x` | int | 2 | 1..=8 | Solids per row. |
+| `repeat_y` | int | 2 | 1..=8 | Solids per column. |
+| `radius` | float | 0.42 | 0.05..=0.9 | Solid radius as a fraction of the cell. |
+| `depth_radius` | float | 0.35 | 0.05..=1 | Solid extent along the depth axis. |
+| `center_z` | float | 0.5 | 0..=1 | Centre of the solid along the depth axis. |
+| `steps` | int | 32 | 8..=64 | Depth integration steps. |
+| `density` | float | 2 | 0.1..=8 | Absorption density of the solid. |
+| `softness` | float | 0.05 | 0..=0.5 | Edge softness in tile units. |
+
+**Example:** `{"id":"solid","type":"volume_sphere","params":{"shape":"sphere","repeat_x":2,"repeat_y":2,"radius":0.42,"depth_radius":0.35,"steps":32}}`
+
+### `volume_fog`
+
+Volumetric fog: integrates a thresholded 3D noise density field along the depth axis with Beer-Lambert absorption and tints the result between two colours. Outputs the fog opacity mask and coloured fog image for volumetric looks in the graph and 3D viewport.
+
+**Inputs:**
+
+- `density` (`gray`, optional) - Optional density field; when connected it modulates the 3D noise density.
+
+**Outputs:**
+
+- `out` (`gray`) - Integrated fog opacity, 0 clear to 1 dense.
+- `color` (`color`) - Coloured fog between the two fog colours.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `scale` | int | 3 | 1..=16 | Fog noise cells per tile in 3D. |
+| `threshold` | float | 0.45 | 0..=1 | Noise level where fog starts to form. |
+| `absorption` | float | 2.5 | 0.1..=16 | Beer-Lambert absorption strength. |
+| `depth` | float | 0.6 | 0..=1 | Depth extent of the fog volume along the view ray. |
+| `steps` | int | 32 | 8..=64 | Depth integration steps. |
+| `color_a` | color | #cfe3f0 | #rrggbb | Fog colour near the front. |
+| `color_b` | color | #36506b | #rrggbb | Fog colour deeper in the volume. |
+| `seed` | int | 1 | 0..=1000000 | Seed for the 3D fog noise. |
+
+**Example:** `{"id":"fog","type":"volume_fog","params":{"scale":3,"threshold":0.45,"absorption":2.5,"depth":0.6,"steps":32}}`
+
 ## Masks
 
 ### `curve_remap`
@@ -1432,6 +1864,27 @@ Custom function: evaluates a small arithmetic expression per pixel. Variables: x
 
 **Example:** `{"id":"custom","type":"custom_function","params":{"expression":"clamp(x * 1.15 + 0.1 * sin(x * 12.566), 0, 1)"}}`
 
+### `pixel_script`
+
+Pixel scripting: runs a short script for every pixel with a documented API. Inputs are in_a (required) and in_b (optional), coordinates u/v (0..1), x/y (pixel index), size, math functions and wrapped neighbour sampling sample_a(dx,dy)/sample_b(dx,dy). Supports let, assignment, if/else, while, return and out. Syntax errors are validation errors on parameter 'script'; runtime errors are evaluation errors attached to this node and parameter 'script'. The result is clamped to 0..1. API reference: inputs in_a, in_b; builtins u, v, x, y, size, pi, tau; functions sin cos tan asin acos atan atan2 abs sqrt floor ceil round fract frac log exp sign min max pow step smoothstep clamp mix lerp hypot sample_a sample_b.
+
+**Inputs:**
+
+- `in_a` (`gray`) - Primary grayscale input, available as in_a and sample_a.
+- `in_b` (`gray`, optional) - Optional secondary grayscale input, available as in_b and sample_b (0.5 when unconnected).
+
+**Outputs:**
+
+- `out` (`gray`) - Script result per pixel, clamped to 0..1.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `script` | text | `return in_a * 0.5 + 0.5;` | text | Per-pixel script source. Use return or assign out. See the node description for the full API. |
+
+**Example:** `{"id":"script","type":"pixel_script","params":{"script":"return clamp(in_a * 0.7 + 0.2 * sin(u * tau) + 0.1, 0, 1);"}}`
+
 ## Operations
 
 ### `blend`
@@ -1634,6 +2087,21 @@ FX-Map-style iterator: repeatedly transforms the input (scale, rotate around the
 | `mode` | enum | average | average, max, sum, last | How iteration colours are combined. |
 
 **Example:** `{"id":"echo","type":"fx_map","params":{"iterations":4,"scale":0.75,"rotation":35,"offset_x":0.08,"offset_y":0.04,"mode":"average"}}`
+
+### `graph_input`
+
+Graph iterator input: inside a graph_iterate subgraph, outputs the previous iteration result as colour and luminance. Outside an embedded iterated graph it returns a neutral mid-grey value. This node has no parameters.
+
+**Inputs:** none
+
+**Outputs:**
+
+- `color` (`color`) - Previous iteration result as colour.
+- `gray` (`gray`) - Previous iteration result as luminance.
+
+**Parameters:** none
+
+**Example:** `{"id":"input","type":"graph_input","params":{}}`
 
 ## Color
 
@@ -2098,6 +2566,30 @@ Flattened material. Carries a complete layer stack that was baked into one node 
 
 **Example:** `{"id":"material","type":"baked_material","params":{"stack":"<serialized .glaze project with layers>"}}`
 
+### `mesh_ao`
+
+Mesh ambient occlusion: builds a tile-wrapped height-field mesh from the height input and bakes horizon-based ambient occlusion by marching samples along several directions on the mesh surface. Higher curvature and crevices darken, open areas stay bright. Bakes from the height-field mesh; imported arbitrary 3D mesh files are not supported.
+
+**Inputs:**
+
+- `height` (`gray`) - Height field used as mesh displacement.
+
+**Outputs:**
+
+- `out` (`gray`) - Baked ambient occlusion, 1 = open, darker = occluded.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `radius` | float | 12 | 1..=64 | Horizon search radius in pixels at 512 px. |
+| `strength` | float | 1 | 0.1..=4 | Darkening strength. |
+| `depth` | float | 1.5 | 0.1..=8 | Mesh height scale relative to the search radius. |
+| `samples` | int | 12 | 4..=32 | Number of horizon march directions. |
+| `steps` | int | 8 | 2..=16 | Samples along each march direction. |
+
+**Example:** `{"id":"mesh_ao","type":"mesh_ao","params":{"radius":12,"strength":1.0,"depth":1.5,"samples":12,"steps":8}}`
+
 ## Substance Designer parity and remaining gaps
 
 This section is generated with the node reference so the gaps stay next to the library. It compares the built-in node set with Adobe Substance 3D Designer's node list using published documentation only; no Substance graph format or `.sbs` file is imported.
@@ -2110,12 +2602,12 @@ Closed in v1.8.0: `curve_gradient`, `shape_path` and `spline_warp` cover curve-d
 
 Closed in v2.1.0: `bezier_curve` covers cubic Bezier strokes with explicit p0-p3 control handles; `curve_spline` covers up to eight control-point curve strokes; `path_gradient` covers path-driven gradients; `path_scatter` covers shape scatter along a path. These close the curve and path gaps.
 
-Remaining gaps after v2.1.0 (open, not stubs):
+Closed in v2.2.0: `graph_iterate` runs an embedded subgraph N times with feedback through `graph_input`; `scatter_shape` scatters shapes over the filled area of an input mask or shape. The remaining basic shape primitives are delivered as `shape_ellipse`, `shape_rectangle`, `shape_triangle`, `shape_trapezoid`, `shape_parallelogram`, `shape_rhombus`, `shape_star`, `shape_pie`, `shape_teardrop`, `shape_cross`, `shape_petal` and `shape_heart`, all in the Generator tab. `mesh_ao` bakes horizon ambient occlusion on a tile-wrapped height-field mesh. `pixel_script` runs a documented per-pixel script language with variables, `let`, `if`/`else`, `while`, `return`, math functions and wrapped neighbour sampling, with errors attached to the node. 3D/volumetric generators `volume_noise`, `volume_sphere` and `volume_fog` are authored in the graph and preview in the 3D viewport.
 
-- Full arbitrary graph iterators (nested repeat/while FX-Map graphs).
-- Ambient occlusion from arbitrary 3D meshes and mesh-aware baking; the built-in PBR utilities operate on 2D height and normal maps.
-- Pixel-processor scripting: `custom_function` evaluates one scalar expression per pixel over its two inputs at the current pixel, without loops, vector/matrix types, neighbour lookups, texture sampling or derivatives.
-- Procedural 3D/volumetric nodes, and Substance's built-in graph/asset library (Glaze ships its own built-in material library and preset packs).
+Remaining gaps after v2.2.0 (open, not stubs):
+
+- Ambient occlusion from imported arbitrary 3D mesh files and mesh-aware baking of external meshes; `mesh_ao` bakes the height-field mesh derived from graph height maps. Substance's built-in graph/asset library is not bundled; Glaze ships its own built-in material library and preset packs.
+- Pixel scripting is a small bounded scalar language; it has no vector/matrix types, texture file sampling or derivatives. `graph_iterate` runs bounded fixed-count subgraphs, not unbounded while graphs.
 - Substance's `.sbs`/`.sbsar` formats are proprietary and not supported; Glaze uses its documented `.glaze` v4 format.
 
 ## Plugin-supplied nodes
@@ -2144,4 +2636,4 @@ Seamless checker-style tile height and mask. Composes the built-in tiles generat
 | `bevel` | float | 0.06 | 0.01..=0.25 | Bevel width from the mortar edge to the tile top. |
 | `variation` | float | 0.25 | 0..=0.8 | Per-tile height variation. |
 
-Generated from the active registry for Glaze v2.1.0.
+Generated from the active registry for Glaze v2.2.0.

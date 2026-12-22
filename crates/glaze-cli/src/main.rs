@@ -810,6 +810,21 @@ enum QueueCommand {
         /// Coordinator listen address for --workers (default: 127.0.0.1:0)
         #[arg(long, default_value = "127.0.0.1:0")]
         listen: String,
+        /// Shared secret required from workers (fallback: GLAZE_QUEUE_SECRET)
+        #[arg(long)]
+        secret: Option<String>,
+        /// TLS certificate PEM for the coordinator (requires --tls-key)
+        #[arg(long)]
+        tls_cert: Option<PathBuf>,
+        /// TLS private key PEM for the coordinator (requires --tls-cert)
+        #[arg(long)]
+        tls_key: Option<PathBuf>,
+        /// CA/certificate PEM local workers use to verify the coordinator (default: --tls-cert)
+        #[arg(long)]
+        tls_ca: Option<PathBuf>,
+        /// TLS server name checked against the coordinator certificate
+        #[arg(long)]
+        tls_server_name: Option<String>,
     },
     /// Join a distributed queue coordinator as a worker over a TCP socket
     Worker {
@@ -819,6 +834,24 @@ enum QueueCommand {
         /// Worker id shown in the coordinator worker registry
         #[arg(long)]
         id: Option<String>,
+        /// Shared secret required by the coordinator (fallback: GLAZE_QUEUE_SECRET)
+        #[arg(long)]
+        secret: Option<String>,
+        /// CA/certificate PEM to verify the coordinator and enable TLS (fallback: GLAZE_QUEUE_TLS_CA)
+        #[arg(long)]
+        tls_ca: Option<PathBuf>,
+        /// TLS server name checked against the coordinator certificate (fallback: GLAZE_QUEUE_TLS_SERVER_NAME)
+        #[arg(long)]
+        tls_server_name: Option<String>,
+    },
+    /// Generate a self-signed certificate and key for queue TLS
+    Cert {
+        /// Output directory for cert.pem and key.pem
+        #[arg(long)]
+        out: PathBuf,
+        /// Subject/host name for the certificate (localhost and 127.0.0.1 are included)
+        #[arg(long, default_value = "localhost")]
+        host: String,
     },
     /// Show recorded job states of a queue file
     Status {
@@ -3894,7 +3927,15 @@ fn cmd_queue(args: QueueArgs) -> Result<i32> {
             json,
             workers,
             listen,
+            secret,
+            tls_cert,
+            tls_key,
+            tls_ca,
+            tls_server_name,
         } => {
+            let secret = secret.or_else(|| std::env::var("GLAZE_QUEUE_SECRET").ok());
+            let tls_server_name =
+                tls_server_name.or_else(|| std::env::var("GLAZE_QUEUE_TLS_SERVER_NAME").ok());
             let cb: Option<Arc<dyn Fn(glaze_core::queue::QueueProgress) + Send + Sync>> =
                 if progress {
                     let json_progress = json;
@@ -3950,10 +3991,18 @@ fn cmd_queue(args: QueueArgs) -> Result<i32> {
                     let exe = std::env::current_exe().map_err(|e| {
                         GlazeError::io(format!("cannot find glaze executable: {e}"))
                     })?;
+                    let worker_ca = tls_ca.clone().or_else(|| tls_cert.clone());
+                    let security = glaze_core::queue_dist::QueueSecurity {
+                        secret: secret.clone(),
+                        tls_cert: tls_cert.clone(),
+                        tls_key: tls_key.clone(),
+                        tls_ca: worker_ca.clone(),
+                        tls_server_name: tls_server_name.clone(),
+                    };
                     let mut children = Vec::new();
                     for i in 0..n {
-                        let child = std::process::Command::new(&exe)
-                            .arg("queue")
+                        let mut cmd = std::process::Command::new(&exe);
+                        cmd.arg("queue")
                             .arg("worker")
                             .arg("--coordinator")
                             .arg(addr.to_string())
@@ -3961,20 +4010,35 @@ fn cmd_queue(args: QueueArgs) -> Result<i32> {
                             .arg(format!("local-{}", i + 1))
                             .stdin(std::process::Stdio::null())
                             .stdout(std::process::Stdio::null())
-                            .stderr(std::process::Stdio::null())
-                            .spawn()
-                            .map_err(|e| {
-                                GlazeError::io(format!("cannot start local worker: {e}"))
-                            })?;
+                            .stderr(std::process::Stdio::null());
+                        if let Some(secret) = &secret {
+                            cmd.env("GLAZE_QUEUE_SECRET", secret);
+                        } else {
+                            cmd.env_remove("GLAZE_QUEUE_SECRET");
+                        }
+                        if let Some(ca) = &worker_ca {
+                            cmd.env("GLAZE_QUEUE_TLS_CA", ca);
+                        } else {
+                            cmd.env_remove("GLAZE_QUEUE_TLS_CA");
+                        }
+                        if let Some(name) = &tls_server_name {
+                            cmd.env("GLAZE_QUEUE_TLS_SERVER_NAME", name);
+                        } else {
+                            cmd.env_remove("GLAZE_QUEUE_TLS_SERVER_NAME");
+                        }
+                        let child = cmd.spawn().map_err(|e| {
+                            GlazeError::io(format!("cannot start local worker: {e}"))
+                        })?;
                         children.push(child);
                     }
-                    let result = glaze_core::queue_dist::run_queue_on_listener(
+                    let result = glaze_core::queue_dist::run_queue_on_listener_with_security(
                         listener,
                         &file,
                         state.as_deref(),
                         resume,
                         None,
                         cb,
+                        &security,
                     );
                     // Workers normally exit on the coordinator Shutdown message.
                     // Give them a short grace period, then kill any stragglers
@@ -4055,11 +4119,44 @@ fn cmd_queue(args: QueueArgs) -> Result<i32> {
             println!("State: {}", summary.state_file);
             Ok(summary.exit_code())
         }
-        QueueCommand::Worker { coordinator, id } => {
+        QueueCommand::Worker {
+            coordinator,
+            id,
+            secret,
+            tls_ca,
+            tls_server_name,
+        } => {
             let worker_id = id.unwrap_or_else(|| format!("worker-{}", std::process::id()));
-            eprintln!("Worker {worker_id} joining {coordinator}");
-            glaze_core::queue_dist::run_worker(&coordinator, &worker_id)?;
+            let security = glaze_core::queue_dist::QueueSecurity {
+                secret: secret.or_else(|| std::env::var("GLAZE_QUEUE_SECRET").ok()),
+                tls_cert: None,
+                tls_key: None,
+                tls_ca: tls_ca
+                    .or_else(|| std::env::var("GLAZE_QUEUE_TLS_CA").ok().map(PathBuf::from)),
+                tls_server_name: tls_server_name
+                    .or_else(|| std::env::var("GLAZE_QUEUE_TLS_SERVER_NAME").ok()),
+            };
+            eprintln!(
+                "Worker {worker_id} joining {coordinator}{}",
+                if security.tls_ca.is_some() {
+                    " over TLS"
+                } else {
+                    ""
+                }
+            );
+            glaze_core::queue_dist::run_worker_with_options(
+                &coordinator,
+                &worker_id,
+                None,
+                &security,
+            )?;
             eprintln!("Worker {worker_id} stopped");
+            Ok(0)
+        }
+        QueueCommand::Cert { out, host } => {
+            let (cert, key) = glaze_core::queue_dist::generate_self_signed_cert(&out, &host)?;
+            println!("certificate: {}", cert.display());
+            println!("key: {}", key.display());
             Ok(0)
         }
         QueueCommand::Status { file, state, json } => {

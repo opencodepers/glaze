@@ -15,3 +15,6 @@ png.workspace = true
 exr.workspace = true
 tiff.workspace = true
 font8x8.workspace = true
+rustls.workspace = true
+rustls-pemfile.workspace = true
+rcgen.workspace = true

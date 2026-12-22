@@ -827,7 +827,12 @@ pub fn tool_definitions() -> Vec<Json> {
             "path": {"type": "string", "description": "Queue file (.json)."},
             "resume": {"type": "boolean", "default": false, "description": "Reuse ok jobs from the recorded state file when their outputs are intact."},
             "state_path": {"type": "string", "description": "Optional state file path (default: <queue stem>.state.json next to the queue file)."},
-            "workers": {"type": "integer", "minimum": 1, "maximum": 16, "description": "Optional number of local workers for a distributed run over loopback sockets; omitted runs sequentially."}
+            "workers": {"type": "integer", "minimum": 1, "maximum": 16, "description": "Optional number of local workers for a distributed run over loopback sockets; omitted runs sequentially."},
+            "secret": {"type": "string", "description": "Optional shared secret required by workers when workers is set."},
+            "tls_cert": {"type": "string", "description": "Optional TLS certificate PEM path for the local coordinator (requires tls_key)."},
+            "tls_key": {"type": "string", "description": "Optional TLS private key PEM path for the local coordinator (requires tls_cert)."},
+            "tls_ca": {"type": "string", "description": "Optional CA/certificate PEM path local workers use to verify the coordinator (default: tls_cert)."},
+            "tls_server_name": {"type": "string", "description": "Optional TLS server name checked against the coordinator certificate."}
         }), &["path"]),
     );
     add(
@@ -1706,14 +1711,22 @@ pub fn call_tool(name: &str, args: &Json) -> Result<Json> {
             let path = PathBuf::from(arg_str(args, "path")?);
             let resume = opt_bool(args, "resume", false)?;
             let state = opt_str(args, "state_path").map(PathBuf::from);
+            let security = glaze_core::queue_dist::QueueSecurity {
+                secret: opt_str(args, "secret").map(str::to_string),
+                tls_cert: opt_str(args, "tls_cert").map(PathBuf::from),
+                tls_key: opt_str(args, "tls_key").map(PathBuf::from),
+                tls_ca: opt_str(args, "tls_ca").map(PathBuf::from),
+                tls_server_name: opt_str(args, "tls_server_name").map(str::to_string),
+            };
             let summary = match opt_u64(args, "workers")? {
-                Some(n) => glaze_core::queue_dist::run_queue_distributed_local(
+                Some(n) => glaze_core::queue_dist::run_queue_distributed_local_with_security(
                     &path,
                     state.as_deref(),
                     resume,
                     None,
                     None,
                     n as usize,
+                    &security,
                 )?,
                 None => {
                     glaze_core::queue::run_queue_file(&path, state.as_deref(), resume, None, None)?

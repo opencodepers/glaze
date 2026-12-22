@@ -434,3 +434,20 @@ VM `p025s2ywg0`: 4 logical CPUs (AMD Ryzen 7 3800X 8-Core Processor), kernel 7.0
 - `glaze packs verify examples/packs/studio` took 5.220 ms and reported 8 files valid.
 - Peak RSS was 18.8 MB across all cases. No hardware GPU was available; the queue and
   CLI paths are CPU-only. No other-machine or competitor claims are made.
+
+## v2.2.0: queue security, scripting and volumetric nodes (VM `p025s2ywg0`, software Vulkan, no hardware GPU)
+
+Measured 2026-12-22 with `scripts/bench_v220.sh` (release build, 3 runs per case, fresh helper process per run, peak RSS from `getrusage(RUSAGE_CHILDREN).ru_maxrss`), on VM `p025s2ywg0` (AMD Ryzen 7 3800X 8-Core, 4 logical CPUs, kernel 7.0.0-38-generic, machine x86_64, no hardware GPU; wgpu software adapter llvmpipe where the editor/preview is used). Committed in [`benchmarks/v220.json`](../benchmarks/v220.json).
+
+| Case | Description | Median wall (ms) | Runs (ms) | Peak RSS (MB) | Result |
+| --- | --- | ---: | --- | ---: | --- |
+| `queue_sequential` | 4 jobs at 128 px, sequential | 57.321 | 57.644, 56.453, 57.321 | 18.9 | 4 ok |
+| `queue_1_worker` | 4 jobs, 1 local worker, 16 px tiles | 106.301 | 99.845, 107.253, 106.301 | 19.0 | 4 ok, 16/16 tiles |
+| `queue_2_workers` | 4 jobs, 2 local workers, 16 px tiles | 86.529 | 85.370, 86.529, 86.779 | 18.9 | 4 ok, 16/16 tiles |
+| `queue_resume_2_workers` | Resume after 2-worker run | 3.335 | 3.532, 3.335, 3.281 | 19.0 | 4 ok, 0 tiles |
+| `queue_tls_secret_2_workers` | 4 jobs, 2 workers, TLS + shared secret | 139.686 | 133.532, 139.686, 145.779 | 18.9 | 4 ok, 16/16 tiles |
+| `packs_verify` | Verify `examples/packs/studio` | 4.749 | 4.973, 4.749, 4.643 | 18.9 | valid, 8 files |
+| `render_scripted_cells` | `v220_scripted_cells.glaze`, 256 px CPU, all 7 maps, no preview | 188.551 | 188.551, 165.156, 189.162 | 45.0 | 9 files, 485,523 B |
+| `render_volumetric` | `v220_volumetric.glaze`, 256 px CPU, all 7 maps, no preview | 331.183 | 371.067, 330.903, 331.183 | 30.3 | 9 files, 406,300 B |
+
+Notes and limits: all numbers are wall-clock on this VM only; no hardware-GPU, other-machine or competitor claims are made. Workers evaluate the material and return tile pixels, so a small 4-job queue is slower with 1 worker and with TLS+secret than sequential; resume is fast because it reuses finished state. The two render rows are separate 256 px materials and are not a speed comparison. The TLS+secret row uses a generated self-signed certificate and the secret is redacted in the committed JSON. No hardware GPU was available.

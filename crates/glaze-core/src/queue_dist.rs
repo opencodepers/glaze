@@ -25,9 +25,9 @@ use crate::MAP_KEYS;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::fs;
-use std::io::{BufRead, BufReader, ErrorKind, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -49,6 +49,36 @@ fn tile_rect(size: usize, tile: usize) -> (usize, usize, usize, usize) {
     (x0, y0, x1, y1)
 }
 
+/// Security options for the distributed queue coordinator and workers.
+///
+/// Coordinator side: `secret` requires workers to present the same shared
+/// secret; `tls_cert` and `tls_key` enable TLS (both must be set).
+/// Worker side: `secret` is the shared secret to present; `tls_ca` trusts the
+/// coordinator certificate or CA and enables TLS; `tls_server_name` overrides
+/// the certificate name checked against the coordinator address.
+#[derive(Debug, Clone, Default)]
+pub struct QueueSecurity {
+    pub secret: Option<String>,
+    pub tls_cert: Option<PathBuf>,
+    pub tls_key: Option<PathBuf>,
+    pub tls_ca: Option<PathBuf>,
+    pub tls_server_name: Option<String>,
+}
+
+impl QueueSecurity {
+    pub fn with_secret(mut self, secret: Option<String>) -> Self {
+        self.secret = secret;
+        self
+    }
+
+    pub fn plain_worker(secret: Option<String>) -> Self {
+        Self {
+            secret,
+            ..Self::default()
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum CoordMsg {
@@ -56,6 +86,9 @@ enum CoordMsg {
         worker_id: String,
         cols: usize,
         rows: usize,
+    },
+    Refused {
+        reason: String,
     },
     Task {
         task: TileTask,
@@ -68,6 +101,8 @@ enum CoordMsg {
 enum WorkerMsg {
     Hello {
         worker_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        secret: Option<String>,
     },
     Result {
         task_id: u64,
@@ -91,25 +126,208 @@ struct TileTask {
     tile_index: u8,
 }
 
-fn send_line<W: Write, T: Serialize>(writer: &mut W, value: &T) -> std::io::Result<()> {
-    let mut text =
-        serde_json::to_string(value).map_err(|e| std::io::Error::new(ErrorKind::InvalidData, e))?;
-    text.push('\n');
-    writer.write_all(text.as_bytes())?;
-    writer.flush()
+/// Constant-time comparison for shared secrets (equal-length byte comparison).
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
 }
 
-fn read_line<R: BufRead, T: for<'de> Deserialize<'de>>(
-    reader: &mut R,
-) -> std::io::Result<Option<T>> {
-    let mut line = String::new();
-    let n = reader.read_line(&mut line)?;
-    if n == 0 {
-        return Ok(None);
+trait IoStream: Read + Write {}
+impl<T: Read + Write> IoStream for T {}
+
+/// A line-framed byte stream over plain TCP or a rustls TLS session.
+/// Reads and writes are sequential on both sides of the protocol.
+struct Transport {
+    inner: Box<dyn IoStream + Send>,
+    buf: Vec<u8>,
+    start: usize,
+}
+
+impl Transport {
+    fn new(inner: Box<dyn IoStream + Send>) -> Self {
+        Self {
+            inner,
+            buf: Vec::new(),
+            start: 0,
+        }
     }
-    let value =
-        serde_json::from_str(&line).map_err(|e| std::io::Error::new(ErrorKind::InvalidData, e))?;
-    Ok(Some(value))
+
+    fn plain(stream: TcpStream) -> Self {
+        Self::new(Box::new(stream))
+    }
+
+    fn read_raw_line(&mut self) -> std::io::Result<Option<Vec<u8>>> {
+        loop {
+            if let Some(rel) = self.buf[self.start..].iter().position(|&b| b == b'\n') {
+                let end = self.start + rel + 1;
+                let line = self.buf[self.start..end].to_vec();
+                self.start = end;
+                if self.start == self.buf.len() {
+                    self.buf.clear();
+                    self.start = 0;
+                } else if self.start > 65536 {
+                    self.buf.drain(..self.start);
+                    self.start = 0;
+                }
+                return Ok(Some(line));
+            }
+            let mut chunk = [0u8; 32768];
+            let n = self.inner.read(&mut chunk)?;
+            if n == 0 {
+                if self.start < self.buf.len() {
+                    let line = self.buf[self.start..].to_vec();
+                    self.buf.clear();
+                    self.start = 0;
+                    return Ok(Some(line));
+                }
+                return Ok(None);
+            }
+            self.buf.extend_from_slice(&chunk[..n]);
+        }
+    }
+
+    fn send<T: Serialize>(&mut self, value: &T) -> std::io::Result<()> {
+        let mut text = serde_json::to_string(value)
+            .map_err(|e| std::io::Error::new(ErrorKind::InvalidData, e))?;
+        text.push('\n');
+        self.inner.write_all(text.as_bytes())?;
+        self.inner.flush()
+    }
+
+    fn read<T: for<'de> Deserialize<'de>>(&mut self) -> std::io::Result<Option<T>> {
+        let Some(line) = self.read_raw_line()? else {
+            return Ok(None);
+        };
+        let text =
+            String::from_utf8(line).map_err(|e| std::io::Error::new(ErrorKind::InvalidData, e))?;
+        let value = serde_json::from_str(&text)
+            .map_err(|e| std::io::Error::new(ErrorKind::InvalidData, e))?;
+        Ok(Some(value))
+    }
+}
+
+fn load_certs(path: &Path) -> Result<Vec<rustls::pki_types::CertificateDer<'static>>> {
+    let bytes = fs::read(path).map_err(|e| {
+        GlazeError::io(format!(
+            "cannot read TLS certificate '{}': {e}",
+            path.display()
+        ))
+    })?;
+    let mut reader = std::io::Cursor::new(bytes);
+    let certs: std::result::Result<Vec<_>, _> = rustls_pemfile::certs(&mut reader).collect();
+    let certs = certs.map_err(|e| {
+        GlazeError::validation(format!("invalid TLS certificate '{}': {e}", path.display()))
+    })?;
+    if certs.is_empty() {
+        return Err(GlazeError::validation(format!(
+            "TLS certificate '{}' contains no certificates",
+            path.display()
+        )));
+    }
+    Ok(certs)
+}
+
+fn load_private_key(path: &Path) -> Result<rustls::pki_types::PrivateKeyDer<'static>> {
+    let bytes = fs::read(path)
+        .map_err(|e| GlazeError::io(format!("cannot read TLS key '{}': {e}", path.display())))?;
+    let mut reader = std::io::Cursor::new(bytes);
+    rustls_pemfile::private_key(&mut reader)
+        .map_err(|e| GlazeError::validation(format!("invalid TLS key '{}': {e}", path.display())))?
+        .ok_or_else(|| {
+            GlazeError::validation(format!(
+                "TLS key '{}' contains no PKCS#8, PKCS#1 or SEC1 private key",
+                path.display()
+            ))
+        })
+}
+
+#[allow(deprecated)]
+fn server_tls_config(cert_path: &Path, key_path: &Path) -> Result<Arc<rustls::ServerConfig>> {
+    let certs = load_certs(cert_path)?;
+    let key = load_private_key(key_path)?;
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let config = rustls::ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|e| GlazeError::validation(format!("invalid TLS protocol versions: {e}")))?
+        .with_no_client_auth()
+        .with_single_cert(certs, key)
+        .map_err(|e| GlazeError::validation(format!("invalid TLS certificate/key pair: {e}")))?;
+    Ok(Arc::new(config))
+}
+
+fn coordinator_server_name(coordinator: &str, override_name: Option<&str>) -> String {
+    if let Some(name) = override_name {
+        return name.to_string();
+    }
+    let host = coordinator.trim();
+    if let Some(rest) = host.strip_prefix('[') {
+        if let Some(end) = rest.find(']') {
+            return rest[..end].to_string();
+        }
+    }
+    match host.rsplit_once(':') {
+        Some((h, port)) if !h.contains(':') && port.chars().all(|c| c.is_ascii_digit()) => {
+            h.to_string()
+        }
+        _ => host.to_string(),
+    }
+}
+
+#[allow(deprecated)]
+fn client_tls_config(ca_path: &Path) -> Result<Arc<rustls::ClientConfig>> {
+    let mut roots = rustls::RootCertStore::empty();
+    for cert in load_certs(ca_path)? {
+        roots.add(cert).map_err(|e| {
+            GlazeError::validation(format!(
+                "invalid TLS CA certificate '{}': {e}",
+                ca_path.display()
+            ))
+        })?;
+    }
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let config = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|e| GlazeError::validation(format!("invalid TLS protocol versions: {e}")))?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    Ok(Arc::new(config))
+}
+
+/// Generate a self-signed certificate and private key for queue TLS tests and
+/// local deployments. Writes `cert.pem` and `key.pem` into `out_dir`.
+/// The certificate is valid for `host`, `localhost` and `127.0.0.1`.
+pub fn generate_self_signed_cert(out_dir: &Path, host: &str) -> Result<(PathBuf, PathBuf)> {
+    use rcgen::{CertificateParams, DnType, KeyPair};
+    fs::create_dir_all(out_dir)
+        .map_err(|e| GlazeError::io(format!("cannot create '{}': {e}", out_dir.display())))?;
+    let mut params = CertificateParams::new(vec![
+        host.to_string(),
+        "localhost".to_string(),
+        "127.0.0.1".to_string(),
+    ])
+    .map_err(|e| GlazeError::validation(format!("invalid certificate host: {e}")))?;
+    params.distinguished_name.push(
+        DnType::CommonName,
+        if host.is_empty() { "localhost" } else { host },
+    );
+    let key_pair =
+        KeyPair::generate().map_err(|e| GlazeError::io(format!("cannot generate TLS key: {e}")))?;
+    let cert = params
+        .self_signed(&key_pair)
+        .map_err(|e| GlazeError::io(format!("cannot create self-signed certificate: {e}")))?;
+    let cert_path = out_dir.join("cert.pem");
+    let key_path = out_dir.join("key.pem");
+    fs::write(&cert_path, cert.pem())
+        .map_err(|e| GlazeError::io(format!("cannot write '{}': {e}", cert_path.display())))?;
+    fs::write(&key_path, key_pair.serialize_pem())
+        .map_err(|e| GlazeError::io(format!("cannot write '{}': {e}", key_path.display())))?;
+    Ok((cert_path, key_path))
 }
 
 fn b64_encode(bytes: &[u8]) -> String {
@@ -218,31 +436,41 @@ pub fn run_worker_stream(
     worker_id: &str,
     drop_after_tasks: Option<usize>,
 ) -> Result<()> {
-    stream.set_read_timeout(Some(Duration::from_secs(30))).ok();
-    let write_stream = stream
-        .try_clone()
-        .map_err(|e| GlazeError::io(format!("cannot clone worker socket: {e}")))?;
-    let mut writer = write_stream;
-    let mut reader = BufReader::new(stream);
-    send_line(
-        &mut writer,
-        &WorkerMsg::Hello {
+    run_worker_transport(Transport::plain(stream), worker_id, drop_after_tasks, None)
+}
+
+fn run_worker_transport(
+    mut transport: Transport,
+    worker_id: &str,
+    drop_after_tasks: Option<usize>,
+    secret: Option<&str>,
+) -> Result<()> {
+    transport
+        .send(&WorkerMsg::Hello {
             worker_id: worker_id.to_string(),
-        },
-    )
-    .map_err(|e| GlazeError::io(format!("cannot register worker: {e}")))?;
-    let welcome: CoordMsg = read_line(&mut reader)
+            secret: secret.map(str::to_string),
+        })
+        .map_err(|e| GlazeError::io(format!("cannot register worker: {e}")))?;
+    let welcome: CoordMsg = transport
+        .read()
         .map_err(|e| GlazeError::io(format!("cannot read welcome: {e}")))?
         .ok_or_else(|| GlazeError::io("coordinator closed the socket before welcome"))?;
-    if !matches!(welcome, CoordMsg::Welcome { .. }) {
-        return Err(GlazeError::parse("unexpected first coordinator message"));
+    match welcome {
+        CoordMsg::Welcome { .. } => {}
+        CoordMsg::Refused { reason } => {
+            return Err(GlazeError::validation(format!(
+                "coordinator refused worker '{}': {}",
+                worker_id, reason
+            )));
+        }
+        _ => return Err(GlazeError::parse("unexpected first coordinator message")),
     }
     let mut seen = 0usize;
     // Cache the last evaluated job so all four tiles of one job share one
     // evaluation in this worker.
     let mut cached: Option<(String, u32, Evaluation)> = None;
     loop {
-        let msg: CoordMsg = match read_line(&mut reader) {
+        let msg: CoordMsg = match transport.read() {
             Ok(Some(m)) => m,
             Ok(None) => return Ok(()),
             Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => continue,
@@ -256,6 +484,12 @@ pub fn run_worker_stream(
         match msg {
             CoordMsg::Shutdown => return Ok(()),
             CoordMsg::Welcome { .. } => continue,
+            CoordMsg::Refused { reason } => {
+                return Err(GlazeError::validation(format!(
+                    "coordinator refused worker '{}': {}",
+                    worker_id, reason
+                )));
+            }
             CoordMsg::Task { task } => {
                 seen += 1;
                 if drop_after_tasks.is_some_and(|n| seen >= n) {
@@ -300,7 +534,7 @@ pub fn run_worker_stream(
                         error: Some(e.one_line()),
                     },
                 };
-                if send_line(&mut writer, &response).is_err() {
+                if transport.send(&response).is_err() {
                     return Ok(());
                 }
             }
@@ -308,19 +542,9 @@ pub fn run_worker_stream(
     }
 }
 
-/// Connect a worker to a coordinator and serve tasks until shutdown.
-pub fn run_worker(coordinator: &str, worker_id: &str) -> Result<()> {
-    run_worker_with_drop(coordinator, worker_id, None)
-}
-
-/// Worker entry with an optional simulated dropout after N tasks.
-pub fn run_worker_with_drop(
-    coordinator: &str,
-    worker_id: &str,
-    drop_after_tasks: Option<usize>,
-) -> Result<()> {
+fn connect_worker_transport(coordinator: &str, security: &QueueSecurity) -> Result<Transport> {
     use std::net::ToSocketAddrs;
-    let addrs: Vec<std::net::SocketAddr> = coordinator
+    let addrs: Vec<SocketAddr> = coordinator
         .to_socket_addrs()
         .map_err(|e| {
             GlazeError::io(format!(
@@ -355,7 +579,63 @@ pub fn run_worker_with_drop(
                 .unwrap_or_else(|| "connection failed".to_string())
         ))
     })?;
-    run_worker_stream(stream, worker_id, drop_after_tasks)
+    let Some(ca_path) = &security.tls_ca else {
+        return Ok(Transport::plain(stream));
+    };
+    let name = coordinator_server_name(coordinator, security.tls_server_name.as_deref());
+    let config = client_tls_config(ca_path)?;
+    let server_name = rustls::pki_types::ServerName::try_from(name.clone())
+        .map_err(|e| GlazeError::validation(format!("invalid TLS server name '{name}': {e}")))?;
+    let mut conn = rustls::ClientConnection::new(config, server_name)
+        .map_err(|e| GlazeError::io(format!("cannot start TLS: {e}")))?;
+    let mut stream = stream;
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
+    while conn.is_handshaking() {
+        if let Err(e) = conn.complete_io(&mut stream) {
+            return Err(GlazeError::io(format!(
+                "TLS handshake with coordinator '{coordinator}' failed: {e}"
+            )));
+        }
+    }
+    Ok(Transport::new(Box::new(rustls::StreamOwned::new(
+        conn, stream,
+    ))))
+}
+
+/// Connect a worker to a coordinator and serve tasks until shutdown.
+pub fn run_worker(coordinator: &str, worker_id: &str) -> Result<()> {
+    run_worker_with_drop(coordinator, worker_id, None)
+}
+
+/// Worker entry with an optional simulated dropout after N tasks.
+pub fn run_worker_with_drop(
+    coordinator: &str,
+    worker_id: &str,
+    drop_after_tasks: Option<usize>,
+) -> Result<()> {
+    run_worker_with_options(
+        coordinator,
+        worker_id,
+        drop_after_tasks,
+        &QueueSecurity::default(),
+    )
+}
+
+/// Worker entry with explicit secret and TLS options.
+pub fn run_worker_with_options(
+    coordinator: &str,
+    worker_id: &str,
+    drop_after_tasks: Option<usize>,
+    security: &QueueSecurity,
+) -> Result<()> {
+    let transport = connect_worker_transport(coordinator, security)?;
+    run_worker_transport(
+        transport,
+        worker_id,
+        drop_after_tasks,
+        security.secret.as_deref(),
+    )
 }
 
 #[derive(Debug, Clone)]
@@ -475,22 +755,44 @@ fn worker_handler(
     stream: TcpStream,
     shared: Arc<Shared>,
     progress: Option<Arc<dyn Fn(QueueProgress) + Send + Sync>>,
+    tls: Option<Arc<rustls::ServerConfig>>,
+    secret: Option<Arc<String>>,
 ) {
-    let write_stream = match stream.try_clone() {
-        Ok(s) => s,
-        Err(_) => return,
-    };
-    let mut writer = write_stream;
+    let _ = stream.set_nonblocking(false);
     let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
-    let mut reader = BufReader::new(stream);
-    let hello: WorkerMsg = match read_line(&mut reader) {
+    let mut transport = match tls {
+        Some(config) => {
+            let mut conn = match rustls::ServerConnection::new(config) {
+                Ok(c) => c,
+                Err(_) => return,
+            };
+            let mut stream = stream;
+            while conn.is_handshaking() {
+                if conn.complete_io(&mut stream).is_err() {
+                    return;
+                }
+            }
+            Transport::new(Box::new(rustls::StreamOwned::new(conn, stream)))
+        }
+        None => Transport::plain(stream),
+    };
+    let hello: WorkerMsg = match transport.read() {
         Ok(Some(m)) => m,
         _ => return,
     };
-    let wanted = match hello {
-        WorkerMsg::Hello { worker_id } => worker_id,
+    let (wanted, presented) = match hello {
+        WorkerMsg::Hello { worker_id, secret } => (worker_id, secret),
         _ => return,
     };
+    if let Some(expected) = &secret {
+        let presented = presented.unwrap_or_default();
+        if !constant_time_eq(expected.as_bytes(), presented.as_bytes()) {
+            let _ = transport.send(&CoordMsg::Refused {
+                reason: "invalid shared secret".to_string(),
+            });
+            return;
+        }
+    }
     let worker_id = {
         let mut st = shared.state.lock().unwrap();
         let id = unique_worker_id(&mut st, &wanted);
@@ -504,15 +806,13 @@ fn worker_handler(
         st.worker_task.insert(id.clone(), WorkerState::Idle);
         id
     };
-    if send_line(
-        &mut writer,
-        &CoordMsg::Welcome {
+    if transport
+        .send(&CoordMsg::Welcome {
             worker_id: worker_id.clone(),
             cols: TILE_COLS,
             rows: TILE_ROWS,
-        },
-    )
-    .is_err()
+        })
+        .is_err()
     {
         let mut st = shared.state.lock().unwrap();
         st.requeue_worker(&worker_id);
@@ -562,7 +862,7 @@ fn worker_handler(
             let shutdown = st.shutdown;
             drop(st);
             if shutdown {
-                let _ = send_line(&mut writer, &CoordMsg::Shutdown);
+                let _ = transport.send(&CoordMsg::Shutdown);
             }
             return;
         };
@@ -583,7 +883,7 @@ fn worker_handler(
             st.worker_task.insert(worker_id.clone(), WorkerState::Idle);
             continue;
         };
-        if send_line(&mut writer, &CoordMsg::Task { task }).is_err() {
+        if transport.send(&CoordMsg::Task { task }).is_err() {
             let mut st = shared.state.lock().unwrap();
             st.requeue_worker(&worker_id);
             shared.cv.notify_all();
@@ -596,7 +896,7 @@ fn worker_handler(
                 worker_id: worker_id.clone(),
             });
         }
-        let response: WorkerMsg = match read_line(&mut reader) {
+        let response: WorkerMsg = match transport.read() {
             Ok(Some(m)) => m,
             Ok(None) => {
                 let mut st = shared.state.lock().unwrap();
@@ -860,6 +1160,43 @@ pub fn run_queue_on_listener(
     cancel: Option<Arc<AtomicBool>>,
     progress: Option<Arc<dyn Fn(QueueProgress) + Send + Sync>>,
 ) -> Result<QueueRunSummary> {
+    run_queue_on_listener_with_security(
+        listener,
+        queue_file,
+        state_override,
+        resume,
+        cancel,
+        progress,
+        &QueueSecurity::default(),
+    )
+}
+
+/// Run the queue coordinator with optional shared-secret authentication and TLS.
+#[allow(clippy::too_many_arguments)]
+pub fn run_queue_on_listener_with_security(
+    listener: TcpListener,
+    queue_file: &Path,
+    state_override: Option<&Path>,
+    resume: bool,
+    cancel: Option<Arc<AtomicBool>>,
+    progress: Option<Arc<dyn Fn(QueueProgress) + Send + Sync>>,
+    security: &QueueSecurity,
+) -> Result<QueueRunSummary> {
+    let tls_config = match (&security.tls_cert, &security.tls_key) {
+        (Some(cert), Some(key)) => Some(server_tls_config(cert, key)?),
+        (Some(_), None) => {
+            return Err(GlazeError::validation(
+                "TLS coordinator requires both --tls-cert and --tls-key",
+            ))
+        }
+        (None, Some(_)) => {
+            return Err(GlazeError::validation(
+                "TLS coordinator requires both --tls-cert and --tls-key",
+            ))
+        }
+        (None, None) => None,
+    };
+    let expected_secret: Option<Arc<String>> = security.secret.clone().map(Arc::new);
     let started = Instant::now();
     let queue = load_queue_file(queue_file)?;
     let base = base_dir(queue_file);
@@ -997,7 +1334,11 @@ pub fn run_queue_on_listener(
                     let _ = stream.set_nonblocking(false);
                     let s = shared.clone();
                     let cb = progress.clone();
-                    handlers.push(std::thread::spawn(move || worker_handler(stream, s, cb)));
+                    let tls = tls_config.clone();
+                    let secret = expected_secret.clone();
+                    handlers.push(std::thread::spawn(move || {
+                        worker_handler(stream, s, cb, tls, secret)
+                    }));
                 }
                 Err(e) if e.kind() == ErrorKind::WouldBlock => break,
                 Err(_) => break,
@@ -1203,7 +1544,41 @@ pub fn run_queue_distributed_local(
     progress: Option<Arc<dyn Fn(QueueProgress) + Send + Sync>>,
     workers: usize,
 ) -> Result<QueueRunSummary> {
+    run_queue_distributed_local_with_security(
+        queue_file,
+        state_override,
+        resume,
+        cancel,
+        progress,
+        workers,
+        &QueueSecurity::default(),
+    )
+}
+
+/// Local distributed run with explicit queue security options. When the
+/// coordinator has a TLS certificate and no separate CA, local workers trust
+/// that certificate as their CA.
+#[allow(clippy::too_many_arguments)]
+pub fn run_queue_distributed_local_with_security(
+    queue_file: &Path,
+    state_override: Option<&Path>,
+    resume: bool,
+    cancel: Option<Arc<AtomicBool>>,
+    progress: Option<Arc<dyn Fn(QueueProgress) + Send + Sync>>,
+    workers: usize,
+    security: &QueueSecurity,
+) -> Result<QueueRunSummary> {
     let workers = workers.clamp(1, 16);
+    let worker_security = QueueSecurity {
+        secret: security.secret.clone(),
+        tls_cert: None,
+        tls_key: None,
+        tls_ca: security
+            .tls_ca
+            .clone()
+            .or_else(|| security.tls_cert.clone()),
+        tls_server_name: security.tls_server_name.clone(),
+    };
     let listener = TcpListener::bind("127.0.0.1:0")
         .map_err(|e| GlazeError::io(format!("cannot bind coordinator socket: {e}")))?;
     let addr: SocketAddr = listener
@@ -1213,20 +1588,22 @@ pub fn run_queue_distributed_local(
     for i in 0..workers {
         let id = format!("local-{}", i + 1);
         let addr_text = addr.to_string();
+        let worker_security = worker_security.clone();
         threads.push(std::thread::spawn(move || {
-            let _ = run_worker_with_drop(&addr_text, &id, None);
+            let _ = run_worker_with_options(&addr_text, &id, None, &worker_security);
         }));
     }
     // Give the loopback workers a moment to connect before the run loop starts;
     // the coordinator also accepts them later if they arrive while dispatching.
     std::thread::sleep(Duration::from_millis(30));
-    let summary = run_queue_on_listener(
+    let summary = run_queue_on_listener_with_security(
         listener,
         queue_file,
         state_override,
         resume,
         cancel,
         progress,
+        security,
     )?;
     for t in threads {
         let _ = t.join();

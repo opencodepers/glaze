@@ -1,6 +1,6 @@
 # Glaze roadmap
 
-Glaze is built milestone by milestone. Each heading has the form `## vX.Y.Z - Title`; the release workflow reads the title for the matching `vX.Y.Z` tag. v1.0.0 reached parity with the big material tools; v1.1.0, v1.2.0, v1.3.0, v1.4.0, v1.5.0, v1.6.0, v1.7.0, v1.8.0 and v1.9.0 continue the 1.x follow-up line; v2.0.0 starts the 2.x line with packs, nested group editing and a render queue; v2.1.0 adds distributed worker rendering, closes the curve/path node gaps and verifies packs before install.
+Glaze is built milestone by milestone. Each heading has the form `## vX.Y.Z - Title`; the release workflow reads the title for the matching `vX.Y.Z` tag. v1.0.0 reached parity with the big material tools; v1.1.0, v1.2.0, v1.3.0, v1.4.0, v1.5.0, v1.6.0, v1.7.0, v1.8.0 and v1.9.0 continue the 1.x follow-up line; v2.0.0 starts the 2.x line with packs, nested group editing and a render queue; v2.1.0 adds distributed worker rendering, closes the curve/path node gaps and verifies packs before install; v2.2.0 adds graph iteration and scatter-over-shape, the complete basic shape library, height-field mesh AO, pixel scripting, 3D/volumetric nodes and queue shared-secret plus optional TLS security.
 
 ## v0.1.0 - Graph core, PBR maps and CLI/MCP
 
@@ -167,6 +167,29 @@ These items remain open and are not half-built:
 - [x] Remote or headless render workers and a distributed queue (the batch farm runs locally). **Shipped in v1.4.0 as a documented headless worker with a stable atomic report; there is no queue server, leasing or worker registry.**
 - [ ] Bundle a licensed web font if Cudic wants exact Mona Sans glyphs on every OS instead of the Primer system font stack.
 - [x] Larger graph-editor gaps: flattening a layer stack into a single material and nested group editing (layers remain a live stack; groups expand at evaluation). **Nested group enter/leave and flatten shipped in v1.4.0; flattening a layer stack into one material is still open.**
+
+## v2.2.0 - Graph iteration, complete shapes, pixel scripting, mesh AO, volumes and queue security
+
+Shipped. This release.
+
+- [x] **Graph iteration and scatter-over-shape.** New Generator nodes `graph_iterate` and `graph_input` embed and run a serialized `.glaze` subgraph up to 32 times, feeding the previous result in through `graph_input` (2 MB text guard, nesting depth 8); `scatter_shape` scatters deterministic shapes over the filled area of a shape or mask with count, seed, size, rotation, jitter and softness. Both work in the editor, CLI batch and MCP through normal evaluation. Example `examples/materials/v220_scripted_cells.glaze`.
+- [x] **Complete shape library.** Twelve tileable Generator primitives (`shape_ellipse`, `shape_rectangle`, `shape_triangle`, `shape_trapezoid`, `shape_parallelogram`, `shape_rhombus`, `shape_star`, `shape_pie`, `shape_teardrop`, `shape_cross`, `shape_petal`, `shape_heart`) join the existing shape nodes in the same tab and order. Built-in count is 116.
+- [x] **Mesh ambient occlusion.** Post node `mesh_ao` bakes horizon-sampled ambient occlusion from the tile-wrapped height-field mesh with radius, strength and sample controls. This closes height-field mesh AO; AO for arbitrary imported 3D mesh files remains open.
+- [x] **Pixel scripting.** `pixel_script` runs a safe bounded script once per pixel with a documented API (`glaze_core::script::SCRIPT_API`), wrapped neighbour sampling, limits on length/nesting/statements/loop iterations, validation errors on the `script` parameter and runtime errors attached to the node and parameter. Errors show in the node canvas (`ERROR` badge), inspector, Script panel and error list. Interpreter in `crates/glaze-core/src/script.rs`.
+- [x] **3D and volumetric nodes.** `volume_noise`, `volume_sphere` and `volume_fog` are deterministic, tileable generators that feed normal material graphs and the displaced 3D viewport; `examples/materials/v220_volumetric.glaze` and the Volume panel (`--view volume`) show them in the preview.
+- [x] **Queue shared secret and optional TLS.** `--secret`/`GLAZE_QUEUE_SECRET` with constant-time compare and refusal of wrong or missing secrets before any task is sent; optional TLS via `--tls-cert`/`--tls-key` on the coordinator and `--tls-ca`/`--tls-server-name` on workers, pure-Rust rustls 0.23 + rcgen, and `glaze queue cert`. MCP `glaze_queue_run` accepts the matching optional fields. Tests cover wrong-secret refusal in process, over TLS, in the CLI and via MCP. Encryption limits are documented plainly.
+- [x] **UI quality.** New views `script`, `volume` and `iterate` in Primer tokens light/dark with Octicon SVGs only, no typed glyphs or emoji, key content above the fold at 1440x900; new screenshots `script-*`, `volume-*`, `iterate-*` in both themes; node error badge and linked error display tested in UI smoke runs.
+- [x] **Benchmark harness with peak memory.** `scripts/bench_v220.sh` / `scripts/bench_v220.py` measure queue sequential/workers/TLS+secret/resume, pack verify and 256 px CPU renders of the two example materials in fresh helper processes; writes `benchmarks/v220.json` with VM and CPU count. Measured on `p025s2ywg0` (AMD Ryzen 7 3800X 8-Core, 4 logical CPUs, no hardware GPU, llvmpipe software Vulkan): sequential 57.321 ms, 2 workers 86.529 ms, TLS+secret 2 workers 139.686 ms, resume 3.335 ms, pack verify 4.749 ms, scripted cells 188.551 ms, volumetric 331.183 ms; peak RSS 18.9-45.0 MB.
+- [x] **Release bar.** Version 2.2.0 everywhere, release notes, CHANGELOG, README, regenerated NODES (116 nodes) and MCP (64 tools), refreshed showcase renders, `benchmarks/v220.json`, annotated tag `v2.2.0` with nine checksum-verified assets, CI/Showcase/Release green.
+
+### v2.2.0 known limits
+
+- **Mesh AO scope.** `mesh_ao` bakes from the height-field mesh of the material; arbitrary imported 3D mesh files are not supported. `.sbs`/`.sbsar` import stays open.
+- **Queue encryption and auth.** With TLS on, credentials, task JSON (including document JSON) and tile pixel payloads are encrypted in transit, and workers verify the coordinator certificate against the supplied CA and name. With TLS off (default), all of that including the shared secret in the `Hello` message is plain TCP and not encrypted. Queue state and output files at rest are not encrypted. There is no worker authorization beyond the shared secret, no certificate rotation or revocation, no TLS client certificates, and no priority or heartbeat reconnection.
+- **Small queue work.** Workers evaluate each material and return tile pixels; there is no regional graph evaluator, so 1-worker and TLS rows are slower than sequential on the small 4-job/128 px benchmark queue and no linear speedup is claimed.
+- **Script bounds.** `pixel_script` is intentionally small: no arrays, pointers, file/network access or vector types; limits are 4096 characters, nesting 48, 512 statements and 256 `while` iterations per pixel.
+- **No hardware GPU** was available. All v2.2.0 numbers come from VM `p025s2ywg0` (AMD Ryzen 7 3800X, 4 logical CPUs, Mesa llvmpipe on CPU); hardware GPU behaviour and timing remain unverified.
+- **Still open from earlier releases:** an optional licensed Mona Sans bundle; macOS and Windows builds are CI-built and unsigned; the Linux `.deb` is metadata-checked, not installed.
 
 ## v2.1.0 - Distributed render queue, closed curve/path gaps and safe packs
 

@@ -294,3 +294,7 @@ within each entry kind and across all materials, node presets, groups and plugin
 errors }`. `glaze packs verify` exits 0 valid and 2 refused; `glaze packs install`
 runs the same checks first and returns `pack refused: <reasons>` without copying or
 changing the library.
+
+## v2.2.0: packs with the new nodes
+
+Pack format, verification and install behavior are unchanged in v2.2.0. Pack materials, group presets and node presets can now use the new v2.2.0 nodes (`graph_iterate`, `graph_input`, `scatter_shape`, the twelve `shape_*` primitives, `mesh_ao`, `pixel_script`, `volume_noise`, `volume_sphere`, `volume_fog`), because verification validates `.glaze` projects against the same 116-node registry. Existing verified/refused states and the Verify button continue to work; no pack needs to be reinstalled after the update. See [NODES.md](NODES.md) for parameters and [PROGRESS.md](PROGRESS.md) for the v2.2.0 status.

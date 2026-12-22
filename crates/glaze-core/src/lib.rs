@@ -53,6 +53,7 @@ pub mod presets;
 pub mod queue;
 pub mod queue_dist;
 pub mod reuse;
+pub mod script;
 pub mod tile;
 
 /// Glaze version.
@@ -99,3 +100,4 @@ pub use reuse::{
     summary_of, validate_preset, ApplyReport, PresetKind, PresetSummary, ReusePreset, REUSE_DIR,
     REUSE_EXTENSION, REUSE_FORMAT, REUSE_VERSION,
 };
+pub use script::{parse_script, ScriptProgram, SCRIPT_API};

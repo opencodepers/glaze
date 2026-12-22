@@ -173,7 +173,7 @@ fn stdio_server_speaks_jsonrpc_and_runs_tools() {
     }
 
     let nodes = tool_result_text(by_id(3));
-    assert_eq!(nodes["nodes"].as_array().unwrap().len(), 96);
+    assert_eq!(nodes["nodes"].as_array().unwrap().len(), 116);
 
     assert_ne!(by_id(4)["result"]["isError"], true);
     let validation = tool_result_text(by_id(5));

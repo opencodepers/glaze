@@ -1,0 +1,126 @@
+{
+  "format": "glaze",
+  "version": 4,
+  "name": "V2.2 Volumetric Fog Solid",
+  "description": "v2.2.0 example: 3D volumetric noise, a torus solid integrated along the depth ray, volumetric fog and height-field mesh AO.",
+  "resolution": 512,
+  "seed": 11,
+  "nodes": [
+    {
+      "id": "noise",
+      "type": "volume_noise",
+      "params": {
+        "scale": 4,
+        "octaves": 3,
+        "depth": 0.4,
+        "contrast": 1.4,
+        "seed": 2
+      }
+    },
+    {
+      "id": "solid",
+      "type": "volume_sphere",
+      "params": {
+        "shape": "torus",
+        "repeat_x": 2,
+        "repeat_y": 2,
+        "radius": 0.45,
+        "depth_radius": 0.32,
+        "center_z": 0.5,
+        "steps": 32,
+        "density": 2.4,
+        "softness": 0.06
+      }
+    },
+    {
+      "id": "fog",
+      "type": "volume_fog",
+      "params": {
+        "scale": 3,
+        "threshold": 0.42,
+        "absorption": 2.8,
+        "depth": 0.65,
+        "steps": 32,
+        "color_a": "#cfe3f0",
+        "color_b": "#36506b",
+        "seed": 3
+      }
+    },
+    {
+      "id": "ao",
+      "type": "mesh_ao",
+      "params": {
+        "radius": 10,
+        "strength": 1.2,
+        "depth": 1.6,
+        "samples": 12,
+        "steps": 8
+      }
+    },
+    {
+      "id": "rough",
+      "type": "uniform",
+      "params": {
+        "value": 0.45
+      }
+    },
+    {
+      "id": "metal",
+      "type": "uniform",
+      "params": {
+        "value": 0.05
+      }
+    },
+    {
+      "id": "material",
+      "type": "material",
+      "params": {
+        "normal_strength": 4.0
+      }
+    }
+  ],
+  "connections": [
+    {
+      "from_node": "noise",
+      "from_port": "out",
+      "to_node": "fog",
+      "to_port": "density"
+    },
+    {
+      "from_node": "fog",
+      "from_port": "color",
+      "to_node": "material",
+      "to_port": "base_color"
+    },
+    {
+      "from_node": "solid",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "height"
+    },
+    {
+      "from_node": "rough",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "roughness"
+    },
+    {
+      "from_node": "metal",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "metallic"
+    },
+    {
+      "from_node": "solid",
+      "from_port": "out",
+      "to_node": "ao",
+      "to_port": "height"
+    },
+    {
+      "from_node": "ao",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "ao"
+    }
+  ]
+}

@@ -92,9 +92,9 @@ fn node_library_is_complete_and_documented() {
     let (ok, out, _) = run(&["nodes", "--json"]);
     assert!(ok, "nodes --json failed");
     let doc: Value = serde_json::from_str(&out).expect("valid node JSON");
-    assert_eq!(doc["count"], 96, "node type count");
+    assert_eq!(doc["count"], 116, "node type count");
     let nodes = doc["nodes"].as_array().expect("nodes array");
-    assert_eq!(nodes.len(), 96);
+    assert_eq!(nodes.len(), 116);
     for n in nodes {
         assert!(!n["id"].as_str().unwrap_or("").is_empty());
         assert!(
@@ -720,7 +720,7 @@ fn plugin_commands_validate_install_list_remove_and_example() {
     let (ok, out, _) = run_env(&["nodes", "--json"], &envs);
     assert!(ok);
     let doc: Value = serde_json::from_str(&out).unwrap();
-    assert_eq!(doc["total"], 97, "96 built-in + 1 plugin node: {out}");
+    assert_eq!(doc["total"], 117, "116 built-in + 1 plugin node: {out}");
     let plugin_node = doc["nodes"]
         .as_array()
         .unwrap()

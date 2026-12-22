@@ -1,0 +1,236 @@
+{
+  "benchmark": "v220",
+  "version": "2.2.0",
+  "generated_at": "2026-12-22T11:47:35Z",
+  "binary": "target/release/glaze",
+  "runs_per_case": 3,
+  "vm": {
+    "hostname": "p025s2ywg0",
+    "cpu_count": 4,
+    "cpu_model": "AMD Ryzen 7 3800X 8-Core Processor",
+    "kernel": "7.0.0-38-generic",
+    "machine": "x86_64",
+    "memory_total_kb": 16371856,
+    "hardware_gpu": false,
+    "vulkan_adapter": "llvmpipe (software Vulkan, no hardware GPU)",
+    "runner": "p025s2ywg0"
+  },
+  "cases": [
+    {
+      "id": "queue_sequential",
+      "description": "Render queue, 4 jobs at 128 px, sequential (no workers)",
+      "command": "target/release/glaze queue run examples/queue/jobs.json --json",
+      "runs": 3,
+      "wall_ms_runs": [
+        57.644,
+        56.453,
+        57.321
+      ],
+      "median_wall_ms": 57.321,
+      "peak_rss_kb": 19328,
+      "peak_rss_mb": 18.9,
+      "peak_rss_kb_runs": [
+        19280,
+        19256,
+        19328
+      ],
+      "jobs_ok": 4,
+      "workers": [],
+      "tiles_total": 0,
+      "tiles_done": 0,
+      "requeues": 0,
+      "export_ms": 4,
+      "output_bytes": 314195,
+      "resumed": 0
+    },
+    {
+      "id": "queue_1_worker",
+      "description": "Distributed render queue, 4 jobs at 128 px, 1 worker, 16 px tiles (2x2 per job)",
+      "command": "target/release/glaze queue run examples/queue/jobs.json --workers 1 --json",
+      "runs": 3,
+      "wall_ms_runs": [
+        99.845,
+        107.253,
+        106.301
+      ],
+      "median_wall_ms": 106.301,
+      "peak_rss_kb": 19424,
+      "peak_rss_mb": 19.0,
+      "peak_rss_kb_runs": [
+        19280,
+        19264,
+        19424
+      ],
+      "jobs_ok": 4,
+      "workers": [
+        "local-1"
+      ],
+      "tiles_total": 16,
+      "tiles_done": 16,
+      "requeues": 0,
+      "export_ms": 4,
+      "output_bytes": 314195,
+      "resumed": 0
+    },
+    {
+      "id": "queue_2_workers",
+      "description": "Distributed render queue, 4 jobs at 128 px, 2 workers, 16 px tiles (2x2 per job)",
+      "command": "target/release/glaze queue run examples/queue/jobs.json --workers 2 --json",
+      "runs": 3,
+      "wall_ms_runs": [
+        85.37,
+        86.529,
+        86.779
+      ],
+      "median_wall_ms": 86.529,
+      "peak_rss_kb": 19400,
+      "peak_rss_mb": 18.9,
+      "peak_rss_kb_runs": [
+        19364,
+        19400,
+        19280
+      ],
+      "jobs_ok": 4,
+      "workers": [
+        "local-1",
+        "local-2"
+      ],
+      "tiles_total": 16,
+      "tiles_done": 16,
+      "requeues": 0,
+      "export_ms": 4,
+      "output_bytes": 314195,
+      "resumed": 0
+    },
+    {
+      "id": "queue_resume_2_workers",
+      "description": "Resume after the 2-worker run: 4 ok jobs reused, no tile work",
+      "command": "target/release/glaze queue run examples/queue/jobs.json --workers 2 --resume --json",
+      "runs": 3,
+      "wall_ms_runs": [
+        3.532,
+        3.335,
+        3.281
+      ],
+      "median_wall_ms": 3.335,
+      "peak_rss_kb": 19412,
+      "peak_rss_mb": 19.0,
+      "peak_rss_kb_runs": [
+        19400,
+        19252,
+        19412
+      ],
+      "jobs_ok": 4,
+      "workers": [],
+      "tiles_total": 0,
+      "tiles_done": 0,
+      "requeues": 0,
+      "export_ms": 0,
+      "output_bytes": 314195,
+      "resumed": 4
+    },
+    {
+      "id": "queue_tls_secret_2_workers",
+      "description": "Distributed render queue with TLS and shared secret, 4 jobs at 128 px, 2 workers, 16 px tiles",
+      "command": "target/release/glaze queue run examples/queue/jobs.json --workers 2 --secret <secret> --tls-cert /tmp/glaze-bench-v220/cert/cert.pem --tls-key /tmp/glaze-bench-v220/cert/key.pem --tls-ca /tmp/glaze-bench-v220/cert/cert.pem --json",
+      "runs": 3,
+      "wall_ms_runs": [
+        133.532,
+        139.686,
+        145.779
+      ],
+      "median_wall_ms": 139.686,
+      "peak_rss_kb": 19380,
+      "peak_rss_mb": 18.9,
+      "peak_rss_kb_runs": [
+        19320,
+        19344,
+        19380
+      ],
+      "jobs_ok": 4,
+      "workers": [
+        "local-1",
+        "local-2"
+      ],
+      "tiles_total": 16,
+      "tiles_done": 16,
+      "requeues": 0,
+      "export_ms": 5,
+      "output_bytes": 314195,
+      "resumed": 0
+    },
+    {
+      "id": "packs_verify",
+      "description": "Pack safety verification of examples/packs/studio",
+      "command": "target/release/glaze packs verify examples/packs/studio --json",
+      "runs": 3,
+      "wall_ms_runs": [
+        4.973,
+        4.749,
+        4.643
+      ],
+      "median_wall_ms": 4.749,
+      "peak_rss_kb": 19376,
+      "peak_rss_mb": 18.9,
+      "peak_rss_kb_runs": [
+        19376,
+        19376,
+        19368
+      ],
+      "valid": true,
+      "pack_files": 8,
+      "pack_bytes": 5991699
+    },
+    {
+      "id": "render_scripted_cells",
+      "description": "Render v220_scripted_cells.glaze (pixel_script, graph_iterate, scatter_shape and new shape nodes) at 256 px, all seven maps, no lit preview",
+      "command": "target/release/glaze render examples/materials/v220_scripted_cells.glaze --out /tmp/glaze-bench-v220/scripted --size 256 --no-previews --device cpu",
+      "runs": 3,
+      "wall_ms_runs": [
+        188.551,
+        165.156,
+        189.162
+      ],
+      "median_wall_ms": 188.551,
+      "peak_rss_kb": 46116,
+      "peak_rss_mb": 45.0,
+      "peak_rss_kb_runs": [
+        45932,
+        45816,
+        46116
+      ],
+      "exit_code": 0,
+      "output_files": 9,
+      "output_bytes": 485523
+    },
+    {
+      "id": "render_volumetric",
+      "description": "Render v220_volumetric.glaze (volume_noise, volume_sphere, volume_fog, mesh_ao) at 256 px, all seven maps, no lit preview",
+      "command": "target/release/glaze render examples/materials/v220_volumetric.glaze --out /tmp/glaze-bench-v220/volumetric --size 256 --no-previews --device cpu",
+      "runs": 3,
+      "wall_ms_runs": [
+        371.067,
+        330.903,
+        331.183
+      ],
+      "median_wall_ms": 331.183,
+      "peak_rss_kb": 31056,
+      "peak_rss_mb": 30.3,
+      "peak_rss_kb_runs": [
+        31056,
+        31008,
+        31048
+      ],
+      "exit_code": 0,
+      "output_files": 9,
+      "output_bytes": 406300
+    }
+  ],
+  "notes": [
+    "All numbers are wall-clock times measured on this VM only; no hardware-GPU, other-machine or competitor claims are made.",
+    "Peak memory is the maximum RSS (ru_maxrss) of the measured process tree for each run, reported as the highest of the runs.",
+    "Distributed workers run as local child processes over a loopback TCP socket; jobs are split into 2x2 pixel tiles. The TLS+secret row uses a generated self-signed certificate and a shared secret; the secret is redacted in this report.",
+    "Render rows evaluate and export all seven maps at 256 px on the CPU with no lit preview; they are separate materials and are not a speed comparison with any other tool.",
+    "Each tile worker evaluates the material and returns tile pixels; the coordinator assembles the maps and writes the export."
+  ]
+}

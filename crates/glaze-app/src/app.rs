@@ -73,6 +73,9 @@ pub enum AppView {
     Timeline,
     Curves,
     Presets,
+    Script,
+    Volume,
+    Iterate,
 }
 
 impl AppView {
@@ -98,6 +101,9 @@ impl AppView {
             "timeline" | "animate" | "animation" => Some(AppView::Timeline),
             "curves" | "curve-editor" | "curve-graph" => Some(AppView::Curves),
             "presets" | "reuse" => Some(AppView::Presets),
+            "script" | "scripting" | "script-editor" => Some(AppView::Script),
+            "volume" | "volumetric" | "volume-preview" => Some(AppView::Volume),
+            "iterate" | "iterator" | "iteration" => Some(AppView::Iterate),
             _ => None,
         }
     }
@@ -124,6 +130,9 @@ impl AppView {
             AppView::Timeline => "timeline",
             AppView::Curves => "curves",
             AppView::Presets => "presets",
+            AppView::Script => "script",
+            AppView::Volume => "volume",
+            AppView::Iterate => "iterate",
         }
     }
 }
@@ -538,6 +547,8 @@ struct GlazeApp {
     show_3d_center: bool,
     show_timeline: bool,
     show_curves_center: bool,
+    show_script_center: bool,
+    show_volume_panel: bool,
     show_2d_maps: bool,
     maps_tiled: bool,
     curve_point_sel: Option<usize>,
@@ -775,6 +786,8 @@ impl GlazeApp {
             show_3d_center: false,
             show_timeline: false,
             show_curves_center: false,
+            show_script_center: false,
+            show_volume_panel: false,
             show_2d_maps: true,
             maps_tiled: false,
             curve_point_sel: None,
@@ -1275,6 +1288,86 @@ impl GlazeApp {
                 self.reuse.refreshed = false;
                 self.refresh_reuse_presets();
                 self.status = "Presets: save a material or graph branch from this project, then open or insert it in another document.".to_string();
+            }
+            AppView::Script => {
+                if self.options.open.is_none() && self.options.preset.is_none() {
+                    if let Some(path) = example_material_path("v220_scripted_cells.glaze") {
+                        self.open_path(&path);
+                    }
+                }
+                self.show_3d_center = false;
+                self.show_timeline = false;
+                self.show_curves_center = false;
+                self.show_script_center = true;
+                self.show_volume_panel = false;
+                let pick = self
+                    .editor
+                    .project()
+                    .nodes
+                    .iter()
+                    .find(|n| n.node_type == "pixel_script")
+                    .map(|n| n.id.clone());
+                if let Some(id) = pick {
+                    let _ = self.editor.select(Some(&id));
+                }
+                self.status = "Scripting: edit the per-pixel script, check the API reference and see errors linked to the node.".to_string();
+            }
+            AppView::Volume => {
+                if self.options.open.is_none() && self.options.preset.is_none() {
+                    if let Some(path) = example_material_path("v220_volumetric.glaze") {
+                        self.open_path(&path);
+                    }
+                }
+                self.show_3d_center = true;
+                self.show_timeline = false;
+                self.show_curves_center = false;
+                self.show_script_center = false;
+                self.show_volume_panel = true;
+                self.preview3d.settings = Preview3dSettings::default();
+                self.preview3d.settings.displacement_strength = 0.08;
+                self.preview3d.settings.mesh_density = 64;
+                self.preview3d.settings.mesh = PreviewMesh::Plane;
+                let pick = self
+                    .editor
+                    .project()
+                    .nodes
+                    .iter()
+                    .find(|n| n.node_type == "volume_sphere")
+                    .or_else(|| {
+                        self.editor
+                            .project()
+                            .nodes
+                            .iter()
+                            .find(|n| n.node_type.starts_with("volume_"))
+                    })
+                    .map(|n| n.id.clone());
+                if let Some(id) = pick {
+                    let _ = self.editor.select(Some(&id));
+                }
+                self.status = "Volume: 3D and volumetric nodes are authored in the graph and previewed in the displaced 3D viewport.".to_string();
+            }
+            AppView::Iterate => {
+                if self.options.open.is_none() && self.options.preset.is_none() {
+                    if let Some(path) = example_material_path("v220_scripted_cells.glaze") {
+                        self.open_path(&path);
+                    }
+                }
+                self.show_3d_center = false;
+                self.show_timeline = false;
+                self.show_curves_center = false;
+                self.show_script_center = false;
+                self.show_volume_panel = false;
+                let pick = self
+                    .editor
+                    .project()
+                    .nodes
+                    .iter()
+                    .find(|n| n.node_type == "graph_iterate")
+                    .map(|n| n.id.clone());
+                if let Some(id) = pick {
+                    let _ = self.editor.select(Some(&id));
+                }
+                self.status = "Iterate: graph_iterate runs the embedded subgraph N times and feeds the previous result back through graph_input.".to_string();
             }
             AppView::Channels => {
                 self.show_3d_center = false;
@@ -4192,6 +4285,408 @@ impl GlazeApp {
     }
 
     // ---- UI: 3D preview viewport ---------------------------------------------
+    fn node_error_banner_ui(&self, ui: &mut Ui, node_id: &str) {
+        let problems: Vec<Problem> = self
+            .problems()
+            .into_iter()
+            .filter(|p| p.node.as_deref() == Some(node_id))
+            .collect();
+        if problems.is_empty() {
+            return;
+        }
+        let p = primer::pal(ui);
+        for problem in problems {
+            egui::Frame::none()
+                .fill(p.bg_danger_muted)
+                .stroke(egui::Stroke::new(1.0_f32, p.border_danger_muted))
+                .rounding(egui::Rounding::same(primer::RADIUS_MEDIUM))
+                .inner_margin(egui::Margin::symmetric(8.0, 6.0))
+                .show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        let (rect, _) =
+                            ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+                        primer::paint_icon(ui.painter(), rect, "alert-16", p.fg_danger);
+                        ui.label(
+                            RichText::new(format!(
+                                "{}: {}",
+                                problem.error.code(),
+                                problem.error.message
+                            ))
+                            .small()
+                            .color(p.fg_danger),
+                        );
+                        if let Some(param) = &problem.param {
+                            primer::badge(ui, param, p.fg_danger, p.bg_neutral_muted);
+                        }
+                    });
+                });
+            ui.add_space(4.0);
+        }
+    }
+
+    fn script_center_ui(&mut self, ui: &mut Ui) {
+        let p = primer::pal(ui);
+        let project = self.editor.project().clone();
+        let node_id = self
+            .editor
+            .selected()
+            .filter(|id| {
+                project
+                    .node(id)
+                    .map(|n| n.node_type == "pixel_script")
+                    .unwrap_or(false)
+            })
+            .map(|s| s.to_string())
+            .or_else(|| {
+                project
+                    .nodes
+                    .iter()
+                    .find(|n| n.node_type == "pixel_script")
+                    .map(|n| n.id.clone())
+            });
+        ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
+            primer::paint_icon(ui.painter(), rect, "pencil-16", p.fg_muted);
+            ui.add_space(2.0);
+            ui.label(
+                RichText::new("Scripting")
+                    .font(primer::semibold_font(primer::TEXT_MD))
+                    .color(p.fg_default),
+            );
+            primer::badge(ui, "pixel_script", p.fg_accent, p.bg_accent_muted);
+            primer::badge(ui, "per pixel", p.fg_muted, p.bg_neutral_muted);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                primer::caption(
+                    ui,
+                    "Safe bounded script - runs once per pixel - errors link to the node",
+                );
+            });
+        });
+        ui.add_space(6.0);
+        let Some(node_id) = node_id else {
+            primer::muted(
+                ui,
+                "No pixel_script node in this project. Add pixel_script from the Adjustment tab in the palette.",
+            );
+            return;
+        };
+        let current = project
+            .node(&node_id)
+            .and_then(|n| n.params.get("script"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("return in_a * 0.5 + 0.5;")
+            .to_string();
+        let key = format!("script-center:{node_id}");
+        self.param_text_buffers
+            .entry(key.clone())
+            .or_insert(current);
+        let errors: Vec<Problem> = self
+            .problems()
+            .into_iter()
+            .filter(|p| p.node.as_deref() == Some(node_id.as_str()))
+            .collect();
+
+        egui::Frame::none()
+            .fill(p.bg_default)
+            .stroke(egui::Stroke::new(1.0_f32, p.border_default))
+            .rounding(egui::Rounding::same(primer::RADIUS_MEDIUM))
+            .inner_margin(egui::Margin::symmetric(10.0, 8.0))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    primer::caption(ui, "SCRIPT EDITOR");
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        primer::badge(
+                            ui,
+                            if errors.is_empty() { "valid" } else { "error" },
+                            if errors.is_empty() {
+                                p.fg_success
+                            } else {
+                                p.fg_danger
+                            },
+                            if errors.is_empty() {
+                                p.bg_success_muted
+                            } else {
+                                p.bg_danger_muted
+                            },
+                        );
+                        ui.label(
+                            RichText::new(format!("node {node_id}"))
+                                .monospace()
+                                .small()
+                                .color(p.fg_muted),
+                        );
+                    });
+                });
+                ui.add_space(4.0);
+                let buf = self.param_text_buffers.get_mut(&key).unwrap();
+                let resp = egui::ScrollArea::vertical()
+                    .id_salt("script-center-editor")
+                    .max_height(190.0)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        ui.add(
+                            egui::TextEdit::multiline(buf)
+                                .font(egui::FontId::monospace(12.0))
+                                .text_color(p.fg_default)
+                                .desired_width(f32::INFINITY)
+                                .desired_rows(6),
+                        )
+                    })
+                    .inner;
+                if resp.changed() {
+                    self.param_text_before
+                        .entry(key.clone())
+                        .or_insert_with(|| self.editor.project().clone());
+                    let _ = self
+                        .editor
+                        .set_param_live(&node_id, "script", json!(buf.clone()));
+                }
+                if resp.lost_focus() {
+                    if let Some(before) = self.param_text_before.remove(&key) {
+                        self.editor.commit_snapshot(before);
+                    }
+                }
+            });
+        ui.add_space(6.0);
+        if errors.is_empty() {
+            egui::Frame::none()
+                .fill(p.bg_success_muted)
+                .stroke(egui::Stroke::new(1.0_f32, p.border_success_emphasis))
+                .rounding(egui::Rounding::same(primer::RADIUS_MEDIUM))
+                .inner_margin(egui::Margin::symmetric(8.0, 6.0))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        let (rect, _) =
+                            ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+                        primer::paint_icon(ui.painter(), rect, "check-circle-16", p.fg_success);
+                        ui.label(
+                            RichText::new(
+                                "Script compiled and evaluated. Preview and maps update live.",
+                            )
+                            .small()
+                            .color(p.fg_success),
+                        );
+                    });
+                });
+        } else {
+            for problem in &errors {
+                egui::Frame::none()
+                    .fill(p.bg_danger_muted)
+                    .stroke(egui::Stroke::new(1.0_f32, p.border_danger_muted))
+                    .rounding(egui::Rounding::same(primer::RADIUS_MEDIUM))
+                    .inner_margin(egui::Margin::symmetric(8.0, 6.0))
+                    .show(ui, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            let (rect, _) = ui
+                                .allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+                            primer::paint_icon(ui.painter(), rect, "alert-16", p.fg_danger);
+                            ui.label(
+                                RichText::new(format!(
+                                    "{}: {}",
+                                    problem.error.code(),
+                                    problem.error.message
+                                ))
+                                .small()
+                                .color(p.fg_danger),
+                            );
+                            if let Some(param) = &problem.param {
+                                primer::badge(ui, param, p.fg_danger, p.bg_neutral_muted);
+                            }
+                        });
+                    });
+                ui.add_space(4.0);
+            }
+        }
+        ui.add_space(6.0);
+        egui::Frame::none()
+            .fill(p.bg_default)
+            .stroke(egui::Stroke::new(1.0_f32, p.border_default))
+            .rounding(egui::Rounding::same(primer::RADIUS_MEDIUM))
+            .inner_margin(egui::Margin::symmetric(10.0, 8.0))
+            .show(ui, |ui| {
+                primer::caption(ui, "DOCUMENTED API");
+                ui.add_space(4.0);
+                ui.columns(2, |cols| {
+                    cols[0].label(
+                        RichText::new("INPUTS AND BUILTINS")
+                            .font(primer::semibold_font(primer::TEXT_XS))
+                            .color(p.fg_muted),
+                    );
+                    cols[0].label(
+                        RichText::new("in_a, in_b       gray inputs\nsample_a(dx,dy)  wrapped neighbour\nsample_b(dx,dy)  wrapped neighbour\nu, v             pixel centre 0..1\nx, y, size       index and resolution\npi, tau          constants")
+                            .monospace()
+                            .small()
+                            .color(p.fg_default),
+                    );
+                    cols[1].label(
+                        RichText::new("SYNTAX AND FUNCTIONS")
+                            .font(primer::semibold_font(primer::TEXT_XS))
+                            .color(p.fg_muted),
+                    );
+                    cols[1].label(
+                        RichText::new("let n = expr;  n = expr;  if/else\nwhile (cond) { ... }  return expr;\nout = expr;  // line comment\nsin cos tan asin acos atan atan2\nabs sqrt hypot floor ceil round fract\nlog exp sign min max pow step\nsmoothstep clamp mix lerp")
+                            .monospace()
+                            .small()
+                            .color(p.fg_default),
+                    );
+                });
+                ui.add_space(4.0);
+                primer::caption(
+                    ui,
+                    "Limits: 4096 characters, 48 nesting depth, 512 steps and 256 loop iterations per pixel.",
+                );
+            });
+        ui.add_space(6.0);
+        let mut apply_example: Option<&'static str> = None;
+        egui::Frame::none()
+            .fill(p.bg_default)
+            .stroke(egui::Stroke::new(1.0_f32, p.border_default))
+            .rounding(egui::Rounding::same(primer::RADIUS_MEDIUM))
+            .inner_margin(egui::Margin::symmetric(10.0, 8.0))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let (rect, _) =
+                        ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+                    primer::paint_icon(ui.painter(), rect, "book-16", p.fg_muted);
+                    ui.add_space(2.0);
+                    primer::caption(ui, "STARTING POINTS");
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        primer::caption(ui, "Click a preset to load it into the node");
+                    });
+                });
+                ui.add_space(4.0);
+                for (label, code) in [
+                    (
+                        "Tile rings",
+                        "let d = hypot(u - 0.5, v - 0.5); let ring = fract(d * 8.0 + in_a * 0.25); return smoothstep(0.45, 0.5, ring) * in_a;",
+                    ),
+                    (
+                        "Posterize",
+                        "let bands = floor(clamp(in_a, 0.0, 1.0) * 5.0 + 0.5) / 5.0; return mix(in_a, bands, 0.75);",
+                    ),
+                    (
+                        "Neighbour edge",
+                        "let e = abs(in_a - sample_a(1, 0)) + abs(in_a - sample_a(0, 1)); return clamp(e * 3.0 + in_a * 0.2, 0.0, 1.0);",
+                    ),
+                ] {
+                    ui.horizontal(|ui| {
+                        if primer::small_button_icon(ui, label, "book-16").clicked() {
+                            apply_example = Some(code);
+                        }
+                        ui.label(
+                            RichText::new(code)
+                                .monospace()
+                                .small()
+                                .color(p.fg_muted),
+                        );
+                    });
+                }
+            });
+        if let Some(code) = apply_example {
+            if let Some(buf) = self.param_text_buffers.get_mut(&key) {
+                *buf = code.to_string();
+            }
+            self.param_text_before
+                .entry(key.clone())
+                .or_insert_with(|| self.editor.project().clone());
+            let _ = self.editor.set_param_live(&node_id, "script", json!(code));
+        }
+    }
+
+    fn volume_panel_ui(&mut self, ui: &mut Ui) {
+        let p = primer::pal(ui);
+        primer::panel_header(ui, "stack-16", "Volume");
+        ui.add_space(4.0);
+        primer::caption(ui, "3D AND VOLUMETRIC NODES");
+        ui.add_space(4.0);
+        let nodes: Vec<(String, String, bool)> = self
+            .editor
+            .project()
+            .nodes
+            .iter()
+            .filter(|n| n.node_type.starts_with("volume_") || n.node_type == "mesh_ao")
+            .map(|n| {
+                (
+                    n.id.clone(),
+                    n.node_type.clone(),
+                    self.editor.selected() == Some(n.id.as_str()),
+                )
+            })
+            .collect();
+        let mut pick: Option<String> = None;
+        for (id, ty, selected) in &nodes {
+            egui::Frame::none()
+                .fill(if *selected {
+                    p.bg_accent_muted
+                } else {
+                    p.bg_default
+                })
+                .stroke(egui::Stroke::new(
+                    1.0_f32,
+                    if *selected {
+                        p.border_accent_muted
+                    } else {
+                        p.border_default
+                    },
+                ))
+                .rounding(egui::Rounding::same(primer::RADIUS_MEDIUM))
+                .inner_margin(egui::Margin::symmetric(6.0, 4.0))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        let resp = primer::list_button(ui, id, true);
+                        if resp.clicked() {
+                            pick = Some(id.clone());
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        let (rect, _) =
+                            ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
+                        let icon = if ty == "mesh_ao" {
+                            "table-16"
+                        } else {
+                            "container-16"
+                        };
+                        primer::paint_icon(ui.painter(), rect, icon, p.fg_muted);
+                        ui.label(RichText::new(ty).monospace().small().color(p.fg_muted));
+                        if *selected {
+                            primer::badge(ui, "active", p.fg_accent, p.bg_accent_muted);
+                        }
+                    });
+                });
+            ui.add_space(4.0);
+        }
+        if let Some(id) = pick {
+            let _ = self.editor.select(Some(&id));
+        }
+        ui.add_space(4.0);
+        primer::thin_rule(ui);
+        ui.add_space(6.0);
+        primer::caption(ui, "VIEWPORT");
+        for line in [
+            "Plane displaced by the",
+            "height channel. Drag the",
+            "viewport to move the light.",
+        ] {
+            ui.label(RichText::new(line).small().color(p.fg_muted));
+        }
+        ui.add_space(4.0);
+        for line in [
+            "volume_noise  - 3D noise",
+            "volume_sphere - 3D solid",
+            "volume_fog    - fog field",
+            "mesh_ao       - mesh AO",
+        ] {
+            ui.label(RichText::new(line).monospace().small().color(p.fg_muted));
+        }
+        ui.add_space(6.0);
+        for line in [
+            "Select a node, then edit",
+            "its parameters in the Inspector.",
+        ] {
+            ui.label(RichText::new(line).small().color(p.fg_muted));
+        }
+    }
+
     fn preview3d_center_ui(&mut self, ui: &mut Ui) {
         let p = primer::pal(ui);
         let mut settings_changed = false;
@@ -4675,6 +5170,7 @@ impl GlazeApp {
             );
         });
         ui.label(RichText::new(spec.doc).small().color(p.fg_muted));
+        self.node_error_banner_ui(ui, &node_id);
         ui.add_space(4.0);
 
         // Display label.
@@ -5245,6 +5741,48 @@ impl GlazeApp {
     ) {
         let p = primer::pal(ui);
         let name = param.name;
+        if matches!(param.kind, ParamKind::Text { .. }) && (name == "script" || name == "graph") {
+            let current = raw
+                .get(name)
+                .cloned()
+                .unwrap_or_else(|| param.kind.default_json());
+            let cur = current.as_str().unwrap_or("").to_string();
+            let key = format!("text:{node_id}:{name}");
+            self.param_text_buffers.entry(key.clone()).or_insert(cur);
+            ui.label(RichText::new(name).monospace().small().color(p.fg_muted))
+                .on_hover_text(param.doc);
+            let rows = if name == "graph" { 7 } else { 8 };
+            let buf = self.param_text_buffers.get_mut(&key).unwrap();
+            let resp = egui::ScrollArea::vertical()
+                .id_salt(format!("param-scroll-{node_id}-{name}"))
+                .max_height(128.0)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    ui.add(
+                        egui::TextEdit::multiline(buf)
+                            .font(egui::FontId::monospace(11.0))
+                            .text_color(p.fg_default)
+                            .desired_width(f32::INFINITY)
+                            .desired_rows(rows),
+                    )
+                })
+                .inner;
+            if resp.changed() {
+                self.param_text_before
+                    .entry(key.clone())
+                    .or_insert_with(|| self.editor.project().clone());
+                let _ = self
+                    .editor
+                    .set_param_live(node_id, name, json!(buf.clone()));
+            }
+            if resp.lost_focus() {
+                if let Some(before) = self.param_text_before.remove(&key) {
+                    self.editor.commit_snapshot(before);
+                }
+            }
+            ui.add_space(4.0);
+            return;
+        }
         ui.horizontal(|ui| {
             ui.label(RichText::new(name).monospace().small().color(p.fg_muted))
                 .on_hover_text(param.doc);
@@ -9336,9 +9874,11 @@ impl GlazeApp {
         };
 
         if let Some(path) = self.options.screenshot.clone() {
-            let p3d_ready = !matches!(self.options.view, AppView::Preview3d | AppView::Timeline)
-                || (self.preview3d.texture.is_some()
-                    && self.preview3d.applied_key.as_ref() == Some(&self.preview3d_key()));
+            let p3d_ready = !matches!(
+                self.options.view,
+                AppView::Preview3d | AppView::Timeline | AppView::Volume
+            ) || (self.preview3d.texture.is_some()
+                && self.preview3d.applied_key.as_ref() == Some(&self.preview3d_key()));
             if !self.screenshot_requested
                 && self.frame >= 8
                 && self.preview.key.is_some()
@@ -9496,11 +10036,15 @@ impl eframe::App for GlazeApp {
                     .inner_margin(egui::Margin::symmetric(12.0, 10.0)),
             )
             .show(ctx, |ui| {
-                self.layers_ui(ui);
-                ui.add_space(8.0);
-                primer::thin_rule(ui);
-                ui.add_space(8.0);
-                self.palette_ui(ui);
+                if self.show_volume_panel {
+                    self.volume_panel_ui(ui);
+                } else {
+                    self.layers_ui(ui);
+                    ui.add_space(8.0);
+                    primer::thin_rule(ui);
+                    ui.add_space(8.0);
+                    self.palette_ui(ui);
+                }
             });
 
         egui::SidePanel::right("inspector-panel")
@@ -9519,14 +10063,21 @@ impl eframe::App for GlazeApp {
                     .map(|node| node.node_type.clone());
                 let shape_curve_selected = selected_type.as_deref() == Some("shape_curve");
                 let channel_selected = selected_type.as_deref() == Some("channel");
+                let node_first = shape_curve_selected
+                    || channel_selected
+                    || self.show_volume_panel
+                    || self.options.view == AppView::Iterate;
+                let skip_channels = self.show_volume_panel || self.options.view == AppView::Iterate;
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        self.channels_panel_ui(ui);
-                        ui.add_space(8.0);
-                        primer::thin_rule(ui);
-                        ui.add_space(8.0);
-                        if shape_curve_selected || channel_selected {
+                        if !skip_channels {
+                            self.channels_panel_ui(ui);
+                            ui.add_space(8.0);
+                            primer::thin_rule(ui);
+                            ui.add_space(8.0);
+                        }
+                        if node_first {
                             self.inspector_ui(ui);
                             ui.add_space(8.0);
                             primer::thin_rule(ui);
@@ -9565,7 +10116,9 @@ impl eframe::App for GlazeApp {
                         ui.horizontal(|ui| {
                             if primer::tab(
                                 ui,
-                                !self.show_3d_center && !self.show_curves_center,
+                                !self.show_3d_center
+                                    && !self.show_curves_center
+                                    && !self.show_script_center,
                                 "Graph",
                                 "workflow-16",
                             )
@@ -9574,6 +10127,8 @@ impl eframe::App for GlazeApp {
                                 self.show_3d_center = false;
                                 self.show_timeline = false;
                                 self.show_curves_center = false;
+                                self.show_script_center = false;
+                                self.show_volume_panel = false;
                             }
                             if primer::tab(
                                 ui,
@@ -9586,13 +10141,25 @@ impl eframe::App for GlazeApp {
                                 self.show_3d_center = true;
                                 self.show_timeline = false;
                                 self.show_curves_center = false;
+                                self.show_script_center = false;
+                                self.show_volume_panel = false;
                             }
-                            if primer::tab(ui, self.show_timeline, "Timeline", "play-16")
+                            if primer::tab(ui, self.show_script_center, "Script", "pencil-16")
                                 .clicked()
+                            {
+                                self.show_3d_center = false;
+                                self.show_timeline = false;
+                                self.show_curves_center = false;
+                                self.show_script_center = true;
+                                self.show_volume_panel = false;
+                            }
+                            if primer::tab(ui, self.show_timeline, "Timeline", "play-16").clicked()
                             {
                                 self.show_3d_center = true;
                                 self.show_timeline = true;
                                 self.show_curves_center = false;
+                                self.show_script_center = false;
+                                self.show_volume_panel = false;
                                 let has_anim = self.editor.project().animation.is_some();
                                 if !has_anim {
                                     self.seed_demo_animation();
@@ -9605,25 +10172,20 @@ impl eframe::App for GlazeApp {
                                 self.show_3d_center = false;
                                 self.show_timeline = false;
                                 self.show_curves_center = true;
+                                self.show_script_center = false;
+                                self.show_volume_panel = false;
                             }
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
                                     if self.show_timeline {
-                                        primer::caption(
-                                            ui,
-                                            "Keyframes - play, pause and scrub - 3D preview plays in real time",
-                                        );
+                                        primer::caption(ui, "Keyframes - 3D preview plays live");
                                     } else if self.show_curves_center {
-                                        primer::caption(
-                                            ui,
-                                            "Curve and path editor - drag control points - live tiled preview",
-                                        );
+                                        primer::caption(ui, "Drag curve points - live preview");
+                                    } else if self.show_script_center {
+                                        primer::caption(ui, "Scripting - live preview");
                                     } else if self.show_3d_center {
-                                        primer::caption(
-                                            ui,
-                                            "2D exported map set - displaced sphere, plane and cube - draggable light",
-                                        );
+                                        primer::caption(ui, "Displaced mesh - drag light");
                                     } else {
                                         primer::caption(ui, "Node graph");
                                     }
@@ -9631,6 +10193,15 @@ impl eframe::App for GlazeApp {
                             );
                         });
                     });
+                if self.show_script_center {
+                    egui::Frame::none()
+                        .fill(p.canvas_bg)
+                        .inner_margin(egui::Margin::same(12.0))
+                        .show(ui, |ui| {
+                            self.script_center_ui(ui);
+                        });
+                    return;
+                }
                 if self.show_timeline {
                     egui::Frame::none()
                         .fill(p.canvas_bg)

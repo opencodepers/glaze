@@ -744,3 +744,29 @@ plugins. Prints `VALID ...` or `REFUSED ...` with every reason; exit code 0 vali
 refused, 1 usage/read error. `--json` prints `PackVerifyReport { valid, pack_id, name,
 files, total_bytes, checks, errors }`. `glaze packs install` calls the same verification
 first and refuses with `pack refused: <reasons>` before copying anything.
+
+## v2.2.0: queue security, certificate helper and new editor views
+
+Still 30 top-level commands; `glaze queue cert` is a new `queue` subcommand.
+
+### `glaze queue` security additions
+
+```
+glaze queue run <file> --workers N [--listen ADDR] [--resume] [--progress] [--state FILE] [--json]
+  [--secret SECRET] [--tls-cert CERT.pem] [--tls-key KEY.pem]
+  [--tls-ca CA.pem] [--tls-server-name NAME]
+glaze queue worker --coordinator <ADDR> [--id <WORKER_ID>]
+  [--secret SECRET] [--tls-ca CA.pem] [--tls-server-name NAME]
+glaze queue cert --out DIR [--host NAME]
+```
+
+- `--secret` (coordinator and worker; fallback `GLAZE_QUEUE_SECRET`) requires a shared secret. The coordinator compares it in constant time before registering a worker; a wrong or missing secret gets `Refused` with reason `invalid shared secret`, no task is sent, and the worker exits with a clear error. With `--workers N`, the coordinator passes the secret and TLS CA/name to its local child workers through environment variables (`GLAZE_QUEUE_SECRET`, `GLAZE_QUEUE_TLS_CA`, `GLAZE_QUEUE_TLS_SERVER_NAME`).
+- `--tls-cert` and `--tls-key` enable TLS on the coordinator. `--tls-ca` (fallback `GLAZE_QUEUE_TLS_CA`) enables TLS on a worker and verifies the coordinator certificate; `--tls-server-name` (fallback `GLAZE_QUEUE_TLS_SERVER_NAME`) overrides the checked name. Local workers started by `queue run` use `--tls-ca` or, when omitted, the coordinator `--tls-cert` as their CA. TLS uses rustls 0.23 (ring), rustls-pemfile and rcgen.
+- `glaze queue cert --out DIR [--host NAME]` writes a self-signed `cert.pem` and `key.pem` for `NAME` (default `localhost`, also valid for `localhost` and `127.0.0.1`) for tests and small trusted deployments. Put `key.pem` only on the coordinator.
+- Default without these flags stays plain TCP with no authentication.
+- **What is and is not encrypted:** with TLS on, credentials, task JSON (including document JSON) and tile pixel payloads are encrypted in transit, and the certificate is verified against the supplied CA and name. With TLS off (default), all of that including the shared secret in the `Hello` message is plain TCP and not encrypted. Queue state and output files at rest are not encrypted. There is no worker authorization beyond the shared secret, no certificate rotation or revocation, and no TLS client certificates.
+- MCP `glaze_queue_run` accepts optional `secret`, `tls_cert`, `tls_key`, `tls_ca` and `tls_server_name` for the local distributed run; tool count stays 64.
+
+### Editor views (v2.2.0)
+
+`glaze-app --view script` opens the **Scripting** panel for a `pixel_script` node (script editor, API reference, valid/error state and linked errors). `--view volume` opens the **Volume** panel with the volumetric and mesh AO node list and the 3D viewport preview of `examples/materials/v220_volumetric.glaze`. `--view iterate` opens `examples/materials/v220_scripted_cells.glaze`, selects `graph_iterate` and shows the embedded subgraph text editor in the inspector. All three use Primer tokens in light and dark, Octicon SVGs only, and fit their key content above the fold at 1440x900.

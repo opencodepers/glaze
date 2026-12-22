@@ -191,3 +191,22 @@ VM `p025s2ywg0`: 4 logical CPUs (AMD Ryzen 7 3800X 8-Core Processor), kernel 7.0
   verification of `examples/packs/studio` takes **5.220 ms** and reports 8 files valid.
 - Peak RSS is **18.8 MB** for every case (highest of the three runs). All numbers are
   measured on this VM only; no hardware-GPU, other-machine or competitor claims are made.
+
+## v2.2.0 measured benchmark: queue security, scripting and volumetric nodes
+
+Command: `bash scripts/bench_v220.sh` (or `python3 scripts/bench_v220.py`), writing `benchmarks/v220.json` and printing the table below. Release build, 3 runs per case, fresh helper process per run, peak RSS via Linux `ru_maxrss`.
+
+VM: `p025s2ywg0`, AMD Ryzen 7 3800X 8-Core, 4 logical CPUs, kernel 7.0.0-38-generic, x86_64, no hardware GPU (llvmpipe software Vulkan where rendering needs an adapter). Measured 2026-12-22.
+
+| Benchmark | Command summary | Median wall (ms) | Runs (ms) | Peak RSS (MB) | Result |
+| --- | --- | ---: | --- | ---: | --- |
+| `queue_sequential` | `glaze queue run examples/queue/jobs.json --json` | 57.321 | 57.644, 56.453, 57.321 | 18.9 | 4 ok |
+| `queue_1_worker` | same, `--workers 1` | 106.301 | 99.845, 107.253, 106.301 | 19.0 | 4 ok, 1 worker, 16/16 tiles |
+| `queue_2_workers` | same, `--workers 2` | 86.529 | 85.370, 86.529, 86.779 | 18.9 | 4 ok, 2 workers, 16/16 tiles |
+| `queue_resume_2_workers` | same, `--workers 2 --resume` | 3.335 | 3.532, 3.335, 3.281 | 19.0 | 4 ok, resumed |
+| `queue_tls_secret_2_workers` | same, `--workers 2 --secret <redacted> --tls-cert/--tls-key/--tls-ca` generated self-signed cert | 139.686 | 133.532, 139.686, 145.779 | 18.9 | 4 ok, 2 workers, 16/16 tiles |
+| `packs_verify` | `glaze packs verify examples/packs/studio --json` | 4.749 | 4.973, 4.749, 4.643 | 18.9 | valid, 8 files |
+| `render_scripted_cells` | `v220_scripted_cells.glaze`, 256 px, CPU, all 7 maps, no preview | 188.551 | 188.551, 165.156, 189.162 | 45.0 | 9 files, 485,523 B |
+| `render_volumetric` | `v220_volumetric.glaze`, 256 px, CPU, all 7 maps, no preview | 331.183 | 371.067, 330.903, 331.183 | 30.3 | 9 files, 406,300 B |
+
+Limits: wall-clock numbers on this VM only; no hardware-GPU, other-machine or competitor claims. Workers re-evaluate each material and return tile pixels, so 1-worker and TLS rows are slower than sequential on this small 4-job/128 px queue; no linear speedup is claimed. TLS+secret uses a generated self-signed certificate and the benchmark report redacts the secret. The render rows evaluate and export all seven maps of two separate 256 px example materials. No hardware GPU was available.

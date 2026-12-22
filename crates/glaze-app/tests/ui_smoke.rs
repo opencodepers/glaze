@@ -727,3 +727,124 @@ fn window_shows_v210_pack_verify_and_queue_workers_in_both_themes() {
     }
     let _ = std::fs::remove_dir_all(&work);
 }
+
+#[test]
+fn window_shows_v220_script_volume_and_iterate_in_both_themes() {
+    if !have_display() {
+        return;
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let lib = std::env::temp_dir().join(format!("glaze-v220-ui-lib-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&lib);
+    let envs = [("GLAZE_LIBRARY_DIR", lib.to_string_lossy().to_string())];
+    let cases = [
+        (
+            "script",
+            "examples/materials/v220_scripted_cells.glaze",
+            None,
+        ),
+        (
+            "iterate",
+            "examples/materials/v220_scripted_cells.glaze",
+            None,
+        ),
+        (
+            "volume",
+            "examples/materials/v220_volumetric.glaze",
+            Some("160"),
+        ),
+    ];
+    for theme in ["dark", "light"] {
+        for (view, material, frames) in cases {
+            let shot = temp_out(&format!("v220-{view}-{theme}"));
+            let open = root.join(material);
+            let mut args: Vec<&str> = vec![
+                "--open",
+                open.to_str().unwrap(),
+                "--view",
+                view,
+                "--theme",
+                theme,
+                "--size",
+                "1280x800",
+            ];
+            if let Some(frames) = frames {
+                args.extend(["--frames", frames]);
+            }
+            args.extend(["--screenshot", shot.to_str().unwrap()]);
+            let stdout = run_automated_env(&args, &envs);
+            let fields = smoke_line(&stdout);
+            assert_eq!(fields.get("view").map(String::as_str), Some(view));
+            assert_eq!(fields.get("theme").map(String::as_str), Some(theme));
+            assert_eq!(fields.get("valid").map(String::as_str), Some("true"));
+            assert_eq!(fields.get("errors").map(String::as_str), Some("0"));
+            assert_eq!(fields.get("plugin_issues").map(String::as_str), Some("0"));
+            assert_eq!(
+                fields.get("screenshot").map(String::as_str),
+                Some(shot.to_string_lossy().as_ref())
+            );
+            assert_real_ui_screenshot(&shot, 1280, 800);
+            let _ = std::fs::remove_file(&shot);
+        }
+    }
+    let _ = std::fs::remove_dir_all(&lib);
+}
+
+#[test]
+fn window_shows_v220_pixel_script_error_in_panel_and_node() {
+    if !have_display() {
+        return;
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let work = std::env::temp_dir().join(format!("glaze-v220-bad-script-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&work);
+    std::fs::create_dir_all(&work).unwrap();
+    let source = std::fs::read_to_string(root.join("examples/materials/v220_scripted_cells.glaze"))
+        .expect("read v220 scripted cells example");
+    let good = "let n = sample_a(1, 0); return clamp(in_a * 0.65 + n * 0.35, 0, 1);";
+    assert!(source.contains(good), "example script changed");
+    let bad = work.join("bad_script.glaze");
+    std::fs::write(&bad, source.replace(good, "return missing_syntax(")).unwrap();
+    let envs = [(
+        "GLAZE_LIBRARY_DIR",
+        work.join("lib").to_string_lossy().to_string(),
+    )];
+    for view in ["script", "edit"] {
+        let shot = temp_out(&format!("v220-bad-script-{view}"));
+        let stdout = run_automated_env(
+            &[
+                "--open",
+                bad.to_str().unwrap(),
+                "--view",
+                view,
+                "--theme",
+                "dark",
+                "--size",
+                "1280x800",
+                "--screenshot",
+                shot.to_str().unwrap(),
+            ],
+            &envs,
+        );
+        let fields = smoke_line(&stdout);
+        assert_eq!(fields.get("valid").map(String::as_str), Some("false"));
+        let errors: usize = fields
+            .get("errors")
+            .and_then(|v| v.parse().ok())
+            .expect("errors count");
+        assert!(
+            errors >= 1,
+            "bad pixel script must report an error: {stdout}"
+        );
+        if view == "script" {
+            assert_eq!(fields.get("selected").map(String::as_str), Some("script"));
+        }
+        assert_eq!(
+            fields.get("screenshot").map(String::as_str),
+            Some(shot.to_string_lossy().as_ref())
+        );
+        assert_real_ui_screenshot(&shot, 1280, 800);
+        let _ = std::fs::remove_file(&shot);
+    }
+    let _ = std::fs::remove_dir_all(&work);
+}

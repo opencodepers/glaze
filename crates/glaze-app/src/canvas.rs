@@ -748,7 +748,20 @@ pub fn show(
                     FontId::monospace(sub_size),
                     pal.fg_muted,
                 );
-            if layout.is_group || layout.is_plugin {
+            if has_error {
+                painter
+                    .with_clip_rect(header_rect.intersect(painter.clip_rect()))
+                    .text(
+                        Pos2::new(r.right() - 7.0 * zoom, r.top() + header_h * 0.5 + 1.0),
+                        Align2::RIGHT_CENTER,
+                        "ERROR",
+                        FontId::new(
+                            (8.4 * zoom).clamp(6.5, 11.0),
+                            crate::primer::semibold_family(),
+                        ),
+                        pal.node_error,
+                    );
+            } else if layout.is_group || layout.is_plugin {
                 let badge = if layout.is_group { "GROUP" } else { "PLUGIN" };
                 painter
                     .with_clip_rect(header_rect.intersect(painter.clip_rect()))

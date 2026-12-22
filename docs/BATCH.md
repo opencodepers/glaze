@@ -407,3 +407,28 @@ Workers control (1-8), worker badges, tile progress and requeue count. Sequentia
 the default without `--workers`; `--workers` runs the socket worker registry above.
 There is no authentication, TLS, priority or cross-machine state sharing beyond the one
 coordinator socket and state file.
+
+## v2.2.0: queue shared secret and optional TLS
+
+The distributed queue protocol is unchanged in shape; v2.2.0 adds authentication and optional transport encryption to it.
+
+```bash
+# Coordinator with TLS and a shared secret (local workers)
+glaze queue cert --out /tmp/qcert --host localhost
+export GLAZE_QUEUE_SECRET='choose-a-strong-secret'
+glaze queue run examples/queue/jobs.json --workers 2 --json \
+  --tls-cert /tmp/qcert/cert.pem --tls-key /tmp/qcert/key.pem \
+  --tls-ca /tmp/qcert/cert.pem
+
+# Remote worker joining over TLS
+glaze queue worker --coordinator 127.0.0.1:47800 --id remote-1 \
+  --secret "$GLAZE_QUEUE_SECRET" --tls-ca /tmp/qcert/cert.pem
+```
+
+- `--secret` (or `GLAZE_QUEUE_SECRET`) is checked with a constant-time compare before the worker is registered. A wrong or missing secret gets `Refused` with reason `invalid shared secret`; no task is sent and the worker returns a clear error.
+- `--tls-cert` + `--tls-key` enable TLS on the coordinator. Workers enable TLS and verify the coordinator with `--tls-ca` (fallback `GLAZE_QUEUE_TLS_CA`); `--tls-server-name` (fallback `GLAZE_QUEUE_TLS_SERVER_NAME`) overrides the checked name. `queue run` passes the secret and CA/server name to its local child workers through environment variables, not command-line arguments. The default CA for local workers is the coordinator `--tls-cert`.
+- `glaze queue cert --out DIR [--host NAME]` writes a self-signed `cert.pem`/`key.pem` valid for `NAME` (default `localhost`, also `localhost` and `127.0.0.1`). TLS uses pure-Rust rustls 0.23 (ring), rustls-pemfile and rcgen.
+- MCP `glaze_queue_run` accepts optional `secret`, `tls_cert`, `tls_key`, `tls_ca` and `tls_server_name` for the local distributed run. The job file schema, tile split, requeue, resume, summary and state file are unchanged.
+- **What is still not encrypted or protected:** with TLS on, credentials, task JSON (including document JSON) and tile pixel payloads are encrypted in transit, and the certificate is verified against the supplied CA/name. With TLS off (default), all of it including the shared secret in `Hello` is plain TCP and not encrypted. Queue state and output files at rest are not encrypted. There is no worker authorization beyond the shared secret, no certificate rotation or revocation, and no TLS client certificates. There is no queue priority or heartbeat reconnection.
+
+Tests: `crates/glaze-core/tests/v220_queue_security.rs` (wrong secret refused, TLS wrong secret refused, TLS with 2 workers, bad CA), `crates/glaze-cli/tests/v220_security.rs` and `crates/glaze-mcp/tests/v220_queue_security.rs`. Example material renders through the same batch/queue engine: `examples/materials/v220_scripted_cells.glaze` and `examples/materials/v220_volumetric.glaze`.

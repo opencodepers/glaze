@@ -1,0 +1,142 @@
+{
+  "format": "glaze",
+  "version": 4,
+  "name": "V2.2 Scripted Cells",
+  "description": "v2.2.0 example: ellipse shape, scattered stars over the shape, pixel script with neighbour sampling, graph_iterate feedback and height-field mesh AO.",
+  "resolution": 512,
+  "seed": 7,
+  "nodes": [
+    {
+      "id": "cells",
+      "type": "shape_ellipse",
+      "params": {
+        "repeat_x": 4,
+        "repeat_y": 4,
+        "size": 0.86,
+        "aspect": 1.35,
+        "softness": 0.04,
+        "edge_width": 0.12,
+        "rotation": 20
+      }
+    },
+    {
+      "id": "scatter",
+      "type": "scatter_shape",
+      "params": {
+        "count": 36,
+        "shape": "star",
+        "size": 0.065,
+        "softness": 0.02,
+        "jitter": 0.65,
+        "rotation": 12,
+        "color_a": "#f0d9a8",
+        "color_b": "#4f8a8b",
+        "variation": 0.45,
+        "seed": 5
+      }
+    },
+    {
+      "id": "script",
+      "type": "pixel_script",
+      "params": {
+        "script": "let n = sample_a(1, 0); return clamp(in_a * 0.65 + n * 0.35, 0, 1);"
+      }
+    },
+    {
+      "id": "iterate",
+      "type": "graph_iterate",
+      "params": {
+        "graph": "{\"format\":\"glaze\",\"version\":4,\"name\":\"Iterate step\",\"resolution\":64,\"seed\":1,\"nodes\":[{\"id\":\"input\",\"type\":\"graph_input\",\"params\":{}},{\"id\":\"inv\",\"type\":\"invert\",\"params\":{}},{\"id\":\"ramp\",\"type\":\"color_ramp\",\"params\":{\"stops\":\"0:#243447;0.5:#8fb7c8;1:#f2e6c8\",\"mode\":\"smooth\"}},{\"id\":\"rough\",\"type\":\"uniform\",\"params\":{\"value\":0.5}},{\"id\":\"metal\",\"type\":\"uniform\",\"params\":{\"value\":0.0}},{\"id\":\"ao\",\"type\":\"uniform\",\"params\":{\"value\":1.0}},{\"id\":\"material\",\"type\":\"material\",\"params\":{\"normal_strength\":3.0}}],\"connections\":[{\"from_node\":\"input\",\"from_port\":\"gray\",\"to_node\":\"inv\",\"to_port\":\"in\"},{\"from_node\":\"inv\",\"from_port\":\"out\",\"to_node\":\"ramp\",\"to_port\":\"in\"},{\"from_node\":\"ramp\",\"from_port\":\"out\",\"to_node\":\"material\",\"to_port\":\"base_color\"},{\"from_node\":\"inv\",\"from_port\":\"out\",\"to_node\":\"material\",\"to_port\":\"height\"},{\"from_node\":\"rough\",\"from_port\":\"out\",\"to_node\":\"material\",\"to_port\":\"roughness\"},{\"from_node\":\"metal\",\"from_port\":\"out\",\"to_node\":\"material\",\"to_port\":\"metallic\"},{\"from_node\":\"ao\",\"from_port\":\"out\",\"to_node\":\"material\",\"to_port\":\"ao\"}]}",
+        "iterations": 4
+      }
+    },
+    {
+      "id": "ao",
+      "type": "mesh_ao",
+      "params": {
+        "radius": 10,
+        "strength": 1.0,
+        "depth": 1.5,
+        "samples": 12,
+        "steps": 8
+      }
+    },
+    {
+      "id": "rough",
+      "type": "uniform",
+      "params": {
+        "value": 0.55
+      }
+    },
+    {
+      "id": "metal",
+      "type": "uniform",
+      "params": {
+        "value": 0.08
+      }
+    },
+    {
+      "id": "material",
+      "type": "material",
+      "params": {
+        "normal_strength": 3.5
+      }
+    }
+  ],
+  "connections": [
+    {
+      "from_node": "cells",
+      "from_port": "out",
+      "to_node": "scatter",
+      "to_port": "shape"
+    },
+    {
+      "from_node": "scatter",
+      "from_port": "out",
+      "to_node": "script",
+      "to_port": "in_a"
+    },
+    {
+      "from_node": "scatter",
+      "from_port": "out",
+      "to_node": "iterate",
+      "to_port": "in"
+    },
+    {
+      "from_node": "iterate",
+      "from_port": "color",
+      "to_node": "material",
+      "to_port": "base_color"
+    },
+    {
+      "from_node": "script",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "height"
+    },
+    {
+      "from_node": "rough",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "roughness"
+    },
+    {
+      "from_node": "metal",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "metallic"
+    },
+    {
+      "from_node": "script",
+      "from_port": "out",
+      "to_node": "ao",
+      "to_port": "height"
+    },
+    {
+      "from_node": "ao",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "ao"
+    }
+  ]
+}

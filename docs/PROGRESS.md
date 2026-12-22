@@ -1,6 +1,39 @@
 # Glaze progress
 
-Status of the v2.1.0 line. Everything listed as shipped is covered by tests in the workspace suite and, where a GPU is needed, exercised on the GitHub Actions Ubuntu runner with Mesa llvmpipe (software Vulkan). `glaze_core::VERSION` and the workspace version are `2.1.0`.
+Status of the v2.2.0 line. Everything listed as shipped is covered by tests in the workspace suite and, where a GPU is needed, exercised on the GitHub Actions Ubuntu runner with Mesa llvmpipe (software Vulkan). `glaze_core::VERSION` and the workspace version are `2.2.0`.
+
+## Shipped in v2.2.0
+
+| Area | Status | Where |
+| --- | --- | --- |
+| Graph iteration and scatter-over-shape: `graph_iterate` + `graph_input` embedded subgraph (32 iterations, 2 MB text guard, nesting 8), `scatter_shape` over a shape/mask | Shipped in v2.2.0 | `crates/glaze-core/src/{nodes,eval}.rs`, `v220_nodes.rs`, `examples/materials/v220_scripted_cells.glaze` |
+| Complete shape library: `shape_ellipse`, `shape_rectangle`, `shape_triangle`, `shape_trapezoid`, `shape_parallelogram`, `shape_rhombus`, `shape_star`, `shape_pie`, `shape_teardrop`, `shape_cross`, `shape_petal`, `shape_heart` (116 built-in nodes, 55 generators) | Shipped in v2.2.0 | `crates/glaze-core/src/{nodes,eval}.rs`, `v220_nodes.rs`, `docs/NODES.md` |
+| Mesh AO: `mesh_ao` horizon-sampled ambient occlusion from the tile-wrapped height-field mesh | Shipped in v2.2.0 | `crates/glaze-core/src/eval.rs`, `v220_nodes.rs`, `examples/materials/v220_volumetric.glaze` |
+| Pixel scripting: `pixel_script`, safe bounded interpreter, documented `SCRIPT_API`, validation/runtime errors attached to node and parameter, errors in canvas/inspector/Script panel/error list | Shipped in v2.2.0 | `crates/glaze-core/src/script.rs`, `crates/glaze-app/src/{app,canvas}.rs`, `v220_nodes.rs`, `ui_smoke.rs` |
+| 3D/volumetric nodes: `volume_noise`, `volume_sphere`, `volume_fog`; Volume and Iterate panels and 3D viewport preview | Shipped in v2.2.0 | `crates/glaze-core/src/{nodes,eval}.rs`, `crates/glaze-app/src/app.rs`, `examples/materials/v220_volumetric.glaze` |
+| Queue security: shared secret with constant-time compare and wrong-secret refusal, optional TLS (rustls 0.23 + rcgen), `glaze queue cert`, CLI/MCP fields, tests | Shipped in v2.2.0 | `crates/glaze-core/src/queue_dist.rs`, `crates/glaze-cli/src/main.rs`, `crates/glaze-mcp/src/lib.rs`, `v220_queue_security.rs`, `v220_security.rs` |
+| UI: Script, Volume and Iterate views in Primer light/dark, Octicons only, above the fold at 1440x900, node ERROR badge; new screenshots both themes | Shipped in v2.2.0 | `crates/glaze-app/tests/ui_smoke.rs`, `assets/screenshots/{script,volume,iterate}-{dark,light}.png` |
+| Benchmark harness with peak RSS and measured v2.2.0 rows | Shipped in v2.2.0 | `scripts/bench_v220.py`, `scripts/bench_v220.sh`, `benchmarks/v220.json`, `docs/BENCHMARKS.md`, `docs/PERFORMANCE.md` |
+| Docs, generated references (116 nodes, 64 tools), screenshots, benchmark, tag and release | Shipped in v2.2.0 | this repo; see [releases/v2.2.0.md](releases/v2.2.0.md), `benchmarks/v220.json` |
+
+## How to verify v2.2.0 locally
+
+```bash
+cargo test --workspace --locked
+cargo test -p glaze-core --test v220_nodes --locked
+cargo test -p glaze-core --test v220_queue_security --locked
+cargo test -p glaze-cli --test v220_security --locked
+cargo test -p glaze-mcp --test v220_queue_security --locked
+cargo test -p glaze-app --test ui_smoke --locked -- --nocapture   # needs DISPLAY + Vulkan (llvmpipe is fine)
+bash scripts/bench_v220.sh
+```
+
+Open items after v2.2.0 are listed in [ROADMAP.md](ROADMAP.md) and [NODES.md](NODES.md):
+`.sbs`/`.sbsar` import, AO for arbitrary imported 3D mesh files beyond the height-field
+mesh AO, an optional licensed Mona Sans bundle, no hardware GPU verification, and queue
+limits (no cert rotation/revocation or client certificates, state/output not encrypted at
+rest, plain-TCP mode unencrypted). No hardware GPU was available; all v2.2.0 numbers come
+from the software Vulkan VM `p025s2ywg0` (AMD Ryzen 7 3800X 8-Core, 4 logical CPUs).
 
 ## Shipped in v2.1.0
 

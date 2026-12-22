@@ -11,8 +11,8 @@ use crate::graph::Project;
 use crate::image::Image;
 use crate::nodes::{node_spec, DataType, NodeCategory, NodeSpec, Params};
 use crate::noise::{
-    billow, fbm, hash01, hash_cell, perlin01, perlin_signed, ridged, simplex01, turbulence,
-    value01, worley,
+    billow, fbm, hash01, hash_cell, hash_u32, perlin01, perlin_signed, ridged, simplex01,
+    turbulence, value01, worley,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::f32::consts::TAU;
@@ -960,6 +960,9 @@ pub(crate) fn pack_orm(
 
 thread_local! {
     static BAKED_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    static ITERATE_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    static ITERATE_FEEDBACK: std::cell::RefCell<Option<(Image, Image)>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 fn fold_seed(seed: u64) -> u32 {
@@ -1229,6 +1232,502 @@ fn point_in_polygon(poly: &[(f32, f32)], x: f32, y: f32) -> bool {
         j = i;
     }
     inside
+}
+
+#[derive(Clone)]
+struct ShapeEdges {
+    edges: Vec<(f32, f32, f32, f32)>,
+    max_r: f32,
+}
+
+fn build_shape_edges(mut verts: Vec<(f32, f32)>) -> ShapeEdges {
+    let area: f32 = (0..verts.len())
+        .map(|i| {
+            let (x1, y1) = verts[i];
+            let (x2, y2) = verts[(i + 1) % verts.len()];
+            x1 * y2 - x2 * y1
+        })
+        .sum();
+    if area < 0.0 {
+        verts.reverse();
+    }
+    let max_r = verts
+        .iter()
+        .map(|(x, y)| x.hypot(*y))
+        .fold(0.0f32, f32::max)
+        .max(1e-4);
+    let mut edges = Vec::with_capacity(verts.len());
+    for i in 0..verts.len() {
+        let (ax, ay) = verts[i];
+        let (bx, by) = verts[(i + 1) % verts.len()];
+        let dx = bx - ax;
+        let dy = by - ay;
+        let len = dx.hypot(dy).max(1e-6);
+        // Outward normal of a counter-clockwise polygon.
+        let nx = dy / len;
+        let ny = -dx / len;
+        edges.push((ax, ay, nx, ny));
+    }
+    ShapeEdges { edges, max_r }
+}
+
+fn shape_edge_ratio(px: f32, py: f32, shape: &ShapeEdges) -> f32 {
+    let mut dmax = f32::MIN;
+    for &(ax, ay, nx, ny) in &shape.edges {
+        dmax = dmax.max((px - ax) * nx + (py - ay) * ny);
+    }
+    1.0 + dmax / shape.max_r
+}
+
+fn star_ratio(lx: f32, ly: f32, points: f32, inner: f32) -> f32 {
+    let rr = lx.hypot(ly);
+    if rr < 1e-6 {
+        return 0.0;
+    }
+    let a = ly.atan2(lx);
+    let lobe = inner + (1.0 - inner) * (0.5 + 0.5 * (points * a).cos());
+    rr / lobe.max(1e-4)
+}
+
+fn eval_shape_primitive(kind: &str, p: &Params, w: usize, h: usize) -> (Image, Image) {
+    let rx = p.int("repeat_x") as f32;
+    let ry = p.int("repeat_y") as f32;
+    let size = p.float("size");
+    let soft = p.float("softness");
+    let rot = p.float("rotation").to_radians();
+    let edge_width = p.float("edge_width");
+    let r = (size * 0.5).max(1e-4);
+    let (sa, ca) = rot.sin_cos();
+    let aspect = match kind {
+        "shape_ellipse" | "shape_rectangle" | "shape_rhombus" => p.float("aspect"),
+        _ => 1.0,
+    };
+    let points = if kind == "shape_star" {
+        p.int("points") as f32
+    } else {
+        5.0
+    };
+    let inner = if kind == "shape_star" {
+        p.float("inner")
+    } else {
+        0.45
+    };
+    let thickness = if kind == "shape_cross" {
+        p.float("thickness")
+    } else {
+        0.35
+    };
+    let sweep = if kind == "shape_pie" {
+        p.float("sweep")
+    } else {
+        360.0
+    };
+    let start = if kind == "shape_pie" {
+        p.float("start_angle")
+    } else {
+        0.0
+    };
+    let point_length = if kind == "shape_teardrop" {
+        p.float("point_length")
+    } else {
+        0.6
+    };
+    let sharpness = if kind == "shape_petal" {
+        p.float("sharpness")
+    } else {
+        0.6
+    };
+    let fullness = if kind == "shape_heart" {
+        p.float("fullness")
+    } else {
+        0.6
+    };
+
+    let poly: Option<ShapeEdges> = match kind {
+        "shape_triangle" => {
+            let apex = (p.float("apex") * 2.0 - 1.0) * r;
+            Some(build_shape_edges(vec![
+                (-r, r * 0.9),
+                (r, r * 0.9),
+                (apex, -r * 0.9),
+            ]))
+        }
+        "shape_trapezoid" => {
+            let tw = p.float("top_width");
+            Some(build_shape_edges(vec![
+                (-r, r),
+                (r, r),
+                (r * tw, -r),
+                (-r * tw, -r),
+            ]))
+        }
+        "shape_parallelogram" => {
+            let sk = p.float("skew") * r;
+            Some(build_shape_edges(vec![
+                (-r + sk, -r),
+                (r + sk, -r),
+                (r - sk, r),
+                (-r - sk, r),
+            ]))
+        }
+        "shape_heart" => {
+            let mut verts = Vec::with_capacity(28);
+            let width = 0.55 + fullness * 0.6;
+            for i in 0..28 {
+                let t = i as f32 / 28.0 * std::f32::consts::TAU;
+                let st = t.sin();
+                let x = 16.0 * st * st * st / 17.0 * width;
+                let y = -(13.0 * t.cos()
+                    - 5.0 * (2.0 * t).cos()
+                    - 2.0 * (3.0 * t).cos()
+                    - (4.0 * t).cos())
+                    / 17.0;
+                verts.push((x * r, y * r));
+            }
+            Some(build_shape_edges(verts))
+        }
+        _ => None,
+    };
+    let circle_ratio = r * aspect;
+    let rect_hw = r * aspect.sqrt();
+    let rect_hh = r / aspect.sqrt();
+    let corner = if kind == "shape_rectangle" {
+        p.float("corner").min(0.5) * rect_hw.min(rect_hh)
+    } else {
+        0.0
+    };
+    let rhomb_hw = r * aspect;
+    // Petal circles.
+    let petal_h = r * sharpness.clamp(0.05, 1.0);
+    let petal_big_r = (r * r + petal_h * petal_h) / (2.0 * petal_h.max(1e-4));
+    let petal_cy = petal_big_r - petal_h;
+    // Teardrop tip triangle edges.
+    let tip_edges = build_shape_edges(vec![
+        (-r * 0.62, 0.0),
+        (r * 0.62, 0.0),
+        (0.0, r * (1.0 + point_length)),
+    ]);
+    let ratio_for = |lx: f32, ly: f32| -> f32 {
+        match kind {
+            "shape_ellipse" => (lx / circle_ratio).hypot(ly / r),
+            "shape_rectangle" => {
+                let qx = lx.abs() - (rect_hw - corner).max(0.0);
+                let qy = ly.abs() - (rect_hh - corner).max(0.0);
+                let d = qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - corner;
+                1.0 + d / rect_hw.max(rect_hh)
+            }
+            "shape_rhombus" => lx.abs() / rhomb_hw + ly.abs() / r,
+            "shape_star" => star_ratio(lx, ly, points, inner),
+            "shape_cross" => {
+                let t = thickness;
+                let d1 = (lx.abs() / (r * t)).max(ly.abs() / r);
+                let d2 = (lx.abs() / r).max(ly.abs() / (r * t));
+                d1.min(d2)
+            }
+            "shape_pie" => {
+                let rr = lx.hypot(ly);
+                if rr < 1e-4 {
+                    return 0.0;
+                }
+                let d_rad = rr / r;
+                if sweep >= 359.5 {
+                    return d_rad;
+                }
+                let a = (ly.atan2(lx).to_degrees() - start).rem_euclid(360.0);
+                let ang = if a <= sweep {
+                    1.0 - (a.min(sweep - a) / (sweep * 0.5).max(0.5)).min(1.0)
+                } else {
+                    1.0 + ((a - sweep) / sweep.max(1.0)).min(1.0)
+                };
+                d_rad.max(ang)
+            }
+            "shape_teardrop" => {
+                let body = lx.hypot(ly) / r;
+                let tip = shape_edge_ratio(lx, ly, &tip_edges);
+                body.min(tip)
+            }
+            "shape_petal" => {
+                let d1 = lx.hypot(ly - petal_cy) / petal_big_r;
+                let d2 = lx.hypot(ly + petal_cy) / petal_big_r;
+                d1.max(d2)
+            }
+            _ => match &poly {
+                Some(edges) => shape_edge_ratio(lx, ly, edges),
+                None => lx.hypot(ly) / r,
+            },
+        }
+    };
+
+    let mut out = Image::new_gray(w, h, 0.0);
+    let mut edge = Image::new_gray(w, h, 0.0);
+    let soft_r = soft / r.max(1e-4);
+    let mut idx = 0usize;
+    for y in 0..h {
+        let cy = frac((y as f32 + 0.5) / h as f32 * ry) - 0.5;
+        for x in 0..w {
+            let cx = frac((x as f32 + 0.5) / w as f32 * rx) - 0.5;
+            let lx = cx * ca - cy * sa;
+            let ly = cx * sa + cy * ca;
+            let d = ratio_for(lx, ly);
+            let m = if soft <= 1e-5 {
+                if d <= 1.0 {
+                    1.0
+                } else {
+                    0.0
+                }
+            } else {
+                smoothstep(1.0 + soft_r, 1.0 - soft_r, d)
+            };
+            let e = if edge_width <= 1e-5 {
+                0.0
+            } else {
+                let inner = 1.0 - edge_width;
+                let band = if soft <= 1e-5 {
+                    if d <= 1.0 && d >= inner {
+                        1.0
+                    } else {
+                        0.0
+                    }
+                } else {
+                    smoothstep(inner - soft_r, inner + soft_r, d)
+                        * smoothstep(1.0 + soft_r, 1.0 - soft_r, d)
+                };
+                band.clamp(0.0, 1.0)
+            };
+            out.gray_data_mut()[idx] = m;
+            edge.gray_data_mut()[idx] = e;
+            idx += 1;
+        }
+    }
+    (out, edge)
+}
+
+fn scatter_kind_ratio(kind: &str, lx: f32, ly: f32, tri: &ShapeEdges) -> f32 {
+    match kind {
+        "square" => lx.abs().max(ly.abs()),
+        "diamond" => lx.abs() + ly.abs(),
+        "star" => star_ratio(lx, ly, 5.0, 0.5),
+        "triangle" => shape_edge_ratio(lx, ly, tri),
+        "hexagon" => {
+            let ax = lx.abs();
+            let ay = ly.abs();
+            ax.max(ax * 0.5 + ay * 0.866_025_4)
+        }
+        _ => lx.hypot(ly),
+    }
+}
+
+fn hash3(ix: i32, iy: i32, iz: i32, period: i32, seed: u32) -> f32 {
+    let p = period.max(1);
+    let x = ix.rem_euclid(p) as u32;
+    let y = iy.rem_euclid(p) as u32;
+    let z = iz.rem_euclid(p) as u32;
+    let h = x
+        .wrapping_mul(0x9e37_79b1)
+        .wrapping_add(y.wrapping_mul(0x85eb_ca6b))
+        .wrapping_add(z.wrapping_mul(0xc2b2_ae35))
+        .wrapping_add(seed.wrapping_mul(0x27d4_eb2d));
+    (hash_u32(h) >> 8) as f32 / 16_777_216.0
+}
+
+#[inline]
+fn fade3(t: f32) -> f32 {
+    t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
+}
+
+fn value3(u: f32, v: f32, z: f32, period: i32, seed: u32) -> f32 {
+    let p = period.max(1);
+    let x = u * p as f32;
+    let y = v * p as f32;
+    let zz = z * p as f32;
+    let xi = x.floor() as i32;
+    let yi = y.floor() as i32;
+    let zi = zz.floor() as i32;
+    let xf = fade3(x - xi as f32);
+    let yf = fade3(y - yi as f32);
+    let zf = fade3(zz - zi as f32);
+    let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
+    let c000 = hash3(xi, yi, zi, p, seed);
+    let c100 = hash3(xi + 1, yi, zi, p, seed);
+    let c010 = hash3(xi, yi + 1, zi, p, seed);
+    let c110 = hash3(xi + 1, yi + 1, zi, p, seed);
+    let c001 = hash3(xi, yi, zi + 1, p, seed);
+    let c101 = hash3(xi + 1, yi, zi + 1, p, seed);
+    let c011 = hash3(xi, yi + 1, zi + 1, p, seed);
+    let c111 = hash3(xi + 1, yi + 1, zi + 1, p, seed);
+    let x00 = lerp(c000, c100, xf);
+    let x10 = lerp(c010, c110, xf);
+    let x01 = lerp(c001, c101, xf);
+    let x11 = lerp(c011, c111, xf);
+    let y0 = lerp(x00, x10, yf);
+    let y1 = lerp(x01, x11, yf);
+    lerp(y0, y1, zf)
+}
+
+fn fbm3(u: f32, v: f32, z: f32, scale: i32, octaves: i32, seed: u32) -> f32 {
+    let mut sum = 0.0f32;
+    let mut amp = 1.0f32;
+    let mut norm = 0.0f32;
+    let mut p = scale.max(1);
+    for o in 0..octaves.max(1) {
+        sum += value3(u, v, z, p, seed.wrapping_add(o as u32 * 101)) * amp;
+        norm += amp;
+        amp *= 0.5;
+        p = (p * 2).min(256);
+    }
+    if norm > 0.0 {
+        clamp01(sum / norm)
+    } else {
+        0.5
+    }
+}
+
+fn eval_mesh_ao(height: &Image, p: &Params, scale: f32) -> Image {
+    let w = height.width;
+    let h = height.height;
+    let radius = (p.float("radius") * scale).round().max(1.0) as isize;
+    let strength = p.float("strength");
+    let depth = p.float("depth");
+    let samples = p.int("samples").max(4) as usize;
+    let steps = p.int("steps").max(2) as usize;
+    let src = height.gray_data();
+    let mut out = Image::new_gray(w, h, 1.0);
+    for y in 0..h {
+        for x in 0..w {
+            let hc = src[y * w + x];
+            let mut occ_sum = 0.0f32;
+            for s in 0..samples {
+                let a = (s as f32 + 0.5) / samples as f32 * TAU;
+                let dx = a.cos();
+                let dy = a.sin();
+                let mut max_slope = 0.0f32;
+                for k in 1..=steps {
+                    let t = k as f32 / steps as f32;
+                    let dist = radius as f32 * t;
+                    let xi =
+                        (x as isize + (dx * dist).round() as isize).rem_euclid(w as isize) as usize;
+                    let yi =
+                        (y as isize + (dy * dist).round() as isize).rem_euclid(h as isize) as usize;
+                    let hs = src[yi * w + xi];
+                    let slope = (hs - hc) * depth * 2.0 / t.max(1e-3);
+                    if slope > max_slope {
+                        max_slope = slope;
+                    }
+                }
+                occ_sum += clamp01(max_slope);
+            }
+            let ao = 1.0 - strength * 0.5 * (occ_sum / samples as f32);
+            out.gray_data_mut()[y * w + x] = clamp01(ao);
+        }
+    }
+    out
+}
+
+fn eval_volume_sphere(p: &Params, w: usize, h: usize) -> (Image, Image) {
+    let kind = p.text("shape").to_string();
+    let rx = p.int("repeat_x") as f32;
+    let ry = p.int("repeat_y") as f32;
+    let radius = p.float("radius") * 0.5;
+    let dz_scale = p.float("depth_radius").max(0.02);
+    let center_z = p.float("center_z");
+    let steps = p.int("steps").max(8) as usize;
+    let density = p.float("density");
+    let softness = p.float("softness");
+    let mut out = Image::new_gray(w, h, 0.0);
+    let mut depth_img = Image::new_gray(w, h, 0.5);
+    let mut idx = 0usize;
+    let soft_r = softness / radius.max(1e-4);
+    for y in 0..h {
+        let fy = frac((y as f32 + 0.5) / h as f32 * ry) - 0.5;
+        for x in 0..w {
+            let fx = frac((x as f32 + 0.5) / w as f32 * rx) - 0.5;
+            let mut trans = 1.0f32;
+            let mut weight_sum = 0.0f32;
+            let mut depth_sum = 0.0f32;
+            for k in 0..steps {
+                let z = (k as f32 + 0.5) / steps as f32;
+                let dz = (z - center_z) / dz_scale;
+                let d = match kind.as_str() {
+                    "torus" => {
+                        let ring = radius * 0.62;
+                        let tube = radius * 0.34;
+                        let d2 = ((fx.hypot(fy) - ring) / tube).powi(2) + (dz / 0.9).powi(2);
+                        d2.sqrt()
+                    }
+                    "cube" => (fx.abs() / radius)
+                        .max(fy.abs() / radius)
+                        .max((dz).abs().max(0.0)),
+                    _ => ((fx / radius).powi(2) + (fy / radius).powi(2) + dz * dz).sqrt(),
+                };
+                let inside = if softness <= 1e-5 {
+                    if d <= 1.0 {
+                        1.0
+                    } else {
+                        0.0
+                    }
+                } else {
+                    smoothstep(1.0 + soft_r, 1.0 - soft_r, d)
+                };
+                if inside > 0.0 {
+                    let alpha = 1.0 - (-density * 4.0 * inside / steps as f32).exp();
+                    let wgt = trans * alpha;
+                    depth_sum += wgt * z;
+                    weight_sum += wgt;
+                    trans *= 1.0 - alpha;
+                }
+            }
+            out.gray_data_mut()[idx] = clamp01(1.0 - trans);
+            depth_img.gray_data_mut()[idx] = if weight_sum > 1e-6 {
+                clamp01(depth_sum / weight_sum)
+            } else {
+                0.5
+            };
+            idx += 1;
+        }
+    }
+    (out, depth_img)
+}
+
+fn eval_volume_fog(p: &Params, dens: Option<&Image>, w: usize, h: usize) -> (Image, Image) {
+    let sc = p.int("scale") as i32;
+    let threshold = p.float("threshold");
+    let absorption = p.float("absorption");
+    let depth = p.float("depth").max(0.05);
+    let steps = p.int("steps").max(8) as usize;
+    let ca = p.color("color_a");
+    let cb = p.color("color_b");
+    let s0 = 0x4f47_1a2b;
+    let mut out = Image::new_gray(w, h, 0.0);
+    let mut color = Image::new_rgba(w, h, [0.0, 0.0, 0.0, 1.0]);
+    let mut idx = 0usize;
+    for y in 0..h {
+        let v = (y as f32 + 0.5) / h as f32;
+        for x in 0..w {
+            let u = (x as f32 + 0.5) / w as f32;
+            let mod_d = dens.map(|im| im.gray_data()[idx]).unwrap_or(1.0);
+            let mut trans = 1.0f32;
+            let mut acc = [0.0f32; 3];
+            for k in 0..steps {
+                let z = ((k as f32 + 0.5) / steps as f32) * depth;
+                let n = fbm3(u, v, z, sc, 3, s0);
+                let d = smoothstep(threshold, (threshold + 0.25).min(1.0), n) * mod_d;
+                if d > 1e-5 {
+                    let alpha = 1.0 - (-absorption * d / steps as f32).exp();
+                    let wgt = trans * alpha;
+                    let t = (k as f32 + 0.5) / steps as f32;
+                    for j in 0..3 {
+                        acc[j] += wgt * (ca[j] + (cb[j] - ca[j]) * t);
+                    }
+                    trans *= 1.0 - alpha;
+                }
+            }
+            let opacity = clamp01(1.0 - trans);
+            out.gray_data_mut()[idx] = opacity;
+            color.rgba_data_mut()[idx] = [clamp01(acc[0]), clamp01(acc[1]), clamp01(acc[2]), 1.0];
+            idx += 1;
+        }
+    }
+    (out, color)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3292,6 +3791,258 @@ fn eval_node<'a>(
                 out.rgba_data_mut()[i] = [rgb[0], rgb[1], rgb[2], 1.0];
             }
             out
+        }
+        id if matches!(
+            id,
+            "shape_ellipse"
+                | "shape_rectangle"
+                | "shape_triangle"
+                | "shape_trapezoid"
+                | "shape_parallelogram"
+                | "shape_rhombus"
+                | "shape_star"
+                | "shape_pie"
+                | "shape_teardrop"
+                | "shape_cross"
+                | "shape_petal"
+                | "shape_heart"
+        ) =>
+        {
+            let (out, edge) = eval_shape_primitive(id, p, w, h);
+            return Ok(vec![out, edge]);
+        }
+        "graph_input" => {
+            if let Some((color, gray)) = ITERATE_FEEDBACK.with(|cell| cell.borrow().clone()) {
+                return Ok(vec![color, gray]);
+            }
+            let color = Image::new_rgba(w, h, [0.5, 0.5, 0.5, 1.0]);
+            let gray = Image::new_gray(w, h, 0.5);
+            return Ok(vec![color, gray]);
+        }
+        "graph_iterate" => {
+            let graph_text = p.text("graph").to_string();
+            let iterations = p.int("iterations").max(1) as usize;
+            let mut color = input("in")
+                .map(|im| im.to_rgba())
+                .unwrap_or_else(|| Image::new_rgba(w, h, [0.5, 0.5, 0.5, 1.0]));
+            if graph_text.trim().is_empty() {
+                let gray = color.to_gray();
+                return Ok(vec![gray, color]);
+            }
+            let inner: Project = serde_json::from_str(&graph_text).map_err(|e| {
+                GlazeError::evaluation(format!(
+                    "graph_iterate embedded graph is not valid JSON: {e}"
+                ))
+                .with_param("graph")
+            })?;
+            let depth = ITERATE_DEPTH.with(|d| {
+                let n = d.get() + 1;
+                d.set(n);
+                n
+            });
+            if depth > 8 {
+                ITERATE_DEPTH.with(|d| d.set(d.get() - 1));
+                return Err(GlazeError::evaluation(
+                    "graph_iterate is nested more than 8 levels deep",
+                )
+                .with_param("graph"));
+            }
+            let result = (|| -> Result<()> {
+                inner.validate_strict()?;
+                for _ in 0..iterations {
+                    let gray = color.to_gray();
+                    let prev =
+                        ITERATE_FEEDBACK.with(|cell| cell.replace(Some((color.clone(), gray))));
+                    let mut stats = EvalStats::default();
+                    let evaluated =
+                        evaluate_flat(&inner, Some(w), 1, false, None, None, &mut stats);
+                    ITERATE_FEEDBACK.with(|cell| {
+                        cell.replace(prev);
+                    });
+                    let ev = evaluated.map_err(|e| {
+                        GlazeError::evaluation(format!(
+                            "graph_iterate subgraph failed: {}",
+                            e.one_line()
+                        ))
+                        .with_param("graph")
+                    })?;
+                    color = ev.material.base_color.to_rgba();
+                }
+                Ok(())
+            })();
+            ITERATE_DEPTH.with(|d| d.set(d.get() - 1));
+            result?;
+            let gray = color.to_gray();
+            return Ok(vec![gray, color]);
+        }
+        "scatter_shape" => {
+            let mask = req("shape")?;
+            let kind = p.text("shape").to_string();
+            let count = p.int("count").max(1) as usize;
+            let size = p.float("size");
+            let soft = p.float("softness");
+            let jitter = p.float("jitter");
+            let base_rot = p.float("rotation");
+            let ca = p.color("color_a");
+            let cb = p.color("color_b");
+            let variation = p.float("variation");
+            let s0 = seed(p.int("seed"));
+            let cols = (count as f32).sqrt().ceil().max(1.0) as usize;
+            let rows = count.div_ceil(cols);
+            let mw = mask.width as f32;
+            let mh = mask.height as f32;
+            let mut shapes: Vec<(f32, f32, f32, f32, [f32; 3])> = Vec::new();
+            for i in 0..count {
+                let gx = (i % cols) as f32;
+                let gy = (i / cols) as f32;
+                let mut accepted: Option<(f32, f32)> = None;
+                for attempt in 0..16 {
+                    let jx = hash01(i as i32, attempt * 2 + 1, 4096, s0) - 0.5;
+                    let jy = hash01(i as i32, attempt * 2 + 2, 4096, s0) - 0.5;
+                    let cx = ((gx + 0.5 + jx * jitter) / cols as f32).rem_euclid(1.0);
+                    let cy = ((gy + 0.5 + jy * jitter) / rows as f32).rem_euclid(1.0);
+                    let xi = ((cx * mw).floor() as isize).rem_euclid(mask.width as isize) as usize;
+                    let yi = ((cy * mh).floor() as isize).rem_euclid(mask.height as isize) as usize;
+                    if mask.gray_data()[yi * mask.width + xi] > 0.5 {
+                        accepted = Some((cx, cy));
+                        break;
+                    }
+                }
+                let Some((cx, cy)) = accepted else { continue };
+                let js = hash01(i as i32, 7, 4096, s0) - 0.5;
+                let jr = hash01(i as i32, 8, 4096, s0) - 0.5;
+                let r = size * (1.0 + js * jitter * 0.8).max(0.05);
+                let ang = (base_rot + jr * jitter * 360.0).to_radians();
+                let ct = hash01(i as i32, 9, 4096, s0);
+                let br = 1.0 - variation * 0.5 + variation * hash01(i as i32, 10, 4096, s0);
+                let mut c = [0.0f32; 3];
+                for j in 0..3 {
+                    c[j] = clamp01((ca[j] + (cb[j] - ca[j]) * ct) * br);
+                }
+                shapes.push((cx, cy, r, ang, c));
+            }
+            let tri = build_shape_edges(vec![(-1.0, 1.0), (1.0, 1.0), (0.0, -1.0)]);
+            let mut out = Image::new_gray(w, h, 0.0);
+            let mut color_img = Image::new_rgba(w, h, [0.0, 0.0, 0.0, 1.0]);
+            let mut idx = 0usize;
+            for y in 0..h {
+                let v = (y as f32 + 0.5) / h as f32;
+                for x in 0..w {
+                    let u = (x as f32 + 0.5) / w as f32;
+                    let mut best = 1.0e9f32;
+                    let mut best_color = [0.0f32; 3];
+                    for &(cx, cy, r, ang, c) in &shapes {
+                        let mut dx = u - cx;
+                        let mut dy = v - cy;
+                        dx -= dx.round();
+                        dy -= dy.round();
+                        if dx.abs() > r * 1.6 + soft || dy.abs() > r * 1.6 + soft {
+                            continue;
+                        }
+                        let (sa, ca) = ang.sin_cos();
+                        let lx = (dx * ca - dy * sa) / r;
+                        let ly = (dx * sa + dy * ca) / r;
+                        let d = scatter_kind_ratio(&kind, lx, ly, &tri);
+                        if d < best {
+                            best = d;
+                            best_color = c;
+                        }
+                    }
+                    let m = if soft <= 1e-5 {
+                        if best <= 1.0 {
+                            1.0
+                        } else {
+                            0.0
+                        }
+                    } else {
+                        let e = soft / size.max(1e-4);
+                        smoothstep(1.0 + e, 1.0 - e, best)
+                    };
+                    out.gray_data_mut()[idx] = m;
+                    color_img.rgba_data_mut()[idx] = [
+                        clamp01(best_color[0] * m),
+                        clamp01(best_color[1] * m),
+                        clamp01(best_color[2] * m),
+                        1.0,
+                    ];
+                    idx += 1;
+                }
+            }
+            return Ok(vec![out, color_img]);
+        }
+        "pixel_script" => {
+            let a = req("in_a")?;
+            let b = input("in_b");
+            let program = crate::script::parse_script(p.text("script")).map_err(|msg| {
+                GlazeError::validation(format!("pixel script: {msg}")).with_param("script")
+            })?;
+            let mut out = Image::new_gray(w, h, 0.0);
+            for y in 0..h {
+                let v = (y as f32 + 0.5) / h as f32;
+                for x in 0..w {
+                    let u = (x as f32 + 0.5) / w as f32;
+                    let i = y * w + x;
+                    let in_a = a.gray_data()[i];
+                    let in_b = b.map(|im| im.gray_data()[i]).unwrap_or(0.5);
+                    let sample_a = |dx: f32, dy: f32| -> f32 {
+                        let xi = (x as isize + dx.round() as isize).rem_euclid(w as isize) as usize;
+                        let yi = (y as isize + dy.round() as isize).rem_euclid(h as isize) as usize;
+                        a.gray_data()[yi * w + xi]
+                    };
+                    let sample_b = |dx: f32, dy: f32| -> f32 {
+                        match b {
+                            Some(im) => {
+                                let xi = (x as isize + dx.round() as isize).rem_euclid(w as isize)
+                                    as usize;
+                                let yi = (y as isize + dy.round() as isize).rem_euclid(h as isize)
+                                    as usize;
+                                im.gray_data()[yi * w + xi]
+                            }
+                            None => 0.5,
+                        }
+                    };
+                    let ctx = crate::script::PixelContext {
+                        in_a,
+                        in_b,
+                        u,
+                        v,
+                        x: x as f32,
+                        y: y as f32,
+                        size: w as f32,
+                        sample_a: &sample_a,
+                        sample_b: &sample_b,
+                    };
+                    let value = crate::script::eval_script(&program, &ctx).map_err(|msg| {
+                        GlazeError::evaluation(format!("pixel script: {msg}"))
+                            .with_node(node_id)
+                            .with_param("script")
+                    })?;
+                    out.gray_data_mut()[i] = clamp01(value);
+                }
+            }
+            return Ok(vec![out]);
+        }
+        "mesh_ao" => {
+            let height = req("height")?;
+            let ao = eval_mesh_ao(height, p, scale);
+            return Ok(vec![ao]);
+        }
+        "volume_noise" => {
+            let sc = p.int("scale") as i32;
+            let oc = p.int("octaves") as i32;
+            let dep = p.float("depth");
+            let c = p.float("contrast");
+            let s = seed(p.int("seed"));
+            gray(&|u, v| contrast(fbm3(u, v, dep, sc, oc, s), c))
+        }
+        "volume_sphere" => {
+            let (out, depth_img) = eval_volume_sphere(p, w, h);
+            return Ok(vec![out, depth_img]);
+        }
+        "volume_fog" => {
+            let dens = input("density");
+            let (out, color_img) = eval_volume_fog(p, dens, w, h);
+            return Ok(vec![out, color_img]);
         }
         "shape_path" => {
             let pts = parse_spline_points(p.text("path"))?;

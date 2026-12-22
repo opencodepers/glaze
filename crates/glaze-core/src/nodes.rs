@@ -999,6 +999,329 @@ const GENERATORS: &[NodeSpec] = &[
             pi("samples", 8, 256, 96, "Polyline samples used to approximate the path."),
         ],
     },
+
+    NodeSpec {
+        id: "graph_iterate",
+        category: NodeCategory::Generator,
+        doc: "Graph iterator: evaluates an embedded .glaze subgraph a fixed number of times and feeds each result into the next pass through the subgraph's `graph_input` node. The subgraph must contain one material node whose base colour is the iteration result. Outputs the final colour and its luminance. Use it for repeated feedback, cellular growth and recursive blending.",
+        inputs: &[input("in", DataType::Color, true, "Initial image fed into the first pass (optional; mid grey when unconnected).")],
+        outputs: &[
+            output("out", DataType::Gray, "Luminance of the final iteration result."),
+            output("color", DataType::Color, "Colour of the final iteration result."),
+        ],
+        params: &[
+            pt("graph", "", "Serialized .glaze project that holds the iterated subgraph; include a `graph_input` node for the previous result and one material node for the output."),
+            pi("iterations", 1, 32, 3, "Number of times the embedded subgraph runs."),
+        ],
+    },
+    NodeSpec {
+        id: "scatter_shape",
+        category: NodeCategory::Generator,
+        doc: "Scatter over shape: places a chosen number of deterministic shapes inside the filled area of an input shape or mask. Candidate points are accepted only where the input mask is on; shapes wrap across the tile edges and can be jittered in position, size and rotation. Outputs the scattered shape mask and a per-shape coloured image.",
+        inputs: &[input("shape", DataType::Gray, false, "Shape or mask that limits where shapes may be placed.")],
+        outputs: &[
+            output("out", DataType::Gray, "Scattered shape mask, 1 inside a shape."),
+            output("color", DataType::Color, "Per-shape colour over a dark background."),
+        ],
+        params: &[
+            pi("count", 1, 256, 24, "Number of shapes to place inside the input mask."),
+            pe("shape", &["circle", "square", "diamond", "star", "triangle", "hexagon"], "circle", "Shape kind to scatter."),
+            pf("size", 0.01, 0.4, 0.07, "Shape radius in tile units."),
+            pf("softness", 0.001, 0.25, 0.02, "Edge softness in tile units."),
+            pf("jitter", 0.0, 1.0, 0.45, "Random position, size and rotation jitter per shape."),
+            pf("rotation", 0.0, 360.0, 0.0, "Base shape rotation in degrees."),
+            ParamSpec { name: "color_a", kind: ParamKind::Color { default: "#f0d9a8" }, doc: "First shape colour." },
+            ParamSpec { name: "color_b", kind: ParamKind::Color { default: "#4f8a8b" }, doc: "Second shape colour." },
+            pf("variation", 0.0, 1.0, 0.4, "Per-shape colour blend and brightness variation."),
+            pi("seed", 0, 1_000_000, 1, "Seed for placement, size, rotation and colour."),
+        ],
+    },
+    NodeSpec {
+        id: "shape_ellipse",
+        category: NodeCategory::Generator,
+        doc: "Shape ellipse: repeating grid of etched ellipse primitives with configurable aspect ratio, rotation, edge softness and an outline band channel. Tiles seamlessly.",
+        inputs: &[],
+        outputs: &[
+            output("out", DataType::Gray, "Filled ellipse mask, 1 inside."),
+            output("edge", DataType::Gray, "Outline band inside the ellipse edge."),
+        ],
+        params: &[
+            pi("repeat_x", 1, 16, 3, "Ellipses per row."),
+            pi("repeat_y", 1, 16, 3, "Ellipses per column."),
+            pf("size", 0.05, 1.0, 0.8, "Ellipse radius as a fraction of the cell."),
+            pf("aspect", 0.2, 5.0, 1.0, "Width divided by height."),
+            pf("softness", 0.0, 0.5, 0.04, "Edge softness as a fraction of the cell."),
+            pf("edge_width", 0.0, 0.5, 0.12, "Outline band width as a fraction of the radius."),
+            pf("rotation", 0.0, 360.0, 0.0, "Rotation in degrees inside each cell."),
+        ],
+    },
+    NodeSpec {
+        id: "shape_rectangle",
+        category: NodeCategory::Generator,
+        doc: "Shape rectangle: repeating grid of rounded rectangle primitives with aspect ratio, corner radius, rotation, edge softness and an outline band channel. Tiles seamlessly.",
+        inputs: &[],
+        outputs: &[
+            output("out", DataType::Gray, "Filled rectangle mask, 1 inside."),
+            output("edge", DataType::Gray, "Outline band inside the rectangle edge."),
+        ],
+        params: &[
+            pi("repeat_x", 1, 16, 3, "Rectangles per row."),
+            pi("repeat_y", 1, 16, 3, "Rectangles per column."),
+            pf("size", 0.05, 1.0, 0.8, "Rectangle half-size as a fraction of the cell."),
+            pf("aspect", 0.2, 5.0, 1.0, "Width divided by height."),
+            pf("corner", 0.0, 0.5, 0.12, "Corner radius as a fraction of the smaller half-size."),
+            pf("softness", 0.0, 0.5, 0.04, "Edge softness as a fraction of the cell."),
+            pf("edge_width", 0.0, 0.5, 0.12, "Outline band width as a fraction of the radius."),
+            pf("rotation", 0.0, 360.0, 0.0, "Rotation in degrees inside each cell."),
+        ],
+    },
+    NodeSpec {
+        id: "shape_triangle",
+        category: NodeCategory::Generator,
+        doc: "Shape triangle: repeating grid of isosceles triangle primitives with apex position, rotation, edge softness and an outline band channel. Tiles seamlessly.",
+        inputs: &[],
+        outputs: &[
+            output("out", DataType::Gray, "Filled triangle mask, 1 inside."),
+            output("edge", DataType::Gray, "Outline band inside the triangle edge."),
+        ],
+        params: &[
+            pi("repeat_x", 1, 16, 3, "Triangles per row."),
+            pi("repeat_y", 1, 16, 3, "Triangles per column."),
+            pf("size", 0.05, 1.0, 0.85, "Triangle radius as a fraction of the cell."),
+            pf("apex", 0.0, 1.0, 0.5, "Horizontal apex position between the base corners."),
+            pf("softness", 0.0, 0.5, 0.04, "Edge softness as a fraction of the cell."),
+            pf("edge_width", 0.0, 0.5, 0.12, "Outline band width as a fraction of the radius."),
+            pf("rotation", 0.0, 360.0, 0.0, "Rotation in degrees inside each cell."),
+        ],
+    },
+    NodeSpec {
+        id: "shape_trapezoid",
+        category: NodeCategory::Generator,
+        doc: "Shape trapezoid: repeating grid of trapezoid primitives with configurable top width, rotation, edge softness and an outline band channel. Tiles seamlessly.",
+        inputs: &[],
+        outputs: &[
+            output("out", DataType::Gray, "Filled trapezoid mask, 1 inside."),
+            output("edge", DataType::Gray, "Outline band inside the trapezoid edge."),
+        ],
+        params: &[
+            pi("repeat_x", 1, 16, 3, "Trapezoids per row."),
+            pi("repeat_y", 1, 16, 3, "Trapezoids per column."),
+            pf("size", 0.05, 1.0, 0.85, "Trapezoid half-size as a fraction of the cell."),
+            pf("top_width", 0.0, 1.0, 0.45, "Top edge width relative to the bottom edge."),
+            pf("softness", 0.0, 0.5, 0.04, "Edge softness as a fraction of the cell."),
+            pf("edge_width", 0.0, 0.5, 0.12, "Outline band width as a fraction of the size."),
+            pf("rotation", 0.0, 360.0, 0.0, "Rotation in degrees inside each cell."),
+        ],
+    },
+    NodeSpec {
+        id: "shape_parallelogram",
+        category: NodeCategory::Generator,
+        doc: "Shape parallelogram: repeating grid of slanted parallelogram primitives with configurable skew, rotation, edge softness and an outline band channel. Tiles seamlessly.",
+        inputs: &[],
+        outputs: &[
+            output("out", DataType::Gray, "Filled parallelogram mask, 1 inside."),
+            output("edge", DataType::Gray, "Outline band inside the parallelogram edge."),
+        ],
+        params: &[
+            pi("repeat_x", 1, 16, 3, "Parallelograms per row."),
+            pi("repeat_y", 1, 16, 3, "Parallelograms per column."),
+            pf("size", 0.05, 1.0, 0.8, "Parallelogram half-size as a fraction of the cell."),
+            pf("skew", 0.0, 0.9, 0.35, "Horizontal slant as a fraction of the height."),
+            pf("softness", 0.0, 0.5, 0.04, "Edge softness as a fraction of the cell."),
+            pf("edge_width", 0.0, 0.5, 0.12, "Outline band width as a fraction of the size."),
+            pf("rotation", 0.0, 360.0, 0.0, "Rotation in degrees inside each cell."),
+        ],
+    },
+    NodeSpec {
+        id: "shape_rhombus",
+        category: NodeCategory::Generator,
+        doc: "Shape rhombus: repeating grid of diamond or rhombus primitives with aspect ratio, rotation, edge softness and an outline band channel. Tiles seamlessly.",
+        inputs: &[],
+        outputs: &[
+            output("out", DataType::Gray, "Filled rhombus mask, 1 inside."),
+            output("edge", DataType::Gray, "Outline band inside the rhombus edge."),
+        ],
+        params: &[
+            pi("repeat_x", 1, 16, 3, "Rhombuses per row."),
+            pi("repeat_y", 1, 16, 3, "Rhombuses per column."),
+            pf("size", 0.05, 1.0, 0.85, "Rhombus half-size as a fraction of the cell."),
+            pf("aspect", 0.2, 5.0, 1.0, "Width divided by height."),
+            pf("softness", 0.0, 0.5, 0.04, "Edge softness as a fraction of the cell."),
+            pf("edge_width", 0.0, 0.5, 0.12, "Outline band width as a fraction of the size."),
+            pf("rotation", 0.0, 360.0, 0.0, "Rotation in degrees inside each cell."),
+        ],
+    },
+    NodeSpec {
+        id: "shape_star",
+        category: NodeCategory::Generator,
+        doc: "Shape star: repeating grid of pointed star primitives with configurable point count, inner radius, rotation, edge softness and an outline band channel. Tiles seamlessly.",
+        inputs: &[],
+        outputs: &[
+            output("out", DataType::Gray, "Filled star mask, 1 inside."),
+            output("edge", DataType::Gray, "Outline band inside the star edge."),
+        ],
+        params: &[
+            pi("repeat_x", 1, 16, 3, "Stars per row."),
+            pi("repeat_y", 1, 16, 3, "Stars per column."),
+            pi("points", 3, 16, 5, "Number of star points."),
+            pf("size", 0.05, 1.0, 0.85, "Outer star radius as a fraction of the cell."),
+            pf("inner", 0.05, 0.95, 0.45, "Inner radius ratio between the points."),
+            pf("softness", 0.0, 0.5, 0.04, "Edge softness as a fraction of the cell."),
+            pf("edge_width", 0.0, 0.5, 0.12, "Outline band width as a fraction of the radius."),
+            pf("rotation", 0.0, 360.0, 0.0, "Rotation in degrees inside each cell."),
+        ],
+    },
+    NodeSpec {
+        id: "shape_pie",
+        category: NodeCategory::Generator,
+        doc: "Shape pie: repeating grid of filled circle sectors with start angle, sweep angle, rotation, edge softness and an outline band channel. Tiles seamlessly.",
+        inputs: &[],
+        outputs: &[
+            output("out", DataType::Gray, "Filled pie sector mask, 1 inside."),
+            output("edge", DataType::Gray, "Outline band inside the pie edge."),
+        ],
+        params: &[
+            pi("repeat_x", 1, 16, 3, "Pie sectors per row."),
+            pi("repeat_y", 1, 16, 3, "Pie sectors per column."),
+            pf("size", 0.05, 1.0, 0.85, "Circle radius as a fraction of the cell."),
+            pf("start_angle", 0.0, 360.0, 0.0, "Start angle in degrees."),
+            pf("sweep", 1.0, 360.0, 240.0, "Sweep angle in degrees."),
+            pf("softness", 0.0, 0.5, 0.04, "Edge softness as a fraction of the cell."),
+            pf("edge_width", 0.0, 0.5, 0.12, "Outline band width as a fraction of the radius."),
+            pf("rotation", 0.0, 360.0, 0.0, "Rotation in degrees inside each cell."),
+        ],
+    },
+    NodeSpec {
+        id: "shape_teardrop",
+        category: NodeCategory::Generator,
+        doc: "Shape teardrop: repeating grid of teardrop primitives with a round body and a pointed tip, controllable point length, rotation, edge softness and an outline band channel. Tiles seamlessly.",
+        inputs: &[],
+        outputs: &[
+            output("out", DataType::Gray, "Filled teardrop mask, 1 inside."),
+            output("edge", DataType::Gray, "Outline band inside the teardrop edge."),
+        ],
+        params: &[
+            pi("repeat_x", 1, 16, 3, "Teardrops per row."),
+            pi("repeat_y", 1, 16, 3, "Teardrops per column."),
+            pf("size", 0.05, 1.0, 0.8, "Teardrop radius as a fraction of the cell."),
+            pf("point_length", 0.0, 1.0, 0.6, "Length of the pointed tip relative to the radius."),
+            pf("softness", 0.0, 0.5, 0.04, "Edge softness as a fraction of the cell."),
+            pf("edge_width", 0.0, 0.5, 0.12, "Outline band width as a fraction of the radius."),
+            pf("rotation", 0.0, 360.0, 0.0, "Rotation in degrees inside each cell."),
+        ],
+    },
+    NodeSpec {
+        id: "shape_cross",
+        category: NodeCategory::Generator,
+        doc: "Shape cross: repeating grid of plus-sign cross primitives with configurable arm thickness and length, rotation, edge softness and an outline band channel. Tiles seamlessly.",
+        inputs: &[],
+        outputs: &[
+            output("out", DataType::Gray, "Filled cross mask, 1 inside."),
+            output("edge", DataType::Gray, "Outline band inside the cross edge."),
+        ],
+        params: &[
+            pi("repeat_x", 1, 16, 3, "Crosses per row."),
+            pi("repeat_y", 1, 16, 3, "Crosses per column."),
+            pf("size", 0.05, 1.0, 0.85, "Cross arm half-length as a fraction of the cell."),
+            pf("thickness", 0.05, 0.9, 0.35, "Arm thickness relative to the arm length."),
+            pf("softness", 0.0, 0.5, 0.04, "Edge softness as a fraction of the cell."),
+            pf("edge_width", 0.0, 0.5, 0.12, "Outline band width as a fraction of the radius."),
+            pf("rotation", 0.0, 360.0, 0.0, "Rotation in degrees inside each cell."),
+        ],
+    },
+    NodeSpec {
+        id: "shape_petal",
+        category: NodeCategory::Generator,
+        doc: "Shape petal: repeating grid of lens-shaped petal primitives formed by two circular arcs, with sharpness control, rotation, edge softness and an outline band channel. Tiles seamlessly.",
+        inputs: &[],
+        outputs: &[
+            output("out", DataType::Gray, "Filled petal mask, 1 inside."),
+            output("edge", DataType::Gray, "Outline band inside the petal edge."),
+        ],
+        params: &[
+            pi("repeat_x", 1, 16, 3, "Petals per row."),
+            pi("repeat_y", 1, 16, 3, "Petals per column."),
+            pf("size", 0.05, 1.0, 0.85, "Petal half-length as a fraction of the cell."),
+            pf("sharpness", 0.1, 1.0, 0.6, "Petal curvature; larger values make a fuller shape."),
+            pf("softness", 0.0, 0.5, 0.04, "Edge softness as a fraction of the cell."),
+            pf("edge_width", 0.0, 0.5, 0.12, "Outline band width as a fraction of the radius."),
+            pf("rotation", 0.0, 360.0, 0.0, "Rotation in degrees inside each cell."),
+        ],
+    },
+    NodeSpec {
+        id: "shape_heart",
+        category: NodeCategory::Generator,
+        doc: "Shape heart: repeating grid of heart primitives with configurable fullness, rotation, edge softness and an outline band channel. Tiles seamlessly.",
+        inputs: &[],
+        outputs: &[
+            output("out", DataType::Gray, "Filled heart mask, 1 inside."),
+            output("edge", DataType::Gray, "Outline band inside the heart edge."),
+        ],
+        params: &[
+            pi("repeat_x", 1, 16, 3, "Hearts per row."),
+            pi("repeat_y", 1, 16, 3, "Hearts per column."),
+            pf("size", 0.05, 1.0, 0.8, "Heart radius as a fraction of the cell."),
+            pf("fullness", 0.2, 1.0, 0.6, "Heart width and lobe fullness."),
+            pf("softness", 0.0, 0.5, 0.04, "Edge softness as a fraction of the cell."),
+            pf("edge_width", 0.0, 0.5, 0.12, "Outline band width as a fraction of the radius."),
+            pf("rotation", 0.0, 360.0, 0.0, "Rotation in degrees inside each cell."),
+        ],
+    },
+    NodeSpec {
+        id: "volume_noise",
+        category: NodeCategory::Generator,
+        doc: "Volumetric noise: seamless 3D fractal value noise sampled on a sliced volume and projected to a grayscale map. Change depth to move the slice through the volume; use several slices for animated or stacked 3D patterns.",
+        inputs: &[],
+        outputs: &[output("out", DataType::Gray, "Projected 3D noise value.")],
+        params: &[
+            pi("scale", 1, 32, 4, "Noise cells per tile in 3D."),
+            pi("octaves", 1, 6, 3, "Number of 3D noise octaves."),
+            pf("depth", 0.0, 1.0, 0.5, "Depth slice through the 3D noise volume."),
+            pf("contrast", 0.1, 4.0, 1.3, "Contrast around 0.5."),
+            pi("seed", 0, 1_000_000, 1, "Random seed."),
+        ],
+    },
+    NodeSpec {
+        id: "volume_sphere",
+        category: NodeCategory::Generator,
+        doc: "Volumetric primitive: repeats a 3D sphere, torus or cube solid through the volume depth and integrates its density along each pixel's depth ray. Outputs the accumulated density mask and the weighted mean depth, so the solid reads as a 3D shape in the material and viewport.",
+        inputs: &[],
+        outputs: &[
+            output("out", DataType::Gray, "Integrated density along the depth ray."),
+            output("depth", DataType::Gray, "Density-weighted mean depth in 0..1."),
+        ],
+        params: &[
+            pe("shape", &["sphere", "torus", "cube"], "sphere", "3D solid primitive."),
+            pi("repeat_x", 1, 8, 2, "Solids per row."),
+            pi("repeat_y", 1, 8, 2, "Solids per column."),
+            pf("radius", 0.05, 0.9, 0.42, "Solid radius as a fraction of the cell."),
+            pf("depth_radius", 0.05, 1.0, 0.35, "Solid extent along the depth axis."),
+            pf("center_z", 0.0, 1.0, 0.5, "Centre of the solid along the depth axis."),
+            pi("steps", 8, 64, 32, "Depth integration steps."),
+            pf("density", 0.1, 8.0, 2.0, "Absorption density of the solid."),
+            pf("softness", 0.0, 0.5, 0.05, "Edge softness in tile units."),
+        ],
+    },
+    NodeSpec {
+        id: "volume_fog",
+        category: NodeCategory::Generator,
+        doc: "Volumetric fog: integrates a thresholded 3D noise density field along the depth axis with Beer-Lambert absorption and tints the result between two colours. Outputs the fog opacity mask and coloured fog image for volumetric looks in the graph and 3D viewport.",
+        inputs: &[input("density", DataType::Gray, true, "Optional density field; when connected it modulates the 3D noise density.")],
+        outputs: &[
+            output("out", DataType::Gray, "Integrated fog opacity, 0 clear to 1 dense."),
+            output("color", DataType::Color, "Coloured fog between the two fog colours."),
+        ],
+        params: &[
+            pi("scale", 1, 16, 3, "Fog noise cells per tile in 3D."),
+            pf("threshold", 0.0, 1.0, 0.45, "Noise level where fog starts to form."),
+            pf("absorption", 0.1, 16.0, 2.5, "Beer-Lambert absorption strength."),
+            pf("depth", 0.0, 1.0, 0.6, "Depth extent of the fog volume along the view ray."),
+            pi("steps", 8, 64, 32, "Depth integration steps."),
+            ParamSpec { name: "color_a", kind: ParamKind::Color { default: "#cfe3f0" }, doc: "Fog colour near the front." },
+            ParamSpec { name: "color_b", kind: ParamKind::Color { default: "#36506b" }, doc: "Fog colour deeper in the volume." },
+            pi("seed", 0, 1_000_000, 1, "Seed for the 3D fog noise."),
+        ],
+    },
 ];
 
 const MASKS: &[NodeSpec] = &[
@@ -1310,6 +1633,17 @@ const ADJUSTMENTS: &[NodeSpec] = &[
         outputs: &[output("out", DataType::Gray, "Expression result, clamped to 0..1.")],
         params: &[pt("expression", "clamp(x * 1.15 + 0.1 * sin(x * 12.566), 0, 1)", "Expression using x, y, u, v and pi.")],
     },
+    NodeSpec {
+        id: "pixel_script",
+        category: NodeCategory::Adjustment,
+        doc: "Pixel scripting: runs a short script for every pixel with a documented API. Inputs are in_a (required) and in_b (optional), coordinates u/v (0..1), x/y (pixel index), size, math functions and wrapped neighbour sampling sample_a(dx,dy)/sample_b(dx,dy). Supports let, assignment, if/else, while, return and out. Syntax errors are validation errors on parameter 'script'; runtime errors are evaluation errors attached to this node and parameter 'script'. The result is clamped to 0..1. API reference: inputs in_a, in_b; builtins u, v, x, y, size, pi, tau; functions sin cos tan asin acos atan atan2 abs sqrt floor ceil round fract frac log exp sign min max pow step smoothstep clamp mix lerp hypot sample_a sample_b.",
+        inputs: &[
+            input("in_a", DataType::Gray, false, "Primary grayscale input, available as in_a and sample_a."),
+            input("in_b", DataType::Gray, true, "Optional secondary grayscale input, available as in_b and sample_b (0.5 when unconnected)."),
+        ],
+        outputs: &[output("out", DataType::Gray, "Script result per pixel, clamped to 0..1.")],
+        params: &[pt("script", "return in_a * 0.5 + 0.5;", "Per-pixel script source. Use return or assign out. See the node description for the full API.")],
+    },
 ];
 
 const OPERATIONS: &[NodeSpec] = &[
@@ -1443,6 +1777,17 @@ const OPERATIONS: &[NodeSpec] = &[
             pf("offset_y", -0.5, 0.5, 0.04, "Vertical offset of each successive iteration in tile units."),
             pe("mode", &["average", "max", "sum", "last"], "average", "How iteration colours are combined."),
         ],
+    },
+    NodeSpec {
+        id: "graph_input",
+        category: NodeCategory::Operation,
+        doc: "Graph iterator input: inside a graph_iterate subgraph, outputs the previous iteration result as colour and luminance. Outside an embedded iterated graph it returns a neutral mid-grey value. This node has no parameters.",
+        inputs: &[],
+        outputs: &[
+            output("color", DataType::Color, "Previous iteration result as colour."),
+            output("gray", DataType::Gray, "Previous iteration result as luminance."),
+        ],
+        params: &[],
     },
 ];
 
@@ -1723,6 +2068,20 @@ const PBR: &[NodeSpec] = &[
             output("packed_orm", DataType::Color, "Packed map: R = AO, G = roughness, B = metallic."),
         ],
         params: &[pt("stack", "", "Serialized .glaze project that holds the baked layer stack; written by layer stack flattening.")],
+    },
+    NodeSpec {
+        id: "mesh_ao",
+        category: NodeCategory::Pbr,
+        doc: "Mesh ambient occlusion: builds a tile-wrapped height-field mesh from the height input and bakes horizon-based ambient occlusion by marching samples along several directions on the mesh surface. Higher curvature and crevices darken, open areas stay bright. Bakes from the height-field mesh; imported arbitrary 3D mesh files are not supported.",
+        inputs: &[input("height", DataType::Gray, false, "Height field used as mesh displacement.")],
+        outputs: &[output("out", DataType::Gray, "Baked ambient occlusion, 1 = open, darker = occluded.")],
+        params: &[
+            pf("radius", 1.0, 64.0, 12.0, "Horizon search radius in pixels at 512 px."),
+            pf("strength", 0.1, 4.0, 1.0, "Darkening strength."),
+            pf("depth", 0.1, 8.0, 1.5, "Mesh height scale relative to the search radius."),
+            pi("samples", 4, 32, 12, "Number of horizon march directions."),
+            pi("steps", 2, 16, 8, "Samples along each march direction."),
+        ],
     },
 ];
 
@@ -2027,6 +2386,32 @@ fn validate_text_param(p: &ParamSpec, s: &str) -> std::result::Result<(), String
         }
         return Ok(());
     }
+    if p.name == "graph" {
+        if s.len() > 2_000_000 {
+            return Err("parameter 'graph' is too long (limit 2000000 characters)".to_string());
+        }
+        if !s.trim().is_empty() {
+            let inner: crate::graph::Project = serde_json::from_str(s)
+                .map_err(|e| format!("parameter 'graph': invalid embedded project: {e}"))?;
+            if inner.format != crate::graph::FORMAT_NAME {
+                return Err(format!(
+                    "parameter 'graph': embedded project format must be '{}'",
+                    crate::graph::FORMAT_NAME
+                ));
+            }
+            if inner.nodes.is_empty() {
+                return Err("parameter 'graph': embedded project has no nodes".to_string());
+            }
+        }
+        return Ok(());
+    }
+    if p.name == "script" {
+        if s.len() > 4096 {
+            return Err("parameter 'script' is too long (limit 4096 characters)".to_string());
+        }
+        crate::script::parse_script(s).map_err(|e| format!("parameter 'script': {e}"))?;
+        return Ok(());
+    }
     if s.len() > 4096 {
         return Err(format!(
             "parameter '{}' is too long (limit 4096 characters)",
@@ -2241,6 +2626,64 @@ pub fn node_example(id: &str) -> Option<&'static str> {
         "baked_material" => {
             r##"{"id":"material","type":"baked_material","params":{"stack":"<serialized .glaze project with layers>"}}"##
         }
+        "graph_iterate" => {
+            r##"{"id":"iterate","type":"graph_iterate","params":{"iterations":4,"graph":"<serialized .glaze project with a graph_input node>"}}"##
+        }
+        "graph_input" => r##"{"id":"input","type":"graph_input","params":{}}"##,
+        "scatter_shape" => {
+            r##"{"id":"scatter","type":"scatter_shape","params":{"count":24,"shape":"circle","size":0.07,"jitter":0.45,"seed":1}}"##
+        }
+        "shape_ellipse" => {
+            r##"{"id":"ellipses","type":"shape_ellipse","params":{"repeat_x":3,"repeat_y":3,"aspect":1.6,"rotation":25}}"##
+        }
+        "shape_rectangle" => {
+            r##"{"id":"rects","type":"shape_rectangle","params":{"repeat_x":3,"repeat_y":3,"aspect":1.5,"corner":0.15}}"##
+        }
+        "shape_triangle" => {
+            r##"{"id":"triangles","type":"shape_triangle","params":{"repeat_x":3,"repeat_y":3,"rotation":15}}"##
+        }
+        "shape_trapezoid" => {
+            r##"{"id":"trapezoids","type":"shape_trapezoid","params":{"repeat_x":3,"repeat_y":3,"top_width":0.4}}"##
+        }
+        "shape_parallelogram" => {
+            r##"{"id":"slants","type":"shape_parallelogram","params":{"repeat_x":3,"repeat_y":3,"skew":0.35}}"##
+        }
+        "shape_rhombus" => {
+            r##"{"id":"rhombs","type":"shape_rhombus","params":{"repeat_x":3,"repeat_y":3,"aspect":0.7}}"##
+        }
+        "shape_star" => {
+            r##"{"id":"stars","type":"shape_star","params":{"repeat_x":3,"repeat_y":3,"points":5,"inner":0.45}}"##
+        }
+        "shape_pie" => {
+            r##"{"id":"pies","type":"shape_pie","params":{"repeat_x":3,"repeat_y":3,"sweep":240}}"##
+        }
+        "shape_teardrop" => {
+            r##"{"id":"drops","type":"shape_teardrop","params":{"repeat_x":3,"repeat_y":3,"point_length":0.6}}"##
+        }
+        "shape_cross" => {
+            r##"{"id":"crosses","type":"shape_cross","params":{"repeat_x":3,"repeat_y":3,"thickness":0.35}}"##
+        }
+        "shape_petal" => {
+            r##"{"id":"petals","type":"shape_petal","params":{"repeat_x":3,"repeat_y":3,"sharpness":0.6}}"##
+        }
+        "shape_heart" => {
+            r##"{"id":"hearts","type":"shape_heart","params":{"repeat_x":3,"repeat_y":3,"fullness":0.6}}"##
+        }
+        "volume_noise" => {
+            r##"{"id":"vnoise","type":"volume_noise","params":{"scale":4,"octaves":3,"depth":0.5,"seed":1}}"##
+        }
+        "volume_sphere" => {
+            r##"{"id":"solid","type":"volume_sphere","params":{"shape":"sphere","repeat_x":2,"repeat_y":2,"radius":0.42,"depth_radius":0.35,"steps":32}}"##
+        }
+        "volume_fog" => {
+            r##"{"id":"fog","type":"volume_fog","params":{"scale":3,"threshold":0.45,"absorption":2.5,"depth":0.6,"steps":32}}"##
+        }
+        "mesh_ao" => {
+            r##"{"id":"mesh_ao","type":"mesh_ao","params":{"radius":12,"strength":1.0,"depth":1.5,"samples":12,"steps":8}}"##
+        }
+        "pixel_script" => {
+            r##"{"id":"script","type":"pixel_script","params":{"script":"return clamp(in_a * 0.7 + 0.2 * sin(u * tau) + 0.1, 0, 1);"}}"##
+        }
         _ => return None,
     })
 }
@@ -2359,11 +2802,10 @@ pub fn node_reference_markdown(version: &str) -> String {
     out.push_str("Closed in v1.7.0: `spline` and `polygon` cover curve-stroke and regular-polygon shape primitives; `fx_map` covers FX-Map-style iterated transforms; `normal_to_height`, `thickness` and `bent_normals` cover the core PBR utility gaps alongside the existing `curvature` and `ambient_occlusion` nodes.\n\n");
     out.push_str("Closed in v1.8.0: `curve_gradient`, `shape_path` and `spline_warp` cover curve-driven gradients, shape placement along a path and spline warps, with an editable curve editor in the editor; `tile_sampler` repeats and offsets patterns inside the graph.\n\n");
     out.push_str("Closed in v2.1.0: `bezier_curve` covers cubic Bezier strokes with explicit p0-p3 control handles; `curve_spline` covers up to eight control-point curve strokes; `path_gradient` covers path-driven gradients; `path_scatter` covers shape scatter along a path. These close the curve and path gaps.\n\n");
-    out.push_str("Remaining gaps after v2.1.0 (open, not stubs):\n\n");
-    out.push_str("- Full arbitrary graph iterators (nested repeat/while FX-Map graphs).\n");
-    out.push_str("- Ambient occlusion from arbitrary 3D meshes and mesh-aware baking; the built-in PBR utilities operate on 2D height and normal maps.\n");
-    out.push_str("- Pixel-processor scripting: `custom_function` evaluates one scalar expression per pixel over its two inputs at the current pixel, without loops, vector/matrix types, neighbour lookups, texture sampling or derivatives.\n");
-    out.push_str("- Procedural 3D/volumetric nodes, and Substance's built-in graph/asset library (Glaze ships its own built-in material library and preset packs).\n");
+    out.push_str("Closed in v2.2.0: `graph_iterate` runs an embedded subgraph N times with feedback through `graph_input`; `scatter_shape` scatters shapes over the filled area of an input mask or shape. The remaining basic shape primitives are delivered as `shape_ellipse`, `shape_rectangle`, `shape_triangle`, `shape_trapezoid`, `shape_parallelogram`, `shape_rhombus`, `shape_star`, `shape_pie`, `shape_teardrop`, `shape_cross`, `shape_petal` and `shape_heart`, all in the Generator tab. `mesh_ao` bakes horizon ambient occlusion on a tile-wrapped height-field mesh. `pixel_script` runs a documented per-pixel script language with variables, `let`, `if`/`else`, `while`, `return`, math functions and wrapped neighbour sampling, with errors attached to the node. 3D/volumetric generators `volume_noise`, `volume_sphere` and `volume_fog` are authored in the graph and preview in the 3D viewport.\n\n");
+    out.push_str("Remaining gaps after v2.2.0 (open, not stubs):\n\n");
+    out.push_str("- Ambient occlusion from imported arbitrary 3D mesh files and mesh-aware baking of external meshes; `mesh_ao` bakes the height-field mesh derived from graph height maps. Substance's built-in graph/asset library is not bundled; Glaze ships its own built-in material library and preset packs.\n");
+    out.push_str("- Pixel scripting is a small bounded scalar language; it has no vector/matrix types, texture file sampling or derivatives. `graph_iterate` runs bounded fixed-count subgraphs, not unbounded while graphs.\n");
     out.push_str("- Substance's `.sbs`/`.sbsar` formats are proprietary and not supported; Glaze uses its documented `.glaze` v4 format.\n");
     out
 }
@@ -2448,7 +2890,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(specs.len(), 96, "node count");
+        assert_eq!(specs.len(), 116, "node count");
     }
 
     #[test]

@@ -82,8 +82,8 @@ fn new_nodes_are_registered_in_the_mask_category() {
         .filter(|s| s.category == NodeCategory::Generator)
         .count();
     assert_eq!(
-        count, 38,
-        "generator count (27 + 3 v1.5 shape nodes + 2 v1.7.0 shape nodes + 2 v1.8.0 curve nodes + 4 v2.1.0 curve/path nodes)"
+        count, 55,
+        "generator count (27 + 3 v1.5 shape nodes + 2 v1.7.0 shape nodes + 2 v1.8.0 curve nodes + 4 v2.1.0 curve/path nodes + 17 v2.2.0 iterator, scatter, shape and volumetric nodes)"
     );
     for spec in specs.iter().filter(|s| s.category == NodeCategory::Mask) {
         assert_eq!(

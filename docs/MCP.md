@@ -740,7 +740,12 @@ Run a resumable render queue file headlessly. Each job names a document, out fol
 |---|---|---|---|
 | `path` | string (.glaze) | yes | Queue file (.json). |
 | `resume` | boolean | no | Reuse ok jobs from the recorded state file when their outputs are intact. Default: false. |
+| `secret` | string | no | Optional shared secret required by workers when workers is set. |
 | `state_path` | string | no | Optional state file path (default: <queue stem>.state.json next to the queue file). |
+| `tls_ca` | string | no | Optional CA/certificate PEM path local workers use to verify the coordinator (default: tls_cert). |
+| `tls_cert` | string | no | Optional TLS certificate PEM path for the local coordinator (requires tls_key). |
+| `tls_key` | string | no | Optional TLS private key PEM path for the local coordinator (requires tls_cert). |
+| `tls_server_name` | string | no | Optional TLS server name checked against the coordinator certificate. |
 | `workers` | integer | no | Optional number of local workers for a distributed run over loopback sockets; omitted runs sequentially. |
 
 ### `glaze_queue_status`
@@ -795,4 +800,4 @@ Show recorded job states of a render queue file without rendering anything. Retu
 - A single server process handles one request at a time in arrival order.
 - Node reference for tool responses: see `docs/NODES.md` (generated from the same registry).
 
-<!-- Generated with `glaze mcp-docs` (96 node types, 64 tools). -->
+<!-- Generated with `glaze mcp-docs` (116 node types, 64 tools). -->

@@ -49,6 +49,24 @@ for id in curve_paths; do
   count=$((count + 3))
 done
 
+# v2.2.0 example materials (iteration/scatter/scripting and 3D/volumetric/mesh AO).
+for id in v220_scripted_cells v220_volumetric; do
+  project="examples/materials/${id}.glaze"
+  out="examples/renders/${id}"
+  echo "== ${id} (maps ${MAP_SIZE}px, lit preview ${PREVIEW_SIZE}px)"
+  rm -rf "$out"
+  "$BIN" render "$project" \
+    --out "$out" \
+    --size "$MAP_SIZE" \
+    --bit-depth 8 \
+    --normal opengl \
+    --preview-size "$PREVIEW_SIZE"
+  cp "$out/preview_lit.png" "examples/renders/${id}_lit.png"
+  cp "$out/preview_tiled.png" "examples/renders/${id}_tiled.png"
+  "$BIN" graph "$project" --format png --output "examples/renders/${id}_graph.png"
+  count=$((count + 3))
+done
+
 # Renders for every demo node project (v0.3.0 mask/generator/shape nodes and v0.4.0 post nodes).
 for project in examples/nodes/*.glaze; do
   id="$(basename "$project" .glaze)"
