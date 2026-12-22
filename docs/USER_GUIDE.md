@@ -16,7 +16,7 @@ From source: install a stable Rust toolchain, then `cargo build --release -p gla
 
 ## 2. Core concepts
 
-- **Project (`.glaze`)** — UTF-8 JSON at format version 3. Contains nodes, typed connections, an optional layer stack and optional saved groups. See [FORMAT.md](FORMAT.md).
+- **Project (`.glaze`)** — UTF-8 JSON at format version 4. Contains nodes, typed connections, an optional layer stack and optional saved groups. See [FORMAT.md](FORMAT.md).
 - **Node graph** — sources (generators, noise, gradients) feed masks, filters, blend and post nodes ending in `material` or `pbr_*` output markers. Ports are `gray` or `color`; gray may feed color, color may not feed gray.
 - **Layer stack** — each layer references its own `material` node and blends over the base material with a mode, opacity and optional mask.
 - **Groups** — reusable subgraphs with exposed ports and parameters. See [GROUPS.md](GROUPS.md).
@@ -116,7 +116,7 @@ Each job has a stable `id`; `--resume` reuses an `ok` job from `batch-report.jso
 glaze migrate examples/migrations/brick_wall_v1.glaze --out upgraded.glaze --json
 ```
 
-v1 and v2 files load losslessly and upgrade to v3 on save. See [MIGRATION.md](MIGRATION.md) and the guarantee in [FORMAT.md](FORMAT.md).
+v1, v2 and v3 files load losslessly and upgrade to v4 on save. See [MIGRATION.md](MIGRATION.md) and the guarantee in [FORMAT.md](FORMAT.md).
 
 ## 9. Performance and benchmarks
 
@@ -351,3 +351,56 @@ CLI run `glaze layer flatten <file> [--out FILE] [--json]`; from MCP call
 `glaze_flatten_layers`. The embedded stack lives in the node's `stack` parameter and is
 limited to 4,000,000 characters. Animation tracks are cleared when the stack is flattened
 (the CLI reports `animation_cleared`), because they refer to replaced nodes.
+
+
+## 20. Cross-project packs, nested group editing and the render queue (v2.0.0)
+
+### Packs with plugins and enable/disable
+
+A `glaze-pack` v2 folder can carry material presets, group presets, node presets and
+declarative plugin specs together. Install one with `glaze packs install <dir> --library
+.glaze-library` or the editor **Packs > Install folder...**. Each pack card shows an
+`enabled` or `disabled` badge, **Enable** (`play-16`) / **Disable** (`stop-16`) buttons
+and a **Plugin specs** section (`plug-16`). Disabling keeps the pack installed but stops
+loading its plugin nodes; enabling loads them again. When the registry changes, new
+projects can use the pack's plugin nodes. See [PACKS.md](PACKS.md).
+
+Bad packs (missing files, unknown fields, bad plugin specs, a v1 manifest with plugins) or
+packs whose plugin/node ids conflict with another installed pack are rejected with a clear
+message and nothing changes. CLI: `glaze packs list|install|enable|disable|remove`; MCP:
+`glaze_enable_pack`, `glaze_disable_pack`.
+
+### Editing inside a group
+
+Open the **Groups** tab. The first group instance opens in its nested graph view, and
+the panel shows a **Nested graph editing** banner with **Back** (`chevron-left-16`), a
+name field (press Enter or click away to rename), **Dissolve** (`trash-16`) and the
+definition's controls. Inside the nested graph you can add, move, connect, disconnect and
+delete nodes, edit parameters, and create a group from selected nested nodes. Exposed
+ports can be ticked or unticked, renamed, reordered with the up/down buttons
+(`chevron-up-16`/`chevron-down-16`) and hidden with `x-16`. **Dissolve** flattens every
+instance of the group into plain nodes and removes the definition in one undo step.
+Grouped projects save as `.glaze` format v4 and reopen without loss. CLI: `glaze groups
+rename|expose|unexpose|reorder|dissolve`; MCP: `glaze_edit_group`. See [GROUPS.md](GROUPS.md).
+
+### Running the render queue
+
+Click the **Queue** toolbar tab (`--view queue`). The Render queue panel loads
+`examples/queue/jobs.json` by default (`--queue-file FILE` or `GLAZE_QUEUE_FILE` to
+choose another). Set the queue file, tick **Resume ok jobs** to reuse intact finished
+jobs, press **Load** to read the queue and its recorded state, **Start** (`play-16`) to
+run headlessly in a worker thread, or **Stop** (`stop-16`) to let the current job finish
+and cancel the rest. The job table shows ID, document, size, target/format and a status
+badge (`ok`, `failed`, `cancelled`, `running`, `pending`); the summary card shows totals,
+wall/export milliseconds, output bytes and per-job files. The same work is available as
+`glaze queue run <file> [--resume] [--progress]` and `glaze queue status <file>`, and via
+MCP `glaze_queue_run`/`glaze_queue_status`. See [BATCH.md](BATCH.md).
+
+### v2.0.0 limits
+
+- No hardware GPU was available; all measured v2.0.0 numbers come from the software Vulkan
+  VM `p025s2ywg0` (llvmpipe on CPU). The queue and CLI paths are CPU-only.
+- The queue runs sequentially in one process; there is no distributed queue server or
+  worker registry.
+- Disabled packs stay on disk; disabling removes plugin specs from the registry but does
+  not rewrite existing projects. Conflicts are checked against other installed packs.

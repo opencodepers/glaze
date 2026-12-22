@@ -50,6 +50,7 @@ pub mod noise;
 pub mod packs;
 pub mod plugins;
 pub mod presets;
+pub mod queue;
 pub mod reuse;
 pub mod tile;
 

@@ -69,14 +69,14 @@ enum Command {
         /// Project file (.glaze)
         file: PathBuf,
     },
-    /// Migrate a v1 or v2 .glaze project losslessly to format v3
+    /// Migrate a v1, v2 or v3 .glaze project losslessly to format v4
     Migrate {
         /// Project file (.glaze)
         file: PathBuf,
-        /// Write the migrated format v3 project here
+        /// Write the migrated format v4 project here
         #[arg(long)]
         out: Option<PathBuf>,
-        /// Overwrite the input file with format v3
+        /// Overwrite the input file with format v4
         #[arg(long)]
         in_place: bool,
         /// Print JSON summary
@@ -131,6 +131,10 @@ enum Command {
     Groups(GroupsArgs),
     /// Install, list and remove material/node preset packs, and apply node or material presets
     Pack(PacksArgs),
+    /// Install, list, enable, disable and remove cross-project plugin packs
+    Packs(PacksAltArgs),
+    /// Run, inspect and validate a resumable batch render queue
+    Queue(QueueArgs),
     /// List built-in material presets or write them to a folder
     Presets {
         /// Write every preset .glaze file into this folder
@@ -477,6 +481,104 @@ enum GroupsCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Rename a group definition
+    Rename {
+        /// Project file (.glaze)
+        file: PathBuf,
+        /// Group definition id
+        group: String,
+        /// New display name
+        #[arg(long)]
+        name: String,
+        /// New description
+        #[arg(long)]
+        description: Option<String>,
+        /// Output .glaze file (default: overwrite the input file)
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Expose an internal port of a group definition as an input or output
+    Expose {
+        /// Project file (.glaze)
+        file: PathBuf,
+        /// Group definition id
+        group: String,
+        /// Internal node id inside the group
+        #[arg(long)]
+        node: String,
+        /// Internal port name
+        #[arg(long)]
+        port: String,
+        /// Expose as an output instead of an input
+        #[arg(long)]
+        output: bool,
+        /// Exposed port name (default: internal port name, made unique)
+        #[arg(long)]
+        name: Option<String>,
+        /// Output .glaze file (default: overwrite the input file)
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Remove an exposed input or output from a group definition
+    Unexpose {
+        /// Project file (.glaze)
+        file: PathBuf,
+        /// Group definition id
+        group: String,
+        /// Exposed port name
+        #[arg(long)]
+        name: String,
+        /// Target the exposed outputs instead of inputs
+        #[arg(long)]
+        output: bool,
+        /// Output .glaze file (default: overwrite the input file)
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Move an exposed input or output to a new position in its list
+    Reorder {
+        /// Project file (.glaze)
+        file: PathBuf,
+        /// Group definition id
+        group: String,
+        /// Exposed port name
+        #[arg(long)]
+        name: String,
+        /// New zero-based position
+        #[arg(long)]
+        index: usize,
+        /// Target the exposed outputs instead of inputs
+        #[arg(long)]
+        output: bool,
+        /// Output .glaze file (default: overwrite the input file)
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Dissolve a group definition: flatten its instances and remove the definition
+    Dissolve {
+        /// Project file (.glaze)
+        file: PathBuf,
+        /// Group definition id
+        group: String,
+        /// Output .glaze file (default: overwrite the input file)
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Args)]
@@ -599,6 +701,117 @@ enum PacksCommand {
         /// Library cache folder
         #[arg(long)]
         library: Option<PathBuf>,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Args)]
+struct PacksAltArgs {
+    #[command(subcommand)]
+    command: PacksAltCommand,
+}
+
+#[derive(Subcommand)]
+#[command(rename_all = "kebab-case")]
+enum PacksAltCommand {
+    /// Install a pack folder (materials, groups, node presets and plugin specs)
+    Install {
+        /// Pack folder containing pack.json
+        pack: PathBuf,
+        /// Library cache folder (default: --library, GLAZE_LIBRARY_DIR, .glaze-library)
+        #[arg(long)]
+        library: Option<PathBuf>,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// List installed packs with their enabled state and entries
+    List {
+        /// Library cache folder
+        #[arg(long)]
+        library: Option<PathBuf>,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Enable an installed pack (its plugin specs load into the registry)
+    Enable {
+        /// Pack id
+        id: String,
+        /// Library cache folder
+        #[arg(long)]
+        library: Option<PathBuf>,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Disable an installed pack without removing it
+    Disable {
+        /// Pack id
+        id: String,
+        /// Library cache folder
+        #[arg(long)]
+        library: Option<PathBuf>,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Remove an installed pack by id
+    Remove {
+        /// Pack id
+        id: String,
+        /// Library cache folder
+        #[arg(long)]
+        library: Option<PathBuf>,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Args)]
+struct QueueArgs {
+    #[command(subcommand)]
+    command: QueueCommand,
+}
+
+#[derive(Subcommand)]
+#[command(rename_all = "kebab-case")]
+enum QueueCommand {
+    /// Run a queue file headlessly (resumable with --resume)
+    Run {
+        /// Queue file (.json)
+        file: PathBuf,
+        /// Reuse ok jobs from the recorded state file when their outputs are intact
+        #[arg(long)]
+        resume: bool,
+        /// Print start/done progress lines for each job
+        #[arg(long)]
+        progress: bool,
+        /// State file path (default: <queue stem>.state.json next to the queue file)
+        #[arg(long)]
+        state: Option<PathBuf>,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show recorded job states of a queue file
+    Status {
+        /// Queue file (.json)
+        file: PathBuf,
+        /// State file path
+        #[arg(long)]
+        state: Option<PathBuf>,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Validate a queue file without rendering
+    Validate {
+        /// Queue file (.json)
+        file: PathBuf,
         /// Print JSON
         #[arg(long)]
         json: bool,
@@ -1064,6 +1277,8 @@ fn run(command: Command) -> Result<i32> {
         Command::Plugins(args) => cmd_plugins(args),
         Command::Groups(args) => cmd_groups(args),
         Command::Pack(args) => cmd_packs(args),
+        Command::Packs(args) => cmd_packs_alt(args),
+        Command::Queue(args) => cmd_queue(args),
         Command::Presets { write, json } => cmd_presets(write, json),
         Command::Eval {
             file,
@@ -3013,6 +3228,188 @@ fn cmd_groups(args: GroupsArgs) -> Result<i32> {
             );
             Ok(0)
         }
+        GroupsCommand::Rename {
+            file,
+            group,
+            name,
+            description,
+            out,
+            json,
+        } => {
+            let mut project = load_validated(&file)?;
+            glaze_core::groups::rename_group(&mut project, &group, &name, description.as_deref())?;
+            let dest = out.unwrap_or_else(|| file.clone());
+            save_project(&dest, &project)?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "group": group,
+                        "name": name,
+                        "out": dest.display().to_string()
+                    }))
+                    .unwrap()
+                );
+            } else {
+                println!(
+                    "Renamed group '{}' to '{}'; saved {}",
+                    group,
+                    name,
+                    dest.display()
+                );
+            }
+            Ok(0)
+        }
+        GroupsCommand::Expose {
+            file,
+            group,
+            node,
+            port,
+            output,
+            name,
+            out,
+            json,
+        } => {
+            let mut project = load_validated(&file)?;
+            let exposed = glaze_core::groups::expose_port(
+                &mut project,
+                &group,
+                !output,
+                &node,
+                &port,
+                name.as_deref(),
+            )?;
+            let dest = out.unwrap_or_else(|| file.clone());
+            save_project(&dest, &project)?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "group": group,
+                        "node": node,
+                        "port": port,
+                        "direction": if output { "output" } else { "input" },
+                        "exposed_as": exposed,
+                        "out": dest.display().to_string()
+                    }))
+                    .unwrap()
+                );
+            } else {
+                println!(
+                    "Exposed {} port '{}.{}' on group '{}' as '{}'; saved {}",
+                    if output { "output" } else { "input" },
+                    node,
+                    port,
+                    group,
+                    exposed,
+                    dest.display()
+                );
+            }
+            Ok(0)
+        }
+        GroupsCommand::Unexpose {
+            file,
+            group,
+            name,
+            output,
+            out,
+            json,
+        } => {
+            let mut project = load_validated(&file)?;
+            glaze_core::groups::unexpose_port(&mut project, &group, !output, &name)?;
+            let dest = out.unwrap_or_else(|| file.clone());
+            save_project(&dest, &project)?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "group": group,
+                        "direction": if output { "output" } else { "input" },
+                        "exposed_as": name,
+                        "out": dest.display().to_string()
+                    }))
+                    .unwrap()
+                );
+            } else {
+                println!(
+                    "Removed exposed {} '{}' from group '{}'; saved {}",
+                    if output { "output" } else { "input" },
+                    name,
+                    group,
+                    dest.display()
+                );
+            }
+            Ok(0)
+        }
+        GroupsCommand::Reorder {
+            file,
+            group,
+            name,
+            index,
+            output,
+            out,
+            json,
+        } => {
+            let mut project = load_validated(&file)?;
+            glaze_core::groups::reorder_exposed_ports(&mut project, &group, !output, &name, index)?;
+            let dest = out.unwrap_or_else(|| file.clone());
+            save_project(&dest, &project)?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "group": group,
+                        "direction": if output { "output" } else { "input" },
+                        "exposed_as": name,
+                        "index": index,
+                        "out": dest.display().to_string()
+                    }))
+                    .unwrap()
+                );
+            } else {
+                println!(
+                    "Moved exposed {} '{}' to index {} on group '{}'; saved {}",
+                    if output { "output" } else { "input" },
+                    name,
+                    index,
+                    group,
+                    dest.display()
+                );
+            }
+            Ok(0)
+        }
+        GroupsCommand::Dissolve {
+            file,
+            group,
+            out,
+            json,
+        } => {
+            let mut project = load_validated(&file)?;
+            let ids = glaze_core::groups::dissolve_group(&mut project, &group)?;
+            let dest = out.unwrap_or_else(|| file.clone());
+            save_project(&dest, &project)?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "group": group,
+                        "plain_nodes": ids,
+                        "groups_remaining": project.groups.len(),
+                        "out": dest.display().to_string()
+                    }))
+                    .unwrap()
+                );
+            } else {
+                println!(
+                    "Dissolved group '{}': {} plain node(s), {} group definition(s) remaining; saved {}",
+                    group,
+                    ids.len(),
+                    project.groups.len(),
+                    dest.display()
+                );
+            }
+            Ok(0)
+        }
     }
 }
 
@@ -3302,6 +3699,268 @@ fn cmd_packs(args: PacksArgs) -> Result<i32> {
                     pack_id,
                     material_id,
                     out.display()
+                );
+            }
+            Ok(0)
+        }
+    }
+}
+
+fn cmd_packs_alt(args: PacksAltArgs) -> Result<i32> {
+    match args.command {
+        PacksAltCommand::List { library, json } => {
+            let dir = library::resolve_library_dir(library.as_deref());
+            let packs = glaze_core::packs::list_packs(&dir)?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "library": dir.display().to_string(),
+                        "packs": packs
+                    }))
+                    .unwrap()
+                );
+                return Ok(0);
+            }
+            if packs.is_empty() {
+                println!(
+                    "No packs installed in {}. Install one with `glaze packs install <dir>`.",
+                    dir.display()
+                );
+                return Ok(0);
+            }
+            for pack in &packs {
+                println!(
+                    "{}  {}  [{}]  - {} material(s), {} group preset(s), {} node preset(s), {} plugin(s)  ({})",
+                    pack.id,
+                    pack.name,
+                    if pack.enabled { "enabled" } else { "disabled" },
+                    pack.materials.len(),
+                    pack.groups.len(),
+                    pack.node_presets.len(),
+                    pack.plugins.len(),
+                    pack.path
+                );
+                for line in glaze_core::packs::pack_entries(pack) {
+                    println!("  {line}");
+                }
+            }
+            Ok(0)
+        }
+        PacksAltCommand::Install {
+            pack,
+            library,
+            json,
+        } => {
+            let dir = library::resolve_library_dir(library.as_deref());
+            let installed = glaze_core::packs::install_pack(&pack, &dir)?;
+            glaze_core::plugins::reload_active_plugins_for_library(&dir);
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "installed": true,
+                        "library": dir.display().to_string(),
+                        "pack": installed
+                    }))
+                    .unwrap()
+                );
+            } else {
+                println!(
+                    "Installed pack '{}' ({} material(s), {} group preset(s), {} node preset(s), {} plugin(s)) into {}",
+                    installed.id,
+                    installed.materials.len(),
+                    installed.groups.len(),
+                    installed.node_presets.len(),
+                    installed.plugins.len(),
+                    installed.path
+                );
+            }
+            Ok(0)
+        }
+        PacksAltCommand::Enable { id, library, json } => {
+            let dir = library::resolve_library_dir(library.as_deref());
+            let pack = glaze_core::packs::set_pack_enabled(&dir, &id, true)?;
+            glaze_core::plugins::reload_active_plugins_for_library(&dir);
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "enabled": true,
+                        "pack": pack
+                    }))
+                    .unwrap()
+                );
+            } else {
+                println!("Enabled pack '{}'", pack.id);
+            }
+            Ok(0)
+        }
+        PacksAltCommand::Disable { id, library, json } => {
+            let dir = library::resolve_library_dir(library.as_deref());
+            let pack = glaze_core::packs::set_pack_enabled(&dir, &id, false)?;
+            glaze_core::plugins::reload_active_plugins_for_library(&dir);
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "enabled": false,
+                        "pack": pack
+                    }))
+                    .unwrap()
+                );
+            } else {
+                println!("Disabled pack '{}'", pack.id);
+            }
+            Ok(0)
+        }
+        PacksAltCommand::Remove { id, library, json } => {
+            let dir = library::resolve_library_dir(library.as_deref());
+            let removed = glaze_core::packs::remove_pack(&dir, &id)?;
+            glaze_core::plugins::reload_active_plugins_for_library(&dir);
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "removed": true,
+                        "pack": removed.id
+                    }))
+                    .unwrap()
+                );
+            } else {
+                println!("Removed pack '{}' from {}", removed.id, dir.display());
+            }
+            Ok(0)
+        }
+    }
+}
+
+fn cmd_queue(args: QueueArgs) -> Result<i32> {
+    match args.command {
+        QueueCommand::Run {
+            file,
+            resume,
+            progress,
+            state,
+            json,
+        } => {
+            let cb: Option<Arc<dyn Fn(glaze_core::queue::QueueProgress) + Send + Sync>> =
+                if progress {
+                    let json_progress = json;
+                    Some(Arc::new(move |event| match event {
+                        glaze_core::queue::QueueProgress::Started { index, total, id } => {
+                            if json_progress {
+                                eprintln!("[start {}/{total}] {id}", index + 1);
+                            } else {
+                                println!("[start {}/{total}] {id}", index + 1);
+                            }
+                        }
+                        glaze_core::queue::QueueProgress::Finished {
+                            index,
+                            total,
+                            id,
+                            status,
+                        } => {
+                            if json_progress {
+                                eprintln!("[done {}/{total}] {id} ({status})", index + 1);
+                            } else {
+                                println!("[done {}/{total}] {id} ({status})", index + 1);
+                            }
+                        }
+                    }))
+                } else {
+                    None
+                };
+            let summary =
+                glaze_core::queue::run_queue_file(&file, state.as_deref(), resume, None, cb)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&summary).unwrap());
+                return Ok(summary.exit_code());
+            }
+            for job in &summary.jobs {
+                match job.status.as_str() {
+                    "ok" => println!(
+                        "[ok{}] {}: {} {} at {} px, {} file(s), {} bytes -> {}",
+                        if job.resumed { "/resumed" } else { "" },
+                        job.id,
+                        job.target,
+                        job.format,
+                        job.size,
+                        job.files.len(),
+                        job.output_bytes,
+                        job.out
+                    ),
+                    "failed" => println!(
+                        "[failed] {}: {}",
+                        job.id,
+                        job.error.as_deref().unwrap_or("unknown error")
+                    ),
+                    other => println!(
+                        "[{other}] {}: {}",
+                        job.id,
+                        job.error.as_deref().unwrap_or("not run")
+                    ),
+                }
+            }
+            println!(
+                "Queue finished: {} ok, {} failed, {} cancelled, {} pending, {} total; {} resumed; wall {} ms; output {} bytes.",
+                summary.ok,
+                summary.failed,
+                summary.cancelled,
+                summary.pending,
+                summary.total_jobs,
+                summary.resumed,
+                summary.total_wall_ms,
+                summary.total_output_bytes
+            );
+            println!("State: {}", summary.state_file);
+            Ok(summary.exit_code())
+        }
+        QueueCommand::Status { file, state, json } => {
+            let status = glaze_core::queue::queue_status(&file, state.as_deref())?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&status).unwrap());
+                return Ok(0);
+            }
+            println!(
+                "Queue {}: {} job(s), {} ok, {} failed, {} cancelled, {} pending; state {}",
+                status.queue_file,
+                status.total_jobs,
+                status.ok,
+                status.failed,
+                status.cancelled,
+                status.pending,
+                if status.has_state {
+                    status.state_file.as_str()
+                } else {
+                    "(not run yet)"
+                }
+            );
+            for job in &status.jobs {
+                println!(
+                    "  [{}] {}: {} {} at {} px -> {}",
+                    job.status, job.id, job.target, job.format, job.size, job.out
+                );
+            }
+            Ok(0)
+        }
+        QueueCommand::Validate { file, json } => {
+            let queue = glaze_core::queue::load_queue_file(&file)?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "valid": true,
+                        "queue_file": file.display().to_string(),
+                        "jobs": queue.jobs.len()
+                    }))
+                    .unwrap()
+                );
+            } else {
+                println!(
+                    "VALID queue file '{}': {} job(s), no issues.",
+                    file.display(),
+                    queue.jobs.len()
                 );
             }
             Ok(0)

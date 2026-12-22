@@ -123,7 +123,7 @@ fn stdio_server_speaks_jsonrpc_and_runs_tools() {
     assert!(init["result"]["capabilities"]["tools"].is_object());
 
     let tools = by_id(2)["result"]["tools"].as_array().unwrap().clone();
-    assert_eq!(tools.len(), 58, "MCP tool count");
+    assert_eq!(tools.len(), 63, "MCP tool count");
     let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
     for required in [
         "glaze_list_nodes",
@@ -474,7 +474,7 @@ fn mcp_validates_plugins_and_creates_and_expands_groups() {
     assert!(grouped.exists());
     let read = tool_result_text(by_id(6));
     assert_eq!(read["valid"], true, "{read}");
-    assert_eq!(read["project"]["version"], 3);
+    assert_eq!(read["project"]["version"], 4);
     assert_eq!(read["project"]["groups"].as_array().unwrap().len(), 1);
     let expanded = tool_result_text(by_id(7));
     assert_eq!(expanded["saved"], true, "{expanded}");
@@ -623,7 +623,7 @@ fn mcp_scans_lists_gets_and_creates_from_library() {
     assert!(out_project.is_file());
     let saved: Value =
         serde_json::from_str(&std::fs::read_to_string(&out_project).unwrap()).unwrap();
-    assert_eq!(saved["version"], 3);
+    assert_eq!(saved["version"], 4);
     assert!(!saved["nodes"].as_array().unwrap().is_empty());
 
     assert_eq!(
@@ -634,4 +634,137 @@ fn mcp_scans_lists_gets_and_creates_from_library() {
     let missing_text = by_id(7)["result"]["content"][0]["text"].as_str().unwrap();
     assert!(missing_text.contains("does not exist"), "{missing_text}");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn mcp_v200_pack_group_and_queue_tools_work_end_to_end() {
+    let dir: PathBuf = std::env::temp_dir().join(format!("glaze-mcp-v200-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("docs")).unwrap();
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let studio = root.join("examples/packs/studio");
+    let lib = dir.join("lib");
+    let project = dir.join("terrain.glaze");
+    std::fs::copy(
+        root.join("examples/materials/marble.glaze"),
+        dir.join("docs/marble.glaze"),
+    )
+    .unwrap();
+    let queue_path = dir.join("jobs.json");
+    std::fs::write(
+        &queue_path,
+        r#"{"format":"glaze-queue","version":1,"jobs":[{"id":"one","document":"docs/marble.glaze","out":"out/one","target":"generic","format":"png8","size":64,"maps":["basecolor"]}]}"#,
+    )
+    .unwrap();
+    let s = |p: &PathBuf| p.to_string_lossy().to_string();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_glaze-mcp"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn glaze-mcp");
+    {
+        let stdin = child.stdin.as_mut().unwrap();
+        send(
+            stdin,
+            &json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}),
+        );
+        send(
+            stdin,
+            &json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+        );
+        send(
+            stdin,
+            &json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}),
+        );
+        send(
+            stdin,
+            &json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"glaze_install_pack","arguments":{"path":s(&studio),"library_dir":s(&lib)}}}),
+        );
+        send(
+            stdin,
+            &json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"glaze_list_packs","arguments":{"library_dir":s(&lib)}}}),
+        );
+        send(
+            stdin,
+            &json!({"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"glaze_disable_pack","arguments":{"id":"studio","library_dir":s(&lib)}}}),
+        );
+        send(
+            stdin,
+            &json!({"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"glaze_enable_pack","arguments":{"id":"studio","library_dir":s(&lib)}}}),
+        );
+        send(
+            stdin,
+            &json!({"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"glaze_create_project","arguments":{"path":s(&project),"preset":"terrain_material","resolution":64}}}),
+        );
+        send(
+            stdin,
+            &json!({"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"glaze_edit_group","arguments":{"path":s(&project),"group":"stone_base","action":"rename","name":"Stone Renamed","description":"renamed via MCP"}}}),
+        );
+        send(
+            stdin,
+            &json!({"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"glaze_queue_run","arguments":{"path":s(&queue_path)}}}),
+        );
+        send(
+            stdin,
+            &json!({"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"glaze_queue_status","arguments":{"path":s(&queue_path)}}}),
+        );
+    }
+    let output = child.wait_with_output().expect("wait for server");
+    assert!(
+        output.status.success(),
+        "server exited non-zero: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let responses: Vec<Value> = stdout
+        .lines()
+        .map(|l| serde_json::from_str(l).expect("each stdout line is JSON"))
+        .collect();
+    let by_id = |id: u64| {
+        responses
+            .iter()
+            .find(|r| r["id"] == id)
+            .unwrap_or_else(|| panic!("no response id {id}: {stdout}"))
+    };
+
+    let tools = by_id(2)["result"]["tools"].as_array().unwrap().clone();
+    assert_eq!(tools.len(), 63, "MCP tool count");
+    let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
+    for required in [
+        "glaze_enable_pack",
+        "glaze_disable_pack",
+        "glaze_edit_group",
+        "glaze_queue_run",
+        "glaze_queue_status",
+    ] {
+        assert!(names.contains(&required), "missing tool {required}");
+    }
+
+    let installed = tool_result_text(by_id(3));
+    assert_eq!(installed["installed"], true, "{installed}");
+    assert_eq!(installed["pack"]["id"], "studio");
+    assert_eq!(installed["pack"]["plugins"][0]["id"], "studio_tiles");
+    let listed = tool_result_text(by_id(4));
+    assert_eq!(listed["packs"].as_array().unwrap().len(), 1);
+    assert_eq!(listed["packs"][0]["enabled"], true);
+    let disabled = tool_result_text(by_id(5));
+    assert_eq!(disabled["enabled"], false);
+    assert_eq!(disabled["pack"]["enabled"], false);
+    let enabled = tool_result_text(by_id(6));
+    assert_eq!(enabled["enabled"], true);
+
+    let renamed = tool_result_text(by_id(8));
+    assert_eq!(renamed["valid"], true, "{renamed}");
+    assert_eq!(renamed["action"], "rename");
+    assert_eq!(renamed["group"]["name"], "Stone Renamed");
+    assert_eq!(renamed["group"]["description"], "renamed via MCP");
+    assert!(project.is_file());
+
+    let ran = tool_result_text(by_id(9));
+    assert_eq!(ran["ok"], 1, "{ran}");
+    assert_eq!(ran["exit_code"], 0);
+    assert!(ran["total_output_bytes"].as_u64().unwrap() > 0);
+    let status = tool_result_text(by_id(10));
+    assert_eq!(status["jobs"][0]["status"], "ok");
 }

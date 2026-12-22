@@ -87,7 +87,7 @@ fn group_round_trip_is_lossless_and_evaluates_identically() {
     let path = dir.join("group.glaze");
     save_project(&path, &p).unwrap();
     let reloaded = load_project(&path).unwrap();
-    assert_eq!(reloaded.version, 3);
+    assert_eq!(reloaded.version, 4);
     assert_eq!(reloaded.groups, p.groups);
     assert_eq!(
         reloaded
@@ -190,13 +190,13 @@ fn v2_project_migrates_losslessly_to_v3() {
       "layers":[]
     }"#;
     let p = parse_project_str(text).unwrap();
-    assert_eq!(p.version, 3);
+    assert_eq!(p.version, 4);
     assert!(p.groups.is_empty());
     assert_eq!(p.nodes.len(), 2);
     assert!(p.validate().is_empty(), "{:?}", p.validate());
     // Round trip through v3 serialization and load.
     let saved = serde_json::to_string_pretty(&p).unwrap();
-    assert!(saved.contains("\"version\": 3"));
+    assert!(saved.contains("\"version\": 4"));
     let again = parse_project_str(&saved).unwrap();
     assert_eq!(again, p);
     // Every v2 example test project loads.
@@ -208,7 +208,7 @@ fn v2_project_migrates_losslessly_to_v3() {
     ] {
         let path = format!("../../examples/materials/{name}.glaze");
         let proj = load_project(&path).unwrap();
-        assert_eq!(proj.version, 3, "{name}");
+        assert_eq!(proj.version, 4, "{name}");
         assert!(proj.validate().is_empty(), "{name}: {:?}", proj.validate());
     }
 }
@@ -457,7 +457,7 @@ fn plugin_node_renders_same_map_twice_byte_identically() {
 #[test]
 fn terrain_preset_uses_group_twice_and_evaluates() {
     let p = glaze_core::presets::load_preset("terrain_material").unwrap();
-    assert_eq!(p.version, 3);
+    assert_eq!(p.version, 4);
     let group_nodes: Vec<_> = p.nodes.iter().filter(|n| n.node_type == "group").collect();
     assert_eq!(group_nodes.len(), 2);
     assert!(p.groups.iter().any(|g| g.id == "stone_base"));

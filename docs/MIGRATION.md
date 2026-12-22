@@ -62,3 +62,30 @@ The manifests differ only in the output paths; the per-file `fnv1a64` hashes are
 - Migration upgrades the format only. Plugin nodes still need their declarative plugin installed; a missing plugin remains a validation error after migration.
 - Unknown fields, unknown node types and invalid parameter values are rejected rather than guessed.
 - Migration does not bundle thumbnails, library ratings or batch logs.
+
+
+## v3 -> v4 (v2.0.0)
+
+Format v4 adds nested exposed group parameters: exposed parameters may target group
+instances inside a definition and are forwarded through expansion. It is the only format
+change in v2.0.0.
+
+- **Load and save.** `parse_project_str` and `load_project` accept versions 1, 2, 3 and 4.
+  A v3 file migrates in memory to v4 without changing nodes, parameters, positions,
+  connections, layers, group definitions, exposed ports or direct-target exposed
+  parameters; the next save writes `"version": 4`. `migrate_project_str` reports
+  `from_version` 1, 2 or 3 and writes v4.
+- **CLI.** `glaze migrate <file> [--out FILE] [--json]` converts any v1-v3 fixture to v4
+  and prints `from_version`, `to_version` (4) and `migrated`. `glaze validate` checks the
+  v4 nested-target rule.
+- **Fixtures.** `examples/migrations/brick_wall_v1.glaze`, `painted_metal_v2.glaze`,
+  `brick_wall_v3.glaze` and `painted_metal_v3.glaze` stay at their original versions and
+  load losslessly; `crates/glaze-core/tests/v100_format.rs` checks that they lift to the
+  v4 canonical form and render byte-identically at 64 px.
+- **Lossless proof.** v1 and v2 fixtures render to the same hashes before and after
+  migration; the v3 fixture's v4 canonical text equals the v3 text with only the version
+  field changed; nested group save/reopen equality is checked in
+  `crates/glaze-core/tests/v200_features.rs`.
+- **Rollback.** Older builds reject a v4 file with `E_VERSION` and the upgrade message; to
+  go back to a v3 build, replace `"version": 4` with `"version": 3` only when no exposed
+  parameter targets a nested group instance.

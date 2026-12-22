@@ -40,7 +40,7 @@ pub const PROTOCOL_VERSION: &str = "2024-11-05";
 /// Server name reported in `initialize`.
 pub const SERVER_NAME: &str = "glaze";
 /// Number of tools exposed through `tools/list`.
-pub const TOOL_COUNT: usize = 58;
+pub const TOOL_COUNT: usize = 63;
 
 /// Run the stdio JSON-RPC loop until stdin closes.
 pub fn serve_stdio() -> std::io::Result<()> {
@@ -584,12 +584,12 @@ pub fn tool_definitions() -> Vec<Json> {
     );
     add(
         "glaze_list_packs",
-        "List installed preset packs under <library_dir>/packs with their material and node preset entries. Packs are installed with glaze_install_pack; the bundled starter pack can be installed without a path.",
+        "List installed packs under <library_dir>/packs with their enabled state, material presets, group presets, node presets and plugin specs. Packs are installed with glaze_install_pack; the bundled starter pack can be installed without a path.",
         schema(json!({"library_dir": {"type": "string", "description": "Library folder; defaults to GLAZE_LIBRARY_DIR or .glaze-library."}}), &[]),
     );
     add(
         "glaze_install_pack",
-        "Install a pack folder (pack.json plus material .glaze projects) into <library_dir>/packs/<pack-id>, or install the bundled starter pack when path is omitted. Validates every material and node preset and replaces an existing pack with the same id.",
+        "Install a pack folder (pack.json plus material projects, group presets, node presets and plugin specs) into <library_dir>/packs/<pack-id>, or install the bundled starter pack when path is omitted. Validates every entry, rejects bad or conflicting packs with a reason and replaces an existing pack with the same id.",
         schema(json!({
             "path": {"type": "string", "description": "Pack folder containing pack.json; omit to install the bundled starter pack."},
             "library_dir": {"type": "string", "description": "Library folder; defaults to GLAZE_LIBRARY_DIR or .glaze-library."}
@@ -777,6 +777,57 @@ pub fn tool_definitions() -> Vec<Json> {
             "path": path,
             "out_path": {"type": "string", "description": "Optional output .glaze path (default: overwrite the input)."},
             "overwrite": {"type": "boolean", "default": false, "description": "Allow replacing an existing out_path."}
+        }), &["path"]),
+    );
+    add(
+        "glaze_enable_pack",
+        "Enable an installed pack. Its plugin specs load into the active plugin registry; disabled packs stay installed but their plugins do not load.",
+        schema(json!({
+            "id": {"type": "string", "description": "Installed pack id."},
+            "library_dir": {"type": "string", "description": "Library folder; defaults to GLAZE_LIBRARY_DIR or .glaze-library."}
+        }), &["id"]),
+    );
+    add(
+        "glaze_disable_pack",
+        "Disable an installed pack without removing it. Its plugin specs stop loading into the active plugin registry; materials, groups and node presets stay on disk.",
+        schema(json!({
+            "id": {"type": "string", "description": "Installed pack id."},
+            "library_dir": {"type": "string", "description": "Library folder; defaults to GLAZE_LIBRARY_DIR or .glaze-library."}
+        }), &["id"]),
+    );
+    add(
+        "glaze_edit_group",
+        "Free-form group editing: rename a group definition, expose or unexpose an internal port as a group input or output, reorder an exposed port, or dissolve the group (flatten its instances and remove the definition). Writes the project (or out_path) and returns the updated group.",
+        schema(json!({
+            "path": path,
+            "group": {"type": "string", "description": "Group definition id."},
+            "action": {"type": "string", "enum": ["rename", "expose", "unexpose", "reorder", "dissolve"], "description": "Edit action."},
+            "name": {"type": "string", "description": "New group name for rename."},
+            "description": {"type": "string", "description": "Optional new description for rename."},
+            "node": {"type": "string", "description": "Internal node id for expose."},
+            "port": {"type": "string", "description": "Internal port name for expose."},
+            "output": {"type": "boolean", "default": false, "description": "Target exposed outputs instead of inputs (expose/unexpose/reorder)."},
+            "exposed_name": {"type": "string", "description": "Exposed port name for unexpose/reorder, or the desired name for expose."},
+            "index": {"type": "integer", "minimum": 0, "description": "New zero-based position for reorder."},
+            "out_path": {"type": "string", "description": "Optional output .glaze path (default: overwrite the input)."},
+            "overwrite": {"type": "boolean", "default": false, "description": "Allow replacing an existing out_path."}
+        }), &["path", "group", "action"]),
+    );
+    add(
+        "glaze_queue_run",
+        "Run a resumable render queue file headlessly. Each job names a document, out folder, size, maps and target. The state file is written after every job; with resume=true, ok jobs whose outputs are intact are skipped. Returns a summary with per-job status, timings and output bytes.",
+        schema(json!({
+            "path": {"type": "string", "description": "Queue file (.json)."},
+            "resume": {"type": "boolean", "default": false, "description": "Reuse ok jobs from the recorded state file when their outputs are intact."},
+            "state_path": {"type": "string", "description": "Optional state file path (default: <queue stem>.state.json next to the queue file)."}
+        }), &["path"]),
+    );
+    add(
+        "glaze_queue_status",
+        "Show recorded job states of a render queue file without rendering anything. Returns counts, timings and one record per job.",
+        schema(json!({
+            "path": {"type": "string", "description": "Queue file (.json)."},
+            "state_path": {"type": "string", "description": "Optional state file path."}
         }), &["path"]),
     );
     out
@@ -1445,10 +1496,23 @@ pub fn call_tool(name: &str, args: &Json) -> Result<Json> {
                 Some(path) => glaze_core::packs::install_pack(Path::new(path), &dir)?,
                 None => glaze_core::packs::install_bundled_pack(&dir)?,
             };
+            glaze_core::plugins::reload_active_plugins_for_library(&dir);
             Ok(json!({
                 "installed": true,
                 "library_dir": dir.display().to_string(),
                 "pack": pack
+            }))
+        }
+        "glaze_enable_pack" | "glaze_disable_pack" => {
+            let dir = library_dir_from_args(args);
+            let id = arg_str(args, "id")?;
+            let enabled = name == "glaze_enable_pack";
+            let pack = glaze_core::packs::set_pack_enabled(&dir, id, enabled)?;
+            glaze_core::plugins::reload_active_plugins_for_library(&dir);
+            Ok(json!({
+                "enabled": enabled,
+                "pack": pack,
+                "library_dir": dir.display().to_string()
             }))
         }
         "glaze_export_pack" => {
@@ -1536,9 +1600,112 @@ pub fn call_tool(name: &str, args: &Json) -> Result<Json> {
         "glaze_remove_pack" => {
             let dir = library_dir_from_args(args);
             let removed = glaze_core::packs::remove_pack(&dir, arg_str(args, "id")?)?;
+            glaze_core::plugins::reload_active_plugins_for_library(&dir);
             Ok(
                 json!({"removed": true, "pack": removed.id, "library_dir": dir.display().to_string()}),
             )
+        }
+        "glaze_edit_group" => {
+            let path = PathBuf::from(arg_str(args, "path")?);
+            let group = arg_str(args, "group")?.to_string();
+            let action = arg_str(args, "action")?;
+            let out_path = opt_str(args, "out_path").map(PathBuf::from);
+            if let Some(p) = &out_path {
+                if *p != path && p.exists() && !opt_bool(args, "overwrite", false)? {
+                    return Err(GlazeError::io(format!(
+                        "'{}' already exists; pass overwrite=true to replace it",
+                        p.display()
+                    )));
+                }
+            }
+            let mut project = load_validated(&path)?;
+            let detail: Json;
+            match action {
+                "rename" => {
+                    let name = arg_str(args, "name")?;
+                    glaze_core::groups::rename_group(
+                        &mut project,
+                        &group,
+                        name,
+                        opt_str(args, "description"),
+                    )?;
+                    detail = json!({"name": name});
+                }
+                "expose" => {
+                    let is_input = !opt_bool(args, "output", false)?;
+                    let exposed = glaze_core::groups::expose_port(
+                        &mut project,
+                        &group,
+                        is_input,
+                        arg_str(args, "node")?,
+                        arg_str(args, "port")?,
+                        opt_str(args, "exposed_name"),
+                    )?;
+                    detail = json!({"exposed_as": exposed, "input": is_input});
+                }
+                "unexpose" => {
+                    let is_input = !opt_bool(args, "output", false)?;
+                    glaze_core::groups::unexpose_port(
+                        &mut project,
+                        &group,
+                        is_input,
+                        arg_str(args, "exposed_name")?,
+                    )?;
+                    detail = json!({"input": is_input});
+                }
+                "reorder" => {
+                    let is_input = !opt_bool(args, "output", false)?;
+                    let index = opt_u64(args, "index")?.ok_or_else(|| {
+                        GlazeError::usage("missing required integer argument 'index'")
+                    })? as usize;
+                    glaze_core::groups::reorder_exposed_ports(
+                        &mut project,
+                        &group,
+                        is_input,
+                        arg_str(args, "exposed_name")?,
+                        index,
+                    )?;
+                    detail = json!({"input": is_input, "index": index});
+                }
+                "dissolve" => {
+                    let ids = glaze_core::groups::dissolve_group(&mut project, &group)?;
+                    detail = json!({"plain_nodes": ids});
+                }
+                other => {
+                    return Err(GlazeError::usage(format!(
+                    "unknown action '{other}'; use rename, expose, unexpose, reorder or dissolve"
+                )))
+                }
+            }
+            let dest = out_path.unwrap_or_else(|| path.clone());
+            save_project(&dest, &project)?;
+            let def = project.groups.iter().find(|g| g.id == group);
+            let mut out = edit_result(&project);
+            out["action"] = json!(action);
+            out["group_id"] = json!(group);
+            out["detail"] = detail;
+            out["group"] = serde_json::to_value(def).unwrap_or(Json::Null);
+            out["group_count"] = json!(project.groups.len());
+            out["path"] = json!(dest.display().to_string());
+            Ok(out)
+        }
+        "glaze_queue_run" => {
+            let path = PathBuf::from(arg_str(args, "path")?);
+            let resume = opt_bool(args, "resume", false)?;
+            let state = opt_str(args, "state_path").map(PathBuf::from);
+            let summary =
+                glaze_core::queue::run_queue_file(&path, state.as_deref(), resume, None, None)?;
+            let mut value = serde_json::to_value(&summary).unwrap_or(Json::Null);
+            if let Some(obj) = value.as_object_mut() {
+                obj.insert("exit_code".to_string(), json!(summary.exit_code()));
+            }
+            Ok(value)
+        }
+        "glaze_queue_status" => {
+            let path = PathBuf::from(arg_str(args, "path")?);
+            let state = opt_str(args, "state_path").map(PathBuf::from);
+            let status = glaze_core::queue::queue_status(&path, state.as_deref())?;
+            Ok(serde_json::to_value(&status).unwrap_or(Json::Null))
         }
         "glaze_apply_node_preset" => {
             let dir = library_dir_from_args(args);

@@ -561,3 +561,90 @@ fn window_shows_library_and_batch_views() {
     assert_real_ui_screenshot(&batch_shot, 1280, 800);
     let _ = std::fs::remove_file(&batch_shot);
 }
+
+#[test]
+fn window_shows_v200_packs_queue_and_nested_groups_views() {
+    if !have_display() {
+        return;
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let lib = root.join("target/editor-packs-v200");
+    let _ = std::fs::remove_dir_all(&lib);
+    let queue_file = root.join("examples/queue/jobs.json");
+    let envs = [
+        ("GLAZE_LIBRARY_DIR", lib.to_string_lossy().to_string()),
+        ("GLAZE_QUEUE_FILE", queue_file.to_string_lossy().to_string()),
+    ];
+
+    let packs_shot = temp_out("v200-packs");
+    let stdout = run_automated_env(
+        &[
+            "--preset",
+            "brick_wall",
+            "--view",
+            "packs",
+            "--theme",
+            "dark",
+            "--size",
+            "1440x900",
+            "--screenshot",
+            packs_shot.to_str().unwrap(),
+        ],
+        &envs,
+    );
+    let fields = smoke_line(&stdout);
+    assert_eq!(fields.get("view").map(String::as_str), Some("packs"));
+    assert_eq!(fields.get("theme").map(String::as_str), Some("dark"));
+    assert_eq!(fields.get("plugin_issues").map(String::as_str), Some("0"));
+    assert_eq!(
+        fields.get("plugins").map(String::as_str),
+        Some("1"),
+        "bundled starter pack plugin loads into the registry"
+    );
+    assert_real_ui_screenshot(&packs_shot, 1440, 900);
+    let _ = std::fs::remove_file(&packs_shot);
+
+    let queue_shot = temp_out("v200-queue");
+    let stdout = run_automated_env(
+        &[
+            "--preset",
+            "brick_wall",
+            "--view",
+            "queue",
+            "--theme",
+            "light",
+            "--size",
+            "1440x900",
+            "--screenshot",
+            queue_shot.to_str().unwrap(),
+        ],
+        &envs,
+    );
+    let fields = smoke_line(&stdout);
+    assert_eq!(fields.get("view").map(String::as_str), Some("queue"));
+    assert_eq!(fields.get("valid").map(String::as_str), Some("true"));
+    assert_real_ui_screenshot(&queue_shot, 1440, 900);
+    let _ = std::fs::remove_file(&queue_shot);
+
+    let groups_shot = temp_out("v200-groups");
+    let stdout = run_automated_env(
+        &[
+            "--preset",
+            "terrain_material",
+            "--view",
+            "groups",
+            "--size",
+            "1440x900",
+            "--screenshot",
+            groups_shot.to_str().unwrap(),
+        ],
+        &envs,
+    );
+    let fields = smoke_line(&stdout);
+    assert_eq!(fields.get("view").map(String::as_str), Some("groups"));
+    assert_eq!(fields.get("valid").map(String::as_str), Some("true"));
+    assert_eq!(fields.get("groups").map(String::as_str), Some("1"));
+    assert_real_ui_screenshot(&groups_shot, 1440, 900);
+    let _ = std::fs::remove_file(&groups_shot);
+    let _ = std::fs::remove_dir_all(&lib);
+}

@@ -642,3 +642,62 @@ layer with its mask, opacity, mute/solo state and blend mode into one `baked_mat
 node with byte-identical rendered maps; the optional `baked_material` stack text is
 limited to 4,000,000 characters. See [releases/v1.9.0.md](releases/v1.9.0.md) and
 [BENCHMARKS.md](BENCHMARKS.md).
+
+
+## v2.0.0: packs, queue and free-form group commands
+
+30 top-level commands in total; existing commands keep their flags and output.
+
+### `glaze packs`
+
+```
+glaze packs install <pack-dir> [--library DIR] [--json]
+glaze packs list [--library DIR] [--json]
+glaze packs enable <id> [--library DIR] [--json]
+glaze packs disable <id> [--library DIR] [--json]
+glaze packs remove <id> [--library DIR] [--json]
+```
+
+Install, list, enable, disable and remove cross-project `glaze-pack` v2 folders carrying
+materials, group presets, node presets and plugin specs. `list` prints each pack's enabled
+state, counts, plugin specs and entry lines; `--json` returns `{ library, packs }` where
+each pack has `enabled` and `plugins`. Install rejects bad or conflicting packs with a
+clear error and non-zero exit, leaving the library and `pack-state.json` unchanged.
+Enable/disable update `<library>/pack-state.json` and reload the plugin registry for the
+process. The v1.4.0 `glaze pack list|install|install-starter|export|remove|apply|insert|
+material` commands still work.
+
+### `glaze queue`
+
+```
+glaze queue run <file> [--resume] [--progress] [--state FILE] [--json]
+glaze queue status <file> [--state FILE] [--json]
+glaze queue validate <file> [--json]
+```
+
+Run a `glaze-queue` v1 file headlessly (sequential, state written atomically after every
+job to `<stem>.state.json`), resume intact `ok` jobs, print progress lines (`--progress`,
+on stderr with `--json`), or show recorded job statuses. Exit codes: 0 all jobs ok, 2 any
+job failed/cancelled/pending, 1 usage or validation error. See [BATCH.md](BATCH.md).
+
+### `glaze groups` additions
+
+```
+glaze groups rename <file> <group> --name <name> [--description <text>] [--out FILE] [--json]
+glaze groups expose <file> <group> --node <id> --port <port> [--output] [--name <exposed>] [--out FILE] [--json]
+glaze groups unexpose <file> <group> --name <exposed> [--output] [--out FILE] [--json]
+glaze groups reorder <file> <group> --name <exposed> --index N [--output] [--out FILE] [--json]
+glaze groups dissolve <file> <group> [--out FILE] [--json]
+```
+
+Rename a definition, expose or unexpose an internal port as an input/output, move an
+exposed port to a new zero-based index, or dissolve a definition (flatten its instances,
+prune unused definitions, validate and save). `--out` writes to another file; without it
+the input file is overwritten. See [GROUPS.md](GROUPS.md).
+
+### Editor flags (v2.0.0)
+
+`glaze-app --view queue` opens the Render queue panel; `--queue-file <FILE>` (or
+`GLAZE_QUEUE_FILE`) sets its queue file (default `examples/queue/jobs.json`). `--view
+packs` and `--view groups` include the new pack toggle/plugin and nested editing controls;
+`--library-dir DIR` selects the pack library.

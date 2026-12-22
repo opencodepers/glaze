@@ -10,11 +10,18 @@ use std::path::PathBuf;
 
 fn usage() -> String {
     format!(
-        "glaze-app {}\n\nNative interactive editor for Glaze: node canvas, layers panel, parameter\ninspector, live lit and 2x2 tiled previews, export dialog and linked error list.\n\nUSAGE:\n  glaze-app [OPTIONS]\n\nOPTIONS:\n  --open <FILE>        Open a .glaze project\n  --preset <ID>        Start from a built-in preset (or 'starter')\n  --view <NAME>        Initial state for tests/screenshots: open, edit, export, errors, layers, post, groups, plugins, packs, library, batch, history, shape, settings, preview3d, channels, timeline, curves, presets
+        "glaze-app {}\n\nNative interactive editor for Glaze: node canvas, layers panel, parameter\ninspector, live lit and 2x2 tiled previews, export dialog and linked error list.\n\nUSAGE:\n  glaze-app [OPTIONS]\n\nOPTIONS:\n  --open <FILE>        Open a .glaze project\n  --preset <ID>        Start from a built-in preset (or 'starter')\n  --view <NAME>        Initial state for tests/screenshots: open, edit, export, errors, layers, post, groups, plugins, packs, library, batch, queue, history, shape, settings, preview3d, channels, timeline, curves, presets
   --theme <MODE>       Appearance override: system (default), light or dark
   --library-source <DIR>  Library source folder for the Library panel
   --library-dir <DIR>     Library cache folder (default .glaze-library)
-  --jobs-file <FILE>      Batch job file for the Batch panel\n  --screenshot <PNG>   Save a real window screenshot to PNG and exit\n  --size <WxH>         Window size in pixels (default 1280x800)\n  --frames <N>         Close automatically after N frames (automation/smoke tests)\n  --version            Print the version and exit\n  --help               Print this help and exit\n",
+  --jobs-file <FILE>      Batch job file for the Batch panel
+  --queue-file <FILE>     Queue file for the Queue panel (default: GLAZE_QUEUE_FILE or examples/queue/jobs.json)
+  --screenshot <PNG>   Save a real window screenshot to PNG and exit
+  --size <WxH>         Window size in pixels (default 1280x800)
+  --frames <N>         Close automatically after N frames (automation/smoke tests)
+  --version            Print the version and exit
+  --help               Print this help and exit
+",
         env!("CARGO_PKG_VERSION")
     )
 }
@@ -64,7 +71,7 @@ fn parse_args(args: &[String]) -> Result<Option<AppOptions>, String> {
                 let value = next("--view")?;
                 options.view = AppView::parse(&value).ok_or_else(|| {
                     format!(
-                        "unknown --view '{value}': use open, edit, export, errors, layers, post, groups, plugins, packs, library, batch, history, shape, settings, preview3d, channels, timeline, curves or presets"
+                        "unknown --view '{value}': use open, edit, export, errors, layers, post, groups, plugins, packs, library, batch, queue, history, shape, settings, preview3d, channels, timeline, curves or presets"
                     )
                 })?;
             }
@@ -79,6 +86,7 @@ fn parse_args(args: &[String]) -> Result<Option<AppOptions>, String> {
             }
             "--library-dir" => options.library_dir = Some(PathBuf::from(next("--library-dir")?)),
             "--jobs-file" => options.batch_file = Some(PathBuf::from(next("--jobs-file")?)),
+            "--queue-file" => options.queue_file = Some(PathBuf::from(next("--queue-file")?)),
             "--screenshot" => options.screenshot = Some(PathBuf::from(next("--screenshot")?)),
             "--size" => {
                 let (w, h) = parse_size(&next("--size")?)?;

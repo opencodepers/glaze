@@ -219,3 +219,45 @@ See [REUSE.md](REUSE.md) and [NODES.md](NODES.md).
 - `glaze_app`: `UiSettings.eval_device` (saved in the settings JSON as `eval_device`), `Editor::flatten_layers() -> Result<FlattenLayersReport>` (one undo step), and `glaze_app::export::ExportSettings.eval_device`. The preview, 3D preview, mesh export and map export honour the setting.
 
 See [releases/v1.9.0.md](releases/v1.9.0.md), [EVALUATION.md](EVALUATION.md) and [NODES.md](NODES.md).
+
+
+## v2.0.0 additions
+
+### Packs (`glaze_core::packs`)
+
+- `PACK_VERSION = 2`, `SUPPORTED_PACK_VERSIONS = [1, 2]`, `PACK_STATE_FILE =
+  "pack-state.json"`. `PackManifest.plugins: Vec<PackPlugin>` (`id`, `name`,
+  `description`, `spec`), `InstalledPack.enabled`, `InstalledPack.plugins`.
+- `install_pack(pack_dir, library_dir) -> Result<InstalledPack>` validates the manifest,
+  presets, plugin specs, relative paths and plugin/node id conflicts against other
+  installed packs before copying anything.
+- `list_packs`, `find_pack`, `remove_pack`, `set_pack_enabled(library_dir, id, enabled)`,
+  `enabled_pack_plugin_specs(library_dir)`, `pack_entries`.
+- `plugins::reload_active_plugins_for_library(library_dir)` reloads the active registry
+  from the default plugin folder plus every enabled pack spec;
+  `plugins::reload_active_plugins()` uses `GLAZE_LIBRARY_DIR` or `.glaze-library`.
+
+### Groups (`glaze_core::groups`)
+
+- `create_group_in_definition(project, parent_group_id, selected, name)` groups nodes
+  inside a definition and forwards the parent's exposed ports/parameters to the new
+  inner instance.
+- `rename_group(project, group_id, name, description)`,
+  `expose_port(project, group_id, is_input, node, port, name)`,
+  `unexpose_port(project, group_id, is_input, exposed_name)`,
+  `reorder_exposed_ports(project, group_id, is_input, exposed_name, new_index)`,
+  `dissolve_group(project, group_id) -> Result<Vec<String>>`.
+- `CURRENT_VERSION = 4`: nested exposed parameters may target nested group instances and
+  are forwarded by group expansion.
+
+### Queue (`glaze_core::queue`)
+
+- `QUEUE_FORMAT = "glaze-queue"`, `QUEUE_VERSION = 1`, `QUEUE_STATE_FORMAT =
+  "glaze-queue-state"`. Types `QueueFile`, `QueueJob`, `QueueJobRecord`, `QueueState`,
+  `QueueRunSummary` (with `exit_code()`), `QueueStatus`, `QueueProgress`.
+- `parse_queue_str(text)`, `load_queue_file(queue_file)`, `default_state_path(queue_file)`,
+  `load_queue_state(state_file)`, `queue_status(queue_file, state_override)`.
+- `run_queue_file(queue_file, state_override, resume, cancel: Option<Arc<AtomicBool>>,
+  progress: Option<Arc<dyn Fn(QueueProgress) + Send + Sync>>) -> Result<QueueRunSummary>`.
+  Jobs run sequentially through `batch::execute_job`; state is written atomically after
+  every job; `resume` reuses intact `ok` jobs and marks them `resumed`.

@@ -2,7 +2,7 @@
 
 ## Project file
 
-A `.glaze` file is UTF-8 JSON. **Format version 3 is the stable published format for Glaze 1.x** (introduced in v0.6.0 for groups; see [Compatibility guarantee](#compatibility-guarantee)). Glaze 1.0.0 and 1.1.0 read format versions 1, 2 and 3 and write version 3. Group definitions live in format v3; v1 and v2 files load losslessly and migrate to v3 in memory or explicitly with `glaze migrate` (the next save writes v3). Unknown top-level, node, group or connection fields are rejected on load (`E_FORMAT` / `E_PARSE`), while missing optional fields take their defaults. A file whose `version` is newer than the running build returns `E_VERSION` telling you to upgrade Glaze, even if the rest of the document would not parse as v3.
+A `.glaze` file is UTF-8 JSON. **Format version 4 is the current stable published format** (introduced in v2.0.0 for nested exposed group parameters; see [Compatibility guarantee](#compatibility-guarantee)). Glaze 2.0.0 reads format versions 1, 2, 3 and 4 and writes version 4. Group definitions live in format v3+ and nested exposed parameters in format v4; v1, v2 and v3 files load losslessly and migrate to v4 in memory or explicitly with `glaze migrate` (the next save writes v4). Unknown top-level, node, group or connection fields are rejected on load (`E_FORMAT` / `E_PARSE`), while missing optional fields take their defaults. A file whose `version` is newer than the running build returns `E_VERSION` telling you to upgrade Glaze, even if the rest of the document would not parse as v4.
 
 ```json
 {
@@ -214,3 +214,28 @@ The legacy `glaze render` / `glaze_export` layout above is unchanged in v0.5.0. 
 - **Breaking changes.** Any breaking change needs a new format version number, a published spec in this file and a lossless migration from v3. Older binaries must reject a newer version with `E_VERSION` and an upgrade message before parsing fields.
 - **Legacy v1 and v2.** Glaze 1.0.0 reads v1 and v2 files losslessly into v3. They are frozen legacy inputs: no Glaze 1.x build writes v1 or v2. `glaze migrate` makes the upgrade explicit; load/save upgrades on write.
 - **Proven by tests.** Fixtures `examples/migrations/brick_wall_v1.glaze`, `painted_metal_v2.glaze` and their v3 counterparts migrate and render to byte-identical maps in `crates/glaze-core/tests/v100_format.rs`. Unknown fields stay errors on every version, so typos never pass silently.
+
+
+## Format version 4 (v2.0.0)
+
+v4 changes no core node, connection, layer or group schema field. It lifts one v3
+validation rule: an exposed parameter (`groups[].params[]`, `{ name, node, param }`) may
+target a **nested group instance** inside the definition, not only a built-in or plugin
+node. During expansion the parameter override is forwarded into the nested instance's
+effective parameters and then mapped to that definition's own exposed parameters.
+
+- **v3 -> v4 (lossless):** every node, parameter, position, connection, layer, group
+  definition, exposed port and exposed parameter is preserved; the next save writes
+  version 4. A version 3 file whose exposed parameters only target direct nodes is valid
+  in v4 unchanged apart from the version number.
+- **Nested targets:** an exposed parameter of definition A may target a node inside A that
+  is a group instance of definition B. The target parameter name must be an exposed
+  parameter of B (or a further nested forwarding chain); cycles remain rejected.
+  A version 3 file that targets a nested group with an exposed parameter fails validation
+  (`exposed parameter targets a nested group instance; requires project format version
+  4` or equivalent message) until migrated to v4.
+- **v1/v2/v3 files** migrate through the existing v1->v2 (layers), v2->v3 (groups) and
+  v3->v4 (nested exposed parameters) steps in memory and save as version 4.
+- **Grouped save/reopen:** definitions, nested instances, exposed ports, exposed
+  parameters, internal node positions and internal connections round-trip exactly; the
+  v2.0.0 tests compare every field and expand/evaluate the reopened project.

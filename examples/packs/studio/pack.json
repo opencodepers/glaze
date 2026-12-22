@@ -1,0 +1,50 @@
+{
+  "format": "glaze-pack",
+  "version": 2,
+  "id": "studio",
+  "name": "Studio Pack",
+  "description": "Cross-project example pack that carries materials, a group preset, a node preset and a plugin spec together in one manifest.",
+  "materials": [
+    {
+      "id": "brushed_steel",
+      "name": "Brushed Steel",
+      "description": "Brushed steel with fine directional grain and warm highlights.",
+      "project": "materials/brushed_steel.glaze",
+      "thumbnail": "thumbs/brushed_steel.png"
+    },
+    {
+      "id": "cast_iron",
+      "name": "Cast Iron",
+      "description": "Dark cast iron with pitted roughness and soft edge wear.",
+      "project": "materials/cast_iron.glaze",
+      "thumbnail": "thumbs/cast_iron.png"
+    }
+  ],
+  "groups": [
+    {
+      "id": "stone_base",
+      "name": "Stone Base",
+      "description": "Reusable stone wall group with exposed rows, gap, variation and tone parameters.",
+      "group": "stone_base",
+      "project": "groups/stone_base.glaze",
+      "thumbnail": "thumbs/stone_base.png"
+    }
+  ],
+  "node_presets": [
+    {
+      "id": "wide_tiles",
+      "name": "Wide tiles",
+      "description": "Large tile grid with a narrow mortar line.",
+      "node_type": "tiles",
+      "params": {"rows": 4, "cols": 4, "gap": 0.05, "bevel": 0.05, "roundness": 0.1, "variation": 0.2, "seed": 2}
+    }
+  ],
+  "plugins": [
+    {
+      "id": "studio_tiles",
+      "name": "Studio Tiles",
+      "description": "Seamless bevelled tile grid generator composed from the built-in tiles node.",
+      "spec": "plugins/studio_tiles.json"
+    }
+  ]
+}

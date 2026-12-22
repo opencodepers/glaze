@@ -16,8 +16,12 @@ use std::path::{Component, Path, PathBuf};
 
 /// Format identifier in every `pack.json`.
 pub const PACK_FORMAT: &str = "glaze-pack";
-/// Supported pack manifest version.
-pub const PACK_VERSION: u32 = 1;
+/// Current pack manifest version (v2 adds plugin specs to the manifest).
+pub const PACK_VERSION: u32 = 2;
+/// Manifest versions this build accepts (v1 packs carry no plugins).
+pub const SUPPORTED_PACK_VERSIONS: [u32; 2] = [1, 2];
+/// Library-relative state file that records enabled/disabled packs.
+pub const PACK_STATE_FILE: &str = "pack-state.json";
 /// Id of the bundled starter pack.
 pub const BUNDLED_PACK_ID: &str = "starter";
 /// Folder under the library directory that holds installed packs.
@@ -28,6 +32,8 @@ const BUNDLED_MARBLE: &str = include_str!("../../../packs/starter/materials/marb
 const BUNDLED_COPPER: &str = include_str!("../../../packs/starter/materials/copper_patina.glaze");
 const BUNDLED_STONE_GROUP: &str = include_str!("../../../packs/starter/groups/stone_base.glaze");
 const BUNDLED_STONE_THUMB: &[u8] = include_bytes!("../../../packs/starter/thumbs/stone_base.png");
+const BUNDLED_TILES_PLUGIN: &str =
+    include_str!("../../../packs/starter/plugins/starter_tiles.json");
 
 /// One material preset inside a pack.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -72,6 +78,18 @@ pub struct PackGroupPreset {
     pub thumbnail: Option<String>,
 }
 
+/// One declarative plugin spec bundled in a pack (`glaze-plugin` JSON file).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PackPlugin {
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    /// Relative path to a `glaze-plugin` JSON file inside the pack folder.
+    pub spec: String,
+}
+
 /// `pack.json` manifest for a pack folder.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -88,6 +106,8 @@ pub struct PackManifest {
     pub node_presets: Vec<PackNodePreset>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub groups: Vec<PackGroupPreset>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plugins: Vec<PackPlugin>,
 }
 
 /// An installed pack and its folder under `<library>/packs/`.
@@ -98,10 +118,14 @@ pub struct InstalledPack {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub description: String,
     pub path: String,
+    /// Enabled state: disabled packs stay installed but their plugins do not load.
+    pub enabled: bool,
     pub materials: Vec<PackMaterial>,
     pub node_presets: Vec<PackNodePreset>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub groups: Vec<PackGroupPreset>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plugins: Vec<PackPlugin>,
 }
 
 impl InstalledPack {
@@ -111,11 +135,21 @@ impl InstalledPack {
             name: manifest.name,
             description: manifest.description,
             path: dir.display().to_string(),
+            enabled: true,
             materials: manifest.materials,
             node_presets: manifest.node_presets,
             groups: manifest.groups,
+            plugins: manifest.plugins,
         }
     }
+}
+
+/// Enabled/disabled state of installed packs, stored in `<library>/pack-state.json`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PackState {
+    #[serde(default)]
+    pub disabled: Vec<String>,
 }
 
 fn valid_id(text: &str) -> bool {
@@ -159,11 +193,16 @@ fn validate_manifest_shape(manifest: &PackManifest) -> Result<()> {
             manifest.format
         )));
     }
-    if manifest.version != PACK_VERSION {
+    if !SUPPORTED_PACK_VERSIONS.contains(&manifest.version) {
         return Err(GlazeError::parse(format!(
-            "unsupported pack version {} (supported: {PACK_VERSION})",
+            "unsupported pack version {} (supported: 1, {PACK_VERSION})",
             manifest.version
         )));
+    }
+    if manifest.version < 2 && !manifest.plugins.is_empty() {
+        return Err(GlazeError::parse(
+            "plugin specs in a pack require manifest version 2",
+        ));
     }
     if !valid_id(&manifest.id) {
         return Err(GlazeError::parse(format!(
@@ -177,9 +216,10 @@ fn validate_manifest_shape(manifest: &PackManifest) -> Result<()> {
     if manifest.materials.is_empty()
         && manifest.node_presets.is_empty()
         && manifest.groups.is_empty()
+        && manifest.plugins.is_empty()
     {
         return Err(GlazeError::parse(
-            "a pack must contain at least one material, group or node preset",
+            "a pack must contain at least one material, group, node preset or plugin",
         ));
     }
     let reg = active_registry();
@@ -289,6 +329,27 @@ fn validate_manifest_shape(manifest: &PackManifest) -> Result<()> {
             .validate_params(&format!("node preset '{}'", p.id), &p.params)
             .map_err(|e| GlazeError::parse(e.one_line()))?;
     }
+    let mut plugin_ids = BTreeSet::new();
+    for p in &manifest.plugins {
+        if !valid_id(&p.id) {
+            return Err(GlazeError::parse(format!(
+                "invalid plugin id '{}': use lowercase letters, digits, '_' or '-'",
+                p.id
+            )));
+        }
+        if !plugin_ids.insert(p.id.clone()) {
+            return Err(GlazeError::parse(format!("duplicate plugin id '{}'", p.id)));
+        }
+        if p.name.trim().is_empty() {
+            return Err(GlazeError::parse(format!("plugin '{}' needs a name", p.id)));
+        }
+        if !safe_relative(&p.spec) {
+            return Err(GlazeError::parse(format!(
+                "plugin '{}' spec path '{}' must be a relative path inside the pack",
+                p.id, p.spec
+            )));
+        }
+    }
     Ok(())
 }
 
@@ -350,7 +411,197 @@ pub fn validate_pack_dir(pack_dir: &Path) -> Result<PackManifest> {
             }
         }
     }
+    validate_pack_plugins(pack_dir, &manifest)?;
     Ok(manifest)
+}
+
+/// Validate the plugin specs of a pack folder: every spec file must exist, pass
+/// strict plugin validation, match its manifest id, and not collide with another
+/// plugin file in the same pack.
+fn validate_pack_plugins(pack_dir: &Path, manifest: &PackManifest) -> Result<Vec<String>> {
+    let mut plugin_ids = BTreeSet::new();
+    let mut node_ids = BTreeSet::new();
+    for p in &manifest.plugins {
+        let path = pack_dir.join(&p.spec);
+        if !path.is_file() {
+            return Err(GlazeError::parse(format!(
+                "plugin '{}' spec '{}' is missing",
+                p.id, p.spec
+            )));
+        }
+        let spec = crate::plugins::validate_plugin_file(&path).map_err(|e| {
+            GlazeError::parse(format!("plugin '{}' ({}) is not valid: {e}", p.id, p.spec))
+        })?;
+        if spec.id != p.id {
+            return Err(GlazeError::parse(format!(
+                "plugin '{}' spec file declares id '{}'; they must match",
+                p.id, spec.id
+            )));
+        }
+        if !plugin_ids.insert(spec.id.clone()) {
+            return Err(GlazeError::parse(format!(
+                "duplicate plugin id '{}' in pack",
+                spec.id
+            )));
+        }
+        for node in &spec.nodes {
+            if !node_ids.insert(node.id.clone()) {
+                return Err(GlazeError::parse(format!(
+                    "plugin node id '{}' is supplied by more than one plugin in the pack",
+                    node.id
+                )));
+            }
+        }
+    }
+    Ok(plugin_ids.into_iter().collect())
+}
+
+fn load_pack_state(library_dir: &Path) -> PackState {
+    let path = library_dir.join(PACK_STATE_FILE);
+    match fs::read_to_string(&path) {
+        Ok(text) => serde_json::from_str(&text).unwrap_or_default(),
+        Err(_) => PackState::default(),
+    }
+}
+
+fn save_pack_state(library_dir: &Path, state: &PackState) -> Result<()> {
+    let path = library_dir.join(PACK_STATE_FILE);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| {
+            GlazeError::io(format!(
+                "cannot create library folder '{}': {e}",
+                parent.display()
+            ))
+        })?;
+    }
+    let mut disabled = state.disabled.clone();
+    disabled.sort();
+    disabled.dedup();
+    let clean = PackState { disabled };
+    let text = serde_json::to_string_pretty(&clean)
+        .map_err(|e| GlazeError::io(format!("cannot serialise pack state: {e}")))?;
+    fs::write(&path, format!("{text}\n"))
+        .map_err(|e| GlazeError::io(format!("cannot write '{}': {e}", path.display())))
+}
+
+/// Installed packs whose id conflicts with `manifest` (plugin id or plugin node id
+/// already supplied by another installed pack).
+fn plugin_conflicts(
+    library_dir: &Path,
+    manifest: &PackManifest,
+    own_plugin_ids: &BTreeSet<String>,
+    own_node_ids: &BTreeSet<String>,
+) -> Result<()> {
+    let root = packs_root(library_dir);
+    if !root.is_dir() {
+        return Ok(());
+    }
+    let mut dirs: Vec<PathBuf> = fs::read_dir(&root)
+        .map_err(|e| GlazeError::io(format!("cannot read '{}': {e}", root.display())))?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.is_dir())
+        .collect();
+    dirs.sort();
+    for dir in dirs {
+        let Some(name) = dir.file_name().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        if name.starts_with('.') || name == manifest.id {
+            continue;
+        }
+        let Ok(other) = read_pack_dir(&dir) else {
+            continue;
+        };
+        for p in &other.plugins {
+            if own_plugin_ids.contains(&p.id) {
+                return Err(GlazeError::parse(format!(
+                    "pack conflicts with installed pack '{}': plugin id '{}' is already installed",
+                    other.id, p.id
+                )));
+            }
+            if let Ok(spec) = crate::plugins::validate_plugin_file(&dir.join(&p.spec)) {
+                for node in &spec.nodes {
+                    if own_node_ids.contains(&node.id) {
+                        return Err(GlazeError::parse(format!(
+                            "pack conflicts with installed pack '{}': plugin node '{}' is already supplied",
+                            other.id, node.id
+                        )));
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn manifest_plugin_ids(
+    manifest: &PackManifest,
+    pack_dir: &Path,
+) -> (BTreeSet<String>, BTreeSet<String>) {
+    let mut plugin_ids = BTreeSet::new();
+    let mut node_ids = BTreeSet::new();
+    for p in &manifest.plugins {
+        plugin_ids.insert(p.id.clone());
+        if let Ok(spec) = crate::plugins::validate_plugin_file(&pack_dir.join(&p.spec)) {
+            for node in &spec.nodes {
+                node_ids.insert(node.id.clone());
+            }
+        }
+    }
+    (plugin_ids, node_ids)
+}
+
+/// Plugin spec files from every enabled installed pack, in deterministic pack order.
+pub fn enabled_pack_plugin_specs(library_dir: &Path) -> Vec<PathBuf> {
+    let state = load_pack_state(library_dir);
+    let root = packs_root(library_dir);
+    let mut out = Vec::new();
+    let Ok(entries) = fs::read_dir(&root) else {
+        return out;
+    };
+    let mut dirs: Vec<PathBuf> = entries.filter_map(|e| e.ok().map(|e| e.path())).collect();
+    dirs.sort();
+    for dir in dirs {
+        if !dir.is_dir() {
+            continue;
+        }
+        let name = dir.file_name().and_then(|s| s.to_str()).unwrap_or("");
+        if name.starts_with('.') || state.disabled.iter().any(|d| d == name) {
+            continue;
+        }
+        let Ok(manifest) = read_pack_dir(&dir) else {
+            continue;
+        };
+        for p in &manifest.plugins {
+            let path = dir.join(&p.spec);
+            if path.is_file() {
+                out.push(path);
+            }
+        }
+    }
+    out
+}
+
+/// Enable or disable an installed pack. A disabled pack stays installed and listed,
+/// but its plugin specs are not loaded into the active plugin registry.
+pub fn set_pack_enabled(library_dir: &Path, id: &str, enabled: bool) -> Result<InstalledPack> {
+    if !valid_id(id) {
+        return Err(GlazeError::validation(format!("invalid pack id '{id}'")));
+    }
+    if !packs_root(library_dir).join(id).is_dir() {
+        return Err(GlazeError::not_found(format!(
+            "pack '{id}' is not installed (use `glaze packs list` or `glaze packs install`)"
+        )));
+    }
+    let mut state = load_pack_state(library_dir);
+    state.disabled.retain(|d| d != id);
+    if !enabled {
+        state.disabled.push(id.to_string());
+    }
+    save_pack_state(library_dir, &state)?;
+    let mut pack = find_pack(library_dir, id)?;
+    pack.enabled = enabled;
+    Ok(pack)
 }
 
 fn copy_dir(from: &Path, to: &Path) -> Result<()> {
@@ -420,6 +671,8 @@ fn place_pack(library_dir: &Path, temp: &Path, id: &str) -> Result<PathBuf> {
 /// replaces the previous copy after the new copy validates.
 pub fn install_pack(pack_dir: &Path, library_dir: &Path) -> Result<InstalledPack> {
     let manifest = validate_pack_dir(pack_dir)?;
+    let (own_plugin_ids, own_node_ids) = manifest_plugin_ids(&manifest, pack_dir);
+    plugin_conflicts(library_dir, &manifest, &own_plugin_ids, &own_node_ids)?;
     let temp = temp_pack_dir(library_dir, &manifest.id);
     let _ = fs::remove_dir_all(&temp);
     if let Err(e) = copy_dir(pack_dir, &temp) {
@@ -463,6 +716,11 @@ pub fn install_bundled_pack(library_dir: &Path) -> Result<InstalledPack> {
             .map_err(|e| GlazeError::io(format!("cannot create '{}': {e}", thumbs.display())))?;
         fs::write(thumbs.join("stone_base.png"), BUNDLED_STONE_THUMB)
             .map_err(|e| GlazeError::io(format!("cannot write bundled thumbnail: {e}")))?;
+        let plugins = temp.join("plugins");
+        fs::create_dir_all(&plugins)
+            .map_err(|e| GlazeError::io(format!("cannot create '{}': {e}", plugins.display())))?;
+        fs::write(plugins.join("starter_tiles.json"), BUNDLED_TILES_PLUGIN)
+            .map_err(|e| GlazeError::io(format!("cannot write bundled plugin spec: {e}")))?;
         fs::write(temp.join("pack.json"), BUNDLED_MANIFEST)
             .map_err(|e| GlazeError::io(format!("cannot write bundled pack.json: {e}")))?;
         Ok(())
@@ -484,6 +742,7 @@ pub fn install_bundled_pack(library_dir: &Path) -> Result<InstalledPack> {
 /// List installed packs in deterministic id order.
 pub fn list_packs(library_dir: &Path) -> Result<Vec<InstalledPack>> {
     let root = packs_root(library_dir);
+    let state = load_pack_state(library_dir);
     let mut packs = Vec::new();
     if !root.exists() {
         return Ok(packs);
@@ -500,7 +759,9 @@ pub fn list_packs(library_dir: &Path) -> Result<Vec<InstalledPack>> {
             continue;
         }
         let manifest = read_pack_dir(&dir)?;
-        packs.push(InstalledPack::from_manifest(manifest, &dir));
+        let mut pack = InstalledPack::from_manifest(manifest, &dir);
+        pack.enabled = !state.disabled.iter().any(|d| d == &pack.id);
+        packs.push(pack);
     }
     packs.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(packs)
@@ -531,6 +792,11 @@ pub fn remove_pack(library_dir: &Path, id: &str) -> Result<InstalledPack> {
             dir.display()
         ))
     })?;
+    let mut state = load_pack_state(library_dir);
+    if state.disabled.iter().any(|d| d == id) {
+        state.disabled.retain(|d| d != id);
+        save_pack_state(library_dir, &state)?;
+    }
     Ok(pack)
 }
 
@@ -610,6 +876,12 @@ pub fn pack_entries(pack: &InstalledPack) -> Vec<String> {
         out.push(format!(
             "node {}:{} ({}) -> {}",
             pack.id, p.id, p.name, p.node_type
+        ));
+    }
+    for p in &pack.plugins {
+        out.push(format!(
+            "plugin {}:{} ({}) <- {}",
+            pack.id, p.id, p.name, p.spec
         ));
     }
     out
@@ -747,6 +1019,7 @@ pub fn export_pack_from_project(
         materials: Vec::new(),
         node_presets: Vec::new(),
         groups: Vec::new(),
+        plugins: Vec::new(),
     };
     let project = project.clone();
     if let Some(gid) = group {

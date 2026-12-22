@@ -1,27 +1,27 @@
 # Glaze
 
-**Glaze v1.9.0 "Optional GPU compute and layer-stack flatten"** — a procedural PBR material studio for game and film surfaces. Build tileable materials as a node graph in a `.glaze` project, validate them, render seamless maps, inspect lit previews, manage a local material library and run a resumable batch export. One engine, three front ends: a CLI (`glaze`), a native editor (`glaze-app`) and an MCP server for AI/tool clients (58 tools). The native editor follows the GitHub Primer design standard in light and dark modes. v1.9.0 adds an optional GPU compute path for material evaluation (`--device auto|cpu|gpu`, MCP `glaze_eval_device`, and an **Evaluation** setting in the editor) with the CPU path as default and fallback, GPU-vs-CPU maps matching within a written tolerance (float <= 1e-5, 8-bit <= 1/255), and layer-stack flattening (`glaze layer flatten`, MCP `glaze_flatten_layers`, and a **Flatten** button in the editor Layers panel) that bakes every layer with its mask, opacity and blend mode into one `baked_material` node with byte-identical rendered maps in one undo step. The node library grows to 92 built-in nodes. The v1.8.0 features (curve and path nodes, tile sampler, reusable presets, 2D map preview) are unchanged.
+**Glaze v2.0.0 "Cross-project plugin packs, free-form group editing and a resumable render queue"** — a procedural PBR material studio for game and film surfaces. Build tileable materials as a node graph in a `.glaze` project, validate them, render seamless maps, inspect lit previews, manage a local material library and run a resumable batch export. One engine, three front ends: a CLI (`glaze`, 30 top-level commands), a native editor (`glaze-app`) and an MCP server for AI/tool clients (63 tools). The native editor follows the GitHub Primer design standard in light and dark modes. v2.0.0 adds cross-project plugin packs (`glaze-pack` v2 with materials, group presets, node presets and plugin specs; `glaze packs install|list|enable|disable|remove`, MCP `glaze_enable_pack`/`glaze_disable_pack` and the editor Packs panel), free-form editing inside group definitions with `.glaze` format v4 (`glaze groups rename|expose|unexpose|reorder|dissolve`, MCP `glaze_edit_group` and nested Groups panel editing) and a resumable headless render queue (`glaze queue run|status`, MCP `glaze_queue_run`/`glaze_queue_status` and the editor Queue panel). The node library keeps 92 built-in nodes. The v1.9.0 features (optional GPU compute with CPU default/fallback, layer-stack flatten) and earlier releases are unchanged.
 
 Everything runs locally. There is no server, no account and no telemetry.
 
 ## Download
 
-Get the 9 assets from the Releases page for `v1.9.0`:
+Get the 9 assets from the Releases page for `v2.0.0`:
 
 | Asset | What it is |
 |---|---|
-| `glaze-v1.9.0-linux-x86_64.tar.gz` | Linux x86_64 archive: `glaze`, `glaze-mcp`, `glaze-app`, docs, examples, plugins and `glaze_1.9.0_amd64.deb`. |
-| `glaze-v1.9.0-macos-arm64.tar.gz` | macOS arm64 archive (built in CI, not launched here). |
-| `glaze-v1.9.0-windows-x86_64.zip` | Windows x86_64 zip with static C runtime (built in CI, not launched here). |
+| `glaze-v2.0.0-linux-x86_64.tar.gz` | Linux x86_64 archive: `glaze`, `glaze-mcp`, `glaze-app`, docs, examples, plugins and `glaze_2.0.0_amd64.deb`. |
+| `glaze-v2.0.0-macos-arm64.tar.gz` | macOS arm64 archive (built in CI, not launched here). |
+| `glaze-v2.0.0-windows-x86_64.zip` | Windows x86_64 zip with static C runtime (built in CI, not launched here). |
 | `*.sha256` | One checksum per archive. |
-| `glaze-v1.9.0-source.tar.gz` | Source archive of the tag. |
+| `glaze-v2.0.0-source.tar.gz` | Source archive of the tag. |
 | `SHA256SUMS.txt` | Combined checksums for every asset. |
 
 Quick start on Linux:
 
 ```sh
-tar -xzf glaze-v1.9.0-linux-x86_64.tar.gz
-cd glaze-v1.9.0-linux-x86_64
+tar -xzf glaze-v2.0.0-linux-x86_64.tar.gz
+cd glaze-v2.0.0-linux-x86_64
 ./glaze --version                 # glaze 1.9.0
 ./glaze presets                   # 26 built-in materials
 ./glaze render examples/materials/marble.glaze --out out/marble --size 1024 --preview-size 768
@@ -30,13 +30,16 @@ cd glaze-v1.9.0-linux-x86_64
 ./glaze reuse apply "Curve Paths Tile" examples/materials/enamel_paint.glaze --out out/reused.glaze
 ```
 
-Optional Debian package (inside the Linux archive): `sudo apt install ./glaze_1.9.0_amd64.deb` (package structure and metadata are checked in CI; installation is not tested here). From source: `cargo build --release -p glaze-cli -p glaze-mcp -p glaze-app --locked` with a stable Rust toolchain.
+Optional Debian package (inside the Linux archive): `sudo apt install ./glaze_2.0.0_amd64.deb` (package structure and metadata are checked in CI; installation is not tested here). From source: `cargo build --release -p glaze-cli -p glaze-mcp -p glaze-app --locked` with a stable Rust toolchain.
 
 ## What you can do
 
 - **Author** — 92 built-in tileable nodes in eight categories (generators, masks, filters, shapes, scatter, materials, post, output), typed gray/color ports, layers with blend modes and masks, reusable groups, and declarative JSON plugins. No native code loads. v1.6.0 added `slope_blur`, `non_uniform_blur`, `quantize`, `custom_function` and the `channel` output node; v1.7.0 added `spline`, `polygon`, `fx_map`, `normal_to_height`, `thickness` and `bent_normals`; v1.8.0 added `curve_gradient`, `spline_warp`, `shape_path` and an extended `tile_sampler`; v1.9.0 adds `baked_material`.
 - **Optional GPU compute path (v1.9.0)** — material evaluation can run on wgpu compute pipelines with WGSL kernels for 14 built-in node types (`uniform`, `fbm`, `ridged`, `turbulence`, `clouds`, `color_ramp`, `levels`, `invert`, `brightness_contrast`, `threshold`, `blend_gray`, `blend`, `ambient_occlusion`, `material`). Supported graphs today: `enamel_paint`, `marble`, `velvet`, `examples/materials/animated_ceramic.glaze`, up to 2048 px. The CPU path is the default and the fallback: `Auto` uses the GPU path only for a hardware (non-software) adapter and a supported graph, `Cpu` always uses the CPU, and `Gpu` prefers the GPU path while accepting and labelling a software adapter. Every fallback states its reason. GPU maps match CPU maps with a written tolerance (max float difference <= 1e-5, max 8-bit difference <= 1/255; a test compares four presets at 96 and 192 px). Switch it with `glaze eval`/`glaze render --device auto|cpu|gpu` or `GLAZE_EVAL_DEVICE`, MCP `glaze_eval_device`, or the editor **Settings -> Evaluation** control. **Measured honestly:** on the only adapter available for this release (Mesa llvmpipe, software Vulkan, no GPU hardware) the GPU path was slower than the CPU path (1.36x to 1.79x on host `p025s2ywg0`); no hardware GPU timing is claimed. See [docs/releases/v1.9.0.md](docs/releases/v1.9.0.md) and [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 - **Layer-stack flatten (v1.9.0)** — bake the whole layer stack (base material plus every layer with its mask, opacity, mute/solo state and blend mode) into one `baked_material` node whose rendered maps are byte-identical to the live stack, in one undo step in the editor. One command (`glaze layer flatten`), one MCP tool (`glaze_flatten_layers`) and one **Flatten** button in the editor Layers panel. The embedded stack is stored in the node's `stack` parameter and guarded at 4,000,000 characters.
+- **Cross-project plugin packs (v2.0.0)** — a `glaze-pack` v2 folder can carry material presets, group presets, node presets and declarative plugin specs together. `glaze packs install|list|enable|disable|remove`, MCP `glaze_enable_pack`/`glaze_disable_pack` and the editor Packs panel install, list, enable, disable and remove packs; enabled state lives in `<library>/pack-state.json` and disabled packs stay installed without loading their plugins. Bad or conflicting packs are rejected with a clear reason and change nothing. The bundled starter pack ships a `starter_tiles` plugin; `examples/packs/studio/` is a full cross-project example.
+- **Free-form group editing and format v4 (v2.0.0)** — enter a group and edit it as a nested graph: add, delete, move and connect nodes, edit parameters, group nodes inside the definition, rename the group, expose/unexpose/reorder ports, and dissolve the definition into plain nodes. `.glaze` format v4 adds nested exposed-parameter forwarding and migrates v1-v3 files losslessly. CLI `glaze groups rename|expose|unexpose|reorder|dissolve` and MCP `glaze_edit_group`.
+- **Resumable render queue (v2.0.0)** — a strict `glaze-queue` v1 file of jobs (document, size, maps, target) runs headlessly with progress and cancel, writes state atomically after each job (`<stem>.state.json`), resumes without repeating intact `ok` jobs, and reports a real per-job summary with supervisor exit codes. CLI `glaze queue run|status`, MCP `glaze_queue_run`/`glaze_queue_status`, the editor Queue panel and `examples/queue/jobs.json`.
 - **Multi-channel and export** — graphs write named base colour, roughness, metallic, height and normal channels; the Channels panel shows each with a thumbnail and source, and a missing normal is generated from height. Export a channel set as separate PNGs with `channels.json` or one packed `<name>_channels.zip`. Seven PBR maps (basecolour, height, normal, roughness, metallic, AO, ORM) at 64–4096 px, 8/16-bit PNG, EXR half/float, TIFF 8/16, OpenGL or DirectX normals, engine interchange targets `generic`, `unity`, `unreal`, `gltf`, `usd`, and one-click **Unity, Unreal and glTF presets** at 1024/2048/4096 that write sRGB base colour, the engine's normal convention and packed ORM (R=AO, G=roughness, B=metallic) plus `preset.json`. Evaluation at 2048 px and above uses memory-aware streaming (`evaluate_streaming`/`evaluate_auto`) and stays bit-identical to full evaluation.
 - **Curve and path nodes (v1.8.0)** — `curve_gradient` samples an editable curve for gradients, `spline_warp` bends an image along a spline with strength and radius, and `shape_path` places shapes along a spline. Open **Curves** in the centre tab bar (or `--view curves`) for a pointer-editable curve editor with linear, ease, S-curve and invert presets, plus the curve and path parameters. Example material: `examples/materials/curve_paths.glaze`; node demos: `examples/nodes/curve_gradient.glaze`, `spline_warp.glaze`, `shape_path.glaze` and `tile_sampler.glaze`. See [docs/NODES.md](docs/NODES.md).
 - **Tile sampler (v1.8.0)** — `tile_sampler` repeats an image with repeat counts up to 16, offsets, row stagger, per-tile variation, rotation and flipping, so patterns repeat and offset without leaving the graph.
@@ -47,11 +50,11 @@ Optional Debian package (inside the Linux archive): `sudo apt install ./glaze_1.
 - **Animated materials (v1.7.0)** — the **Timeline** tab keyframes numeric node parameters with linear, ease or hold interpolation, a loop range, play/pause and scrubbing; the 3D preview plays in real time. `glaze animate` renders a PNG sequence, an MP4 through ffmpeg and a looping GIF; MCP `glaze_animate`. See [docs/ANIMATION.md](docs/ANIMATION.md).
 - **Built-in material library (v1.7.0)** — 26 finished editable materials across metals, wood, stone, fabric, terrain, glass, ceramic and organic, with descriptions, tags, search and category filters in the Library panel; `glaze library builtin` and MCP `glaze_library`.
 - **Batch manifests (v1.7.0)** — `glaze batch run` accepts JSON or TOML manifests with per-entry `preset`, `channels`, `resolution`, folder expansion, parallel workers and a report; `examples/batch/jobs.toml` and MCP `glaze_batch`.
-- **Edit** — native `glaze-app` window (wgpu + egui) styled with the GitHub Primer design system: Primer tokens (light and dark colour roles, type scale, 4px spacing, radii, control heights), Primer components across every panel, dialog and menu, and real `@primer/octicons` icons with no typed glyphs or emoji. The node canvas, 3D preview, Channels panel, inspector, live lit/tiled previews, export dialog, errors list, Layers (with the v1.9.0 **Flatten** action), Groups, Plugins, Packs, Library, Batch and Settings (with the v1.9.0 **Evaluation** Auto/CPU/GPU setting) views all follow the active palette. Appearance follows the system by default; light/dark can be chosen in Settings or with the toolbar toggle, and `glaze-app --theme light|dark|system` overrides it for one run. The Library panel has Octicon star ratings, favourites, pack export/import and a watch-folder toggle; the Batch panel has worker count, a live progress bar, resume and per-job log-folder controls. Real screenshots in both modes are in `examples/renders/`. See [docs/DESIGN.md](docs/DESIGN.md).
+- **Edit** — native `glaze-app` window (wgpu + egui) styled with the GitHub Primer design system: Primer tokens (light and dark colour roles, type scale, 4px spacing, radii, control heights), Primer components across every panel, dialog and menu, and real `@primer/octicons` icons with no typed glyphs or emoji. The node canvas, 3D preview, Channels panel, inspector, live lit/tiled previews, export dialog, errors list, Layers (with the v1.9.0 **Flatten** action), Groups (with nested graph editing controls), Plugins, Packs (enable/disable and plugin specs), Library, Batch, Queue (job table, progress and summary), and Settings (with the v1.9.0 **Evaluation** Auto/CPU/GPU setting) views all follow the active palette. Appearance follows the system by default; light/dark can be chosen in Settings or with the toolbar toggle, and `glaze-app --theme light|dark|system` overrides it for one run. The Library panel has Octicon star ratings, favourites, pack export/import and a watch-folder toggle; the Batch panel has worker count, a live progress bar, resume and per-job log-folder controls. Real screenshots in both modes are in `examples/renders/`. See [docs/DESIGN.md](docs/DESIGN.md).
 - **Library and packs** — scan presets, projects and saved groups; search and filter; render and cache real thumbnails; rate 0–5 stars and favourite entries; export entries or portable packs; import packs into another folder; watch a folder and rescan on change (`glaze library watch`). Source files are never modified. **Preset packs** (`glaze-pack` v1) install material, group and node presets under `<library>/packs/<id>/`: `glaze pack list|install|install-starter|export|remove|apply|insert|material`, MCP pack tools, a bundled starter pack, two more example packs under `examples/packs/` and an editor Packs panel that opens materials, inserts group presets into the current graph, saves the current graph as a pack and applies node presets to the selected node. Packs can carry a preview thumbnail. See [docs/PACKS.md](docs/PACKS.md).
 - **Groups** — create, edit exposed ports/parameters, enter and leave nested group views level by level, and **flatten** a group instance (including nested groups) into plain nodes with byte-identical rendered maps (`glaze groups flatten`, MCP `glaze_flatten_group`, Groups panel Flatten button).
 - **Batch and headless worker** — validate and run strict JSON job files with `--jobs N` parallel workers, `--resume` by job id, per-job log files (`--logs` / `--no-logs`), `--progress` lines and a deterministic `batch-report.json`; `glaze worker run` runs one job file headlessly with an atomic report at `--report`, a stable `--json` summary and farm exit codes (`0` all ok, `2` failed/cancelled, `1` usage/validation). It is not a queue server and claims no leasing or network protocol with per-file hashes. One job evaluates independent graph nodes on available CPU threads; `GLAZE_EVAL_THREADS=1` forces serial.
-- **Migrate and integrate** — stable `.glaze` v3 spec with lossless v1/v2 migration (`glaze migrate`), 28 top-level CLI commands and 58 MCP tools over stdio.
+- **Migrate and integrate** — stable `.glaze` v4 spec with lossless v1/v2/v3 migration (`glaze migrate`), 30 top-level CLI commands and 63 MCP tools over stdio.
 
 ## Curated materials (26 presets, 7 families)
 
@@ -126,6 +129,28 @@ glaze batch run examples/batch/jobs.json --jobs 2 --progress --logs batch-logs
 glaze batch run examples/batch/jobs.json --jobs 2 --resume --no-logs
 glaze worker run examples/batch/jobs.json --jobs 2 --report out/farm-report.json --json
 
+# v2.0.0: packs, nested group editing and the render queue
+
+```bash
+# Install, list, disable, enable and remove a cross-project pack
+glaze packs install examples/packs/studio --library .glaze-library --json
+glaze packs list --library .glaze-library
+glaze packs disable studio --library .glaze-library
+glaze packs enable studio --library .glaze-library
+glaze packs remove studio --library .glaze-library
+
+# Edit a group definition inside its nested graph
+glaze groups rename examples/materials/terrain_material.glaze stone_base --name "Stone Base"
+glaze groups expose examples/materials/terrain_material.glaze stone_base --node bricks --port gap --name extra_gap
+glaze groups reorder examples/materials/terrain_material.glaze stone_base --name rows --index 2
+glaze groups unexpose examples/materials/terrain_material.glaze stone_base --name extra_gap
+glaze groups dissolve examples/materials/terrain_material.glaze stone_base --out flat.glaze
+
+# Run, stop/resume and inspect a render queue
+glaze queue run examples/queue/jobs.json --progress
+glaze queue run examples/queue/jobs.json --resume
+glaze queue status examples/queue/jobs.json --json
+
 # v1.9.0: evaluation device and layer-stack flatten
 glaze eval examples/materials/marble.glaze --size 1024 --device gpu --json
 glaze layer flatten examples/materials/painted_metal.glaze --out painted_flat.glaze --json
@@ -159,8 +184,8 @@ Start at the [docs index](docs/README.md).
 | [User guide](docs/USER_GUIDE.md) | Install, concepts, authoring, editor appearance, export, library, batch, benchmarks and troubleshooting. |
 | [Design standard](docs/DESIGN.md) | GitHub Primer token sources, components, Octicons pipeline, light/dark/system appearance and verification. |
 | [Tutorials](docs/TUTORIALS.md) | Four step-by-step lessons: first material; layers and export; groups, plugins and library; migration and resumable batch. |
-| [Format spec](docs/FORMAT.md) | Stable `.glaze` v3 schema, map/export manifests, versioning policy and compatibility guarantee. |
-| [Migration guide](docs/MIGRATION.md) | v1/v2/v3 differences, `glaze migrate`, fixtures and lossless proof. |
+| [Format spec](docs/FORMAT.md) | Stable `.glaze` v4 schema, map/export manifests, versioning policy and compatibility guarantee. |
+| [Migration guide](docs/MIGRATION.md) | v1/v2/v3/v4 differences, `glaze migrate`, fixtures and lossless proof. |
 | [Node reference](docs/NODES.md) | Generated reference for all 92 built-in nodes and plugin-supplied nodes, with remaining Designer gaps. |
 | [API reference](docs/API.md) | Rust crates, core functions, renderer and MCP server. |
 | [CLI reference](docs/CLI.md) | Every top-level command and flag. |
@@ -171,9 +196,9 @@ Start at the [docs index](docs/README.md).
 | [Groups](docs/GROUPS.md) and [Plugins](docs/PLUGINS.md) | Saved subgraphs, nested views, flatten and declarative JSON plugins. |
 | [Shape nodes and incremental evaluation](docs/EVALUATION.md) | Curve shape, Flood Fill, Flood Fill Random, tile offset, incremental cache and measured benchmark. |
 | [Animated materials](docs/ANIMATION.md) and [built-in library](docs/LIBRARY.md) | Timeline keyframes, interpolation, playback, PNG/MP4/GIF output and the 26-material library. |
-| [Progress](docs/PROGRESS.md) and [v1.9.0 release notes](docs/releases/v1.9.0.md) | Shipped v1.9.0 status, verification steps and open items; release notes with measured numbers. |
+| [Progress](docs/PROGRESS.md) and [v2.0.0 release notes](docs/releases/v2.0.0.md) | Shipped v2.0.0 status, verification steps and open items; release notes with measured numbers. |
 | [Reusable presets](docs/REUSE.md) | `glaze-preset` v1 format, `glaze reuse`, MCP tools and the editor Presets panel. |
-| [MCP tools](docs/MCP.md) | Generated reference for the 58 MCP tools. |
+| [MCP tools](docs/MCP.md) | Generated reference for the 63 MCP tools. |
 | [Parity matrix](docs/PARITY.md) | Feature comparison from published docs only, plus a site-ready table. |
 | [Benchmarks](docs/BENCHMARKS.md) and [Performance](docs/PERFORMANCE.md) | Public suite, committed baseline, CI gate, measured 4K target and limits. |
 | [Roadmap](docs/ROADMAP.md) and [Changelog](docs/CHANGELOG.md) | Milestones through v1.9.0 and open follow-up items. |
@@ -201,16 +226,13 @@ The workspace suite has 239 passing tests, 92 built-in nodes and 58 MCP tools. E
 - **v1.7.0 measured numbers** — GitHub Actions Ubuntu runner `ip-10-0-130-65` (Intel(R) Xeon(R) 6975P-C, 4 logical CPUs, Linux-7.0.0-1021-aws-x86_64-with-glibc2.43, wgpu adapter `llvmpipe (LLVM 22.1.2, 256 bits) (Vulkan, Cpu)` — software rasteriser, no hardware GPU), measured 2026-12-21T17:34:35Z in a release build. Displaced 3D preview (`examples/materials/brick_wall.glaze`, plane mesh, displacement 0.08, midlevel 0.5, density 64, 256 px maps to a 512 px PNG, studio environment), 3 runs: 3.3023 s, 0.1147 s, 0.1165 s; **median 0.1165 s** = 0.0436 s CPU evaluation + 0.0726 s wgpu render (the first run includes wgpu adapter/device initialisation). Reference 3D preview (`examples/materials/engine_trim.glaze`, sphere mesh, no displacement, 256 px maps to a 768 px PNG), 2 runs: 0.1622 s, 0.1618 s; median 0.1620 s. Animation, PNG frames only (`glaze animate`, 12 frames at 24 fps over 4.0 s, 384 px): **0.787 s total** = 0.2252 s evaluation + 0.5603 s render; 0.0656 s per frame; PNG sequence under frames/. Animation, PNG + MP4 + GIF (all 24 frames at 24 fps, 384 px, ffmpeg): **1.8098 s total** = 0.4450 s evaluation + 1.1330 s render; 0.0754 s per frame; MP4 12,955 B, GIF 309,363 B, 2 files. Displaced mesh export (`examples/materials/engine_trim.glaze`, sphere mesh, displacement 0.08, midlevel 0.5, density 48, 512 px maps, OBJ and glTF in one run): 0.3571 s; 4,753 vertices and 9,216 triangles per file; 7 files, 2,097,540 B. Batch (TOML, 4 materials, unity preset, 512 px, basecolor/normal/orm, 2 workers): 0.7932 s wall; 4/4 jobs ok, 0 failed; 4,603,306 B output. Committed in benchmarks/v170.json; one graph per measurement on one shared runner, wgpu rendering on llvmpipe (software Vulkan on the CPU).
 - **v1.8.0 limits** — the curve editor edits the `curve` parameter of `curve_gradient` (and any node with an X/Y point-list `curve` parameter) as points with line segments; the spline resampling happens in the node evaluator and uses Catmull-Rom interpolation. A reusable preset can contain built-in nodes only (no group or plugin nodes), and a preset keeps no project name, resolution or preview settings. `glaze reuse` stores one flat folder of presets with no tags, search or remote registry; it is separate from preset packs.
 - **v1.9.0 limits** — the GPU compute path covers 14 node types, four GPU-supported graphs (`enamel_paint`, `marble`, `velvet`, `animated_ceramic`) and up to 2048 px; layer stacks are always evaluated on the CPU (including inside `baked_material`), and `Auto` never selects a software adapter. No hardware GPU was available, so the measured GPU rows are software Vulkan (llvmpipe) and slower than the CPU path; hardware GPU speed and behaviour are not verified. A flattened project embeds the full stack JSON (limit 4,000,000 characters), so it is larger than the live stack, and there is no un-flatten command (the embedded stack can be read from the `stack` parameter); flattening clears animation tracks that pointed at replaced nodes.
-- **Still open in v1.9.0** (see [docs/ROADMAP.md](docs/ROADMAP.md)): cross-project plugin packs/registry, a distributed render queue (the headless worker has no queue server, leasing or heartbeat), free-form editing inside group definitions, an optional licensed Mona Sans bundle and the curve/path gaps listed in NODES.md. Incremental evaluation is in-process, whole-output, bounded at 2048 entries and not used by the streaming evaluator; undo history (200 steps) and the single recovery file are not saved as a version history.
-- **Evaluation limits:** parallel waves help independent graph branches. Serial chains (for example `enamel_paint` at 4K) and layer blending stay serial. Streaming evaluation releases intermediates but still keeps the seven final maps at full resolution.
-- **4K memory:** a streaming 4K `brick_wall` render completed on the 15 GiB VM `kfmwklmh6q` with peak RSS about 4.6 GiB; hardware-GPU memory behaviour is not verified. GLB export embeds PNG maps only and its swatch is one quad.
-- **Export targets** are validated by tests and parsers, not opened in real Unity, Unreal Engine, USD or glTF viewer tools.
-- **Format v3** is stable for the 1.x line under the compatibility guarantee in [docs/FORMAT.md](docs/FORMAT.md); v1 and v2 are read losslessly and never written.
+- **Still open in v2.0.0** (see [docs/ROADMAP.md](docs/ROADMAP.md)): a distributed render queue with worker registry/leasing (the queue runs sequentially in one process), an optional licensed Mona Sans bundle and the curve/path gaps listed in NODES.md. No hardware GPU was available: all v2.0.0 numbers come from the software Vulkan VM `p025s2ywg0` (llvmpipe on CPU); hardware GPU timing and behaviour remain unverified.
+- **Format v4** is the current format under the compatibility guarantee in [docs/FORMAT.md](docs/FORMAT.md); v1, v2 and v3 are read losslessly and never written.
 
 ## Repository layout
 
 - `crates/` — `glaze-core`, `glaze-render`, `glaze-cli`, `glaze-mcp`, `glaze-app`.
-- `examples/materials/` — 26 preset `.glaze` projects plus the v1.8.0 `curve_paths.glaze` example; `examples/presets/` — three reusable `.glazepreset` examples; `examples/library/` — 4 generated sample projects; `examples/batch/jobs.json` and `jobs.toml`; `examples/materials/animated_ceramic.glaze`; `packs/material-library/` — the built-in 26-material library; `assets/screenshots/` — v1.7.0, v1.8.0 and v1.9.0 dark/light screenshots; `examples/migrations/` — v1/v2/v3 fixtures; `examples/renders/` — real lit/tiled/graph renders, node demos, map sets, library renders and editor screenshots in light and dark mode (including the v1.6.0 3D preview and Channels captures, the v1.8.0 curve editor, map set and presets captures, and the `curve_paths` renders).
+- `examples/materials/` — 26 preset `.glaze` projects plus the v1.8.0 `curve_paths.glaze` example; `examples/presets/` — three reusable `.glazepreset` examples; `examples/library/` — 4 generated sample projects; `examples/batch/jobs.json` and `jobs.toml`; `examples/materials/animated_ceramic.glaze`; `packs/material-library/` — the built-in 26-material library; `assets/screenshots/` — v1.7.0-v2.0.0 dark/light screenshots; `examples/packs/studio/` and `examples/queue/jobs.json` — v2.0.0 cross-project pack and queue examples; `examples/migrations/` — v1/v2/v3 fixtures; `examples/renders/` — real lit/tiled/graph renders, node demos, map sets, library renders and editor screenshots in light and dark mode (including the v1.6.0 3D preview and Channels captures, the v1.8.0 curve editor, map set and presets captures, and the `curve_paths` renders).
 - `plugins/` — example declarative plugin; `benchmarks/` — committed baseline, latest run and 4K result; `scripts/` — showcase, docs, library and benchmark helpers; `docs/` — documentation set.
 - `.github/workflows/` — `ci.yml`, `release.yml` and `showcase.yml` (upload-only showcase).
 

@@ -1,6 +1,6 @@
 # Glaze MCP server
 
-The `glaze-mcp` binary (also available as `glaze mcp`) is a Model Context Protocol server over stdio. It implements protocol revision `2024-11-05` and exposes **58 tools**.
+The `glaze-mcp` binary (also available as `glaze mcp`) is a Model Context Protocol server over stdio. It implements protocol revision `2024-11-05` and exposes **63 tools**.
 
 ## Transport and startup
 
@@ -477,7 +477,7 @@ Flatten one group instance (or every group instance when node is omitted) into p
 
 ### `glaze_list_packs`
 
-List installed preset packs under <library_dir>/packs with their material and node preset entries. Packs are installed with glaze_install_pack; the bundled starter pack can be installed without a path.
+List installed packs under <library_dir>/packs with their enabled state, material presets, group presets, node presets and plugin specs. Packs are installed with glaze_install_pack; the bundled starter pack can be installed without a path.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -485,7 +485,7 @@ List installed preset packs under <library_dir>/packs with their material and no
 
 ### `glaze_install_pack`
 
-Install a pack folder (pack.json plus material .glaze projects) into <library_dir>/packs/<pack-id>, or install the bundled starter pack when path is omitted. Validates every material and node preset and replaces an existing pack with the same id.
+Install a pack folder (pack.json plus material projects, group presets, node presets and plugin specs) into <library_dir>/packs/<pack-id>, or install the bundled starter pack when path is omitted. Validates every entry, rejects bad or conflicting packs with a reason and replaces an existing pack with the same id.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -687,6 +687,62 @@ Flatten a layered .glaze project into one baked material node. The base material
 | `overwrite` | boolean | no | Allow replacing an existing out_path. Default: false. |
 | `path` | string (.glaze) | yes | Path to a .glaze project file. |
 
+### `glaze_enable_pack`
+
+Enable an installed pack. Its plugin specs load into the active plugin registry; disabled packs stay installed but their plugins do not load.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `id` | string | yes | Installed pack id. |
+| `library_dir` | string | no | Library folder; defaults to GLAZE_LIBRARY_DIR or .glaze-library. |
+
+### `glaze_disable_pack`
+
+Disable an installed pack without removing it. Its plugin specs stop loading into the active plugin registry; materials, groups and node presets stay on disk.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `id` | string | yes | Installed pack id. |
+| `library_dir` | string | no | Library folder; defaults to GLAZE_LIBRARY_DIR or .glaze-library. |
+
+### `glaze_edit_group`
+
+Free-form group editing: rename a group definition, expose or unexpose an internal port as a group input or output, reorder an exposed port, or dissolve the group (flatten its instances and remove the definition). Writes the project (or out_path) and returns the updated group.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `action` | string | yes | Edit action. Values: rename, expose, unexpose, reorder, dissolve. |
+| `description` | string | no | Optional new description for rename. |
+| `exposed_name` | string | no | Exposed port name for unexpose/reorder, or the desired name for expose. |
+| `group` | string | yes | Group definition id. |
+| `index` | integer | no | New zero-based position for reorder. |
+| `name` | string | no | New group name for rename. |
+| `node` | string | no | Internal node id for expose. |
+| `out_path` | string | no | Optional output .glaze path (default: overwrite the input). |
+| `output` | boolean | no | Target exposed outputs instead of inputs (expose/unexpose/reorder). Default: false. |
+| `overwrite` | boolean | no | Allow replacing an existing out_path. Default: false. |
+| `path` | string (.glaze) | yes | Path to a .glaze project file. |
+| `port` | string | no | Internal port name for expose. |
+
+### `glaze_queue_run`
+
+Run a resumable render queue file headlessly. Each job names a document, out folder, size, maps and target. The state file is written after every job; with resume=true, ok jobs whose outputs are intact are skipped. Returns a summary with per-job status, timings and output bytes.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string (.glaze) | yes | Queue file (.json). |
+| `resume` | boolean | no | Reuse ok jobs from the recorded state file when their outputs are intact. Default: false. |
+| `state_path` | string | no | Optional state file path (default: <queue stem>.state.json next to the queue file). |
+
+### `glaze_queue_status`
+
+Show recorded job states of a render queue file without rendering anything. Returns counts, timings and one record per job.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string (.glaze) | yes | Queue file (.json). |
+| `state_path` | string | no | Optional state file path. |
+
 ## Graph editing behaviour
 
 - `glaze_add_node`, `glaze_connect` and `glaze_remove_node` save the project and return `{valid, errors}`. Adds and connects that would make the graph structurally invalid (unknown node type, duplicate id, missing port, type mismatch, cycle, missing required input) are rejected with `isError: true` and the file is not changed.
@@ -730,4 +786,4 @@ Flatten a layered .glaze project into one baked material node. The base material
 - A single server process handles one request at a time in arrival order.
 - Node reference for tool responses: see `docs/NODES.md` (generated from the same registry).
 
-<!-- Generated with `glaze mcp-docs` (92 node types, 58 tools). -->
+<!-- Generated with `glaze mcp-docs` (92 node types, 63 tools). -->

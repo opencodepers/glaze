@@ -1,0 +1,116 @@
+{
+  "release": "2.0.0",
+  "measured_at": "2026-12-22T06:45:37Z",
+  "build": "release",
+  "runs_per_measurement": 3,
+  "host": {
+    "hostname": "p025s2ywg0",
+    "cpu": "AMD Ryzen 7 3800X 8-Core Processor",
+    "logical_cpus": 4,
+    "os": "Linux-7.0.0-38-generic-x86_64-with-glibc2.39",
+    "vulkan": "llvmpipe (software Vulkan, no hardware GPU; queue and CLI paths are CPU-only)"
+  },
+  "hardware_gpu": false,
+  "notes": "All numbers are wall-clock times of real CLI commands (process start included) measured on the named host in a release build. No hardware GPU was available; the queue and CLI paths are CPU-only. Timings vary between runs and are not claims about other machines.",
+  "results": {
+    "queue_run_4_jobs_128px": {
+      "command": "glaze queue run examples/queue/jobs.json --json",
+      "runs_ms": [
+        71.221,
+        80.66,
+        60.46
+      ],
+      "median_ms": 71.221,
+      "ok": 4,
+      "failed": 0,
+      "total_jobs": 4,
+      "total_output_bytes": 314195,
+      "total_export_ms": 6,
+      "output_reused": false
+    },
+    "queue_resume_4_jobs": {
+      "command": "glaze queue run examples/queue/jobs.json --resume --json",
+      "runs_ms": [
+        2.604,
+        2.259,
+        2.125
+      ],
+      "median_ms": 2.259,
+      "ok": 4,
+      "resumed": 4,
+      "output_reused": true
+    },
+    "queue_status": {
+      "command": "glaze queue status examples/queue/jobs.json --json",
+      "runs_ms": [
+        1.858,
+        1.731,
+        2.043
+      ],
+      "median_ms": 1.858,
+      "jobs": 4
+    },
+    "pack_install_studio": {
+      "command": "glaze packs install examples/packs/studio --json",
+      "runs_ms": [
+        4.591,
+        4.686,
+        4.59
+      ],
+      "median_ms": 4.591,
+      "entries": {
+        "materials": 2,
+        "groups": 1,
+        "node_presets": 1,
+        "plugins": 1
+      }
+    },
+    "pack_list": {
+      "command": "glaze packs list --json",
+      "runs_ms": [
+        1.909,
+        1.529,
+        1.455
+      ],
+      "median_ms": 1.529
+    },
+    "pack_disable": {
+      "command": "glaze packs disable studio --json",
+      "runs_ms": [
+        1.541,
+        1.686,
+        1.526
+      ],
+      "median_ms": 1.541
+    },
+    "pack_remove": {
+      "command": "glaze packs remove studio --json",
+      "runs_ms": [
+        1.975
+      ],
+      "median_ms": 1.975,
+      "note": "single run in this script; remove ran after disable/enable cycles"
+    },
+    "group_rename": {
+      "command": "glaze groups rename examples/materials/terrain_material.glaze stone_base --name ... --out ... --json",
+      "runs_ms": [
+        1.649,
+        1.598,
+        1.574
+      ],
+      "median_ms": 1.598,
+      "group_definitions": 1,
+      "instances": 2
+    },
+    "group_dissolve": {
+      "command": "glaze groups dissolve examples/materials/terrain_material.glaze stone_base --out ... --json",
+      "runs_ms": [
+        1.892,
+        1.875,
+        1.87
+      ],
+      "median_ms": 1.875,
+      "note": "flattens both instances of stone_base into plain nodes, prunes the definition, validates and saves"
+    }
+  }
+}

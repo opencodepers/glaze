@@ -388,15 +388,55 @@ impl Editor {
         self.project.validate_with_registry(&active_registry())
     }
 
-    /// Select a node. Selecting `None` clears the selection.
+    /// Select a node in the current view. Selecting `None` clears the selection.
     pub fn select(&mut self, id: Option<&str>) -> Result<()> {
         if let Some(id) = id {
-            if self.project.node(id).is_none() {
+            if self.view_project().node(id).is_none() {
                 return Err(GlazeError::not_found(format!("node '{id}' does not exist")));
             }
         }
         self.selected = id.map(|s| s.to_string());
         Ok(())
+    }
+
+    /// Look up a node in the current view (top-level graph or the open group).
+    pub fn node(&self, id: &str) -> Option<Node> {
+        self.view_project().node(id).cloned()
+    }
+
+    /// Edits routed to the current view: the top-level graph, or the open group
+    /// definition when the nested group view is active. One undo step per call.
+    fn apply_view<R>(&mut self, edit: impl FnOnce(&mut Project) -> Result<R>) -> Result<R> {
+        if let Some(gid) = self.group_view.last().cloned() {
+            let mut view = self.view_project();
+            let value = edit(&mut view)?;
+            let def = self
+                .project
+                .groups
+                .iter_mut()
+                .find(|g| g.id == gid)
+                .expect("open group exists");
+            def.nodes = std::mem::take(&mut view.nodes);
+            def.connections = std::mem::take(&mut view.connections);
+            self.project.groups = view.groups;
+            Ok(value)
+        } else {
+            edit(&mut self.project)
+        }
+    }
+
+    fn with_graph<R>(&mut self, edit: impl FnOnce(&mut Project) -> Result<R>) -> Result<R> {
+        let before = self.project.clone();
+        match self.apply_view(edit) {
+            Ok(value) => {
+                self.commit_snapshot(before);
+                Ok(value)
+            }
+            Err(e) => {
+                self.project = before;
+                Err(e)
+            }
+        }
     }
 
     fn checkpoint(&mut self) {
@@ -443,7 +483,7 @@ impl Editor {
 
     fn repair_selection(&mut self) {
         if let Some(id) = &self.selected {
-            if self.project.node(id).is_none() {
+            if self.view_project().node(id).is_none() {
                 self.selected = None;
             }
         }
@@ -454,14 +494,8 @@ impl Editor {
         }
     }
 
-    /// Add a node. Fails if the id is already used or the node type is unknown.
+    /// Add a node to the current view. Fails if the id is already used or the node type is unknown.
     pub fn add_node(&mut self, node: Node) -> Result<()> {
-        if self.project.node(&node.id).is_some() {
-            return Err(
-                GlazeError::validation(format!("node '{}' already exists", node.id))
-                    .with_subject("graph"),
-            );
-        }
         if node.node_type == groups::GROUP_NODE_TYPE {
             return Err(GlazeError::validation(
                 "group instances are created from a node selection in the Groups panel",
@@ -473,45 +507,62 @@ impl Editor {
                 node.node_type
             )));
         }
-        self.checkpoint();
-        self.project.nodes.push(node);
-        Ok(())
+        self.with_graph(|project| {
+            if project.node(&node.id).is_some() {
+                return Err(
+                    GlazeError::validation(format!("node '{}' already exists", node.id))
+                        .with_subject("graph"),
+                );
+            }
+            project.nodes.push(node.clone());
+            Ok(())
+        })
     }
 
-    /// Generate a unique node id for a node type (`<type>`, `<type>_2`, ...).
+    /// Generate a unique node id for a node type in the current view (`<type>`, `<type>_2`, ...).
     pub fn unique_node_id(&self, node_type: &str) -> String {
+        let view = self.view_project();
         let base = node_type.replace('-', "_");
-        if self.project.node(&base).is_none() {
+        if view.node(&base).is_none() {
             return base;
         }
         let mut n = 2;
         loop {
             let id = format!("{base}_{n}");
-            if self.project.node(&id).is_none() {
+            if view.node(&id).is_none() {
                 return id;
             }
             n += 1;
         }
     }
 
-    /// Remove a node and all connections that touch it.
+    /// Remove a node and all connections that touch it in the current view.
     pub fn remove_node(&mut self, id: &str) -> Result<()> {
-        if self.project.node(id).is_none() {
-            return Err(GlazeError::not_found(format!("node '{id}' does not exist")));
-        }
-        self.checkpoint();
-        self.project.nodes.retain(|n| n.id != id);
-        self.project
-            .connections
-            .retain(|c| c.from_node != id && c.to_node != id);
+        let in_group = self.is_group_view();
+        self.with_graph(|project| {
+            if project.node(id).is_none() {
+                return Err(GlazeError::not_found(format!("node '{id}' does not exist")));
+            }
+            if in_group && project.nodes.len() <= 1 && project.nodes.iter().any(|n| n.id == id) {
+                return Err(GlazeError::validation(
+                    "a group must contain at least one node; dissolve the group instead",
+                ));
+            }
+            project.nodes.retain(|n| n.id != id);
+            project
+                .connections
+                .retain(|c| c.from_node != id && c.to_node != id);
+            Ok(())
+        })?;
         self.repair_selection();
         Ok(())
     }
 
     fn check_param_target(&self, node_id: &str, param: &str) -> Result<()> {
         let node = self
-            .project
+            .view_project()
             .node(node_id)
+            .cloned()
             .ok_or_else(|| GlazeError::not_found(format!("node '{node_id}' does not exist")))?;
         if !self
             .param_infos_for_node(node_id)
@@ -526,62 +577,66 @@ impl Editor {
         Ok(())
     }
 
-    /// Set (or add) one parameter value and record an undo checkpoint. The value is
-    /// range and type checked later by graph validation; this method only requires the
-    /// node and parameter to exist.
+    /// Set (or add) one parameter value in the current view and record an undo checkpoint.
     pub fn set_param(&mut self, node_id: &str, param: &str, value: Json) -> Result<()> {
         self.check_param_target(node_id, param)?;
-        self.checkpoint();
-        if let Some(node) = self.project.nodes.iter_mut().find(|n| n.id == node_id) {
-            node.params.insert(param.to_string(), value);
-        }
-        Ok(())
+        self.with_graph(|project| {
+            if let Some(node) = project.nodes.iter_mut().find(|n| n.id == node_id) {
+                node.params.insert(param.to_string(), value);
+            }
+            Ok(())
+        })
     }
 
     /// Set one parameter value without recording history. Used for live dragging; pair
     /// it with [`Editor::commit_snapshot`] when the interaction ends.
     pub fn set_param_live(&mut self, node_id: &str, param: &str, value: Json) -> Result<()> {
         self.check_param_target(node_id, param)?;
-        if let Some(node) = self.project.nodes.iter_mut().find(|n| n.id == node_id) {
-            node.params.insert(param.to_string(), value);
-        }
-        Ok(())
+        self.apply_view(|project| {
+            if let Some(node) = project.nodes.iter_mut().find(|n| n.id == node_id) {
+                node.params.insert(param.to_string(), value);
+            }
+            Ok(())
+        })
     }
 
     /// Remove an explicit parameter value so the node falls back to its default.
     pub fn reset_param(&mut self, node_id: &str, param: &str) -> Result<()> {
         self.check_param_target(node_id, param)?;
         let has = self
-            .project
+            .view_project()
             .node(node_id)
             .map(|n| n.params.contains_key(param))
             .unwrap_or(false);
         if has {
-            self.checkpoint();
-            if let Some(node) = self.project.nodes.iter_mut().find(|n| n.id == node_id) {
-                node.params.remove(param);
-            }
+            self.with_graph(|project| {
+                if let Some(node) = project.nodes.iter_mut().find(|n| n.id == node_id) {
+                    node.params.remove(param);
+                }
+                Ok(())
+            })?;
         }
         Ok(())
     }
 
-    /// Change a node's display label. `None` falls back to the node id.
+    /// Change a node's display label in the current view. `None` falls back to the node id.
     pub fn set_label(&mut self, node_id: &str, label: Option<String>) -> Result<()> {
-        if self.project.node(node_id).is_none() {
+        if self.view_project().node(node_id).is_none() {
             return Err(GlazeError::not_found(format!(
                 "node '{node_id}' does not exist"
             )));
         }
-        self.checkpoint();
-        if let Some(node) = self.project.nodes.iter_mut().find(|n| n.id == node_id) {
-            node.name = label.filter(|s| !s.trim().is_empty());
-        }
-        Ok(())
+        self.with_graph(|project| {
+            if let Some(node) = project.nodes.iter_mut().find(|n| n.id == node_id) {
+                node.name = label.clone().filter(|s| !s.trim().is_empty());
+            }
+            Ok(())
+        })
     }
 
-    /// Move a node on the editor canvas (records an undo checkpoint).
+    /// Move a node on the editor canvas in the current view (records an undo checkpoint).
     pub fn move_node(&mut self, node_id: &str, x: f32, y: f32) -> Result<()> {
-        if self.project.node(node_id).is_none() {
+        if self.view_project().node(node_id).is_none() {
             return Err(GlazeError::not_found(format!(
                 "node '{node_id}' does not exist"
             )));
@@ -591,23 +646,28 @@ impl Editor {
                 "position must contain finite numbers",
             ));
         }
-        self.checkpoint();
-        if let Some(node) = self.project.nodes.iter_mut().find(|n| n.id == node_id) {
-            node.position = Some([x, y]);
-        }
-        Ok(())
+        self.with_graph(|project| {
+            if let Some(node) = project.nodes.iter_mut().find(|n| n.id == node_id) {
+                node.position = Some([x, y]);
+            }
+            Ok(())
+        })
     }
 
     /// Move a node without recording history (canvas drag in progress).
     pub fn set_node_position_live(&mut self, node_id: &str, x: f32, y: f32) {
         if x.is_finite() && y.is_finite() {
-            if let Some(node) = self.project.nodes.iter_mut().find(|n| n.id == node_id) {
-                node.position = Some([x, y]);
-            }
+            let _ = self.apply_view(|project| {
+                if let Some(node) = project.nodes.iter_mut().find(|n| n.id == node_id) {
+                    node.position = Some([x, y]);
+                }
+                Ok(())
+            });
         }
     }
 
-    /// Connect an output to an input. Replaces any existing connection into that input.
+    /// Connect an output to an input in the current view. Replaces any existing
+    /// connection into that input.
     pub fn connect(
         &mut self,
         from_node: &str,
@@ -615,57 +675,57 @@ impl Editor {
         to_node: &str,
         to_port: &str,
     ) -> Result<()> {
-        for (id, _port) in [(from_node, from_port), (to_node, to_port)] {
-            if self.project.node(id).is_none() {
-                return Err(GlazeError::not_found(format!("node '{id}' does not exist")));
-            }
-        }
         let reg = active_registry();
-        let from = self.project.node(from_node).unwrap();
-        let to = self.project.node(to_node).unwrap();
-        let has_out = groups::node_outputs(&self.project, from, &reg)
-            .map(|ports| ports.iter().any(|p| p.name == from_port))
-            .unwrap_or(false);
-        let has_in = groups::node_inputs(&self.project, to, &reg)
-            .map(|ports| ports.iter().any(|p| p.name == to_port))
-            .unwrap_or(false);
-        if !has_out {
-            return Err(GlazeError::validation(format!(
-                "node '{from_node}' has no output '{from_port}'"
-            )));
-        }
-        if !has_in {
-            return Err(GlazeError::validation(format!(
-                "node '{to_node}' has no input '{to_port}'"
-            )));
-        }
-        self.checkpoint();
-        self.project
-            .connections
-            .retain(|c| !(c.to_node == to_node && c.to_port == to_port));
-        self.project
-            .connections
-            .push(Connection::new(from_node, from_port, to_node, to_port));
-        Ok(())
+        self.with_graph(|project| {
+            for (id, _port) in [(from_node, from_port), (to_node, to_port)] {
+                if project.node(id).is_none() {
+                    return Err(GlazeError::not_found(format!("node '{id}' does not exist")));
+                }
+            }
+            let from = project.node(from_node).unwrap();
+            let to = project.node(to_node).unwrap();
+            let has_out = groups::node_outputs(project, from, &reg)
+                .map(|ports| ports.iter().any(|p| p.name == from_port))
+                .unwrap_or(false);
+            let has_in = groups::node_inputs(project, to, &reg)
+                .map(|ports| ports.iter().any(|p| p.name == to_port))
+                .unwrap_or(false);
+            if !has_out {
+                return Err(GlazeError::validation(format!(
+                    "node '{from_node}' has no output '{from_port}'"
+                )));
+            }
+            if !has_in {
+                return Err(GlazeError::validation(format!(
+                    "node '{to_node}' has no input '{to_port}'"
+                )));
+            }
+            project
+                .connections
+                .retain(|c| !(c.to_node == to_node && c.to_port == to_port));
+            project
+                .connections
+                .push(Connection::new(from_node, from_port, to_node, to_port));
+            Ok(())
+        })
     }
 
-    /// Remove the connection feeding an input, if one exists.
+    /// Remove the connection feeding an input in the current view, if one exists.
     pub fn disconnect(&mut self, to_node: &str, to_port: &str) -> Result<bool> {
-        let before = self.project.connections.len();
-        let exists = before != 0
-            && self
-                .project
-                .connections
-                .iter()
-                .any(|c| c.to_node == to_node && c.to_port == to_port);
+        let exists = self
+            .view_project()
+            .connections
+            .iter()
+            .any(|c| c.to_node == to_node && c.to_port == to_port);
         if !exists {
             return Ok(false);
         }
-        self.checkpoint();
-        self.project
-            .connections
-            .retain(|c| !(c.to_node == to_node && c.to_port == to_port));
-        Ok(true)
+        self.with_graph(|project| {
+            project
+                .connections
+                .retain(|c| !(c.to_node == to_node && c.to_port == to_port));
+            Ok(true)
+        })
     }
 
     /// Change the preferred render resolution.
@@ -702,8 +762,8 @@ impl Editor {
     }
 
     /// Parameter values currently stored on a node (defaults are not materialised).
-    pub fn raw_params(&self, node_id: &str) -> Option<&BTreeMap<String, Json>> {
-        self.project.node(node_id).map(|n| &n.params)
+    pub fn raw_params(&self, node_id: &str) -> Option<BTreeMap<String, Json>> {
+        self.view_project().node(node_id).map(|n| n.params.clone())
     }
 
     // ---- Groups -------------------------------------------------------------
@@ -759,7 +819,13 @@ impl Editor {
     pub fn create_group_from_selection(&mut self, name: &str) -> Result<groups::CreateGroupResult> {
         let selected = self.effective_group_selection();
         let before = self.project.clone();
-        match groups::create_group(&mut self.project, &selected, name) {
+        let result = match self.group_view.last().cloned() {
+            Some(parent) => {
+                groups::create_group_in_definition(&mut self.project, &parent, &selected, name)
+            }
+            None => groups::create_group(&mut self.project, &selected, name),
+        };
+        match result {
             Ok(result) => {
                 self.commit_snapshot(before);
                 self.selected = Some(result.node_id.clone());
@@ -767,6 +833,73 @@ impl Editor {
                 self.selected_layer = None;
                 self.group_selection.clear();
                 Ok(result)
+            }
+            Err(e) => {
+                self.project = before;
+                Err(e)
+            }
+        }
+    }
+
+    /// Rename a group definition as one undo step (works from any view).
+    pub fn rename_group_definition(
+        &mut self,
+        group_id: &str,
+        name: &str,
+        description: Option<&str>,
+    ) -> Result<()> {
+        let before = self.project.clone();
+        match groups::rename_group(&mut self.project, group_id, name, description) {
+            Ok(()) => {
+                self.commit_snapshot(before);
+                Ok(())
+            }
+            Err(e) => {
+                self.project = before;
+                Err(e)
+            }
+        }
+    }
+
+    /// Move an exposed port of a group definition to a new index as one undo step.
+    pub fn reorder_exposed_port_for(
+        &mut self,
+        group_id: &str,
+        is_input: bool,
+        exposed_name: &str,
+        new_index: usize,
+    ) -> Result<()> {
+        let before = self.project.clone();
+        match groups::reorder_exposed_ports(
+            &mut self.project,
+            group_id,
+            is_input,
+            exposed_name,
+            new_index,
+        ) {
+            Ok(()) => {
+                self.commit_snapshot(before);
+                Ok(())
+            }
+            Err(e) => {
+                self.project = before;
+                Err(e)
+            }
+        }
+    }
+
+    /// Dissolve a group definition: flatten its instances and remove the definition
+    /// as one undo step.
+    pub fn dissolve_group_definition(&mut self, group_id: &str) -> Result<Vec<String>> {
+        let before = self.project.clone();
+        match groups::dissolve_group(&mut self.project, group_id) {
+            Ok(ids) => {
+                self.commit_snapshot(before);
+                self.selected = ids.first().cloned();
+                self.selected_layer = None;
+                self.selected_group = None;
+                self.group_view.clear();
+                Ok(ids)
             }
             Err(e) => {
                 self.project = before;
@@ -1147,17 +1280,37 @@ impl Editor {
         view
     }
 
+    fn resolve_exposed_param(
+        &self,
+        def: &groups::Group,
+        name: &str,
+        depth: usize,
+    ) -> Option<ParamInfo> {
+        if depth > 16 {
+            return None;
+        }
+        let reg = active_registry();
+        let gp = def.params.iter().find(|p| p.name == name)?;
+        let target = def.nodes.iter().find(|n| n.id == gp.node)?;
+        if target.node_type == groups::GROUP_NODE_TYPE {
+            let nested = target
+                .group
+                .as_deref()
+                .and_then(|gid| self.project.groups.iter().find(|g| g.id == gid))?;
+            return self.resolve_exposed_param(nested, &gp.param, depth + 1);
+        }
+        let lookup = NodeLookup::get(&reg, &target.node_type)?;
+        lookup.params().into_iter().find(|p| p.name == gp.param)
+    }
+
     /// Parameter metadata for any node type (built-in, plugin, or exposed group param).
     pub fn param_info_for_node(&self, node_id: &str, param: &str) -> Option<ParamInfo> {
         let reg = active_registry();
-        let node = self.project.node(node_id)?;
+        let node = self.view_project().node(node_id).cloned()?;
         if node.node_type == groups::GROUP_NODE_TYPE {
             let gid = node.group.as_deref()?;
             let def = self.project.groups.iter().find(|g| g.id == gid)?;
-            let gp = def.params.iter().find(|p| p.name == param)?;
-            let target = def.nodes.iter().find(|n| n.id == gp.node)?;
-            let lookup = NodeLookup::get(&reg, &target.node_type)?;
-            return lookup.params().into_iter().find(|p| p.name == gp.param);
+            return self.resolve_exposed_param(def, param, 0);
         }
         let lookup = NodeLookup::get(&reg, &node.node_type)?;
         lookup.params().into_iter().find(|p| p.name == param)
@@ -1166,7 +1319,7 @@ impl Editor {
     /// All user-editable parameters of a node (including plugin and group params).
     pub fn param_infos_for_node(&self, node_id: &str) -> Vec<ParamInfo> {
         let reg = active_registry();
-        let Some(node) = self.project.node(node_id) else {
+        let Some(node) = self.view_project().node(node_id).cloned() else {
             return Vec::new();
         };
         if node.node_type == groups::GROUP_NODE_TYPE {
@@ -1181,9 +1334,7 @@ impl Editor {
                 .params
                 .iter()
                 .filter_map(|gp| {
-                    let target = def.nodes.iter().find(|n| n.id == gp.node)?;
-                    let lookup = NodeLookup::get(&reg, &target.node_type)?;
-                    let mut info = lookup.params().into_iter().find(|p| p.name == gp.param)?;
+                    let mut info = self.resolve_exposed_param(def, &gp.name, 0)?;
                     info.name = gp.name.clone();
                     Some(info)
                 })

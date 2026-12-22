@@ -1,0 +1,44 @@
+{
+  "format": "glaze-queue",
+  "version": 1,
+  "description": "Small four-job example render queue used by the editor Queue panel, CLI examples and the v2.0.0 tests.",
+  "jobs": [
+    {
+      "id": "marble_generic_128",
+      "document": "../materials/marble.glaze",
+      "out": "out/marble_generic_128",
+      "target": "generic",
+      "format": "png8",
+      "size": 128,
+      "maps": ["basecolor", "normal", "roughness", "metallic", "ao", "height", "orm"]
+    },
+    {
+      "id": "marble_unity_128",
+      "document": "../materials/marble.glaze",
+      "out": "out/marble_unity_128",
+      "target": "unity",
+      "format": "png8",
+      "size": 128,
+      "maps": ["basecolor", "normal", "metallic"]
+    },
+    {
+      "id": "copper_generic_128",
+      "document": "../materials/copper_patina.glaze",
+      "out": "out/copper_generic_128",
+      "target": "generic",
+      "format": "png8",
+      "size": 128,
+      "maps": ["basecolor", "normal", "roughness"]
+    },
+    {
+      "id": "brick_gltf_128",
+      "document": "../materials/brick_wall.glaze",
+      "out": "out/brick_gltf_128",
+      "target": "gltf",
+      "format": "png8",
+      "size": 128,
+      "maps": ["basecolor", "normal"],
+      "material": true
+    }
+  ]
+}

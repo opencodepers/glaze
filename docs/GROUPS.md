@@ -203,10 +203,58 @@ Minimal v3 project with a group:
 
 - **Terminal/output nodes inside groups.** `material`, the `pbr_*` output markers and `map_splitter` are rejected inside a group (`node type 'material' is an output/terminal node and cannot be inside a group`). Group upstream content and connect the group's exposed output(s) to a top-level material node.
 - **Layer materials in groups.** A node referenced as a layer's `material` cannot be selected for grouping, and a group cannot be used as a layer material; layers reference ordinary top-level `material` nodes. Group nodes can still feed nodes that are layer materials.
-- **Nested exposed parameters targeting nested groups.** Exposed parameters must target a built-in or plugin node directly inside the group definition. Use the nested group's own exposed parameters and override them on the nested instance if needed.
+- **Nested exposed parameters targeting nested groups.** Shipped in v2.0.0 with `.glaze` format v4: exposed parameters may target group instances inside a definition and are forwarded through expansion. Format v3 files with nested-target parameters still fail validation.
 - **Cycles and cross-project references.** Group nesting must be acyclic and every referenced group definition must be in the same `.glaze` file. There is no cross-file group library (planned with the v0.7.0 library browser).
 - **Standalone group-only projects.** A project still needs a top-level terminal output (`material` or the marker set); a group definition on its own is not an output node.
 - **Group-local coordinate transforms.** Groups have no transform/offset parameters; internal node positions are for the nested editor view only and do not affect evaluation.
 - **Comments, frames and arbitrary graph nesting beyond groups.** Frames and comments are still not implemented.
-- **Editor nested-view editing limits.** The nested view shows the group's internal nodes and connections, allows selection/inspection and entering further nested group instances; group creation, port editing, ungrouping and flattening live in the Groups panel at the top level. Moving or rewiring nodes inside a group definition from the nested view is still read-only; nested-view layout uses the stored internal positions or automatic layout.
+- **Editor nested-view editing limits.** Since v2.0.0 the nested view is editable: create, move, connect, disconnect and delete nodes, edit parameters, group nodes inside the definition, rename, expose/unexpose/reorder ports and dissolve the group. There is no automatic graph layout inside a definition; internal node positions are stored and used by the nested view.
 - **Group expansion is single-threaded.** Groups expand before evaluation; since v1.1.0 independent expanded nodes can evaluate in parallel waves, but expansion itself stays serial.
+
+
+## v2.0.0: free-form nested editing, dissolve and format v4
+
+A group definition can be edited as a nested graph without ungrouping it.
+
+- **Enter and leave.** Open a group instance in the nested view (`Editor::open_group_node`);
+  edits route into the open definition (`Editor::with_graph` / `apply_view`), including
+  node add/delete/move/connect/disconnect and parameter edits, with value-live drags and
+  undo/redo. The breadcrumb and the Groups panel **Back** button (`chevron-left-16`) return
+  to the parent graph.
+- **Create groups inside a definition.** `groups::create_group_in_definition(project,
+  parent_group_id, selected, name) -> CreateGroupResult` moves the selected internal nodes
+  into a new definition, replaces them with a group instance and forwards every exposed
+  port and exposed parameter of the parent that targeted the moved nodes to the new inner
+  instance. The parent keeps its public surface and stays valid.
+- **Rename, expose, unexpose, reorder.** `groups::rename_group(project, group_id, name,
+  description)`, `groups::expose_port(project, group_id, is_input, node, port, name)`,
+  `groups::unexpose_port(project, group_id, is_input, exposed_name)` and
+  `groups::reorder_exposed_ports(project, group_id, is_input, exposed_name, new_index)`.
+  Reordering moves the exposed port to the new zero-based position in the input or output
+  list; an out-of-range index is rejected without changing anything.
+- **Dissolve.** `groups::dissolve_group(project, group_id) -> Vec<String>` flattens every
+  top-level instance that uses the group (or a definition that nests it) into plain nodes,
+  prunes definitions that are no longer referenced, validates the result and returns the
+  new plain top-level node ids. An error restores the project. The CLI and MCP `dissolve`
+  action save the result to `--out` / `out_path` (or overwrite the input when allowed).
+- **Format v4.** `CURRENT_VERSION = 4`. The only semantic addition is nested exposed
+  parameters: an exposed parameter of a definition may target a nested group instance and
+  is merged into that instance's parameter overrides during expansion. v1, v2 and v3
+  files load losslessly and save as v4. A grouped project saves and reopens with equal
+  group definitions, nodes and connections (`v200_features.rs` checks all fields and
+  evaluates the expanded graph).
+- **CLI.** `glaze groups rename <file> <group> --name <name> [--description <text>]
+  [--out FILE] [--json]`, `expose <file> <group> --node <id> --port <port> [--output]
+  [--name <exposed>]`, `unexpose <file> <group> --name <exposed> [--output]`, `reorder
+  <file> <group> --name <exposed> --index N [--output]`, `dissolve <file> <group>
+  [--out FILE]`.
+- **MCP.** `glaze_edit_group { path, group, action, ... }` with `action` one of `rename`
+  (`name`, optional `description`), `expose` (`node`, `port`, optional `exposed_name`,
+  `output`), `unexpose` (`exposed_name`, `output`), `reorder` (`exposed_name`, `index`,
+  `output`) or `dissolve`. Optional `out_path` and `overwrite` write to another file.
+- **Editor.** The Groups panel shows a **Nested graph editing** banner while a definition
+  is open: Back (`chevron-left-16`), a name field (rename on focus loss), **Dissolve**
+  (`trash-16`), per-port up/down buttons (`chevron-up-16`/`chevron-down-16`), expose
+  checkboxes and rename/unexpose controls. All controls use Primer tokens and real
+  Octicons in light and dark; screenshots are `assets/screenshots/groups-nested-dark.png`
+  and `groups-nested-light.png`.

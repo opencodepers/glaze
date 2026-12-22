@@ -203,13 +203,70 @@ screenshot is `examples/renders/editor-packs.png`.
 
 ## What packs do not do
 
-- Packs carry material projects, group presets and node presets. Plugin specs and
-  layers are not part of packs, and pack thumbnails are not installed into the material
-  library index automatically. A pack folder is validated before install, but no remote
-  registry or dependency resolution exists.
+- v1 packs carry material projects, group presets and node presets. Since v2.0.0, `glaze-pack` v2 packs can also carry declarative plugin specs (version 1 manifests with `plugins` are rejected). Layers are still not part of packs, and pack thumbnails are not installed into the material library index automatically. A pack folder is validated before install, but no remote registry or dependency resolution exists.
 - There is no remote registry, package search, version constraint solver or dependency
   resolution. A pack is a local folder you install by path or id.
 - Node presets target one node type and replace that node's parameters; they do not add
   nodes or rewiring. Use a material preset to get a whole graph.
 - Pack installs are not sandboxed beyond path and symlink checks; install only packs
   you trust. Material projects are validated strictly before the copy is accepted.
+
+
+## v2.0.0: manifest version 2, plugins and enable/disable
+
+`glaze-pack` v2 (`PACK_VERSION = 2`; versions 1 and 2 are accepted) adds an optional
+`plugins` array beside `materials`, `groups` and `node_presets`:
+
+```json
+{
+  "format": "glaze-pack",
+  "version": 2,
+  "id": "studio",
+  "name": "Studio Pack",
+  "description": "Cross-project example pack.",
+  "plugins": [
+    {
+      "id": "studio_tiles",
+      "name": "Studio Tiles",
+      "description": "Bevelled tile grid generator.",
+      "spec": "plugins/studio_tiles.json"
+    }
+  ],
+  "materials": [],
+  "groups": [],
+  "node_presets": []
+}
+```
+
+- `spec` is a path relative to the pack folder and must point at a valid `glaze-plugin`
+  JSON file; the plugin id in `spec` must equal the manifest `plugins[].id`, and the plugin
+  file must contain at least one node. Unknown fields, absolute paths, `..`, symlinks and
+  duplicate ids are rejected. A version 1 manifest with a `plugins` field is rejected.
+- **Conflicts.** `install_pack` checks plugin ids and node ids of the incoming pack against
+  every other installed pack (enabled or disabled). A conflict or any validation failure
+  rejects the pack with a clear reason before anything is copied, so the library and
+  `pack-state.json` do not change.
+- **Enable and disable.** State is stored in `<library>/pack-state.json` as
+  `{"disabled": ["id", ...]}`. A disabled pack stays installed and listed with
+  `"enabled": false`; its plugin specs do not load until it is enabled again.
+  Installing, enabling, disabling and removing reload the active plugin registry from the
+  default plugin folder plus every enabled pack spec (`reload_active_plugins_for_library`).
+  Disabling does not rewrite existing projects that already use the pack's plugin nodes.
+- **CLI.** `glaze packs install <pack-dir> [--library DIR] [--json]`,
+  `glaze packs list [--library DIR] [--json]`, `glaze packs enable <id>`, `glaze packs
+  disable <id>`, `glaze packs remove <id>`. Listing includes each pack's enabled state,
+  entry counts, plugin specs and entry lines. The older `glaze pack list|install|
+  install-starter|export|remove|apply|insert|material` commands remain available.
+- **MCP.** `glaze_enable_pack { id, library_dir? }` and `glaze_disable_pack { id,
+  library_dir? }` return `{ enabled, pack, library_dir }`. `glaze_list_packs` and
+  `glaze_install_pack` include `enabled` and `plugins` for each pack.
+- **Editor.** The Packs panel shows an `enabled` badge (success) or `disabled` badge
+  (attention), **Enable** (`play-16`) / **Disable** (`stop-16`) buttons, a **Plugin specs**
+  section per pack (`plug-16`, with a `not loaded` badge while disabled) and reloads the
+  plugin registry after every toggle or removal. All controls use Primer tokens and real
+  Octicons; the screenshots are `assets/screenshots/packs-plugins-dark.png` and
+  `packs-plugins-light.png`.
+- **Examples.** `packs/starter` (bundled) is a v2 pack with the `starter_tiles` plugin
+  (`plugin_starter_tiles`), two materials, one group preset and two node presets.
+  `examples/packs/studio/` carries two materials, one group preset, one node preset and
+  the `studio_tiles` plugin spec.

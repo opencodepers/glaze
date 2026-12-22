@@ -195,6 +195,47 @@ fn is_forbidden_group_member(node_type: &str) -> bool {
         || node_type == "map_splitter"
 }
 
+/// Resolve an exposed parameter of `def` to the built-in/plugin node type and
+/// parameter name it forwards to, following nested group instances (format v4+).
+fn exposed_param_spec(
+    project: &Project,
+    def: &Group,
+    name: &str,
+    depth: usize,
+) -> Option<(String, String)> {
+    if depth > 16 {
+        return None;
+    }
+    let gp = def.params.iter().find(|p| p.name == name)?;
+    let target = def.nodes.iter().find(|n| n.id == gp.node)?;
+    if target.node_type == GROUP_NODE_TYPE {
+        let nested = project
+            .groups
+            .iter()
+            .find(|g| Some(&g.id) == target.group.as_ref())?;
+        exposed_param_spec(project, nested, &gp.param, depth + 1)
+    } else {
+        Some((target.node_type.clone(), gp.param.clone()))
+    }
+}
+
+fn nested_exposed_param_exists(project: &Project, def: &Group, node_id: &str, param: &str) -> bool {
+    let Some(target) = def.nodes.iter().find(|n| n.id == node_id) else {
+        return false;
+    };
+    if target.node_type != GROUP_NODE_TYPE {
+        return false;
+    }
+    let Some(nested) = project
+        .groups
+        .iter()
+        .find(|g| Some(&g.id) == target.group.as_ref())
+    else {
+        return false;
+    };
+    nested.params.iter().any(|p| p.name == param)
+}
+
 fn group_refs_in(def: &Group) -> Vec<String> {
     def.nodes
         .iter()
@@ -320,23 +361,21 @@ pub fn validate_groups(project: &Project, reg: &PluginRegistry) -> Vec<GlazeErro
                                         ))
                                         .with_subject(ns.clone()),
                                     ),
-                                    Some(gp) => {
-                                        if let Some(target) =
-                                            nested.nodes.iter().find(|nn| nn.id == gp.node)
+                                    Some(_) => {
+                                        if let Some((ty, pname)) =
+                                            exposed_param_spec(project, nested, pname, 0)
                                         {
-                                            if let Some(lookup) =
-                                                NodeLookup::get(reg, &target.node_type)
-                                            {
+                                            if let Some(lookup) = NodeLookup::get(reg, &ty) {
                                                 if let Err(e) =
-                                                    lookup.validate_param_value(&gp.param, pval)
+                                                    lookup.validate_param_value(&pname, pval)
                                                 {
                                                     errors.push(e.with_subject(ns.clone()));
                                                 }
                                             } else {
                                                 errors.push(
                                                     GlazeError::validation(format!(
-                                                        "nested group parameter '{}' targets unsupported node '{}'",
-                                                        gp.name, target.node_type
+                                                        "nested group parameter targets unsupported node '{}'",
+                                                        ty
                                                     ))
                                                     .with_subject(ns.clone()),
                                                 );
@@ -479,15 +518,30 @@ pub fn validate_groups(project: &Project, reg: &PluginRegistry) -> Vec<GlazeErro
             }
             match def.nodes.iter().find(|n| n.id == gp.node) {
                 None => errors.push(
-                    GlazeError::validation(format!("exposed parameter targets unknown node '{}'", gp.node))
-                        .with_subject(ps.clone()),
-                ),
-                Some(target) if target.node_type == GROUP_NODE_TYPE => errors.push(
-                    GlazeError::validation(
-                        "exposed parameters must target a built-in or plugin node directly inside the group",
-                    )
+                    GlazeError::validation(format!(
+                        "exposed parameter targets unknown node '{}'",
+                        gp.node
+                    ))
                     .with_subject(ps.clone()),
                 ),
+                Some(target) if target.node_type == GROUP_NODE_TYPE => {
+                    if project.version < 4 {
+                        errors.push(
+                            GlazeError::validation(
+                                "exposed parameters must target a built-in or plugin node directly inside the group (nested group targets require format version 4)",
+                            )
+                            .with_subject(ps.clone()),
+                        );
+                    } else if !nested_exposed_param_exists(project, def, &gp.node, &gp.param) {
+                        errors.push(
+                            GlazeError::validation(format!(
+                                "nested group node '{}' has no exposed parameter '{}'",
+                                gp.node, gp.param
+                            ))
+                            .with_subject(ps.clone()),
+                        );
+                    }
+                }
                 Some(target) => {
                     if let Some(lookup) = NodeLookup::get(reg, &target.node_type) {
                         if !lookup.params().iter().any(|p| p.name == gp.param) {
@@ -684,14 +738,13 @@ pub fn validate_groups(project: &Project, reg: &PluginRegistry) -> Vec<GlazeErro
                                         .with_subject(subject.clone()),
                                     );
                                 }
-                                Some(gp) => {
-                                    if let Some(target) = def.nodes.iter().find(|n| n.id == gp.node)
+                                Some(_) => {
+                                    if let Some((ty, pname)) =
+                                        exposed_param_spec(project, def, pname, 0)
                                     {
-                                        if let Some(lookup) =
-                                            NodeLookup::get(reg, &target.node_type)
-                                        {
+                                        if let Some(lookup) = NodeLookup::get(reg, &ty) {
                                             if let Err(e) =
-                                                lookup.validate_param_value(&gp.param, pval)
+                                                lookup.validate_param_value(&pname, pval)
                                             {
                                                 errors.push(e.with_subject(subject.clone()));
                                             }
@@ -807,27 +860,38 @@ pub fn set_group_param(project: &mut Project, group_id: &str, param: GroupParam)
     let reg = active_registry();
     let def = project
         .groups
-        .iter_mut()
+        .iter()
         .find(|g| g.id == group_id)
+        .cloned()
         .ok_or_else(|| GlazeError::not_found(format!("group '{group_id}' does not exist")))?;
     let target = def
         .nodes
         .iter()
         .find(|n| n.id == param.node)
+        .cloned()
         .ok_or_else(|| GlazeError::validation(format!("unknown internal node '{}'", param.node)))?;
     if target.node_type == GROUP_NODE_TYPE {
-        return Err(GlazeError::validation(
-            "exposed parameters must target a built-in or plugin node directly inside the group",
-        ));
-    }
-    let lookup = NodeLookup::get(&reg, &target.node_type).ok_or_else(|| {
-        GlazeError::validation(format!("unknown node type '{}'", target.node_type))
-    })?;
-    if !lookup.params().iter().any(|p| p.name == param.param) {
-        return Err(GlazeError::validation(format!(
-            "node '{}' ({}) has no parameter '{}'",
-            target.id, target.node_type, param.param
-        )));
+        if project.version < 4 {
+            return Err(GlazeError::validation(
+                "exposed parameters must target a built-in or plugin node directly inside the group",
+            ));
+        }
+        if !nested_exposed_param_exists(project, &def, &param.node, &param.param) {
+            return Err(GlazeError::validation(format!(
+                "nested group node '{}' has no exposed parameter '{}'",
+                param.node, param.param
+            )));
+        }
+    } else {
+        let lookup = NodeLookup::get(&reg, &target.node_type).ok_or_else(|| {
+            GlazeError::validation(format!("unknown node type '{}'", target.node_type))
+        })?;
+        if !lookup.params().iter().any(|p| p.name == param.param) {
+            return Err(GlazeError::validation(format!(
+                "node '{}' ({}) has no parameter '{}'",
+                target.id, target.node_type, param.param
+            )));
+        }
     }
     if def
         .params
@@ -839,18 +903,24 @@ pub fn set_group_param(project: &mut Project, group_id: &str, param: GroupParam)
             param.name
         )));
     }
-    def.params.retain(|p| p.name != param.name);
-    def.params.push(param);
+    let def_mut = project
+        .groups
+        .iter_mut()
+        .find(|g| g.id == group_id)
+        .ok_or_else(|| GlazeError::not_found(format!("group '{group_id}' does not exist")))?;
+    def_mut.params.retain(|p| p.name != param.name);
+    def_mut.params.push(param);
     Ok(())
 }
 
 /// Create a group from a selection of top-level node ids. Boundary connections become
 /// exposed ports; internal connections move into the group. Returns the new group id
 /// and the id of the group instance node that replaces the selection.
-pub fn create_group(
+fn create_group_core(
     project: &mut Project,
     selected: &[String],
     name: &str,
+    validate: bool,
 ) -> Result<CreateGroupResult> {
     if name.trim().is_empty() {
         return Err(GlazeError::validation("group name must not be empty"));
@@ -1068,8 +1138,152 @@ pub fn create_group(
         ));
     }
     project.connections = new_conns;
-    project.validate_strict()?;
+    if validate {
+        project.validate_strict()?;
+    }
     Ok(CreateGroupResult { group_id, node_id })
+}
+
+/// Create a group from a selection of top-level node ids. Boundary connections become
+/// exposed ports; internal connections move into the group. Returns the new group id
+/// and the id of the group instance node that replaces the selection.
+pub fn create_group(
+    project: &mut Project,
+    selected: &[String],
+    name: &str,
+) -> Result<CreateGroupResult> {
+    create_group_core(project, selected, name, true)
+}
+
+/// Create a group from a selection of nodes inside an existing group definition
+/// (nested free-form group editing). The new definition is added to the project and
+/// the selected nodes are replaced by a group instance inside the parent definition.
+pub fn create_group_in_definition(
+    project: &mut Project,
+    parent_group_id: &str,
+    selected: &[String],
+    name: &str,
+) -> Result<CreateGroupResult> {
+    let parent = project
+        .groups
+        .iter()
+        .find(|g| g.id == parent_group_id)
+        .cloned()
+        .ok_or_else(|| {
+            GlazeError::not_found(format!("group '{parent_group_id}' does not exist"))
+        })?;
+    let mut view = project.clone();
+    view.nodes = parent.nodes.clone();
+    view.connections = parent.connections.clone();
+    view.layers.clear();
+    let result = create_group_core(&mut view, selected, name, false)?;
+    let existing: BTreeSet<String> = project.groups.iter().map(|g| g.id.clone()).collect();
+    let new_defs: Vec<Group> = view
+        .groups
+        .into_iter()
+        .filter(|g| !existing.contains(&g.id))
+        .collect();
+    let mut inner = new_defs
+        .iter()
+        .find(|g| g.id == result.group_id)
+        .cloned()
+        .ok_or_else(|| GlazeError::validation("new nested group definition is missing"))?;
+    let sel: BTreeSet<String> = selected.iter().cloned().collect();
+    let def = project
+        .groups
+        .iter_mut()
+        .find(|g| g.id == parent_group_id)
+        .ok_or_else(|| {
+            GlazeError::not_found(format!("group '{parent_group_id}' does not exist"))
+        })?;
+    def.nodes = view.nodes;
+    def.connections = view.connections;
+    // Exposed ports and parameters of the parent that target nodes moved into the new
+    // inner group are forwarded to the inner group instance so the parent stays valid
+    // and keeps its public surface unchanged.
+    let mut used_in: BTreeSet<String> = inner.inputs.iter().map(|p| p.name.clone()).collect();
+    for gp in &mut def.inputs {
+        if !sel.contains(&gp.node) {
+            continue;
+        }
+        let internal_node = gp.node.clone();
+        let internal_port = gp.port.clone();
+        let name = match inner
+            .inputs
+            .iter()
+            .find(|p| p.node == internal_node && p.port == internal_port)
+        {
+            Some(p) => p.name.clone(),
+            None => {
+                let base = unique_name(&internal_port, &used_in);
+                used_in.insert(base.clone());
+                inner
+                    .inputs
+                    .push(GroupPort::new(base.clone(), internal_node, internal_port));
+                base
+            }
+        };
+        gp.node = result.node_id.clone();
+        gp.port = name;
+    }
+    let mut used_out: BTreeSet<String> = inner.outputs.iter().map(|p| p.name.clone()).collect();
+    for gp in &mut def.outputs {
+        if !sel.contains(&gp.node) {
+            continue;
+        }
+        let internal_node = gp.node.clone();
+        let internal_port = gp.port.clone();
+        let name = match inner
+            .outputs
+            .iter()
+            .find(|p| p.node == internal_node && p.port == internal_port)
+        {
+            Some(p) => p.name.clone(),
+            None => {
+                let base = unique_name(&internal_port, &used_out);
+                used_out.insert(base.clone());
+                inner
+                    .outputs
+                    .push(GroupPort::new(base.clone(), internal_node, internal_port));
+                base
+            }
+        };
+        gp.node = result.node_id.clone();
+        gp.port = name;
+    }
+    let mut used_params: BTreeSet<String> = inner.params.iter().map(|p| p.name.clone()).collect();
+    for gp in &mut def.params {
+        if !sel.contains(&gp.node) {
+            continue;
+        }
+        let internal_node = gp.node.clone();
+        let internal_param = gp.param.clone();
+        let name = match inner
+            .params
+            .iter()
+            .find(|p| p.node == internal_node && p.param == internal_param)
+        {
+            Some(p) => p.name.clone(),
+            None => {
+                let base = unique_name(&internal_param, &used_params);
+                used_params.insert(base.clone());
+                inner
+                    .params
+                    .push(GroupParam::new(base.clone(), internal_node, internal_param));
+                base
+            }
+        };
+        gp.node = result.node_id.clone();
+        gp.param = name;
+    }
+    for g in new_defs {
+        if g.id == inner.id {
+            project.groups.push(inner.clone());
+        } else {
+            project.groups.push(g);
+        }
+    }
+    Ok(result)
 }
 
 /// Reproducible flat internal node id for an instance at `path`.
@@ -1168,9 +1382,17 @@ fn expand_level(
             None => node.id.clone(),
             Some(p) => format!("{p}/{}", node.id),
         };
-        // Map exposed parameter overrides onto internal node parameters.
+        // Map exposed parameter overrides onto internal node parameters. Overrides
+        // arriving from a parent group (format v4 nested exposed parameters) merge
+        // with the instance's own values.
+        let mut effective_params = node.params.clone();
+        if let Some(extra) = overrides.get(&node.id) {
+            for (k, v) in extra {
+                effective_params.insert(k.clone(), v.clone());
+            }
+        }
         let mut child_overrides: BTreeMap<String, BTreeMap<String, Json>> = BTreeMap::new();
-        for (pname, pval) in &node.params {
+        for (pname, pval) in &effective_params {
             let gp = def
                 .params
                 .iter()
@@ -1542,6 +1764,219 @@ pub fn flatten_group(project: &mut Project, node_id: &str) -> Result<Vec<String>
     }
     all_ids.retain(|id| project.nodes.iter().any(|n| &n.id == id));
     Ok(all_ids)
+}
+
+/// Rename a group definition and optionally change its description.
+pub fn rename_group(
+    project: &mut Project,
+    group_id: &str,
+    name: &str,
+    description: Option<&str>,
+) -> Result<()> {
+    if name.trim().is_empty() {
+        return Err(GlazeError::validation("group name must not be empty"));
+    }
+    if name.chars().count() > 128 {
+        return Err(GlazeError::validation(
+            "group name must be 128 characters or fewer",
+        ));
+    }
+    let def = project
+        .groups
+        .iter_mut()
+        .find(|g| g.id == group_id)
+        .ok_or_else(|| GlazeError::not_found(format!("group '{group_id}' does not exist")))?;
+    def.name = name.trim().to_string();
+    if let Some(desc) = description {
+        if desc.chars().count() > 1024 {
+            return Err(GlazeError::validation(
+                "group description must be 1024 characters or fewer",
+            ));
+        }
+        def.description = desc.to_string();
+    }
+    Ok(())
+}
+
+/// Expose one internal port of a group definition. Returns the exposed port name.
+pub fn expose_port(
+    project: &mut Project,
+    group_id: &str,
+    is_input: bool,
+    node: &str,
+    port: &str,
+    name: Option<&str>,
+) -> Result<String> {
+    let reg = active_registry();
+    let def = project
+        .groups
+        .iter()
+        .find(|g| g.id == group_id)
+        .cloned()
+        .ok_or_else(|| GlazeError::not_found(format!("group '{group_id}' does not exist")))?;
+    let target = def
+        .nodes
+        .iter()
+        .find(|n| n.id == node)
+        .ok_or_else(|| GlazeError::validation(format!("unknown internal node '{node}'")))?;
+    let ports = if is_input {
+        node_inputs(project, target, &reg)
+    } else {
+        node_outputs(project, target, &reg)
+    }
+    .map(|ports| ports.into_iter().map(|p| p.name).collect::<Vec<_>>())
+    .unwrap_or_default();
+    if !ports.iter().any(|p| p == port) {
+        return Err(GlazeError::validation(format!(
+            "internal node '{node}' has no {} '{}'",
+            if is_input { "input" } else { "output" },
+            port
+        )));
+    }
+    let mut inputs = def.inputs.clone();
+    let mut outputs = def.outputs.clone();
+    let list = if is_input { &mut inputs } else { &mut outputs };
+    if let Some(existing) = list.iter().find(|gp| gp.node == node && gp.port == port) {
+        return Ok(existing.name.clone());
+    }
+    let used: BTreeSet<String> = list.iter().map(|gp| gp.name.clone()).collect();
+    let base = name
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(port);
+    let exposed_name = unique_name(base, &used);
+    if let Some(name) = name {
+        if name.trim() != exposed_name {
+            return Err(GlazeError::validation(format!(
+                "exposed port name '{}' is invalid or already used",
+                name.trim()
+            )));
+        }
+    }
+    list.push(GroupPort::new(exposed_name.clone(), node, port));
+    set_exposed_ports(project, group_id, inputs, outputs)?;
+    Ok(exposed_name)
+}
+
+/// Remove an exposed input or output from a group definition by its exposed name.
+pub fn unexpose_port(
+    project: &mut Project,
+    group_id: &str,
+    is_input: bool,
+    exposed_name: &str,
+) -> Result<()> {
+    let def = project
+        .groups
+        .iter()
+        .find(|g| g.id == group_id)
+        .cloned()
+        .ok_or_else(|| GlazeError::not_found(format!("group '{group_id}' does not exist")))?;
+    let mut inputs = def.inputs.clone();
+    let mut outputs = def.outputs.clone();
+    let list = if is_input { &mut inputs } else { &mut outputs };
+    let before = list.len();
+    list.retain(|gp| gp.name != exposed_name);
+    if list.len() == before {
+        return Err(GlazeError::not_found(format!(
+            "group '{}' has no exposed {} '{}'",
+            def.name,
+            if is_input { "input" } else { "output" },
+            exposed_name
+        )));
+    }
+    set_exposed_ports(project, group_id, inputs, outputs)
+}
+
+/// Move an exposed input or output to a new position in its list.
+pub fn reorder_exposed_ports(
+    project: &mut Project,
+    group_id: &str,
+    is_input: bool,
+    exposed_name: &str,
+    new_index: usize,
+) -> Result<()> {
+    let def = project
+        .groups
+        .iter()
+        .find(|g| g.id == group_id)
+        .cloned()
+        .ok_or_else(|| GlazeError::not_found(format!("group '{group_id}' does not exist")))?;
+    let mut inputs = def.inputs.clone();
+    let mut outputs = def.outputs.clone();
+    let list = if is_input { &mut inputs } else { &mut outputs };
+    let Some(pos) = list.iter().position(|gp| gp.name == exposed_name) else {
+        return Err(GlazeError::not_found(format!(
+            "group '{}' has no exposed {} '{}'",
+            def.name,
+            if is_input { "input" } else { "output" },
+            exposed_name
+        )));
+    };
+    if new_index >= list.len() {
+        return Err(GlazeError::validation(format!(
+            "index {new_index} is outside the exposed port list (0..{})",
+            list.len()
+        )));
+    }
+    let item = list.remove(pos);
+    list.insert(new_index, item);
+    set_exposed_ports(project, group_id, inputs, outputs)
+}
+
+/// Dissolve a group definition: flatten every top-level instance that uses it (or a
+/// definition that nests it) into plain nodes and remove the now-unused definition.
+/// Returns the new plain top-level node ids.
+pub fn dissolve_group(project: &mut Project, group_id: &str) -> Result<Vec<String>> {
+    if !project.groups.iter().any(|g| g.id == group_id) {
+        return Err(GlazeError::not_found(format!(
+            "group '{group_id}' does not exist"
+        )));
+    }
+    // Definitions that reference the target directly or transitively.
+    let mut affected: BTreeSet<String> = BTreeSet::new();
+    affected.insert(group_id.to_string());
+    loop {
+        let mut added = false;
+        for def in &project.groups {
+            if affected.contains(&def.id) {
+                continue;
+            }
+            if group_refs_in(def).iter().any(|r| affected.contains(r)) {
+                affected.insert(def.id.clone());
+                added = true;
+            }
+        }
+        if !added {
+            break;
+        }
+    }
+    let mut before = project.clone();
+    let instances: Vec<String> = project
+        .nodes
+        .iter()
+        .filter(|n| n.node_type == GROUP_NODE_TYPE)
+        .filter(|n| n.group.as_ref().is_some_and(|g| affected.contains(g)))
+        .map(|n| n.id.clone())
+        .collect();
+    let mut ids = Vec::new();
+    for node_id in instances {
+        match flatten_group(project, &node_id) {
+            Ok(mut flat) => ids.append(&mut flat),
+            Err(e) => {
+                *project = before;
+                return Err(e);
+            }
+        }
+    }
+    before = project.clone();
+    // Remove the definition and prune definitions that are no longer referenced.
+    project.groups.retain(|g| g.id != group_id);
+    prune_unused_groups(project);
+    if let Err(e) = project.validate_strict() {
+        *project = before;
+        return Err(e);
+    }
+    Ok(ids)
 }
 
 /// List group definitions in a project.

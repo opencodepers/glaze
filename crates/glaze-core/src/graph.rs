@@ -13,7 +13,7 @@ use std::path::Path;
 /// Format identifier stored in every project file.
 pub const FORMAT_NAME: &str = "glaze";
 /// Highest project format version understood by this build.
-pub const CURRENT_VERSION: u32 = 3;
+pub const CURRENT_VERSION: u32 = 4;
 /// Lowest allowed project resolution.
 pub const MIN_RESOLUTION: u32 = 64;
 /// Highest allowed project resolution.
@@ -299,6 +299,25 @@ impl Project {
             errors.extend(crate::groups::validate_groups(self, reg));
         } else {
             errors.extend(crate::groups::validate_groups(self, reg));
+        }
+        if self.version == 3 {
+            for def in &self.groups {
+                for gp in &def.params {
+                    if def
+                        .nodes
+                        .iter()
+                        .any(|n| n.id == gp.node && n.node_type == crate::groups::GROUP_NODE_TYPE)
+                    {
+                        errors.push(
+                            GlazeError::validation(format!(
+                                "exposed parameter '{}' of group '{}' targets a nested group; nested exposed parameters require project format version 4",
+                                gp.name, def.id
+                            ))
+                            .with_subject(format!("group '{}'", def.id)),
+                        );
+                    }
+                }
+            }
         }
 
         if self.format != FORMAT_NAME {
@@ -976,14 +995,14 @@ pub fn parse_project_str(text: &str) -> Result<Project> {
             format!("project does not match the .glaze format: {e}"),
         )
     })?;
-    // v1 and v2 are migrated losslessly in memory; saving writes v3.
+    // v1, v2 and v3 are migrated losslessly in memory; saving writes v4.
     if project.version < CURRENT_VERSION {
         project.version = CURRENT_VERSION;
     }
     Ok(project)
 }
 
-/// Migrate project JSON from v1, v2 or v3 to the current stable format v3 and
+/// Migrate project JSON from v1, v2, v3 or v4 to the current stable format v4 and
 /// return the migrated project plus the source format version. The migration is
 /// lossless: existing nodes, connections, layers and groups are preserved.
 pub fn migrate_project_str(text: &str) -> Result<(Project, u32)> {

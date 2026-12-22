@@ -64,6 +64,7 @@ pub enum AppView {
     Packs,
     Library,
     Batch,
+    Queue,
     History,
     Shape,
     Settings,
@@ -88,6 +89,7 @@ impl AppView {
             "packs" | "pack" => Some(AppView::Packs),
             "library" | "lib" => Some(AppView::Library),
             "batch" | "farm" => Some(AppView::Batch),
+            "queue" | "render-queue" => Some(AppView::Queue),
             "history" | "recent" | "autosave" => Some(AppView::History),
             "shape" | "curve" | "shape-curve" => Some(AppView::Shape),
             "settings" | "appearance" => Some(AppView::Settings),
@@ -113,6 +115,7 @@ impl AppView {
             AppView::Packs => "packs",
             AppView::Library => "library",
             AppView::Batch => "batch",
+            AppView::Queue => "queue",
             AppView::History => "history",
             AppView::Shape => "shape",
             AppView::Settings => "settings",
@@ -146,6 +149,8 @@ pub struct AppOptions {
     pub library_dir: Option<PathBuf>,
     /// Batch job file override (`--jobs-file`).
     pub batch_file: Option<PathBuf>,
+    /// Queue file override (`--queue-file`).
+    pub queue_file: Option<PathBuf>,
     /// Appearance override (`--theme system|light|dark`) for screenshots and tests.
     pub theme: Option<ThemeMode>,
 }
@@ -163,6 +168,7 @@ impl Default for AppOptions {
             library_source: None,
             library_dir: None,
             batch_file: None,
+            queue_file: None,
             theme: None,
         }
     }
@@ -408,6 +414,80 @@ enum BatchWorkerMsg {
     Done(Result<BatchReport, String>),
 }
 
+enum QueueWorkerMsg {
+    Progress(glaze_core::queue::QueueProgress),
+    Done(Result<glaze_core::queue::QueueRunSummary, String>),
+}
+
+struct QueuePanelState {
+    queue_file: PathBuf,
+    jobs: Vec<glaze_core::queue::QueueJobRecord>,
+    statuses: Vec<String>,
+    resume: bool,
+    running: bool,
+    progress_done: usize,
+    progress_total: usize,
+    progress_active: Option<(usize, String)>,
+    summary: Option<glaze_core::queue::QueueRunSummary>,
+    message: String,
+    error: Option<String>,
+    cancel: Option<Arc<AtomicBool>>,
+    rx: Option<Receiver<QueueWorkerMsg>>,
+}
+
+fn load_queue_panel_state(queue_file: PathBuf) -> QueuePanelState {
+    let mut state = QueuePanelState {
+        queue_file: queue_file.clone(),
+        jobs: Vec::new(),
+        statuses: Vec::new(),
+        resume: false,
+        running: false,
+        progress_done: 0,
+        progress_total: 0,
+        progress_active: None,
+        summary: None,
+        message: String::new(),
+        error: None,
+        cancel: None,
+        rx: None,
+    };
+    match glaze_core::queue::queue_status(&queue_file, None) {
+        Ok(status) => {
+            state.jobs = status.jobs.clone();
+            state.statuses = status.jobs.iter().map(|j| j.status.clone()).collect();
+            state.progress_total = status.total_jobs;
+            state.progress_done = status.ok + status.failed + status.cancelled;
+            state.message = if status.has_state {
+                state.summary = Some(glaze_core::queue::QueueRunSummary {
+                    queue_file: status.queue_file.clone(),
+                    state_file: status.state_file.clone(),
+                    total_jobs: status.total_jobs,
+                    ok: status.ok,
+                    failed: status.failed,
+                    pending: status.pending,
+                    cancelled: status.cancelled,
+                    resumed: status.jobs.iter().filter(|j| j.resumed).count(),
+                    total_wall_ms: status.total_wall_ms,
+                    total_export_ms: status.total_export_ms,
+                    total_output_bytes: status.total_output_bytes,
+                    jobs: status.jobs.clone(),
+                });
+                format!(
+                    "Recorded state: {} ok, {} failed, {} cancelled, {} pending of {} job(s)",
+                    status.ok, status.failed, status.cancelled, status.pending, status.total_jobs
+                )
+            } else {
+                format!("Loaded {} job(s); press Start to run", status.total_jobs)
+            };
+        }
+        Err(e) => {
+            state.error = Some(e.one_line());
+            state.message = e.one_line();
+        }
+    }
+    state
+}
+
 struct BatchPanelState {
     job_file: PathBuf,
     jobs: Vec<BatchJob>,
@@ -480,6 +560,7 @@ struct GlazeApp {
     plugins_message: String,
     show_library_panel: bool,
     show_batch_panel: bool,
+    show_queue_panel: bool,
     show_history_panel: bool,
     show_settings: bool,
     state_dir: PathBuf,
@@ -493,6 +574,7 @@ struct GlazeApp {
     library: LibraryPanelState,
     packs: PacksPanelState,
     batch: BatchPanelState,
+    queue: QueuePanelState,
 }
 
 fn load_plugin_registry() -> (PathBuf, PluginRegistry) {
@@ -543,6 +625,24 @@ fn example_material_path(file: &str) -> Option<PathBuf> {
         Some(repo)
     } else {
         None
+    }
+}
+
+fn default_queue_file(options: &AppOptions) -> PathBuf {
+    if let Some(p) = &options.queue_file {
+        return p.clone();
+    }
+    if let Ok(v) = std::env::var("GLAZE_QUEUE_FILE") {
+        if !v.trim().is_empty() {
+            return PathBuf::from(v);
+        }
+    }
+    let repo_examples =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/queue/jobs.json");
+    if Path::new("examples/queue/jobs.json").exists() {
+        PathBuf::from("examples/queue/jobs.json")
+    } else {
+        repo_examples
     }
 }
 
@@ -643,6 +743,7 @@ impl GlazeApp {
         let library_source = default_library_source(&options);
         let library_dir = library::resolve_library_dir(options.library_dir.as_deref());
         let batch_file = default_batch_file(&options);
+        let queue_file = default_queue_file(&options);
         let mut app = Self {
             editor: Editor::new(starter_project("Untitled", 512)),
             path: None,
@@ -694,6 +795,7 @@ impl GlazeApp {
             plugins_message: String::new(),
             show_library_panel: false,
             show_batch_panel: false,
+            show_queue_panel: false,
             show_history_panel: false,
             show_settings: false,
             state_dir: workspace::default_state_dir(),
@@ -738,6 +840,7 @@ impl GlazeApp {
                 rx: None,
             },
             batch: load_batch_state(batch_file, 1),
+            queue: load_queue_panel_state(queue_file),
         };
         app.recent = workspace::load_recent(&app.state_dir);
         app.recovery = workspace::recovery_info(&app.state_dir);
@@ -922,6 +1025,11 @@ impl GlazeApp {
                 if let Some((node_id, group_id)) = first_instance {
                     let _ = self.editor.select(Some(&node_id));
                     self.editor.select_group_definition(group_id.as_deref());
+                    // Enter the nested graph so the Groups view opens ready for free-form
+                    // nested editing (rename, expose/unexpose, reorder, dissolve).
+                    if let Err(e) = self.editor.open_group_node(&node_id) {
+                        self.status = e.one_line();
+                    }
                 } else if let Some(first_def) = self.editor.project().groups.first() {
                     let gid = first_def.id.clone();
                     self.editor.select_group_definition(Some(&gid));
@@ -1006,6 +1114,7 @@ impl GlazeApp {
             }
             AppView::Batch => {
                 self.show_batch_panel = true;
+                self.show_queue_panel = false;
                 self.show_groups_panel = false;
                 self.show_plugins_panel = false;
                 self.show_library_panel = false;
@@ -1018,6 +1127,22 @@ impl GlazeApp {
                         .error
                         .clone()
                         .unwrap_or_else(|| self.batch.message.clone())
+                );
+            }
+            AppView::Queue => {
+                self.show_queue_panel = true;
+                self.show_batch_panel = false;
+                self.show_groups_panel = false;
+                self.show_plugins_panel = false;
+                self.show_library_panel = false;
+                let path = self.queue.queue_file.clone();
+                self.queue = load_queue_panel_state(path);
+                self.status = format!(
+                    "Queue view: {}",
+                    self.queue
+                        .error
+                        .clone()
+                        .unwrap_or_else(|| self.queue.message.clone())
                 );
             }
             AppView::History => {
@@ -1903,6 +2028,15 @@ impl GlazeApp {
                 self.canvas.request_fit();
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if primer::tab(ui, self.show_queue_panel, "Queue", "list-unordered-16").clicked() {
+                    self.show_queue_panel = !self.show_queue_panel;
+                    if self.show_queue_panel {
+                        let path = self.queue.queue_file.clone();
+                        if !self.queue.running {
+                            self.queue = load_queue_panel_state(path);
+                        }
+                    }
+                }
                 if primer::tab(ui, self.show_batch_panel, "Batch", "table-16").clicked() {
                     self.show_batch_panel = !self.show_batch_panel;
                 }
@@ -5303,9 +5437,25 @@ impl GlazeApp {
             Open(String),
             Ungroup(String),
             Flatten(String),
+            Back,
+            RenameGroup {
+                group: String,
+                name: String,
+            },
+            MovePort {
+                group: String,
+                is_input: bool,
+                name: String,
+                index: usize,
+            },
+            DissolveGroup(String),
         }
         let project = self.editor.project().clone();
-        let selected_def = self.editor.selected_group().map(|s| s.to_string());
+        let view = self.editor.view_project();
+        let current_group = self.editor.group_view_stack().last().cloned();
+        let selected_def = current_group
+            .clone()
+            .or_else(|| self.editor.selected_group().map(|s| s.to_string()));
         let selected_instance = self.editor.selected().map(|s| s.to_string());
         let group_sel = self.editor.group_selection().to_vec();
         let mut name_buf = self.group_name_buffer.clone();
@@ -5344,16 +5494,80 @@ impl GlazeApp {
             ui,
             "Saved subgraphs stored in the .glaze document. Group nodes draw as one node with their exposed ports.",
         );
+        if let Some(gid) = &current_group {
+            let def = project.groups.iter().find(|g| &g.id == gid);
+            let gname = def.map(|g| g.name.clone()).unwrap_or_else(|| gid.clone());
+            ui.add_space(6.0);
+            egui::Frame::none()
+                .fill(p.bg_accent_muted)
+                .stroke(egui::Stroke::new(1.0_f32, p.border_default))
+                .rounding(egui::Rounding::same(primer::RADIUS_MEDIUM))
+                .inner_margin(egui::Margin::same(8.0))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        let (rect, _) =
+                            ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+                        primer::paint_icon(ui.painter(), rect, "workflow-16", p.fg_accent);
+                        ui.label(
+                            RichText::new("Nested graph editing")
+                                .font(primer::semibold_font(primer::TEXT_SM))
+                                .color(p.fg_default),
+                        );
+                        primer::badge(ui, gid, p.fg_muted, p.bg_neutral_muted);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if primer::small_button_icon(ui, "Back", "chevron-left-16")
+                                .on_hover_text("Leave this nested graph and return one level")
+                                .clicked()
+                            {
+                                action = Some(Act::Back);
+                            }
+                        });
+                    });
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Name").small().color(p.fg_muted));
+                        let key = format!("title:{gid}");
+                        let buf = buffers.entry(key).or_insert_with(|| gname.clone());
+                        let resp = primer::text_edit(ui, buf, "Group name", 150.0);
+                        if resp.lost_focus() && buf.trim() != gname && !buf.trim().is_empty() {
+                            action = Some(Act::RenameGroup {
+                                group: gid.clone(),
+                                name: buf.trim().to_string(),
+                            });
+                        }
+                        if primer::danger_button(ui, "Dissolve", Some("trash-16"))
+                            .on_hover_text(
+                                "Flatten every instance of this group into plain nodes and remove the definition",
+                            )
+                            .clicked()
+                        {
+                            action = Some(Act::DissolveGroup(gid.clone()));
+                        }
+                    });
+                    primer::caption(
+                        ui,
+                        "Add, move, connect and delete nodes freely in this nested graph. Edits save into the group definition, and the grouped project saves and reopens without loss.",
+                    );
+                });
+        }
         ui.add_space(6.0);
         primer::thin_rule(ui);
         ui.add_space(6.0);
-        primer::subheading(ui, "1. Select top-level nodes to group");
+        primer::subheading(
+            ui,
+            if current_group.is_some() {
+                "1. Select nodes in this nested graph to group"
+            } else {
+                "1. Select top-level nodes to group"
+            },
+        );
         egui::ScrollArea::vertical()
             .id_salt("groups-node-select")
             .max_height(108.0)
             .auto_shrink([false, true])
             .show(ui, |ui| {
-                for n in &project.nodes {
+                for n in &view.nodes {
                     let mut checked = group_sel.contains(&n.id);
                     let label = format!("{}  [{}]", n.id, n.node_type);
                     if primer::checkbox(ui, &mut checked, &label) {
@@ -5406,6 +5620,7 @@ impl GlazeApp {
                         .color(p.fg_default),
                 );
                 let ports: Vec<InternalGroupPort> = self.editor.group_internal_ports(def_id);
+                let rename_port_snapshot = def.clone();
                 egui::ScrollArea::vertical()
                     .id_salt("groups-ports")
                     .max_height(154.0)
@@ -5440,6 +5655,48 @@ impl GlazeApp {
                                             new: buf.trim().to_string(),
                                         });
                                     }
+                                    let list = if p.is_input {
+                                        &rename_port_snapshot.inputs
+                                    } else {
+                                        &rename_port_snapshot.outputs
+                                    };
+                                    let idx = list.iter().position(|gp| &gp.name == exposed);
+                                    let up_ok = idx.is_some_and(|i| i > 0);
+                                    let down_ok = idx.is_some_and(|i| i + 1 < list.len());
+                                    if primer::tiny_icon_button_enabled(
+                                        ui,
+                                        up_ok,
+                                        "chevron-up-16",
+                                        "Move this exposed port up",
+                                    )
+                                    .clicked()
+                                    {
+                                        if let Some(i) = idx {
+                                            action = Some(Act::MovePort {
+                                                group: def_id.to_string(),
+                                                is_input: p.is_input,
+                                                name: exposed.clone(),
+                                                index: i - 1,
+                                            });
+                                        }
+                                    }
+                                    if primer::tiny_icon_button_enabled(
+                                        ui,
+                                        down_ok,
+                                        "chevron-down-16",
+                                        "Move this exposed port down",
+                                    )
+                                    .clicked()
+                                    {
+                                        if let Some(i) = idx {
+                                            action = Some(Act::MovePort {
+                                                group: def_id.to_string(),
+                                                is_input: p.is_input,
+                                                name: exposed.clone(),
+                                                index: i + 1,
+                                            });
+                                        }
+                                    }
                                     if primer::tiny_icon_button(
                                         ui,
                                         "x-16",
@@ -5462,15 +5719,22 @@ impl GlazeApp {
                     });
                 primer::caption(
                     ui,
-                    "Tick a port to expose it; edit the exposed name; the X button hides it.",
+                    "Tick a port to expose it; edit the exposed name; up/down reorder exposed ports; the X button hides it.",
                 );
             }
         }
         ui.add_space(6.0);
         primer::thin_rule(ui);
         ui.add_space(6.0);
-        primer::subheading(ui, "3. Group instances");
-        let instances: Vec<&Node> = project
+        primer::subheading(
+            ui,
+            if current_group.is_some() {
+                "3. Instances in this nested graph"
+            } else {
+                "3. Group instances"
+            },
+        );
+        let instances: Vec<&Node> = view
             .nodes
             .iter()
             .filter(|n| n.node_type == GROUP_NODE_TYPE)
@@ -5672,6 +5936,66 @@ impl GlazeApp {
                     self.status = self.group_message.clone();
                 }
             },
+            Some(Act::Back) => {
+                if self.editor.back_group_view() {
+                    self.canvas.request_fit();
+                    self.group_message = "Returned to the parent graph".to_string();
+                    self.group_message_error = false;
+                    self.status = self.group_message.clone();
+                }
+            }
+            Some(Act::RenameGroup { group, name }) => {
+                match self.editor.rename_group_definition(&group, &name, None) {
+                    Ok(()) => {
+                        self.group_message = format!("Renamed group '{group}' to '{name}'");
+                        self.group_message_error = false;
+                        self.expose_name_buffers.clear();
+                        self.status = self.group_message.clone();
+                    }
+                    Err(e) => {
+                        self.group_message = e.one_line();
+                        self.group_message_error = true;
+                        self.status = self.group_message.clone();
+                    }
+                }
+            }
+            Some(Act::MovePort {
+                group,
+                is_input,
+                name,
+                index,
+            }) => match self
+                .editor
+                .reorder_exposed_port_for(&group, is_input, &name, index)
+            {
+                Ok(()) => {
+                    self.group_message =
+                        format!("Moved exposed port '{name}' to index {index} on group '{group}'");
+                    self.group_message_error = false;
+                    self.status = self.group_message.clone();
+                }
+                Err(e) => {
+                    self.group_message = e.one_line();
+                    self.group_message_error = true;
+                    self.status = self.group_message.clone();
+                }
+            },
+            Some(Act::DissolveGroup(group)) => {
+                match self.editor.dissolve_group_definition(&group) {
+                    Ok(ids) => {
+                        self.canvas.request_fit();
+                        self.group_message =
+                            format!("Dissolved group '{group}' into {} plain node(s)", ids.len());
+                        self.group_message_error = false;
+                        self.status = self.group_message.clone();
+                    }
+                    Err(e) => {
+                        self.group_message = e.one_line();
+                        self.group_message_error = true;
+                        self.status = self.group_message.clone();
+                    }
+                }
+            }
             None => {}
         }
     }
@@ -6191,6 +6515,7 @@ impl GlazeApp {
         let mut install_folder = false;
         let mut save_graph = false;
         let mut remove: Option<String> = None;
+        let mut toggle_pack: Option<(String, bool)> = None;
         let mut open_material: Option<(String, String)> = None;
         let mut apply_preset: Option<(String, String)> = None;
         let mut insert_group: Option<(String, String)> = None;
@@ -6224,7 +6549,7 @@ impl GlazeApp {
         ui.add_space(4.0);
         primer::caption(
             ui,
-            "Packs are folders with pack.json, material .glaze projects and node presets. Installed packs live under <library>/packs/<id>/ and are read directly from disk.",
+            "Packs are folders with pack.json carrying materials, group presets, node presets and plugin specs together. Installed packs live under <library>/packs/<id>/. Enabled packs load their plugins in every project; disabled packs stay installed.",
         );
         ui.add_space(4.0);
         ui.label(
@@ -6273,7 +6598,7 @@ impl GlazeApp {
         let selected_node = self.editor.selected().map(|s| s.to_string());
         let selected_node_type = selected_node
             .as_deref()
-            .and_then(|id| self.editor.project().node(id))
+            .and_then(|id| self.editor.node(id))
             .map(|n| n.node_type.clone());
         let packs_installed = self.packs.packs.clone();
         if packs_installed.is_empty() {
@@ -6320,6 +6645,11 @@ impl GlazeApp {
                                 .color(p.fg_default),
                         );
                         primer::badge(ui, &pack.id, p.fg_muted, p.bg_neutral_muted);
+                        if pack.enabled {
+                            primer::badge(ui, "enabled", p.fg_success, p.bg_success_muted);
+                        } else {
+                            primer::badge(ui, "disabled", p.fg_attention, p.bg_attention_muted);
+                        }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if primer::small_button_icon(ui, "Remove", "trash-16")
                                 .on_hover_text(format!(
@@ -6330,6 +6660,27 @@ impl GlazeApp {
                             {
                                 remove = Some(pack.id.clone());
                             }
+                            let (label, icon, hover, target) = if pack.enabled {
+                                (
+                                    "Disable",
+                                    "stop-16",
+                                    "Keep the pack installed but stop loading its plugins",
+                                    false,
+                                )
+                            } else {
+                                (
+                                    "Enable",
+                                    "play-16",
+                                    "Enable the pack and load its plugins into the registry",
+                                    true,
+                                )
+                            };
+                            if primer::small_button_icon(ui, label, icon)
+                                .on_hover_text(hover)
+                                .clicked()
+                            {
+                                toggle_pack = Some((pack.id.clone(), target));
+                            }
                         });
                     });
                     if !pack.description.trim().is_empty() {
@@ -6337,6 +6688,40 @@ impl GlazeApp {
                         primer::caption(ui, &pack.description);
                     }
                     ui.add_space(6.0);
+                    primer::subheading(ui, "Plugin specs");
+                    if pack.plugins.is_empty() {
+                        primer::muted(ui, "This pack has no plugin specs.");
+                    }
+                    for pl in &pack.plugins {
+                        ui.horizontal(|ui| {
+                            let (rect, _) =
+                                ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+                            primer::paint_icon(ui.painter(), rect, "plug-16", p.fg_accent);
+                            ui.vertical(|ui| {
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        RichText::new(&pl.name)
+                                            .font(primer::medium_font(primer::TEXT_SM))
+                                            .color(p.fg_default),
+                                    );
+                                    primer::badge(ui, &pl.id, p.fg_muted, p.bg_neutral_muted);
+                                    if !pack.enabled {
+                                        primer::badge(
+                                            ui,
+                                            "not loaded",
+                                            p.fg_attention,
+                                            p.bg_attention_muted,
+                                        );
+                                    }
+                                });
+                                if !pl.description.trim().is_empty() {
+                                    primer::caption(ui, &pl.description);
+                                }
+                            });
+                        });
+                        ui.add_space(2.0);
+                    }
+                    ui.add_space(4.0);
                     primer::subheading(ui, "Material presets");
                     if pack.materials.is_empty() {
                         primer::muted(ui, "This pack has no material presets.");
@@ -6465,7 +6850,7 @@ impl GlazeApp {
                 });
             ui.add_space(8.0);
         }
-        primer::caption(ui, "CLI: glaze pack list | install | install-starter | export | remove | apply | insert | material. MCP: glaze_list_packs, glaze_install_pack, glaze_export_pack, glaze_remove_pack, glaze_apply_node_preset, glaze_insert_group_preset, glaze_pack_material.");
+        primer::caption(ui, "CLI: glaze packs list | install | enable | disable | remove (plus glaze pack apply | insert | material | export). MCP: glaze_list_packs, glaze_install_pack, glaze_enable_pack, glaze_disable_pack, glaze_remove_pack, glaze_apply_node_preset, glaze_insert_group_preset, glaze_pack_material, glaze_export_pack.");
 
         if refresh {
             self.refresh_packs();
@@ -6517,9 +6902,37 @@ impl GlazeApp {
                 }
             }
         }
+        if let Some((id, enabled)) = toggle_pack {
+            match packs::set_pack_enabled(&self.packs.library_dir, &id, enabled) {
+                Ok(pack) => {
+                    glaze_core::plugins::reload_active_plugins_for_library(&self.packs.library_dir);
+                    self.plugins = (*active_registry()).clone();
+                    self.status = format!(
+                        "{} pack '{}'",
+                        if enabled { "Enabled" } else { "Disabled" },
+                        pack.id
+                    );
+                    self.refresh_packs();
+                    self.packs.message = format!(
+                        "{} pack '{}' ({} plugin spec(s))",
+                        if enabled { "Enabled" } else { "Disabled" },
+                        pack.id,
+                        pack.plugins.len()
+                    );
+                    self.packs.error = None;
+                }
+                Err(e) => {
+                    self.packs.error = Some(e.one_line());
+                    self.packs.message = e.one_line();
+                    self.status = self.packs.message.clone();
+                }
+            }
+        }
         if let Some(id) = remove {
             match packs::remove_pack(&self.packs.library_dir, &id) {
                 Ok(removed) => {
+                    glaze_core::plugins::reload_active_plugins_for_library(&self.packs.library_dir);
+                    self.plugins = (*active_registry()).clone();
                     self.status = format!("Removed pack '{}'", removed.id);
                     self.refresh_packs();
                     self.packs.message = format!("Removed pack '{}'", removed.id);
@@ -6978,10 +7391,103 @@ impl GlazeApp {
             ctx.request_repaint();
         }
 
+        let mut queue_msgs: Vec<QueueWorkerMsg> = Vec::new();
+        let mut queue_disconnected = false;
+        if let Some(rx) = self.queue.rx.as_ref() {
+            loop {
+                match rx.try_recv() {
+                    Ok(msg) => queue_msgs.push(msg),
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        queue_disconnected = true;
+                        break;
+                    }
+                }
+            }
+        }
+        let mut queue_done: Option<Result<glaze_core::queue::QueueRunSummary, String>> = None;
+        for msg in queue_msgs {
+            match msg {
+                QueueWorkerMsg::Progress(glaze_core::queue::QueueProgress::Started {
+                    index,
+                    total,
+                    id,
+                }) => {
+                    if let Some(slot) = self.queue.statuses.get_mut(index) {
+                        *slot = "running".to_string();
+                    }
+                    self.queue.progress_total = total;
+                    self.queue.progress_active = Some((index + 1, id.clone()));
+                    self.queue.message = format!("Running job {}/{total}: {id}", index + 1);
+                }
+                QueueWorkerMsg::Progress(glaze_core::queue::QueueProgress::Finished {
+                    index,
+                    total,
+                    id: _,
+                    status,
+                }) => {
+                    if let Some(slot) = self.queue.statuses.get_mut(index) {
+                        *slot = status;
+                    }
+                    self.queue.progress_total = total;
+                    self.queue.progress_done = (self.queue.progress_done + 1).min(total);
+                    if self
+                        .queue
+                        .progress_active
+                        .as_ref()
+                        .map(|(active, _)| *active == index + 1)
+                        .unwrap_or(false)
+                    {
+                        self.queue.progress_active = None;
+                    }
+                }
+                QueueWorkerMsg::Done(res) => queue_done = Some(res),
+            }
+        }
+        if queue_done.is_none() && queue_disconnected && self.queue.rx.is_some() {
+            queue_done = Some(Err("queue worker stopped without a summary".to_string()));
+        }
+        if let Some(msg) = queue_done {
+            self.queue.rx = None;
+            self.queue.running = false;
+            self.queue.cancel = None;
+            self.queue.progress_active = None;
+            match msg {
+                Ok(summary) => {
+                    self.queue.progress_total = summary.total_jobs;
+                    self.queue.progress_done = summary.ok + summary.failed + summary.cancelled;
+                    for (i, rec) in summary.jobs.iter().enumerate() {
+                        if let Some(slot) = self.queue.statuses.get_mut(i) {
+                            *slot = rec.status.clone();
+                        }
+                        if let Some(job) = self.queue.jobs.get_mut(i) {
+                            *job = rec.clone();
+                        }
+                    }
+                    self.queue.message = format!(
+                        "Finished: {} ok, {} failed, {} cancelled, {} pending in {} ms; state: {}",
+                        summary.ok,
+                        summary.failed,
+                        summary.cancelled,
+                        summary.pending,
+                        summary.total_wall_ms,
+                        summary.state_file
+                    );
+                    self.queue.error = None;
+                    self.queue.summary = Some(summary);
+                }
+                Err(e) => {
+                    self.queue.error = Some(e.clone());
+                    self.queue.message = format!("Queue run failed: {e}");
+                }
+            }
+            ctx.request_repaint();
+        }
+
         if self.library.loading {
             ctx.request_repaint_after(std::time::Duration::from_millis(60));
         }
-        if self.batch.running {
+        if self.batch.running || self.queue.running {
             ctx.request_repaint_after(std::time::Duration::from_millis(80));
         }
     }
@@ -8182,6 +8688,311 @@ impl GlazeApp {
         }
     }
 
+    fn start_queue_run(&mut self, ctx: &egui::Context) {
+        if self.queue.running {
+            return;
+        }
+        let path = self.queue.queue_file.clone();
+        let resume = self.queue.resume;
+        let (tx, rx) = mpsc::channel::<QueueWorkerMsg>();
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.queue.cancel = Some(cancel.clone());
+        self.queue.rx = Some(rx);
+        self.queue.running = true;
+        self.queue.error = None;
+        self.queue.summary = None;
+        self.queue.progress_done = 0;
+        self.queue.progress_total = self.queue.jobs.len();
+        self.queue.progress_active = None;
+        self.queue.message = "Running render queue in a worker thread...".to_string();
+        for s in &mut self.queue.statuses {
+            *s = "pending".to_string();
+        }
+        let repaint = ctx.clone();
+        let repaint_progress = ctx.clone();
+        let progress_tx = tx.clone();
+        let progress: Arc<dyn Fn(glaze_core::queue::QueueProgress) + Send + Sync> =
+            Arc::new(move |event| {
+                let _ = progress_tx.send(QueueWorkerMsg::Progress(event));
+                repaint_progress.request_repaint();
+            });
+        std::thread::spawn(move || {
+            let result = glaze_core::queue::run_queue_file(
+                &path,
+                None,
+                resume,
+                Some(cancel),
+                Some(progress),
+            )
+            .map_err(|e| e.one_line());
+            let _ = tx.send(QueueWorkerMsg::Done(result));
+            repaint.request_repaint();
+        });
+    }
+
+    fn stop_queue_run(&mut self) {
+        if let Some(cancel) = &self.queue.cancel {
+            cancel.store(true, Ordering::SeqCst);
+            self.queue.message =
+                "Stop requested: the current job finishes, then the remaining jobs are marked cancelled"
+                    .to_string();
+        }
+    }
+
+    fn queue_panel_ui(&mut self, ui: &mut Ui) {
+        let p = primer::pal(ui);
+        enum Act {
+            Load,
+            Start,
+            Stop,
+        }
+        let mut act: Option<Act> = None;
+        ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+            primer::paint_icon(ui.painter(), rect, "list-unordered-16", p.fg_muted);
+            ui.add_space(2.0);
+            ui.label(
+                RichText::new("Render queue")
+                    .font(primer::semibold_font(primer::TEXT_MD))
+                    .color(p.fg_default),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if primer::tiny_icon_button(ui, "x-16", "Close Render queue").clicked() {
+                    self.show_queue_panel = false;
+                }
+                if primer::primary_button_enabled(ui, !self.queue.running, "Start", Some("play-16"))
+                    .clicked()
+                {
+                    act = Some(Act::Start);
+                }
+                let stop_resp = if self.queue.running {
+                    primer::danger_button(ui, "Stop", Some("stop-16"))
+                } else {
+                    primer::button_enabled(ui, false, "Stop", Some("stop-16"))
+                };
+                if stop_resp.clicked() && self.queue.running {
+                    act = Some(Act::Stop);
+                }
+                if primer::button_enabled(
+                    ui,
+                    !self.queue.running,
+                    "Load",
+                    Some("file-directory-16"),
+                )
+                .clicked()
+                {
+                    act = Some(Act::Load);
+                }
+            });
+        });
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Queue file").small().color(p.fg_muted));
+            let mut text = self.queue.queue_file.display().to_string();
+            if primer::text_edit_enabled(ui, !self.queue.running, &mut text, "jobs.json", 360.0)
+                .changed()
+            {
+                self.queue.queue_file = PathBuf::from(text);
+            }
+            ui.add_enabled_ui(!self.queue.running, |ui| {
+                primer::checkbox(ui, &mut self.queue.resume, "Resume ok jobs");
+            });
+        });
+        ui.add_space(4.0);
+        if self.queue.running {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                primer::caption(ui, &self.queue.message);
+            });
+        } else {
+            primer::caption(ui, &self.queue.message);
+        }
+        let total = self.queue.progress_total.max(self.queue.jobs.len());
+        if self.queue.running
+            || self.queue.progress_done > 0
+            || self.queue.progress_active.is_some()
+        {
+            let fraction = if total == 0 {
+                0.0
+            } else {
+                (self.queue.progress_done as f32 / total as f32).min(1.0)
+            };
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                primer::progress_bar(ui, fraction, 280.0);
+                let detail = match &self.queue.progress_active {
+                    Some((index, id)) => format!(
+                        "{} of {} done · running job {} ({})",
+                        self.queue.progress_done, total, index, id
+                    ),
+                    None => format!("{} of {} jobs done", self.queue.progress_done, total),
+                };
+                primer::caption(ui, detail);
+            });
+        }
+        if let Some(err) = self.queue.error.clone() {
+            ui.add_space(4.0);
+            primer::notice(ui, primer::NoticeKind::Danger, &err);
+        }
+        ui.add_space(8.0);
+        primer::thin_rule(ui);
+        ui.add_space(8.0);
+        primer::subheading(ui, "Jobs");
+        ui.add_space(4.0);
+        egui::Frame::none()
+            .fill(p.bg_default)
+            .stroke(egui::Stroke::new(1.0_f32, p.border_default))
+            .rounding(egui::Rounding::same(primer::RADIUS_MEDIUM))
+            .inner_margin(egui::Margin::same(8.0))
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("queue-jobs-scroll")
+                    .max_height(128.0)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        egui::Grid::new("queue-jobs-grid")
+                            .num_columns(5)
+                            .striped(true)
+                            .spacing([14.0, 6.0])
+                            .show(ui, |ui| {
+                                for h in ["ID", "Document", "Size", "Target", "Status"] {
+                                    ui.label(
+                                        RichText::new(h)
+                                            .font(primer::semibold_font(primer::TEXT_XS))
+                                            .color(p.fg_muted),
+                                    );
+                                }
+                                ui.end_row();
+                                for (i, job) in self.queue.jobs.iter().enumerate() {
+                                    let status = self
+                                        .queue
+                                        .statuses
+                                        .get(i)
+                                        .cloned()
+                                        .unwrap_or_else(|| "pending".to_string());
+                                    ui.label(
+                                        RichText::new(&job.id)
+                                            .small()
+                                            .monospace()
+                                            .color(p.fg_default),
+                                    );
+                                    ui.label(
+                                        RichText::new(
+                                            Path::new(&job.document)
+                                                .file_name()
+                                                .map(|s| s.to_string_lossy().to_string())
+                                                .unwrap_or_else(|| job.document.clone()),
+                                        )
+                                        .small()
+                                        .color(p.fg_default),
+                                    );
+                                    ui.label(
+                                        RichText::new(job.size.to_string())
+                                            .small()
+                                            .color(p.fg_muted),
+                                    );
+                                    ui.label(
+                                        RichText::new(format!("{} · {}", job.target, job.format))
+                                            .small()
+                                            .color(p.fg_muted),
+                                    );
+                                    let (fg, bg) = match status.as_str() {
+                                        "ok" => (p.fg_success, p.bg_success_muted),
+                                        "failed" => (p.fg_danger, p.bg_danger_muted),
+                                        "cancelled" => (p.fg_attention, p.bg_attention_muted),
+                                        "running" => (p.fg_accent, p.bg_accent_muted),
+                                        _ => (p.fg_muted, p.bg_neutral_muted),
+                                    };
+                                    primer::badge(ui, &status, fg, bg);
+                                    ui.end_row();
+                                }
+                            });
+                    });
+            });
+        ui.add_space(8.0);
+        primer::thin_rule(ui);
+        ui.add_space(8.0);
+        primer::subheading(ui, "Summary");
+        ui.add_space(4.0);
+        if let Some(summary) = self.queue.summary.clone() {
+            primer::card(ui).show(ui, |ui| {
+                ui.label(
+                    RichText::new(format!(
+                        "{} job(s): {} ok, {} failed, {} cancelled, {} pending  ·  wall {} ms  ·  export {} ms  ·  {} bytes",
+                        summary.total_jobs,
+                        summary.ok,
+                        summary.failed,
+                        summary.cancelled,
+                        summary.pending,
+                        summary.total_wall_ms,
+                        summary.total_export_ms,
+                        summary.total_output_bytes
+                    ))
+                    .small()
+                    .color(p.fg_default),
+                );
+                primer::caption(ui, format!("state: {}", summary.state_file));
+                ui.add_space(4.0);
+                egui::ScrollArea::vertical()
+                    .id_salt("queue-summary-scroll")
+                    .max_height(128.0)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        for job in &summary.jobs {
+                            let (fg, bg) = match job.status.as_str() {
+                                "ok" => (p.fg_success, p.bg_success_muted),
+                                "failed" => (p.fg_danger, p.bg_danger_muted),
+                                "cancelled" => (p.fg_attention, p.bg_attention_muted),
+                                _ => (p.fg_muted, p.bg_neutral_muted),
+                            };
+                            ui.horizontal(|ui| {
+                                primer::badge(ui, &job.status, fg, bg);
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{} wall {} ms, export {} ms, {} bytes, {} file(s){}",
+                                        job.id,
+                                        job.wall_ms,
+                                        job.export_ms,
+                                        job.output_bytes,
+                                        job.files.len(),
+                                        if job.resumed { " (resumed)" } else { "" }
+                                    ))
+                                    .small()
+                                    .color(p.fg_default),
+                                );
+                            });
+                            if let Some(err) = &job.error {
+                                ui.label(
+                                    RichText::new(format!("error: {err}"))
+                                        .small()
+                                        .color(p.fg_danger),
+                                );
+                            }
+                        }
+                    });
+            });
+        } else {
+            primer::muted(ui, "No run yet. Press Start to run the queue headlessly.");
+        }
+        ui.add_space(6.0);
+        primer::caption(
+            ui,
+            "CLI: glaze queue run <file> [--resume] [--progress]  ·  glaze queue status <file>  ·  MCP: glaze_queue_run, glaze_queue_status",
+        );
+        match act {
+            Some(Act::Load) => {
+                let path = self.queue.queue_file.clone();
+                if !self.queue.running {
+                    self.queue = load_queue_panel_state(path);
+                    self.status = format!("Queue: {}", self.queue.message);
+                }
+            }
+            Some(Act::Start) => self.start_queue_run(ui.ctx()),
+            Some(Act::Stop) => self.stop_queue_run(),
+            None => {}
+        }
+    }
+
     // ---- UI: status bar --------------------------------------------------------
     fn status_ui(&mut self, ui: &mut Ui) {
         let p = primer::pal(ui);
@@ -8819,6 +9630,20 @@ impl eframe::App for GlazeApp {
                     self.batch_panel_ui(ui);
                 });
         }
+        if self.show_queue_panel {
+            egui::Window::new("Render queue")
+                .title_bar(false)
+                .frame(primer::dialog_frame(ctx))
+                .default_pos(egui::pos2(500.0, 112.0))
+                .default_size(egui::vec2(640.0, 560.0))
+                .min_width(520.0)
+                .max_height(700.0)
+                .vscroll(true)
+                .resizable(true)
+                .show(ctx, |ui| {
+                    self.queue_panel_ui(ui);
+                });
+        }
         if self.show_history_panel {
             egui::Window::new("History")
                 .title_bar(false)
@@ -9141,6 +9966,8 @@ mod tests {
         assert_eq!(AppView::parse("packs"), Some(AppView::Packs));
         assert_eq!(AppView::parse("library"), Some(AppView::Library));
         assert_eq!(AppView::parse("batch"), Some(AppView::Batch));
+        assert_eq!(AppView::parse("queue"), Some(AppView::Queue));
+        assert_eq!(AppView::parse("render-queue"), Some(AppView::Queue));
         assert_eq!(AppView::parse("history"), Some(AppView::History));
         assert_eq!(AppView::parse("recent"), Some(AppView::History));
         assert_eq!(AppView::parse("shape"), Some(AppView::Shape));

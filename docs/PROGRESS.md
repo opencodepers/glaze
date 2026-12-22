@@ -1,6 +1,33 @@
 # Glaze progress
 
-Status of the v1.9.0 line. Everything listed as shipped is covered by tests in the workspace suite and, where a GPU is needed, exercised on the GitHub Actions Ubuntu runner with Mesa llvmpipe (software Vulkan). `glaze_core::VERSION` and the workspace version are `1.9.0`.
+Status of the v2.0.0 line. Everything listed as shipped is covered by tests in the workspace suite and, where a GPU is needed, exercised on the GitHub Actions Ubuntu runner with Mesa llvmpipe (software Vulkan). `glaze_core::VERSION` and the workspace version are `2.0.0`.
+
+## Shipped in v2.0.0
+
+| Area | Status | Where |
+| --- | --- | --- |
+| Cross-project plugin packs (manifest v2, plugins, enable/disable, conflict checks) | Shipped in v2.0.0 | `crates/glaze-core/src/packs.rs`, `plugins.rs`, `crates/glaze-core/tests/v200_features.rs`, `crates/glaze-cli/tests/v200_cli.rs` |
+| Free-form nested group editing, dissolve, `.glaze` format v4 with lossless migration | Shipped in v2.0.0 | `crates/glaze-core/src/groups.rs`, `graph.rs`, `crates/glaze-app/src/{lib,app}.rs`, `v200_features.rs` |
+| Resumable render queue (strict files, atomic state, stop/resume, real summary) | Shipped in v2.0.0 | `crates/glaze-core/src/queue.rs`, `crates/glaze-cli/src/main.rs`, `crates/glaze-mcp/src/lib.rs`, `crates/glaze-app/src/app.rs` |
+| Editor Packs, Queue and nested Groups panels in Primer light and dark with Octicons only | Shipped in v2.0.0 | `crates/glaze-app/tests/ui_smoke.rs`, `assets/screenshots/{packs-plugins,queue,groups-nested}-{dark,light}.png` |
+| Docs, generated references (92 nodes, 63 tools), screenshots, benchmark, tag and release | Shipped in v2.0.0 | this repo; see [releases/v2.0.0.md](releases/v2.0.0.md), `benchmarks/v200.json` |
+
+## How to verify v2.0.0 locally
+
+```bash
+cargo test --workspace --locked
+cargo test -p glaze-cli --test v200_cli --locked
+cargo test -p glaze-core --test v200_features --locked
+cargo test -p glaze-mcp --test stdio --locked
+cargo test -p glaze-app --test ui_smoke --locked -- --nocapture   # needs DISPLAY + Vulkan (llvmpipe is fine)
+bash scripts/bench_v200.sh
+xvfb-run -a -s "-screen 0 1440x900x24" ./target/release/glaze-app --preset brick_wall --view queue --queue-file examples/queue/jobs.json --size 1440x900 --screenshot /tmp/queue.png
+```
+
+Open items after v2.0.0 are listed in [ROADMAP.md](ROADMAP.md): a distributed render
+queue/worker registry, an optional licensed Mona Sans bundle and the curve/path gaps in
+[NODES.md](NODES.md). No hardware GPU was available; all v2.0.0 numbers come from the
+software Vulkan VM `p025s2ywg0`.
 
 ## Shipped in v1.9.0
 

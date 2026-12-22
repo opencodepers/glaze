@@ -377,3 +377,27 @@ On this software adapter the GPU compute path is slower than the CPU path in eve
 adapter exists; `Gpu` still runs the software adapter and labels it `software: true`.
 No hardware GPU timing is claimed. GPU maps match the CPU maps within max absolute float
 difference 1e-5 and max 8-bit difference 1/255 (observed 1.19e-7 and 0/255).
+
+
+## v2.0.0: packs, group editing and the render queue on `p025s2ywg0` (software Vulkan, no hardware GPU)
+
+Measured in a release build on host `p025s2ywg0` (AMD Ryzen 7 3800X, 4 logical CPUs, Linux
+7.0.0, Mesa llvmpipe software Vulkan), wall-clock CLI time including process start, 3 runs
+per row (`benchmarks/v200.json`, script `scripts/bench_v200.sh`):
+
+| Measurement | Median | Detail |
+| --- | --- | --- |
+| Queue run, 4 jobs at 128 px | 71.221 ms | 4 ok, 0 failed, 314,195 bytes output, 6 ms export |
+| Queue resume, 4 jobs | 2.259 ms | 4 jobs reused, outputs intact |
+| Queue status | 1.858 ms | 4 jobs read from state |
+| Pack install (`studio`) | 4.591 ms | 4 entries including 1 plugin spec |
+| Pack list | 1.529 ms | 1 pack |
+| Pack disable | 1.541 ms | state file write |
+| Pack remove | 1.975 ms | single run |
+| Group rename (`terrain_material`) | 1.598 ms | load, validate, save |
+| Group dissolve (`terrain_material`) | 1.875 ms | 2 instances flattened, validate, save |
+
+These paths are CPU-only, so no GPU is involved; the VM has no hardware GPU, and all
+numbers are from software/CPU execution only. Small commands are dominated by process
+start; no hardware-GPU or other-machine claim is made. Editor screenshot capture and UI
+smoke tests used Mesa llvmpipe (software Vulkan) on the same VM.

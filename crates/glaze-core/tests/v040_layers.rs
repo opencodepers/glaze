@@ -180,7 +180,7 @@ fn every_blend_mode_matches_its_defined_math() {
 
 #[test]
 fn format_v1_loads_without_layers_and_saves_as_current() {
-    assert_eq!(CURRENT_VERSION, 3);
+    assert_eq!(CURRENT_VERSION, 4);
     let mut v1 = Project::empty("old");
     v1.version = 1;
     v1.layers.clear();
@@ -523,7 +523,7 @@ fn new_presets_use_layers_post_nodes_validate_and_tile() {
     ] {
         let project = load_preset(id).unwrap_or_else(|| panic!("preset {id} missing"));
         assert!(!project.layers.is_empty(), "preset {id} must use layers");
-        assert_eq!(project.version, 3, "preset {id} uses format v3");
+        assert_eq!(project.version, 4, "preset {id} uses format v4");
         assert!(
             project.validate().is_empty(),
             "preset {id}: {:?}",

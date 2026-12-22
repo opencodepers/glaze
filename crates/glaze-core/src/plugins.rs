@@ -1416,9 +1416,34 @@ pub fn default_plugins_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("plugins"))
 }
 
-/// Load the active registry from the default plugins folder.
+/// Load the active registry from the default plugins folder plus the plugin specs
+/// of every enabled installed pack in the library. Pack specs are loaded after
+/// folder-local specs; duplicate ids are reported as issues and skipped.
 pub fn reload_active_plugins() -> Arc<PluginRegistry> {
-    set_active_registry(PluginRegistry::load_dir(&default_plugins_dir()))
+    let library = std::env::var_os("GLAZE_LIBRARY_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(".glaze-library"));
+    reload_active_plugins_for_library(&library)
+}
+
+/// Load the active registry from the default plugins folder plus the enabled pack
+/// specs of an explicit library folder.
+pub fn reload_active_plugins_for_library(library_dir: &Path) -> Arc<PluginRegistry> {
+    let mut registry = PluginRegistry::load_dir(&default_plugins_dir());
+    load_pack_specs(&mut registry, library_dir);
+    set_active_registry(registry)
+}
+
+fn load_pack_specs(registry: &mut PluginRegistry, library_dir: &Path) {
+    for path in crate::packs::enabled_pack_plugin_specs(library_dir) {
+        match load_spec_file(&path) {
+            Ok(spec) => registry.add_spec(spec, &path),
+            Err(err) => registry.issues.push(PluginIssue {
+                path: path.display().to_string(),
+                message: err,
+            }),
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------

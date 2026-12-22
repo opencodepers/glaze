@@ -315,3 +315,69 @@ report when present so the screenshot shows a real finished report from an earli
   sequentially.
 - `batch-report.json` is written next to the job file and overwrites the previous report.
 - No hardware GPU is used. Evaluation and export are CPU-only.
+
+
+## v2.0.0: the resumable render queue (`glaze queue`)
+
+The batch farm and worker remain unchanged. v2.0.0 adds a separate sequential queue
+module (`glaze_core::queue`) for render lists that must be stopped and continued.
+
+**Queue file (`glaze-queue` version 1).** Strict JSON with `format`, `version`, optional
+`description` and `jobs` (at least one). Each job has:
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `id` | no | Job id; defaults to `job_<index>` (1-based). Must be unique. |
+| `document` | yes | Path to a `.glaze` project, relative to the queue file folder. |
+| `out` | yes | Output folder, relative to the queue file folder. |
+| `target` | no | `generic` (default), `unity`, `unreal`, `gltf` or `usd`. |
+| `format` | no | `png8` (default), `png16`, `exr-half`, `exr-float`, `tiff8` or `tiff16`. |
+| `size` | yes | Square resolution, 64..=4096. |
+| `maps` | no | Selected map names from `basecolor, height, normal, roughness, metallic, ao, orm`; omitted means all seven. |
+| `material` | no | Write the portable material description for glTF/USD targets. |
+
+Unknown fields, bad values, duplicate ids, duplicate maps and missing/invalid documents
+are rejected before any job runs. `examples/queue/jobs.json` is a four-job example at
+128 px.
+
+**State file (`glaze-queue-state`).** Default path `<queue stem>.state.json` next to the
+queue file (`--state FILE` or `state_path` overrides). Written atomically after every job
+(temp file + rename) with every job record (id, document, out, target, format, size,
+status, `wall_ms`, `export_ms`, `output_bytes`, `files`, optional `error`, `resumed`),
+totals and timestamps.
+
+**Run.** `glaze queue run <file> [--resume] [--progress] [--state FILE] [--json]`:
+
+- Jobs run sequentially in one process through the same job executor as `glaze batch`.
+- `--progress` prints `[start i/N] id` and `[done i/N] id (status)` lines (on stderr when
+  `--json` is set so stdout stays valid JSON).
+- A stop request (editor **Stop**, or a cancel flag in `run_queue_file`) lets the current
+  job finish and marks the rest `cancelled`; state is written for the stop point.
+- `--resume` reuses recorded `ok` jobs whose definition matches and whose recorded output
+  files all exist with the same size, marking them `resumed: true`; missing or changed
+  outputs are rendered again. Without `--resume` every job runs fresh.
+- Exit codes: `0` when every job is `ok`; `2` when any job failed, was cancelled or is
+  pending; `1` for usage or validation errors (missing file, bad queue, bad document).
+- `--json` prints the full summary (`queue_file`, `state_file`, `total_jobs`, `ok`,
+  `failed`, `pending`, `cancelled`, `resumed`, `total_wall_ms`, `total_export_ms`,
+  `total_output_bytes`, `jobs` plus `exit_code` in CLI output).
+
+**Status.** `glaze queue status <file> [--state FILE] [--json]` reads the queue and the
+latest recorded state and reports per-job statuses (default `pending` before the first
+run) and totals.
+
+**MCP.** `glaze_queue_run { path, resume?, state_path? }` returns the summary with
+`exit_code`; `glaze_queue_status { path, state_path? }` returns the status report.
+
+**Editor.** The **Queue** toolbar tab (`--view queue`, `--queue-file <FILE>` or
+`GLAZE_QUEUE_FILE`) opens the Render queue panel: queue file field, Resume checkbox,
+Load/Start/Stop (`play-16`/`stop-16`), progress bar, job table with status badges,
+summary card (totals, per-job wall/export ms, bytes, resumed marker, errors) and an error
+notice. It runs the queue on a background worker thread and can be stopped between jobs.
+It stays inside a 1440x900 window; screenshots are `assets/screenshots/queue-dark.png`
+and `queue-light.png`.
+
+**Limits.** The queue is sequential in one process. There is no distributed queue server,
+job leasing, heartbeat, worker authentication or priority; a farm must split queue files
+and collect state/outputs itself. `examples/queue/out/` and `examples/queue/jobs.state.json`
+are runtime output, not committed.

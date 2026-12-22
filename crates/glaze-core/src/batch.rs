@@ -1005,7 +1005,12 @@ fn collect_result_files(
     }
 }
 
-fn execute_job(job: &BatchJob, id: &str, base: &Path, eval_threads: usize) -> BatchJobResult {
+pub(crate) fn execute_job(
+    job: &BatchJob,
+    id: &str,
+    base: &Path,
+    eval_threads: usize,
+) -> BatchJobResult {
     let started = Instant::now();
     let size = job.effective_size();
     let project_path = resolve_path(base, &job.project);

@@ -1,6 +1,6 @@
 # Glaze roadmap
 
-Glaze is built milestone by milestone. Each heading has the form `## vX.Y.Z - Title`; the release workflow reads the title for the matching `vX.Y.Z` tag. v1.0.0 reached parity with the big material tools; v1.1.0, v1.2.0, v1.3.0, v1.4.0, v1.5.0, v1.6.0, v1.7.0, v1.8.0 and v1.9.0 continue the 1.x follow-up line.
+Glaze is built milestone by milestone. Each heading has the form `## vX.Y.Z - Title`; the release workflow reads the title for the matching `vX.Y.Z` tag. v1.0.0 reached parity with the big material tools; v1.1.0, v1.2.0, v1.3.0, v1.4.0, v1.5.0, v1.6.0, v1.7.0, v1.8.0 and v1.9.0 continue the 1.x follow-up line; v2.0.0 starts the 2.x line with packs, nested group editing and a render queue.
 
 ## v0.1.0 - Graph core, PBR maps and CLI/MCP
 
@@ -167,6 +167,24 @@ These items remain open and are not half-built:
 - [x] Remote or headless render workers and a distributed queue (the batch farm runs locally). **Shipped in v1.4.0 as a documented headless worker with a stable atomic report; there is no queue server, leasing or worker registry.**
 - [ ] Bundle a licensed web font if Cudic wants exact Mona Sans glyphs on every OS instead of the Primer system font stack.
 - [x] Larger graph-editor gaps: flattening a layer stack into a single material and nested group editing (layers remain a live stack; groups expand at evaluation). **Nested group enter/leave and flatten shipped in v1.4.0; flattening a layer stack into one material is still open.**
+
+## v2.0.0 - Cross-project plugin packs, free-form group editing and a resumable render queue
+
+Shipped. This release.
+
+- [x] **Cross-project plugin packs.** `glaze-pack` v2 manifests carry materials, group presets, node presets and plugin specs together in one folder. `glaze packs install|list|enable|disable|remove`, MCP `glaze_enable_pack`/`glaze_disable_pack`, enabled state in `<library>/pack-state.json`, plugin specs loaded from every enabled pack, conflict and validation checks that reject bad packs without changing the library, a v2 bundled starter pack with `starter_tiles`, and `examples/packs/studio/`. Editor Packs panel shows enabled/disabled state, toggle buttons, plugin specs and reloads the registry.
+- [x] **Free-form group editing and `.glaze` format v4.** Groups can be entered and edited as a nested graph: create groups inside a definition, rename, expose and unexpose ports, reorder exposed ports, and dissolve a definition into plain nodes. Format v4 adds nested exposed-parameter forwarding; v1-v3 files migrate losslessly and save as v4. Nested edits route through the editor model and panel; CLI `glaze groups rename|expose|unexpose|reorder|dissolve` and MCP `glaze_edit_group`.
+- [x] **Resumable render queue.** `glaze-queue` v1 job files with strict validation, atomic per-job state (`<stem>.state.json`), headless sequential execution with progress and cancel, resume that reuses intact `ok` jobs, a real summary with per-job statuses/times/bytes and supervisor exit codes; CLI `glaze queue run|status`, MCP `glaze_queue_run`/`glaze_queue_status`, editor **Queue** panel with job table, progress bar and summary card, and `examples/queue/jobs.json`.
+- [x] **UI quality.** All new controls use Primer tokens and Octicon SVGs in light and dark; Packs, Queue and nested Groups panels stay above the fold at 1440x900 and were captured in both themes (`packs-plugins-*`, `queue-*`, `groups-nested-*`).
+- [x] **Release bar.** Version 2.0.0, release notes, CHANGELOG, README, regenerated NODES/MCP references, refreshed showcase renders, measured numbers in `benchmarks/v200.json` on host `p025s2ywg0` (software Vulkan llvmpipe, no hardware GPU), and annotated tag `v2.0.0` with nine release assets.
+
+### v2.0.0 known limits
+
+- No hardware GPU was available. All numbers come from the software Vulkan VM `p025s2ywg0` (AMD Ryzen 7 3800X, 4 logical CPUs, Mesa llvmpipe, CPU-only CLI/queue paths); hardware GPU behaviour and timing remain unverified.
+- The render queue runs sequentially in one process. There is still no distributed queue server, job leasing, heartbeat or worker registry; a farm must split queue files and collect state/outputs itself.
+- Disabled packs stay on disk; disabling removes a pack's plugin specs from the registry but does not rewrite existing projects that already use those plugin nodes. Pack plugin conflicts are checked against other installed packs, not against loose folder-local plugin specs.
+- Free-form editing covers nodes, connections, parameters, grouping, rename, exposed ports and dissolve inside definitions; there is no graph-layout auto-arrangement and no group library browser beyond packs.
+- Still open from earlier releases: a distributed render queue/worker registry, a licensed Mona Sans bundle and the curve/path gaps listed in NODES.md.
 
 ## v1.9.0 - Optional GPU compute and layer-stack flatten
 

@@ -1,0 +1,73 @@
+{
+  "format": "glaze-plugin",
+  "version": 1,
+  "id": "starter_tiles",
+  "name": "Starter Tiles",
+  "description": "Declarative tile grid generator bundled with the starter pack. Built from the built-in tiles node; no native code is loaded.",
+  "nodes": [
+    {
+      "id": "plugin_starter_tiles",
+      "display_name": "Starter Tiles",
+      "category": "generator",
+      "description": "Seamless bevelled tile grid height and mask with controllable rows, columns, gap and bevel.",
+      "inputs": [],
+      "params": [
+        {
+          "name": "rows",
+          "type": "int",
+          "min": 2,
+          "max": 16,
+          "default": 5,
+          "doc": "Tile rows per side."
+        },
+        {
+          "name": "cols",
+          "type": "int",
+          "min": 2,
+          "max": 16,
+          "default": 5,
+          "doc": "Tile columns per side."
+        },
+        {
+          "name": "gap",
+          "type": "float",
+          "min": 0.0,
+          "max": 0.3,
+          "default": 0.05,
+          "doc": "Mortar gap as a fraction of one tile cell."
+        },
+        {
+          "name": "bevel",
+          "type": "float",
+          "min": 0.01,
+          "max": 0.25,
+          "default": 0.07,
+          "doc": "Bevel width from the mortar edge to the tile top."
+        }
+      ],
+      "graph": {
+        "nodes": [
+          {
+            "id": "tiles",
+            "type": "tiles",
+            "params": {
+              "rows": { "expr": "rows" },
+              "cols": { "expr": "cols" },
+              "gap": { "expr": "gap" },
+              "bevel": { "expr": "bevel" },
+              "roundness": 0.1,
+              "variation": 0.2,
+              "seed": 5
+            }
+          }
+        ],
+        "connections": [],
+        "inputs": [],
+        "outputs": [
+          { "name": "height", "node": "tiles", "port": "out" },
+          { "name": "mask", "node": "tiles", "port": "out" }
+        ]
+      }
+    }
+  ]
+}

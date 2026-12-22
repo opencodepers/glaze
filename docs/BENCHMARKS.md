@@ -132,3 +132,27 @@ Method: `glaze eval examples/materials/<preset>.glaze --size N --device cpu|gpu 
 | `animated_ceramic` (example) | 2048 | 2564.07 (2613.01, 2515.13) | 3901.89 (3814.61, 3989.17) | 1.52x |
 
 Limits: the only wgpu adapter on this host is a software Vulkan rasteriser running on the CPU, so the GPU rows are **slower** than the CPU rows (1.36x to 1.79x the CPU median). This is not a hardware GPU measurement and no hardware acceleration claim is made; it is the reason `Auto` does not select a software adapter. Two runs per cell on one host; timings vary with host load. No comparison with another tool is made.
+
+
+## v2.0.0 measured benchmark: packs, nested groups and render queue on the software Vulkan VM
+
+Host `p025s2ywg0` (AMD Ryzen 7 3800X 8-Core, 4 logical CPUs, Linux 7.0.0, software Vulkan
+llvmpipe, **no hardware GPU**), release build, 3 runs per measurement, wall-clock CLI time
+including process start (`benchmarks/v200.json`, script `scripts/bench_v200.sh`). These
+paths are CPU-only; no competitor comparison and no unmeasured speed claim is made.
+
+| Command | Runs (ms) | Median (ms) | Detail |
+| --- | --- | --- | --- |
+| `glaze queue run examples/queue/jobs.json --json` | 71.221, 80.660, 60.460 | 71.221 | 4 jobs ok at 128 px, 314,195 B output, 6 ms export |
+| `glaze queue run examples/queue/jobs.json --resume --json` | 2.604, 2.259, 2.125 | 2.259 | 4 jobs reused (`resumed: 4`) |
+| `glaze queue status examples/queue/jobs.json --json` | 1.858, 1.731, 2.043 | 1.858 | 4 job records |
+| `glaze packs install examples/packs/studio --json` | 4.591, 4.686, 4.590 | 4.591 | 2 materials, 1 group preset, 1 node preset, 1 plugin spec |
+| `glaze packs list --json` | 1.909, 1.529, 1.455 | 1.529 | 1 pack listed |
+| `glaze packs disable studio --json` | 1.541, 1.686, 1.526 | 1.541 | state written to `pack-state.json` |
+| `glaze packs remove studio --json` | 1.975 | 1.975 | single run |
+| `glaze groups rename ... terrain_material ...` | 1.649, 1.598, 1.574 | 1.598 | load, validate, save |
+| `glaze groups dissolve ... terrain_material ...` | 1.892, 1.875, 1.870 | 1.875 | flatten 2 instances, prune, validate, save |
+
+Limits: all numbers come from one VM with no hardware GPU; process start dominates the
+small pack/group commands, so treat them as upper bounds for in-process API calls. The
+committed artifact is [`benchmarks/v200.json`](../benchmarks/v200.json).

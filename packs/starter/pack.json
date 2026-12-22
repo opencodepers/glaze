@@ -1,9 +1,9 @@
 {
   "format": "glaze-pack",
-  "version": 1,
+  "version": 2,
   "id": "starter",
   "name": "Glaze Starter Pack",
-  "description": "Bundled starter pack with two material presets, one group preset and two reusable node presets.",
+  "description": "Bundled starter pack with two material presets, one group preset, two reusable node presets and one plugin spec.",
   "materials": [
     {
       "id": "marble",
@@ -42,6 +42,14 @@
       "description": "Wide brick rows with a tight mortar gap and low bevel.",
       "node_type": "bricks",
       "params": {"rows": 6, "cols": 4, "gap": 0.04, "bevel": 0.035, "variation": 0.18, "seed": 3}
+    }
+  ],
+  "plugins": [
+    {
+      "id": "starter_tiles",
+      "name": "Starter Tiles",
+      "description": "Seamless bevelled tile grid generator composed from the built-in tiles node.",
+      "spec": "plugins/starter_tiles.json"
     }
   ]
 }

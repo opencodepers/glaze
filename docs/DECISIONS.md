@@ -281,3 +281,76 @@ Short records of the choices behind Glaze v0.1.0, v0.2.0, v0.3.0, v0.4.0 and v0.
 **Why.** The release bar requires honest, reproducible numbers on a named host and adapter, and a default that users can trust. Making CPU the default and Auto exclude software adapters keeps every existing map byte-identical while still shipping a working, tested GPU path. Naming the adapter and host in the release notes, PERFORMANCE and BENCHMARKS lets anyone judge the applicability of the numbers.
 
 **Trade-off.** Hardware GPU speed remains unverified; cross-project plugin packs, a distributed render queue, free-form group editing, a licensed Mona Sans bundle and the curve/path gaps in NODES.md remain open.
+
+
+## D36. Plugin packs: one v2 manifest, separate state file, all-or-nothing install
+
+**Decision.** `glaze-pack` stays a single strict manifest and bumps to `PACK_VERSION = 2`
+(accepting 1 and 2). Plugin specs are referenced by relative `spec` paths and must match
+the manifest plugin id. Enabled/disabled state lives in `<library>/pack-state.json`
+(`{"disabled":[...]}`) rather than inside pack folders, so installed pack bytes are never
+rewritten by a toggle. `install_pack` validates the manifest, presets, plugin specs and
+plugin/node id conflicts with every other installed pack before it copies anything.
+
+**Why.** A pack must remain a portable folder that can be zipped, copied and installed
+elsewhere; keeping state outside the folder keeps pack contents deterministic. Checking
+conflicts before the atomic folder swap gives a clear failure reason and guarantees that
+bad or conflicting packs change nothing, as the release requires. Rejecting v1 manifests
+with `plugins` avoids ambiguity about whether a v1 reader should load them.
+
+**Trade-off.** Conflicts with loose folder-local plugin specs in the default plugins
+folder are not checked at install time (the registry reports duplicate ids as issues).
+Disabling a pack does not rewrite projects that already use its plugin nodes.
+
+## D37. Nested exposed parameters: format v4 instead of overloading v3
+
+**Decision.** `.glaze` `CURRENT_VERSION` becomes 4. v4 permits exposed group parameters to
+target nested group instances, forwarded through expansion (`overrides` merge into the
+nested instance's effective parameters). v1-v3 files migrate losslessly in memory and save
+as v4; v3 files with nested-target parameters remain invalid.
+
+**Why.** Forwarding nested parameters changes expansion semantics, so a v3 reader that
+accepted the same document could silently mis-evaluate it. A version bump makes older
+builds reject the file with the upgrade message (`E_VERSION`). The schema shape does not
+change, only a validation rule, which keeps migration trivial and lossless.
+
+**Trade-off.** Every save after v2.0.0 writes v4, so v1/v2/v3 fixtures are no longer
+byte-identical after migration (only the version field changes for v3); the tests pin the
+v4 canonical form instead.
+
+## D38. Queue as its own module, sequential and state-per-job
+
+**Decision.** The render queue is a new `glaze_core::queue` module with its own strict
+`glaze-queue` v1 file and `glaze-queue-state` state file, separate from the batch farm
+(`glaze batch`) though it reuses `batch::execute_job`. It runs sequentially, writes state
+atomically after each job, and resumes any recorded `ok` job whose output files still
+exist with the same size. Exit codes: 0 all ok, 2 failed/cancelled/pending, 1 usage or
+validation.
+
+**Why.** A queue is ordered, stop-and-continue work, while the batch farm is parallel
+one-shot work with a report. Reusing the job executor keeps export behaviour identical
+(targets, formats, maps, material files) without duplicating export code. Writing state
+after each job bounds lost work to one job and makes resume deterministic; verifying
+output size avoids reusing truncated files.
+
+**Trade-off.** Execution is sequential (no parallel workers inside a queue file) and
+there is no distributed queue server, leasing, heartbeat or worker authentication. Those
+remain open roadmap items.
+
+## D39. v2.0.0 scope, verification and hardware limit
+
+**Decision.** v2.0.0 ships cross-project plugin packs, free-form group editing with
+format v4, and the resumable render queue end to end in core, CLI (30 top-level commands),
+MCP (63 tools) and the editor panels with Primer tokens and Octicons only. The benchmark
+`scripts/bench_v200.sh` measures real CLI wall times on the current host and writes
+`benchmarks/v200.json`; the release states honestly that all numbers come from the
+software Vulkan VM `p025s2ywg0` with no hardware GPU. No website or other repository is
+touched.
+
+**Why.** The release bar requires honest, named-host numbers and no unmeasured speed or
+competitor claims. Keeping the queue and CLI paths CPU-only means the numbers do not
+depend on a GPU, while the editor screenshots still need a Vulkan adapter (llvmpipe on
+this VM).
+
+**Trade-off.** Hardware GPU behaviour and timing remain unverified; the distributed queue,
+Mona Sans bundle and curve/path gaps stay open and are listed in ROADMAP.
