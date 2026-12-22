@@ -1,0 +1,21 @@
+name: DebugWin
+
+on:
+  workflow_dispatch:
+
+jobs:
+  debug:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Run tests and summarize failures
+        shell: bash
+        run: |
+          set +e
+          cargo test --workspace --locked --no-fail-fast > test.log 2>&1
+          status=$?
+          echo "cargo_exit=$status"
+          grep -n -E "FAILED|panicked|test result|failures:|error:" test.log | tail -80
+          exit 0
