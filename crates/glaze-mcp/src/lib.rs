@@ -40,7 +40,7 @@ pub const PROTOCOL_VERSION: &str = "2024-11-05";
 /// Server name reported in `initialize`.
 pub const SERVER_NAME: &str = "glaze";
 /// Number of tools exposed through `tools/list`.
-pub const TOOL_COUNT: usize = 63;
+pub const TOOL_COUNT: usize = 64;
 
 /// Run the stdio JSON-RPC loop until stdin closes.
 pub fn serve_stdio() -> std::io::Result<()> {
@@ -596,6 +596,13 @@ pub fn tool_definitions() -> Vec<Json> {
         }), &[]),
     );
     add(
+        "glaze_verify_pack",
+        "Verify a pack folder before install without changing anything on disk. Checks the manifest schema, relative paths that could escape the pack folder, oversized or binary files, allowed image signatures and duplicate ids across materials, node presets, groups and plugins. Returns a report with valid, file count, total bytes, checks and clear refusal reasons.",
+        schema(json!({
+            "path": {"type": "string", "description": "Pack folder containing pack.json."}
+        }), &["path"]),
+    );
+    add(
         "glaze_export_pack",
         "Save a .glaze project, or one saved group inside it, as a new pack folder (materials/, groups/ and pack.json) with an optional preview thumbnail copied into thumbs/. Fails if the output folder already contains pack.json. The new pack can then be installed with glaze_install_pack.",
         schema(json!({
@@ -819,7 +826,8 @@ pub fn tool_definitions() -> Vec<Json> {
         schema(json!({
             "path": {"type": "string", "description": "Queue file (.json)."},
             "resume": {"type": "boolean", "default": false, "description": "Reuse ok jobs from the recorded state file when their outputs are intact."},
-            "state_path": {"type": "string", "description": "Optional state file path (default: <queue stem>.state.json next to the queue file)."}
+            "state_path": {"type": "string", "description": "Optional state file path (default: <queue stem>.state.json next to the queue file)."},
+            "workers": {"type": "integer", "minimum": 1, "maximum": 16, "description": "Optional number of local workers for a distributed run over loopback sockets; omitted runs sequentially."}
         }), &["path"]),
     );
     add(
@@ -1515,6 +1523,11 @@ pub fn call_tool(name: &str, args: &Json) -> Result<Json> {
                 "library_dir": dir.display().to_string()
             }))
         }
+        "glaze_verify_pack" => {
+            let path = PathBuf::from(arg_str(args, "path")?);
+            let report = glaze_core::packs::verify_pack_folder(&path)?;
+            Ok(serde_json::to_value(report).unwrap_or(Json::Null))
+        }
         "glaze_export_pack" => {
             let path = PathBuf::from(arg_str(args, "path")?);
             let project = load_validated(&path)?;
@@ -1693,8 +1706,19 @@ pub fn call_tool(name: &str, args: &Json) -> Result<Json> {
             let path = PathBuf::from(arg_str(args, "path")?);
             let resume = opt_bool(args, "resume", false)?;
             let state = opt_str(args, "state_path").map(PathBuf::from);
-            let summary =
-                glaze_core::queue::run_queue_file(&path, state.as_deref(), resume, None, None)?;
+            let summary = match opt_u64(args, "workers")? {
+                Some(n) => glaze_core::queue_dist::run_queue_distributed_local(
+                    &path,
+                    state.as_deref(),
+                    resume,
+                    None,
+                    None,
+                    n as usize,
+                )?,
+                None => {
+                    glaze_core::queue::run_queue_file(&path, state.as_deref(), resume, None, None)?
+                }
+            };
             let mut value = serde_json::to_value(&summary).unwrap_or(Json::Null);
             if let Some(obj) = value.as_object_mut() {
                 obj.insert("exit_code".to_string(), json!(summary.exit_code()));

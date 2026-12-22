@@ -2,6 +2,15 @@
 
 All notable changes to Glaze are documented here. The format follows Keep a Changelog and the project uses semantic versioning. The release workflow publishes the section for the tagged version as the GitHub release body.
 
+## [2.1.0] - 2026-12-22
+
+- **Distributed render queue.** `glaze queue run <file> --workers N [--listen ADDR]` starts a coordinator on a TCP socket and N local `glaze queue worker` processes; `glaze queue worker --coordinator ADDR [--id NAME]` joins from another terminal or machine. Jobs split into 2x2 pixel tiles (16 tiles for the four-job example), the coordinator keeps a worker registry, a dropped worker returns its unfinished tile to the queue (`requeues` count), and state written per job resumes after a full stop. Summary/state/status add `workers`, `tiles_total`, `tiles_done`, `requeues`; MCP `glaze_queue_run` accepts optional `workers`.
+- **Curve and path node gaps closed.** New generator nodes after `shape_path`: `bezier_curve` (p0-p3 cubic Bezier stroke), `curve_spline` (smooth stroke through up to 8 points), `path_gradient` (along/distance/x/y gradient) and `path_scatter` (deterministic shape scatter along a path). Node count is 96; `docs/NODES.md` marks the curve/path gaps closed and lists the larger open gaps honestly.
+- **Pack safety verification.** `verify_pack_folder` checks manifest schema, path escape (absolute, `..`, backslashes, drive colons, `%` tricks, symlinks), UTF-8 text and image signatures, oversized/binary files (8 MiB file, 64 MiB pack, 512 files) and duplicate ids across materials, node presets, groups and plugins before install; refusal names the reasons and changes nothing. `glaze packs verify <dir> [--json]`, MCP `glaze_verify_pack` (64 tools), editor Packs panel verified/refused badges and Verify button.
+- **Benchmark harness with peak memory.** `scripts/bench_v210.sh` / `scripts/bench_v210.py` measures wall time and peak RSS in a fresh helper process, writes `benchmarks/v210.json` and prints a Markdown table naming VM `p025s2ywg0` (AMD Ryzen 7 3800X, 4 logical CPUs, llvmpipe, no hardware GPU). 4-job set at 128 px: 1 worker median 98.280 ms, 2 workers median 89.279 ms, sequential 69.099 ms, resume 3.735 ms, pack verify 5.220 ms, peak RSS 18.8 MB.
+- **UI.** Queue panel adds Workers control (1-8), worker badges, tile progress and requeue count; Packs panel adds verification state and Verify button (`check-circle-16`, `alert-16`). Primer tokens light/dark, Octicon SVGs only, above the fold at 900 px; new screenshots `packs-verify-{dark,light}.png` and `queue-workers-{dark,light}.png`; showcase renders refreshed.
+- **Docs and version.** Version 2.1.0 everywhere; README, CHANGELOG, ROADMAP, BENCHMARKS, PERFORMANCE, CLI, API, DECISIONS, USER_GUIDE, PLUGINS, PACKS, BATCH, PROGRESS, regenerated NODES.md (96 nodes) and MCP.md (64 tools), new `docs/releases/v2.1.0.md`.
+
 ## [2.0.0] - 2026-12-22
 
 Cross-project plugin packs, free-form nested group editing with `.glaze` format v4, and a resumable render queue.

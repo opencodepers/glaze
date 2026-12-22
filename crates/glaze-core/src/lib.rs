@@ -51,6 +51,7 @@ pub mod packs;
 pub mod plugins;
 pub mod presets;
 pub mod queue;
+pub mod queue_dist;
 pub mod reuse;
 pub mod tile;
 

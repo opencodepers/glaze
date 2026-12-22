@@ -354,3 +354,13 @@ this VM).
 
 **Trade-off.** Hardware GPU behaviour and timing remain unverified; the distributed queue,
 Mona Sans bundle and curve/path gaps stay open and are listed in ROADMAP.
+
+
+## v2.1.0 decisions
+
+- **Distributed queue protocol.** A single TCP socket with newline-delimited JSON messages is enough for a worker registry and tile dispatch: `Hello`/`Welcome`, `Task`, `Result`, `Shutdown`. The coordinator is the only writer of state and output files. `glaze queue run --workers N` starts N local worker child processes so the same protocol is exercised on one machine; `glaze queue worker --coordinator ADDR` joins remotely. No authentication/TLS is provided and the coordinator should listen on a trusted network address.
+- **Pixel tiles and honest work.** Each job is split into 2x2 pixel tiles; there is no regional graph evaluator, so a worker evaluates the material and returns the pixels for its tile, then the coordinator assembles all maps and calls the existing exporter. This is real distributed rendering and real tile hand-off, but it is not a claim of linear speedup; measured wall times are reported side by side on the named VM only.
+- **Dropped workers.** A worker disconnect puts its unfinished tile back at the front of the queue and increments `requeues`; when no workers remain the coordinator waits `GLAZE_QUEUE_WORKER_TIMEOUT_MS` (default 15 s) for a new worker before failing unfinished jobs with a clear reason. State is written after every finished job so `--resume` works after a full stop.
+- **Pack safety.** Verification is a pure check (`verify_pack_folder`) used by `glaze packs verify`, MCP `glaze_verify_pack`, the Packs panel and `install_pack` before any copy. Limits are 8 MiB per file, 64 MiB per pack, 512 files; duplicate ids are rejected across all entry kinds; symlinks, path traversal, non-UTF-8 text, invalid image signatures and unsupported binary files are refused with every reason listed.
+- **Curve/path closure.** `bezier_curve`, `curve_spline`, `path_gradient` and `path_scatter` close the curve and path gaps recorded in `docs/NODES.md` using the existing eight node-library categories and tab order. Larger gaps (full graph iterators, the rest of the shape library, mesh AO, pixel scripting, 3D/volumetric nodes, `.sbs`) stay open and are listed honestly in NODES/ROADMAP.
+- **Benchmark harness.** `scripts/bench_v210.py` (wrapped by `scripts/bench_v210.sh`) runs each measured command in a fresh helper process and reads peak RSS with Linux `getrusage(RUSAGE_CHILDREN).ru_maxrss`, so peak memory is measured per command rather than guessed; results go to `benchmarks/v210.json` and a Markdown table with hostname and CPU count.

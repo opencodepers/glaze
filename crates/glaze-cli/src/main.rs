@@ -727,6 +727,14 @@ enum PacksAltCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Verify a pack folder against every safety check without installing it
+    Verify {
+        /// Pack folder containing pack.json
+        pack: PathBuf,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// List installed packs with their enabled state and entries
     List {
         /// Library cache folder
@@ -796,6 +804,21 @@ enum QueueCommand {
         /// Print JSON
         #[arg(long)]
         json: bool,
+        /// Run as a distributed queue with N local worker processes over a socket (0 waits for remote workers)
+        #[arg(long)]
+        workers: Option<usize>,
+        /// Coordinator listen address for --workers (default: 127.0.0.1:0)
+        #[arg(long, default_value = "127.0.0.1:0")]
+        listen: String,
+    },
+    /// Join a distributed queue coordinator as a worker over a TCP socket
+    Worker {
+        /// Coordinator address, for example 127.0.0.1:47800
+        #[arg(long)]
+        coordinator: String,
+        /// Worker id shown in the coordinator worker registry
+        #[arg(long)]
+        id: Option<String>,
     },
     /// Show recorded job states of a queue file
     Status {
@@ -3778,6 +3801,32 @@ fn cmd_packs_alt(args: PacksAltArgs) -> Result<i32> {
             }
             Ok(0)
         }
+        PacksAltCommand::Verify { pack, json } => {
+            let report = glaze_core::packs::verify_pack_folder(&pack)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report).unwrap());
+            } else if report.valid {
+                println!(
+                    "VALID pack '{}' ({}): {} file(s), {} bytes; checks: {}.",
+                    report.pack_id.as_deref().unwrap_or("?"),
+                    report.name.as_deref().unwrap_or("?"),
+                    report.files,
+                    report.total_bytes,
+                    report.checks.join(", ")
+                );
+            } else {
+                println!(
+                    "REFUSED pack '{}': {} file(s), {} bytes.",
+                    pack.display(),
+                    report.files,
+                    report.total_bytes
+                );
+                for err in &report.errors {
+                    println!("  - {err}");
+                }
+            }
+            Ok(if report.valid { 0 } else { 2 })
+        }
         PacksAltCommand::Enable { id, library, json } => {
             let dir = library::resolve_library_dir(library.as_deref());
             let pack = glaze_core::packs::set_pack_enabled(&dir, &id, true)?;
@@ -3843,6 +3892,8 @@ fn cmd_queue(args: QueueArgs) -> Result<i32> {
             progress,
             state,
             json,
+            workers,
+            listen,
         } => {
             let cb: Option<Arc<dyn Fn(glaze_core::queue::QueueProgress) + Send + Sync>> =
                 if progress {
@@ -3867,12 +3918,91 @@ fn cmd_queue(args: QueueArgs) -> Result<i32> {
                                 println!("[done {}/{total}] {id} ({status})", index + 1);
                             }
                         }
+                        glaze_core::queue::QueueProgress::WorkerJoined { worker_id } => {
+                            if progress {
+                                if json_progress {
+                                    eprintln!("[worker] {worker_id} joined");
+                                } else {
+                                    println!("[worker] {worker_id} joined");
+                                }
+                            }
+                        }
+                        glaze_core::queue::QueueProgress::TileStarted { .. }
+                        | glaze_core::queue::QueueProgress::TileFinished { .. } => {}
                     }))
                 } else {
                     None
                 };
-            let summary =
-                glaze_core::queue::run_queue_file(&file, state.as_deref(), resume, None, cb)?;
+            let summary = match workers {
+                None => {
+                    glaze_core::queue::run_queue_file(&file, state.as_deref(), resume, None, cb)?
+                }
+                Some(n) => {
+                    let listener = std::net::TcpListener::bind(&listen).map_err(|e| {
+                        GlazeError::io(format!("cannot bind coordinator listener '{listen}': {e}"))
+                    })?;
+                    let addr = listener.local_addr().map_err(|e| {
+                        GlazeError::io(format!("cannot read coordinator address: {e}"))
+                    })?;
+                    if progress {
+                        eprintln!("Coordinator listening on {addr} with {n} local worker(s)");
+                    }
+                    let exe = std::env::current_exe().map_err(|e| {
+                        GlazeError::io(format!("cannot find glaze executable: {e}"))
+                    })?;
+                    let mut children = Vec::new();
+                    for i in 0..n {
+                        let child = std::process::Command::new(&exe)
+                            .arg("queue")
+                            .arg("worker")
+                            .arg("--coordinator")
+                            .arg(addr.to_string())
+                            .arg("--id")
+                            .arg(format!("local-{}", i + 1))
+                            .stdin(std::process::Stdio::null())
+                            .stdout(std::process::Stdio::null())
+                            .stderr(std::process::Stdio::null())
+                            .spawn()
+                            .map_err(|e| {
+                                GlazeError::io(format!("cannot start local worker: {e}"))
+                            })?;
+                        children.push(child);
+                    }
+                    let result = glaze_core::queue_dist::run_queue_on_listener(
+                        listener,
+                        &file,
+                        state.as_deref(),
+                        resume,
+                        None,
+                        cb,
+                    );
+                    // Workers normally exit on the coordinator Shutdown message.
+                    // Give them a short grace period, then kill any stragglers
+                    // (for example workers still connecting during an all-resumed run).
+                    let workers_joined =
+                        matches!(&result, Ok(summary) if !summary.workers.is_empty());
+                    for child in &mut children {
+                        if !workers_joined {
+                            let _ = child.kill();
+                            let _ = child.wait();
+                            continue;
+                        }
+                        let mut exited = false;
+                        for _ in 0..40 {
+                            if child.try_wait().ok().flatten().is_some() {
+                                exited = true;
+                                break;
+                            }
+                            std::thread::sleep(std::time::Duration::from_millis(5));
+                        }
+                        if !exited {
+                            let _ = child.kill();
+                            let _ = child.wait();
+                        }
+                    }
+                    result?
+                }
+            };
             if json {
                 println!("{}", serde_json::to_string_pretty(&summary).unwrap());
                 return Ok(summary.exit_code());
@@ -3913,8 +4043,24 @@ fn cmd_queue(args: QueueArgs) -> Result<i32> {
                 summary.total_wall_ms,
                 summary.total_output_bytes
             );
+            if !summary.workers.is_empty() {
+                println!(
+                    "Workers: {}; tiles: {}/{}; requeues: {}.",
+                    summary.workers.join(", "),
+                    summary.tiles_done,
+                    summary.tiles_total,
+                    summary.requeues
+                );
+            }
             println!("State: {}", summary.state_file);
             Ok(summary.exit_code())
+        }
+        QueueCommand::Worker { coordinator, id } => {
+            let worker_id = id.unwrap_or_else(|| format!("worker-{}", std::process::id()));
+            eprintln!("Worker {worker_id} joining {coordinator}");
+            glaze_core::queue_dist::run_worker(&coordinator, &worker_id)?;
+            eprintln!("Worker {worker_id} stopped");
+            Ok(0)
         }
         QueueCommand::Status { file, state, json } => {
             let status = glaze_core::queue::queue_status(&file, state.as_deref())?;

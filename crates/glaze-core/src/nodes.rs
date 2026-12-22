@@ -937,6 +937,68 @@ const GENERATORS: &[NodeSpec] = &[
             pi("samples", 8, 256, 96, "Polyline samples used to approximate the path."),
         ],
     },
+    NodeSpec {
+        id: "bezier_curve",
+        category: NodeCategory::Generator,
+        doc: "Cubic Bezier curve stroke generator: draws one cubic Bezier segment from four control points p0 to p3 and outputs a soft grayscale stroke mask. Distance wraps in both axes, so the stroke and its ends tile seamlessly across the edges.",
+        inputs: &[],
+        outputs: &[output("out", DataType::Gray, "Bezier stroke mask, 1 on the stroke.")],
+        params: &[
+            pt("p0", "0.10,0.50", "Start point as x,y in 0..1."),
+            pt("p1", "0.32,0.12", "First cubic Bezier control handle as x,y in 0..1."),
+            pt("p2", "0.68,0.88", "Second cubic Bezier control handle as x,y in 0..1."),
+            pt("p3", "0.90,0.50", "End point as x,y in 0..1."),
+            pf("thickness", 0.005, 0.5, 0.06, "Stroke half-width in tile units."),
+            pf("softness", 0.001, 0.5, 0.03, "Soft edge falloff beyond the stroke half-width."),
+            pi("samples", 8, 256, 64, "Polyline samples used to approximate the Bezier curve."),
+        ],
+    },
+    NodeSpec {
+        id: "curve_spline",
+        category: NodeCategory::Generator,
+        doc: "Curve spline stroke generator: draws a smooth periodic Catmull-Rom curve through two to eight control points and outputs a soft grayscale stroke mask. Distance wraps in both axes, so the curve tiles seamlessly across the edges.",
+        inputs: &[],
+        outputs: &[output("out", DataType::Gray, "Curve stroke mask, 1 on the stroke.")],
+        params: &[
+            pt("points", "0.10,0.50;0.35,0.18;0.66,0.80;0.90,0.42", "Curve control points as x,y pairs separated by semicolons (two to eight points)."),
+            pf("thickness", 0.005, 0.5, 0.06, "Stroke half-width in tile units."),
+            pf("softness", 0.001, 0.5, 0.03, "Soft edge falloff beyond the stroke half-width."),
+            pi("samples", 8, 256, 96, "Polyline samples used to approximate the curve."),
+        ],
+    },
+    NodeSpec {
+        id: "path_gradient",
+        category: NodeCategory::Generator,
+        doc: "Path gradient: a seamless grayscale gradient driven by a smooth path through control points. Modes: along grades by arc-length position on the path, distance grades by shortest distance to the path, x and y grade along the tile axes. A mirror fold keeps every mode seamless when the tile repeats.",
+        inputs: &[],
+        outputs: &[output("out", DataType::Gray, "Path-driven gradient value.")],
+        params: &[
+            pt("points", "0.10,0.50;0.35,0.18;0.66,0.80;0.90,0.42", "Path control points as x,y pairs separated by semicolons (two to eight points)."),
+            pe("mode", &["along", "distance", "x", "y"], "along", "Gradient mode: arc-length along the path, distance to the path, or tile axis x or y."),
+            pf("phase", 0.0, 1.0, 0.0, "Phase offset in cycles."),
+            pi("repeat", 1, 8, 1, "Number of gradient cycles across the tile or path."),
+            pi("samples", 8, 256, 128, "Polyline samples used to approximate the path."),
+        ],
+    },
+    NodeSpec {
+        id: "path_scatter",
+        category: NodeCategory::Generator,
+        doc: "Path scatter: places evenly spaced circles, squares, diamonds or stars along a smooth periodic Catmull-Rom path through control points. Shapes wrap across the tile edges and can be jittered in position, size and rotation.",
+        inputs: &[],
+        outputs: &[output("out", DataType::Gray, "Scattered shape mask, 1 inside a shape.")],
+        params: &[
+            pt("points", "0.10,0.50;0.35,0.18;0.66,0.80;0.90,0.42", "Path control points as x,y pairs separated by semicolons (two to eight points)."),
+            pe("shape", &["circle", "square", "diamond", "star"], "circle", "Shape placed along the path."),
+            pi("count", 1, 64, 8, "Number of shapes placed along the path."),
+            pf("size", 0.02, 0.5, 0.07, "Shape radius in tile units."),
+            pf("softness", 0.001, 0.25, 0.02, "Edge softness in tile units."),
+            pf("jitter", 0.0, 1.0, 0.0, "Random position, size and rotation jitter per shape."),
+            pf("rotation", 0.0, 360.0, 0.0, "Base shape rotation in degrees."),
+            pf("start", 0.0, 1.0, 0.0, "Start position along the path as a fraction of the path length."),
+            pi("seed", 0, 1_000_000, 1, "Seed for per-shape jitter."),
+            pi("samples", 8, 256, 96, "Polyline samples used to approximate the path."),
+        ],
+    },
 ];
 
 const MASKS: &[NodeSpec] = &[
@@ -2161,6 +2223,18 @@ pub fn node_example(id: &str) -> Option<&'static str> {
         "spline_warp" => {
             r##"{"id":"bent_stripes","type":"spline_warp","params":{"path":"0.10,0.50;0.35,0.18;0.66,0.80;0.90,0.42","strength":0.12,"radius":0.2}}"##
         }
+        "bezier_curve" => {
+            r##"{"id":"bezier","type":"bezier_curve","params":{"p0":"0.10,0.50","p1":"0.32,0.12","p2":"0.68,0.88","p3":"0.90,0.50","thickness":0.05,"softness":0.03,"samples":64}}"##
+        }
+        "curve_spline" => {
+            r##"{"id":"curve_stroke","type":"curve_spline","params":{"points":"0.10,0.50;0.35,0.18;0.66,0.80;0.90,0.42","thickness":0.05,"softness":0.03,"samples":96}}"##
+        }
+        "path_gradient" => {
+            r##"{"id":"path_ramp","type":"path_gradient","params":{"points":"0.10,0.50;0.35,0.18;0.66,0.80;0.90,0.42","mode":"along","phase":0,"repeat":1,"samples":128}}"##
+        }
+        "path_scatter" => {
+            r##"{"id":"path_dots","type":"path_scatter","params":{"points":"0.10,0.50;0.35,0.18;0.66,0.80;0.90,0.42","shape":"circle","count":8,"size":0.07,"softness":0.02,"jitter":0.2,"seed":1}}"##
+        }
         "tile_sampler" => {
             r##"{"id":"tiled","type":"tile_sampler","params":{"repeat_x":2,"repeat_y":2,"offset_x":0.0,"offset_y":0.0,"stagger":0.5,"variation":0.2}}"##
         }
@@ -2284,12 +2358,13 @@ pub fn node_reference_markdown(version: &str) -> String {
     out.push_str("Delivered Designer-style nodes in this library: `curve`, `warp` and `warp_color`, `slope_blur`, `non_uniform_blur`, `histogram_scan`, `quantize`, `custom_function`, `normal_from_height`, `normal_to_height`, `thickness`, `bent_normals`, `spline`, `polygon`, `fx_map`, `blur`, `directional_blur`, `sharpen`, `levels`, `threshold`, `gradient_map`, `blend`, `invert`, `transform`, `tile_generator`, `shape_curve`, `flood_fill`, `flood_fill_random`, `map_splitter` and the PBR outputs including `channel`.\n\n");
     out.push_str("Closed in v1.7.0: `spline` and `polygon` cover curve-stroke and regular-polygon shape primitives; `fx_map` covers FX-Map-style iterated transforms; `normal_to_height`, `thickness` and `bent_normals` cover the core PBR utility gaps alongside the existing `curvature` and `ambient_occlusion` nodes.\n\n");
     out.push_str("Closed in v1.8.0: `curve_gradient`, `shape_path` and `spline_warp` cover curve-driven gradients, shape placement along a path and spline warps, with an editable curve editor in the editor; `tile_sampler` repeats and offsets patterns inside the graph.\n\n");
-    out.push_str("Remaining gaps after v1.8.0 (open, not stubs):\n\n");
-    out.push_str("- Full arbitrary graph iterators (nested repeat/while FX-Map graphs) and the complete Designer shape-primitive library beyond `spline`, `polygon`, `shape_curve` and the scatter nodes.\n");
+    out.push_str("Closed in v2.1.0: `bezier_curve` covers cubic Bezier strokes with explicit p0-p3 control handles; `curve_spline` covers up to eight control-point curve strokes; `path_gradient` covers path-driven gradients; `path_scatter` covers shape scatter along a path. These close the curve and path gaps.\n\n");
+    out.push_str("Remaining gaps after v2.1.0 (open, not stubs):\n\n");
+    out.push_str("- Full arbitrary graph iterators (nested repeat/while FX-Map graphs).\n");
     out.push_str("- Ambient occlusion from arbitrary 3D meshes and mesh-aware baking; the built-in PBR utilities operate on 2D height and normal maps.\n");
     out.push_str("- Pixel-processor scripting: `custom_function` evaluates one scalar expression per pixel over its two inputs at the current pixel, without loops, vector/matrix types, neighbour lookups, texture sampling or derivatives.\n");
     out.push_str("- Procedural 3D/volumetric nodes, and Substance's built-in graph/asset library (Glaze ships its own built-in material library and preset packs).\n");
-    out.push_str("- Substance's `.sbs`/`.sbsar` formats are proprietary and not supported; Glaze uses its documented `.glaze` v3 format.\n");
+    out.push_str("- Substance's `.sbs`/`.sbsar` formats are proprietary and not supported; Glaze uses its documented `.glaze` v4 format.\n");
     out
 }
 
@@ -2359,6 +2434,10 @@ mod tests {
                 "shape_path",
                 "spline_warp",
                 "baked_material",
+                "bezier_curve",
+                "curve_spline",
+                "path_gradient",
+                "path_scatter",
             ]
             .contains(&s.id)
             {
@@ -2369,7 +2448,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(specs.len(), 92, "node count");
+        assert_eq!(specs.len(), 96, "node count");
     }
 
     #[test]

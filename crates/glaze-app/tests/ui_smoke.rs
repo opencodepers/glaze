@@ -648,3 +648,82 @@ fn window_shows_v200_packs_queue_and_nested_groups_views() {
     let _ = std::fs::remove_file(&groups_shot);
     let _ = std::fs::remove_dir_all(&lib);
 }
+
+#[test]
+fn window_shows_v210_pack_verify_and_queue_workers_in_both_themes() {
+    if !have_display() {
+        return;
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let work = std::env::temp_dir().join(format!("glaze-v210-ui-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&work);
+    let lib = work.join("lib");
+    let qdir = work.join("queue");
+    std::fs::create_dir_all(qdir.join("docs")).unwrap();
+    std::fs::copy(
+        root.join("examples/materials/marble.glaze"),
+        qdir.join("docs/marble.glaze"),
+    )
+    .unwrap();
+    let jobs: Vec<String> = (1..=4)
+        .map(|i| {
+            format!(
+                r#"{{"id":"job{i}","document":"docs/marble.glaze","out":"out/job{i}","target":"generic","format":"png8","size":64,"maps":["basecolor","normal"]}}"#
+            )
+        })
+        .collect();
+    let queue_file = qdir.join("jobs.json");
+    std::fs::write(
+        &queue_file,
+        format!(
+            r#"{{"format":"glaze-queue","version":1,"jobs":[{}]}}"#,
+            jobs.join(",")
+        ),
+    )
+    .unwrap();
+    glaze_core::packs::install_pack(&root.join("examples/packs/studio"), &lib).unwrap();
+    let summary = glaze_core::queue_dist::run_queue_distributed_local(
+        &queue_file,
+        None,
+        false,
+        None,
+        None,
+        2,
+    )
+    .unwrap();
+    assert_eq!(summary.ok, 4);
+    assert_eq!(summary.workers.len(), 2);
+    assert_eq!(summary.tiles_done, 16);
+    let envs = [
+        ("GLAZE_LIBRARY_DIR", lib.to_string_lossy().to_string()),
+        ("GLAZE_QUEUE_FILE", queue_file.to_string_lossy().to_string()),
+    ];
+    for theme in ["dark", "light"] {
+        for view in ["packs", "queue"] {
+            let shot = temp_out(&format!("v210-{view}-{theme}"));
+            let stdout = run_automated_env(
+                &[
+                    "--preset",
+                    "brick_wall",
+                    "--view",
+                    view,
+                    "--theme",
+                    theme,
+                    "--size",
+                    "1280x800",
+                    "--screenshot",
+                    shot.to_str().unwrap(),
+                ],
+                &envs,
+            );
+            let fields = smoke_line(&stdout);
+            assert_eq!(fields.get("view").map(String::as_str), Some(view));
+            assert_eq!(fields.get("theme").map(String::as_str), Some(theme));
+            assert_eq!(fields.get("valid").map(String::as_str), Some("true"));
+            assert_eq!(fields.get("plugin_issues").map(String::as_str), Some("0"));
+            assert_real_ui_screenshot(&shot, 1280, 800);
+            let _ = std::fs::remove_file(&shot);
+        }
+    }
+    let _ = std::fs::remove_dir_all(&work);
+}

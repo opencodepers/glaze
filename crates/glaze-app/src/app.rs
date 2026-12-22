@@ -377,6 +377,7 @@ type LibraryWorkerResult = Result<(LibraryIndex, ThumbnailReport), String>;
 struct PacksPanelState {
     library_dir: PathBuf,
     packs: Vec<InstalledPack>,
+    verify: HashMap<String, glaze_core::packs::PackVerifyReport>,
     message: String,
     error: Option<String>,
 }
@@ -424,6 +425,11 @@ struct QueuePanelState {
     jobs: Vec<glaze_core::queue::QueueJobRecord>,
     statuses: Vec<String>,
     resume: bool,
+    workers: usize,
+    worker_ids: Vec<String>,
+    tiles_done: usize,
+    tiles_total: usize,
+    requeues: usize,
     running: bool,
     progress_done: usize,
     progress_total: usize,
@@ -441,6 +447,11 @@ fn load_queue_panel_state(queue_file: PathBuf) -> QueuePanelState {
         jobs: Vec::new(),
         statuses: Vec::new(),
         resume: false,
+        workers: 2,
+        worker_ids: Vec::new(),
+        tiles_done: 0,
+        tiles_total: 0,
+        requeues: 0,
         running: false,
         progress_done: 0,
         progress_total: 0,
@@ -457,6 +468,10 @@ fn load_queue_panel_state(queue_file: PathBuf) -> QueuePanelState {
             state.statuses = status.jobs.iter().map(|j| j.status.clone()).collect();
             state.progress_total = status.total_jobs;
             state.progress_done = status.ok + status.failed + status.cancelled;
+            state.worker_ids = status.workers.clone();
+            state.tiles_total = status.tiles_total;
+            state.tiles_done = status.tiles_done;
+            state.requeues = status.requeues;
             state.message = if status.has_state {
                 state.summary = Some(glaze_core::queue::QueueRunSummary {
                     queue_file: status.queue_file.clone(),
@@ -471,6 +486,10 @@ fn load_queue_panel_state(queue_file: PathBuf) -> QueuePanelState {
                     total_export_ms: status.total_export_ms,
                     total_output_bytes: status.total_output_bytes,
                     jobs: status.jobs.clone(),
+                    workers: status.workers.clone(),
+                    tiles_total: status.tiles_total,
+                    tiles_done: status.tiles_done,
+                    requeues: status.requeues,
                 });
                 format!(
                     "Recorded state: {} ok, {} failed, {} cancelled, {} pending of {} job(s)",
@@ -809,6 +828,7 @@ impl GlazeApp {
             packs: PacksPanelState {
                 library_dir: library_dir.clone(),
                 packs: Vec::new(),
+                verify: HashMap::new(),
                 message: "Install the starter pack or a pack folder".to_string(),
                 error: None,
             },
@@ -6499,6 +6519,14 @@ impl GlazeApp {
                 } else {
                     format!("{} pack(s) installed", list.len())
                 };
+                let mut verify = HashMap::new();
+                for pack in &list {
+                    if let Ok(report) = glaze_core::packs::verify_pack_folder(Path::new(&pack.path))
+                    {
+                        verify.insert(pack.id.clone(), report);
+                    }
+                }
+                self.packs.verify = verify;
                 self.packs.packs = list;
             }
             Err(e) => {
@@ -6515,6 +6543,7 @@ impl GlazeApp {
         let mut install_folder = false;
         let mut save_graph = false;
         let mut remove: Option<String> = None;
+        let mut verify_pack: Option<String> = None;
         let mut toggle_pack: Option<(String, bool)> = None;
         let mut open_material: Option<(String, String)> = None;
         let mut apply_preset: Option<(String, String)> = None;
@@ -6650,7 +6679,27 @@ impl GlazeApp {
                         } else {
                             primer::badge(ui, "disabled", p.fg_attention, p.bg_attention_muted);
                         }
+                        match self.packs.verify.get(&pack.id) {
+                            Some(report) if report.valid => {
+                                primer::badge(ui, "verified", p.fg_success, p.bg_success_muted);
+                            }
+                            Some(_) => {
+                                primer::badge(ui, "refused", p.fg_danger, p.bg_danger_muted);
+                            }
+                            None => {
+                                primer::badge(ui, "unverified", p.fg_muted, p.bg_neutral_muted);
+                            }
+                        }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if primer::small_button_icon(ui, "Verify", "check-circle-16")
+                                .on_hover_text(format!(
+                                    "Run pack safety checks on '{}' without changing files",
+                                    pack.id
+                                ))
+                                .clicked()
+                            {
+                                verify_pack = Some(pack.id.clone());
+                            }
                             if primer::small_button_icon(ui, "Remove", "trash-16")
                                 .on_hover_text(format!(
                                     "Remove pack '{}' from the library",
@@ -6850,7 +6899,7 @@ impl GlazeApp {
                 });
             ui.add_space(8.0);
         }
-        primer::caption(ui, "CLI: glaze packs list | install | enable | disable | remove (plus glaze pack apply | insert | material | export). MCP: glaze_list_packs, glaze_install_pack, glaze_enable_pack, glaze_disable_pack, glaze_remove_pack, glaze_apply_node_preset, glaze_insert_group_preset, glaze_pack_material, glaze_export_pack.");
+        primer::caption(ui, "CLI: glaze packs list | install | verify | enable | disable | remove (plus glaze pack apply | insert | material | export). MCP: glaze_list_packs, glaze_install_pack, glaze_verify_pack, glaze_enable_pack, glaze_disable_pack, glaze_remove_pack, glaze_apply_node_preset, glaze_insert_group_preset, glaze_pack_material, glaze_export_pack.");
 
         if refresh {
             self.refresh_packs();
@@ -6893,6 +6942,40 @@ impl GlazeApp {
                             pack.node_presets.len()
                         );
                         self.packs.error = None;
+                    }
+                    Err(e) => {
+                        self.packs.error = Some(e.one_line());
+                        self.packs.message = e.one_line();
+                        self.status = self.packs.message.clone();
+                    }
+                }
+            }
+        }
+        if let Some(id) = verify_pack {
+            let path = self
+                .packs
+                .packs
+                .iter()
+                .find(|p| p.id == id)
+                .map(|p| Path::new(&p.path).to_path_buf());
+            if let Some(path) = path {
+                match glaze_core::packs::verify_pack_folder(&path) {
+                    Ok(report) => {
+                        if report.valid {
+                            self.packs.message = format!(
+                                "Verified pack '{id}': {} file(s), {} bytes, {} check(s) passed",
+                                report.files,
+                                report.total_bytes,
+                                report.checks.len()
+                            );
+                            self.packs.error = None;
+                        } else {
+                            self.packs.message =
+                                format!("Pack '{id}' refused: {}", report.errors.join("; "));
+                            self.packs.error = Some(self.packs.message.clone());
+                        }
+                        self.packs.verify.insert(id, report);
+                        self.status = self.packs.message.clone();
                     }
                     Err(e) => {
                         self.packs.error = Some(e.one_line());
@@ -7441,6 +7524,34 @@ impl GlazeApp {
                         self.queue.progress_active = None;
                     }
                 }
+                QueueWorkerMsg::Progress(glaze_core::queue::QueueProgress::WorkerJoined {
+                    worker_id,
+                }) => {
+                    if !self.queue.worker_ids.contains(&worker_id) {
+                        self.queue.worker_ids.push(worker_id);
+                    }
+                }
+                QueueWorkerMsg::Progress(glaze_core::queue::QueueProgress::TileStarted {
+                    worker_id,
+                    ..
+                }) => {
+                    if !self.queue.worker_ids.contains(&worker_id) {
+                        self.queue.worker_ids.push(worker_id);
+                    }
+                    self.queue.message = format!(
+                        "Rendering pixel tiles with {} worker(s): {}",
+                        self.queue.worker_ids.len(),
+                        self.queue.worker_ids.join(", ")
+                    );
+                }
+                QueueWorkerMsg::Progress(glaze_core::queue::QueueProgress::TileFinished {
+                    ..
+                }) => {
+                    self.queue.tiles_done += 1;
+                    if let Some(summary) = self.queue.summary.as_ref() {
+                        self.queue.tiles_total = summary.tiles_total;
+                    }
+                }
                 QueueWorkerMsg::Done(res) => queue_done = Some(res),
             }
         }
@@ -7464,13 +7575,23 @@ impl GlazeApp {
                             *job = rec.clone();
                         }
                     }
+                    self.queue.tiles_done = summary.tiles_done;
+                    self.queue.tiles_total = summary.tiles_total;
+                    self.queue.requeues = summary.requeues;
+                    if !summary.workers.is_empty() {
+                        self.queue.worker_ids = summary.workers.clone();
+                    }
                     self.queue.message = format!(
-                        "Finished: {} ok, {} failed, {} cancelled, {} pending in {} ms; state: {}",
+                        "Finished: {} ok, {} failed, {} cancelled, {} pending in {} ms; {} worker(s), {}/{} tiles, {} requeue(s); state: {}",
                         summary.ok,
                         summary.failed,
                         summary.cancelled,
                         summary.pending,
                         summary.total_wall_ms,
+                        self.queue.worker_ids.len(),
+                        summary.tiles_done,
+                        summary.tiles_total,
+                        summary.requeues,
                         summary.state_file
                     );
                     self.queue.error = None;
@@ -8694,6 +8815,7 @@ impl GlazeApp {
         }
         let path = self.queue.queue_file.clone();
         let resume = self.queue.resume;
+        let workers = self.queue.workers.clamp(1, 8);
         let (tx, rx) = mpsc::channel::<QueueWorkerMsg>();
         let cancel = Arc::new(AtomicBool::new(false));
         self.queue.cancel = Some(cancel.clone());
@@ -8704,7 +8826,11 @@ impl GlazeApp {
         self.queue.progress_done = 0;
         self.queue.progress_total = self.queue.jobs.len();
         self.queue.progress_active = None;
-        self.queue.message = "Running render queue in a worker thread...".to_string();
+        self.queue.worker_ids.clear();
+        self.queue.tiles_done = 0;
+        self.queue.tiles_total = 0;
+        self.queue.requeues = 0;
+        self.queue.message = format!("Running render queue with {workers} socket worker(s)...");
         for s in &mut self.queue.statuses {
             *s = "pending".to_string();
         }
@@ -8717,12 +8843,13 @@ impl GlazeApp {
                 repaint_progress.request_repaint();
             });
         std::thread::spawn(move || {
-            let result = glaze_core::queue::run_queue_file(
+            let result = glaze_core::queue_dist::run_queue_distributed_local(
                 &path,
                 None,
                 resume,
                 Some(cancel),
                 Some(progress),
+                workers,
             )
             .map_err(|e| e.one_line());
             let _ = tx.send(QueueWorkerMsg::Done(result));
@@ -8797,6 +8924,11 @@ impl GlazeApp {
             ui.add_enabled_ui(!self.queue.running, |ui| {
                 primer::checkbox(ui, &mut self.queue.resume, "Resume ok jobs");
             });
+            ui.label(RichText::new("Workers").small().color(p.fg_muted));
+            ui.add_enabled(
+                !self.queue.running,
+                egui::DragValue::new(&mut self.queue.workers).range(1..=8),
+            );
         });
         ui.add_space(4.0);
         if self.queue.running {
@@ -8829,6 +8961,24 @@ impl GlazeApp {
                 };
                 primer::caption(ui, detail);
             });
+            if !self.queue.worker_ids.is_empty() || self.queue.tiles_total > 0 {
+                ui.add_space(2.0);
+                ui.horizontal(|ui| {
+                    primer::caption(ui, "Workers");
+                    for id in &self.queue.worker_ids {
+                        primer::badge(ui, id, p.fg_accent, p.bg_accent_muted);
+                    }
+                    let tiles = if self.queue.tiles_total > 0 {
+                        format!(
+                            "· tiles {} / {} · requeues {}",
+                            self.queue.tiles_done, self.queue.tiles_total, self.queue.requeues
+                        )
+                    } else {
+                        String::new()
+                    };
+                    primer::caption(ui, tiles);
+                });
+            }
         }
         if let Some(err) = self.queue.error.clone() {
             ui.add_space(4.0);
@@ -8847,7 +8997,7 @@ impl GlazeApp {
             .show(ui, |ui| {
                 egui::ScrollArea::vertical()
                     .id_salt("queue-jobs-scroll")
-                    .max_height(128.0)
+                    .max_height(96.0)
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
                         egui::Grid::new("queue-jobs-grid")
@@ -8935,7 +9085,7 @@ impl GlazeApp {
                 ui.add_space(4.0);
                 egui::ScrollArea::vertical()
                     .id_salt("queue-summary-scroll")
-                    .max_height(128.0)
+                    .max_height(96.0)
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
                         for job in &summary.jobs {
@@ -8977,7 +9127,7 @@ impl GlazeApp {
         ui.add_space(6.0);
         primer::caption(
             ui,
-            "CLI: glaze queue run <file> [--resume] [--progress]  ·  glaze queue status <file>  ·  MCP: glaze_queue_run, glaze_queue_status",
+            "CLI: glaze queue run <file> [--resume] [--progress] [--workers N]  ·  glaze queue worker --coordinator ADDR  ·  MCP: glaze_queue_run, glaze_queue_status",
         );
         match act {
             Some(Act::Load) => {

@@ -26,6 +26,52 @@ pub const PACK_STATE_FILE: &str = "pack-state.json";
 pub const BUNDLED_PACK_ID: &str = "starter";
 /// Folder under the library directory that holds installed packs.
 pub const PACKS_DIR: &str = "packs";
+/// Largest single file accepted inside a pack, in bytes (8 MiB).
+pub const PACK_MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
+/// Largest total size accepted for a pack folder, in bytes (64 MiB).
+pub const PACK_MAX_TOTAL_BYTES: u64 = 64 * 1024 * 1024;
+/// Largest number of files accepted in one pack folder.
+pub const PACK_MAX_FILES: usize = 512;
+
+/// Result of verifying a pack folder before install.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PackVerifyReport {
+    /// True when the pack passed every check and can be installed.
+    pub valid: bool,
+    /// Pack id from the manifest when the manifest parsed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pack_id: Option<String>,
+    /// Pack name from the manifest when the manifest parsed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Number of files found in the pack folder.
+    pub files: usize,
+    /// Total size of those files in bytes.
+    pub total_bytes: u64,
+    /// Names of the checks that were run, in order.
+    pub checks: Vec<String>,
+    /// Human-readable reasons the pack was refused; empty when valid.
+    pub errors: Vec<String>,
+}
+
+impl PackVerifyReport {
+    fn new() -> Self {
+        Self {
+            valid: false,
+            pack_id: None,
+            name: None,
+            files: 0,
+            total_bytes: 0,
+            checks: Vec::new(),
+            errors: Vec::new(),
+        }
+    }
+
+    fn finish(mut self) -> Self {
+        self.valid = self.errors.is_empty();
+        self
+    }
+}
 
 const BUNDLED_MANIFEST: &str = include_str!("../../../packs/starter/pack.json");
 const BUNDLED_MARBLE: &str = include_str!("../../../packs/starter/materials/marble.glaze");
@@ -168,8 +214,292 @@ fn safe_relative(text: &str) -> bool {
     if text.trim().is_empty() {
         return false;
     }
+    // Reject absolute paths, parent traversal, separators that differ by platform,
+    // NUL bytes, drive prefixes and percent-encoded traversal tricks.
+    if text.contains('\\') || text.contains('\0') || text.contains(':') || text.contains('%') {
+        return false;
+    }
     let path = Path::new(text);
     !path.is_absolute() && path.components().all(|c| matches!(c, Component::Normal(_)))
+}
+
+fn safe_join(pack_dir: &Path, rel: &str) -> Option<PathBuf> {
+    if !safe_relative(rel) {
+        return None;
+    }
+    let root = fs::canonicalize(pack_dir).ok()?;
+    let candidate = pack_dir.join(rel);
+    if fs::symlink_metadata(&candidate).is_err() {
+        return None;
+    }
+    let real = fs::canonicalize(&candidate).ok()?;
+    if !real.starts_with(&root) {
+        return None;
+    }
+    Some(candidate)
+}
+
+fn collect_pack_files(
+    dir: &Path,
+    root: &Path,
+    rel_prefix: &str,
+    report: &mut PackVerifyReport,
+    files: &mut Vec<(String, PathBuf)>,
+) {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) => {
+            report.errors.push(format!(
+                "cannot read folder '{}': {e}",
+                if rel_prefix.is_empty() {
+                    ".".to_string()
+                } else {
+                    rel_prefix.to_string()
+                }
+            ));
+            return;
+        }
+    };
+    let mut paths: Vec<PathBuf> = entries.filter_map(|e| e.ok().map(|e| e.path())).collect();
+    paths.sort();
+    for path in paths {
+        let rel = match path.strip_prefix(root) {
+            Ok(r) => r.to_string_lossy().replace('\\', "/"),
+            Err(_) => path.to_string_lossy().to_string(),
+        };
+        let meta = match fs::symlink_metadata(&path) {
+            Ok(m) => m,
+            Err(e) => {
+                report.errors.push(format!("cannot stat '{rel}': {e}"));
+                continue;
+            }
+        };
+        if meta.file_type().is_symlink() {
+            report
+                .errors
+                .push(format!("symbolic link '{rel}' is not allowed in a pack"));
+            continue;
+        }
+        if meta.is_dir() {
+            collect_pack_files(&path, root, &rel, report, files);
+            continue;
+        }
+        if !meta.is_file() {
+            report.errors.push(format!("'{rel}' is not a regular file"));
+            continue;
+        }
+        report.files += 1;
+        let len = meta.len();
+        report.total_bytes = report.total_bytes.saturating_add(len);
+        if len > PACK_MAX_FILE_BYTES {
+            report.errors.push(format!(
+                "file '{rel}' is {len} bytes; the single-file limit is {PACK_MAX_FILE_BYTES} bytes"
+            ));
+        }
+        if report.total_bytes > PACK_MAX_TOTAL_BYTES {
+            if !report
+                .errors
+                .iter()
+                .any(|e| e.starts_with("pack total size"))
+            {
+                report.errors.push(format!(
+                    "pack total size exceeds the limit of {PACK_MAX_TOTAL_BYTES} bytes"
+                ));
+            }
+        }
+        if report.files > PACK_MAX_FILES {
+            if !report
+                .errors
+                .iter()
+                .any(|e| e.starts_with("pack file count"))
+            {
+                report.errors.push(format!(
+                    "pack file count exceeds the limit of {PACK_MAX_FILES} files"
+                ));
+            }
+        }
+        files.push((rel, path));
+    }
+}
+
+fn check_file_content(rel: &str, path: &Path, len: u64, report: &mut PackVerifyReport) {
+    let ext = Path::new(rel)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    let text_ext = matches!(
+        ext.as_str(),
+        "json" | "glaze" | "glazepreset" | "md" | "txt"
+    );
+    let image_ext = matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp");
+    if !text_ext && !image_ext {
+        report.errors.push(format!(
+            "unsupported or binary file '{rel}': packs allow only .json, .glaze, .glazepreset, .png, .jpg, .jpeg, .webp, .md and .txt files"
+        ));
+        return;
+    }
+    if len > PACK_MAX_FILE_BYTES {
+        return;
+    }
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) => {
+            report.errors.push(format!("cannot read '{rel}': {e}"));
+            return;
+        }
+    };
+    if text_ext {
+        if bytes.contains(&0) {
+            report.errors.push(format!(
+                "binary content in text file '{rel}': NUL bytes are not allowed"
+            ));
+        } else if std::str::from_utf8(&bytes).is_err() {
+            report.errors.push(format!(
+                "binary content in text file '{rel}': file is not valid UTF-8"
+            ));
+        }
+        return;
+    }
+    let ok = match ext.as_str() {
+        "png" => bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]),
+        "jpg" | "jpeg" => bytes.starts_with(&[0xff, 0xd8, 0xff]),
+        "webp" => bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP",
+        _ => false,
+    };
+    if !ok {
+        report.errors.push(format!(
+            "image file '{rel}' is not a valid {ext} file (bad signature)"
+        ));
+    }
+}
+
+/// Verify a pack folder without changing anything on disk. Checks the manifest
+/// schema, relative paths (no escapes, symlinks or platform tricks), file types
+/// and encodings (text must be UTF-8 with no NUL; images need a valid signature),
+/// size and file-count limits, duplicate entry ids across all entry kinds,
+/// referenced projects/groups and plugin specs.
+pub fn verify_pack_folder(pack_dir: &Path) -> Result<PackVerifyReport> {
+    let mut report = PackVerifyReport::new();
+    report
+        .checks
+        .push("pack folder exists and has no symbolic links".to_string());
+    report
+        .checks
+        .push("manifest schema and supported version".to_string());
+    report
+        .checks
+        .push("relative paths stay inside the pack folder".to_string());
+    report
+        .checks
+        .push("allowed file types, UTF-8 text and image signatures".to_string());
+    report
+        .checks
+        .push("file size and file count limits".to_string());
+    report.changes_none_check();
+    if !pack_dir.is_dir() {
+        report.errors.push(format!(
+            "pack folder '{}' does not exist or is not a directory",
+            pack_dir.display()
+        ));
+        return Ok(report.finish());
+    }
+    let root = pack_dir.to_path_buf();
+    let mut files = Vec::new();
+    collect_pack_files(&root, &root, "", &mut report, &mut files);
+    for (rel, path) in &files {
+        let len = fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+        check_file_content(rel, path, len, &mut report);
+    }
+    let has_manifest = files.iter().any(|(rel, _)| rel == "pack.json");
+    if !has_manifest {
+        report
+            .errors
+            .push("missing pack.json at the pack folder root".to_string());
+        return Ok(report.finish());
+    }
+    if files
+        .iter()
+        .any(|(rel, _)| rel.split('/').any(|c| c == ".." || c == "."))
+    {
+        report
+            .errors
+            .push("pack contains a path with traversal segments".to_string());
+    }
+    let manifest = match read_pack_dir(&root) {
+        Ok(m) => m,
+        Err(e) => {
+            report.errors.push(e.one_line());
+            return Ok(report.finish());
+        }
+    };
+    report.pack_id = Some(manifest.id.clone());
+    report.name = Some(manifest.name.clone());
+    // Duplicate ids across every entry kind.
+    let mut all_ids: BTreeMap<String, &'static str> = BTreeMap::new();
+    let mut add_id = |id: &str, kind: &'static str, errors: &mut Vec<String>| {
+        if let Some(prev) = all_ids.insert(id.to_string(), kind) {
+            if prev != kind {
+                errors.push(format!(
+                    "duplicate id '{id}': used by both a {prev} and a {kind}"
+                ));
+            }
+        }
+    };
+    for m in &manifest.materials {
+        add_id(&m.id, "material preset", &mut report.errors);
+    }
+    for g in &manifest.groups {
+        add_id(&g.id, "group preset", &mut report.errors);
+    }
+    for p in &manifest.node_presets {
+        add_id(&p.id, "node preset", &mut report.errors);
+    }
+    for p in &manifest.plugins {
+        add_id(&p.id, "plugin", &mut report.errors);
+    }
+    // Every referenced path must stay inside the folder and exist as a file.
+    let mut refs: Vec<(&str, &str, Option<&str>)> = Vec::new();
+    for m in &manifest.materials {
+        refs.push(("material preset", &m.project, m.thumbnail.as_deref()));
+    }
+    for g in &manifest.groups {
+        refs.push(("group preset", &g.project, g.thumbnail.as_deref()));
+    }
+    for p in &manifest.plugins {
+        refs.push(("plugin", &p.spec, None));
+    }
+    for (kind, rel, thumb) in refs {
+        if safe_join(&root, rel).is_none() {
+            report.errors.push(format!(
+                "{kind} path '{rel}' is missing, escapes the pack folder or is a symbolic link"
+            ));
+        }
+        if let Some(thumb) = thumb {
+            if safe_join(&root, thumb).is_none() {
+                report.errors.push(format!(
+                    "{kind} thumbnail '{thumb}' is missing, escapes the pack folder or is a symbolic link"
+                ));
+            }
+        }
+    }
+    match validate_pack_dir(&root) {
+        Ok(_) => {}
+        Err(e) => report.errors.push(e.one_line()),
+    }
+    report
+        .checks
+        .push("entries, projects, groups and plugin specs are valid".to_string());
+    report
+        .checks
+        .push("duplicate ids across all entry kinds".to_string());
+    Ok(report.finish())
+}
+
+impl PackVerifyReport {
+    fn changes_none_check(&mut self) {
+        self.checks.push("no files are changed on disk".to_string());
+    }
 }
 
 /// Root folder where installed packs live for a library directory.
@@ -670,6 +1000,11 @@ fn place_pack(library_dir: &Path, temp: &Path, id: &str) -> Result<PathBuf> {
 /// Install a pack folder into `<library>/packs/<pack-id>/`. Reinstalling an id
 /// replaces the previous copy after the new copy validates.
 pub fn install_pack(pack_dir: &Path, library_dir: &Path) -> Result<InstalledPack> {
+    let report = verify_pack_folder(pack_dir)?;
+    if !report.valid {
+        let reasons = report.errors.join("; ");
+        return Err(GlazeError::validation(format!("pack refused: {reasons}")));
+    }
     let manifest = validate_pack_dir(pack_dir)?;
     let (own_plugin_ids, own_node_ids) = manifest_plugin_ids(&manifest, pack_dir);
     plugin_conflicts(library_dir, &manifest, &own_plugin_ids, &own_node_ids)?;

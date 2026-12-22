@@ -116,7 +116,7 @@ impl Image {
 
     /// Mutable raw grayscale samples (crate internal).
     #[inline]
-    pub(crate) fn gray_data_mut(&mut self) -> &mut [f32] {
+    pub fn gray_data_mut(&mut self) -> &mut [f32] {
         &mut self.gray
     }
 

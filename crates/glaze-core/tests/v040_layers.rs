@@ -331,7 +331,7 @@ fn new_post_nodes_exist_in_post_category_and_tile() {
         .filter(|s| s.category == NodeCategory::Post)
         .collect();
     assert_eq!(post.len(), 8);
-    assert_eq!(node_specs().len(), 92);
+    assert_eq!(node_specs().len(), 96);
     for id in [
         "post_levels",
         "box_blur",

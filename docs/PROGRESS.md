@@ -1,6 +1,36 @@
 # Glaze progress
 
-Status of the v2.0.0 line. Everything listed as shipped is covered by tests in the workspace suite and, where a GPU is needed, exercised on the GitHub Actions Ubuntu runner with Mesa llvmpipe (software Vulkan). `glaze_core::VERSION` and the workspace version are `2.0.0`.
+Status of the v2.1.0 line. Everything listed as shipped is covered by tests in the workspace suite and, where a GPU is needed, exercised on the GitHub Actions Ubuntu runner with Mesa llvmpipe (software Vulkan). `glaze_core::VERSION` and the workspace version are `2.1.0`.
+
+## Shipped in v2.1.0
+
+| Area | Status | Where |
+| --- | --- | --- |
+| Distributed render queue: TCP worker registry, `glaze queue worker`, `glaze queue run --workers N`, 2x2 pixel tiles, dropped-worker requeue, resume after stop | Shipped in v2.1.0 | `crates/glaze-core/src/queue_dist.rs`, `queue.rs`, `crates/glaze-cli/src/main.rs`, `v210_queue_dist.rs`, `v210_cli.rs` |
+| Curve/path gaps closed: `bezier_curve`, `curve_spline`, `path_gradient`, `path_scatter` (96 built-in nodes, Generator tab order after `shape_path`) | Shipped in v2.1.0 | `crates/glaze-core/src/{nodes,eval}.rs`, `v210_curve_nodes.rs`, `docs/NODES.md` |
+| Pack safety verification: schema, path escape, binary/oversized files, duplicate ids; `glaze packs verify`, MCP `glaze_verify_pack`, Packs panel verified/refused state | Shipped in v2.1.0 | `crates/glaze-core/src/packs.rs`, `v210_pack_verify.rs`, `v210_cli.rs`, `v210_verify.rs`, `crates/glaze-app/src/app.rs` |
+| Benchmark harness with peak RSS, JSON results and docs table, VM named with CPU count | Shipped in v2.1.0 | `scripts/bench_v210.py`, `scripts/bench_v210.sh`, `benchmarks/v210.json`, `docs/BENCHMARKS.md`, `docs/PERFORMANCE.md` |
+| Queue panel worker list/tile progress and Packs panel verify state in Primer light/dark, Octicons only, above the fold at 900 px; new screenshots both themes | Shipped in v2.1.0 | `crates/glaze-app/tests/ui_smoke.rs`, `assets/screenshots/{packs-verify,queue-workers}-{dark,light}.png` |
+| Docs, generated references (96 nodes, 64 tools), screenshots, benchmark, tag and release | Shipped in v2.1.0 | this repo; see [releases/v2.1.0.md](releases/v2.1.0.md), `benchmarks/v210.json` |
+
+## How to verify v2.1.0 locally
+
+```bash
+cargo test --workspace --locked
+cargo test -p glaze-core --test v210_queue_dist --locked
+cargo test -p glaze-core --test v210_pack_verify --locked
+cargo test -p glaze-core --test v210_curve_nodes --locked
+cargo test -p glaze-cli --test v210_cli --locked
+cargo test -p glaze-mcp --test v210_verify --locked
+cargo test -p glaze-app --test ui_smoke --locked -- --nocapture   # needs DISPLAY + Vulkan (llvmpipe is fine)
+bash scripts/bench_v210.sh
+```
+
+Open items after v2.1.0 are listed in [ROADMAP.md](ROADMAP.md) and [NODES.md](NODES.md):
+an optional licensed Mona Sans bundle, full arbitrary graph iterators, the rest of the
+Designer shape-primitive library, mesh AO, pixel scripting, 3D/volumetric nodes and
+`.sbs` import. No hardware GPU was available; all v2.1.0 numbers come from the software
+Vulkan VM `p025s2ywg0` (AMD Ryzen 7 3800X, 4 logical CPUs).
 
 ## Shipped in v2.0.0
 
@@ -44,7 +74,7 @@ software Vulkan VM `p025s2ywg0`.
 cargo test --workspace --locked
 cargo clippy --workspace --all-targets --locked -- -D warnings
 bash scripts/check-docs.sh
-glaze nodes | head                                  # 92 built-in nodes
+glaze nodes | head                                  # 96 built-in nodes
 glaze eval examples/materials/marble.glaze --size 1024 --device cpu --json
 glaze layer flatten examples/materials/painted_metal.glaze --out /tmp/painted_flat.glaze --json
 glaze render examples/materials/painted_metal.glaze --out /tmp/live --size 64 --no-previews

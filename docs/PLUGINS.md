@@ -354,3 +354,15 @@ starter pack ships `plugin_starter_tiles` (`starter_tiles`) and `examples/packs/
 ships the `studio_tiles` plugin (node `plugin_studio_tiles`). Plugin nodes from packs are
 listed by `glaze nodes`, the editor Plugins panel and `glaze_validate_plugin` exactly like
 folder-local plugins.
+
+
+## Pack safety verification (v2.1.0)
+
+Plugin specs shipped inside a pack are checked before install by
+`glaze_core::packs::verify_pack_folder`, `glaze packs verify <dir>`, MCP
+`glaze_verify_pack` and the editor Packs panel Verify button. The check includes the
+strict pack manifest schema, paths that stay inside the pack folder, symlink refusal,
+allowed UTF-8 text and image types, oversized/binary file refusal (8 MiB file, 64 MiB
+pack, 512 files) and duplicate ids across materials, node presets, groups and plugins.
+A refused pack changes nothing on disk and `glaze packs install` reports
+`pack refused: <reasons>`.

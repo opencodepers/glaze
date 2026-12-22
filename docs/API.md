@@ -94,6 +94,7 @@ Add `glaze-core = "1.1"` and `glaze-render = "1.1"` as path or git dependencies 
 |---|---|
 | `packs::parse_manifest_text(text)` | Parse and validate a strict `glaze-pack` v1 `pack.json` manifest. |
 | `packs::validate_pack_dir(dir)` | Validate the manifest, every material project and thumbnail path, and every node preset against the active registry. |
+| `packs::verify_pack_folder(dir) -> Result<PackVerifyReport>` | Full pre-install safety check without changing files: manifest schema, path escape, file types/UTF-8/images, size/count limits (8 MiB file, 64 MiB total, 512 files) and duplicate ids across all entries. `PackVerifyReport { valid, pack_id, name, files, total_bytes, checks, errors }`; `install_pack` calls it first and refuses with the reasons. |
 | `packs::install_pack(dir, library_dir)` | Validate and atomically copy a pack folder to `<library>/packs/<id>/`, replacing an existing copy with that id. |
 | `packs::install_bundled_pack(library_dir)` | Install the embedded `packs/starter/` pack (`marble`, `copper_patina`, `fine_value_noise`, `shallow_bricks`). |
 | `packs::list_packs(library_dir)`, `packs::find_pack(library_dir, id)` | Deterministic list of installed packs and lookup by id. |
@@ -257,7 +258,16 @@ See [releases/v1.9.0.md](releases/v1.9.0.md), [EVALUATION.md](EVALUATION.md) and
   `QueueRunSummary` (with `exit_code()`), `QueueStatus`, `QueueProgress`.
 - `parse_queue_str(text)`, `load_queue_file(queue_file)`, `default_state_path(queue_file)`,
   `load_queue_state(state_file)`, `queue_status(queue_file, state_override)`.
+- `glaze_core::queue_dist`: `run_queue_on_listener(listener, queue_file, state_override, resume, cancel, progress) -> Result<QueueRunSummary>`, `run_queue_distributed_local(queue_file, state_override, resume, cancel, progress, workers) -> Result<QueueRunSummary>`, `run_worker(coordinator, worker_id)`, `run_worker_with_drop(coordinator, worker_id, drop_after_tasks)` and `run_worker_stream(stream, worker_id, drop_after_tasks)`. TCP line-delimited JSON protocol with a worker registry, 2x2 pixel tile tasks (`TILES_PER_JOB = 4`, `TILE_COLS = 2`, `TILE_ROWS = 2`), tile requeue on worker disconnect and state-file resume. `QueueRunSummary` and `QueueState`/`QueueStatus` add `workers`, `tiles_total`, `tiles_done` and `requeues`.
 - `run_queue_file(queue_file, state_override, resume, cancel: Option<Arc<AtomicBool>>,
   progress: Option<Arc<dyn Fn(QueueProgress) + Send + Sync>>) -> Result<QueueRunSummary>`.
   Jobs run sequentially through `batch::execute_job`; state is written atomically after
   every job; `resume` reuses intact `ok` jobs and marks them `resumed`.
+
+
+### v2.1.0 additions
+
+- New built-in generator nodes (96 built-in total): `bezier_curve` (cubic Bezier stroke mask from `p0`..`p3`, `thickness`, `softness`, `samples`), `curve_spline` (smooth stroke through 2-8 points), `path_gradient` (`points`, `mode` along/distance/x/y, `phase`, `repeat`, `samples`) and `path_scatter` (`points`, `shape` circle/square/diamond/star, `count`, `size`, `softness`, `jitter`, `rotation`, `start`, `seed`, `samples`). All are registered in the Generator category after `shape_path`.
+- `glaze_core::packs::verify_pack_folder(dir)` and `PackVerifyReport`; constants `PACK_MAX_FILE_BYTES = 8 MiB`, `PACK_MAX_TOTAL_BYTES = 64 MiB`, `PACK_MAX_FILES = 512`.
+- `glaze_core::queue_dist` distributed coordinator/worker API (see Queue above) and `QueueProgress::{WorkerJoined, TileStarted, TileFinished}` events.
+- MCP `glaze_verify_pack` and the optional `workers` argument on `glaze_queue_run` (64 tools total).

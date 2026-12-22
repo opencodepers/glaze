@@ -1,7 +1,7 @@
 {
   "format": "glaze-maps",
   "version": 1,
-  "generator": "glaze 2.0.0",
+  "generator": "glaze 2.1.0",
   "material": "Oak Parquet",
   "resolution": 512,
   "seed": 1,

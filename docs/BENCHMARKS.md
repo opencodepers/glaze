@@ -156,3 +156,38 @@ paths are CPU-only; no competitor comparison and no unmeasured speed claim is ma
 Limits: all numbers come from one VM with no hardware GPU; process start dominates the
 small pack/group commands, so treat them as upper bounds for in-process API calls. The
 committed artifact is [`benchmarks/v200.json`](../benchmarks/v200.json).
+
+
+## v2.1.0 measured benchmark: distributed queue, pack verify and peak memory
+
+Measured with `bash scripts/bench_v210.sh` (Python harness `scripts/bench_v210.py`) in a
+release build on VM `p025s2ywg0` — **AMD Ryzen 7 3800X 8-Core Processor, 4 logical CPUs,
+Linux 7.0.0-38-generic x86_64, no hardware GPU (llvmpipe software Vulkan)** — on
+2026-12-22, 3 runs per case. Each measured command runs in a fresh helper process that
+reads peak RSS with Linux `getrusage(RUSAGE_CHILDREN).ru_maxrss`; results are saved in
+[`benchmarks/v210.json`](../benchmarks/v210.json). Queue cases use the same four-job
+128 px set (`examples/queue/jobs.json`), with 2x2 pixel tiles (16 tiles total) for the
+worker runs.
+
+Wrote benchmarks/v210.json
+
+| Benchmark | Command | Median wall (ms) | Runs (ms) | Peak RSS (MB) | Result |
+| --- | --- | ---: | --- | ---: | --- |
+| queue_sequential | `glaze queue run examples/queue/jobs.json --json` | 69.099 | 70.463, 69.099, 65.099 | 18.8 | 4 ok, 0 worker(s), 0/0 tiles |
+| queue_1_worker | `glaze queue run examples/queue/jobs.json --workers 1 --json` | 98.280 | 85.677, 103.709, 98.280 | 18.7 | 4 ok, 1 worker(s), 16/16 tiles |
+| queue_2_workers | `glaze queue run examples/queue/jobs.json --workers 2 --json` | 89.279 | 89.279, 99.516, 88.798 | 18.8 | 4 ok, 2 worker(s), 16/16 tiles |
+| queue_resume_2_workers | `glaze queue run examples/queue/jobs.json --workers 2 --resume --json` | 3.735 | 3.393, 3.735, 3.872 | 18.8 | 4 ok, 0 worker(s), 0/0 tiles |
+| packs_verify | `glaze packs verify examples/packs/studio --json` | 5.220 | 5.593, 4.898, 5.220 | 18.8 | valid=True, 8 files |
+
+VM `p025s2ywg0`: 4 logical CPUs (AMD Ryzen 7 3800X 8-Core Processor), kernel 7.0.0-38-generic, no hardware GPU (llvmpipe software Vulkan).
+
+- **One worker vs two workers side by side (real wall times):** 1 worker median
+  **98.280 ms** (runs 85.677 / 103.709 / 98.280), 2 workers median **89.279 ms** (runs
+  89.279 / 99.516 / 88.798). Both runs finished 4/4 jobs and 16/16 tiles at 128 px with
+  no requeues. The 4-job set is very small, so worker process startup and JSON tile
+  transfer dominate and the 2-worker gain is modest; no linear speedup is claimed.
+- Sequential in-process queue on the same set: median **69.099 ms** (no worker startup
+  overhead). Resume after the 2-worker run reuses all 4 jobs in **3.735 ms**. Pack
+  verification of `examples/packs/studio` takes **5.220 ms** and reports 8 files valid.
+- Peak RSS is **18.8 MB** for every case (highest of the three runs). All numbers are
+  measured on this VM only; no hardware-GPU, other-machine or competitor claims are made.

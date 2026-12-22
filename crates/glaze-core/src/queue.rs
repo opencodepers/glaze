@@ -140,7 +140,7 @@ pub struct QueueJobRecord {
 }
 
 impl QueueJobRecord {
-    fn pending(job: &QueueJob, id: &str) -> Self {
+    pub(crate) fn pending(job: &QueueJob, id: &str) -> Self {
         Self {
             id: id.to_string(),
             document: job.document.clone(),
@@ -179,6 +179,18 @@ pub struct QueueState {
     pub total_export_ms: u64,
     pub total_output_bytes: u64,
     pub jobs: Vec<QueueJobRecord>,
+    /// Worker ids that served the last distributed run.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub workers: Vec<String>,
+    /// Pixel tiles scheduled by the last distributed run.
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
+    pub tiles_total: usize,
+    /// Pixel tiles finished by distributed workers.
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
+    pub tiles_done: usize,
+    /// Tile tasks returned to the queue after a worker dropped out.
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
+    pub requeues: usize,
 }
 
 /// Summary printed or returned by a queue run.
@@ -197,6 +209,22 @@ pub struct QueueRunSummary {
     pub total_export_ms: u64,
     pub total_output_bytes: u64,
     pub jobs: Vec<QueueJobRecord>,
+    /// Worker ids that served the distributed run (empty for a sequential run).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub workers: Vec<String>,
+    /// Pixel tiles scheduled by the distributed run (0 for a sequential run).
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
+    pub tiles_total: usize,
+    /// Pixel tiles finished by distributed workers.
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
+    pub tiles_done: usize,
+    /// Tile tasks returned to the queue after a worker dropped out.
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
+    pub requeues: usize,
+}
+
+fn is_zero_usize(v: &usize) -> bool {
+    *v == 0
 }
 
 impl QueueRunSummary {
@@ -225,6 +253,20 @@ pub enum QueueProgress {
         id: String,
         status: String,
     },
+    /// A worker connected to the distributed coordinator.
+    WorkerJoined { worker_id: String },
+    /// A worker started a pixel tile.
+    TileStarted {
+        job_index: usize,
+        tile_index: u8,
+        worker_id: String,
+    },
+    /// A worker finished a pixel tile (or failed it).
+    TileFinished {
+        job_index: usize,
+        tile_index: u8,
+        worker_id: String,
+    },
 }
 
 /// Queue status report: the queue definition plus the latest recorded state.
@@ -242,16 +284,24 @@ pub struct QueueStatus {
     pub total_export_ms: u64,
     pub total_output_bytes: u64,
     pub jobs: Vec<QueueJobRecord>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub workers: Vec<String>,
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
+    pub tiles_total: usize,
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
+    pub tiles_done: usize,
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
+    pub requeues: usize,
 }
 
-fn base_dir(queue_file: &Path) -> PathBuf {
+pub(crate) fn base_dir(queue_file: &Path) -> PathBuf {
     match queue_file.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
         _ => PathBuf::from("."),
     }
 }
 
-fn resolve_path(base: &Path, value: &str) -> PathBuf {
+pub(crate) fn resolve_path(base: &Path, value: &str) -> PathBuf {
     let path = Path::new(value);
     if path.is_absolute() {
         path.to_path_buf()
@@ -405,7 +455,7 @@ fn validate_queue_paths(queue: &QueueFile, queue_file: &Path) -> Result<()> {
     Ok(())
 }
 
-fn summarize(
+pub(crate) fn summarize(
     queue_file: &Path,
     _state_file: &Path,
     jobs: &[QueueJobRecord],
@@ -434,10 +484,14 @@ fn summarize(
         total_export_ms,
         total_output_bytes,
         jobs: jobs.to_vec(),
+        workers: Vec::new(),
+        tiles_total: 0,
+        tiles_done: 0,
+        requeues: 0,
     }
 }
 
-fn state_to_summary(state: QueueState, state_file: &Path) -> QueueRunSummary {
+pub(crate) fn state_to_summary(state: QueueState, state_file: &Path) -> QueueRunSummary {
     let resumed = state.jobs.iter().filter(|j| j.resumed).count();
     QueueRunSummary {
         queue_file: state.queue_file,
@@ -452,10 +506,14 @@ fn state_to_summary(state: QueueState, state_file: &Path) -> QueueRunSummary {
         total_export_ms: state.total_export_ms,
         total_output_bytes: state.total_output_bytes,
         jobs: state.jobs,
+        workers: state.workers,
+        tiles_total: state.tiles_total,
+        tiles_done: state.tiles_done,
+        requeues: state.requeues,
     }
 }
 
-fn write_state(state_file: &Path, state: &QueueState) -> Result<()> {
+pub(crate) fn write_state(state_file: &Path, state: &QueueState) -> Result<()> {
     let text = serde_json::to_string_pretty(state)
         .map_err(|e| GlazeError::io(format!("cannot serialise queue state: {e}")))?;
     batch::write_text_atomic(state_file, &format!("{text}\n"))
@@ -492,11 +550,19 @@ pub fn queue_status(queue_file: &Path, state_override: Option<&Path>) -> Result<
     let mut state_total_wall = 0;
     let mut state_total_export = 0;
     let mut has_state = false;
+    let mut state_workers = Vec::new();
+    let mut state_tiles_total = 0;
+    let mut state_tiles_done = 0;
+    let mut state_requeues = 0;
     if state_file.is_file() {
         if let Ok(state) = load_queue_state(&state_file) {
             has_state = true;
             state_total_wall = state.total_wall_ms;
             state_total_export = state.total_export_ms;
+            state_workers = state.workers.clone();
+            state_tiles_total = state.tiles_total;
+            state_tiles_done = state.tiles_done;
+            state_requeues = state.requeues;
             let by_id: BTreeMap<&str, &QueueJobRecord> =
                 state.jobs.iter().map(|j| (j.id.as_str(), j)).collect();
             for (i, job) in queue.jobs.iter().enumerate() {
@@ -536,6 +602,10 @@ pub fn queue_status(queue_file: &Path, state_override: Option<&Path>) -> Result<
         total_export_ms: state.total_export_ms,
         total_output_bytes: state.total_output_bytes,
         jobs: state.jobs,
+        workers: state_workers,
+        tiles_total: state_tiles_total,
+        tiles_done: state_tiles_done,
+        requeues: state_requeues,
     })
 }
 

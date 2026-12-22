@@ -1,8 +1,8 @@
 # Glaze node reference
 
-Generated from the `glaze-core` node registry for Glaze v2.0.0. Do not edit by hand; run `scripts/gen-nodes-doc.sh`.
+Generated from the `glaze-core` node registry for Glaze v2.1.0. Do not edit by hand; run `scripts/gen-nodes-doc.sh`.
 
-The library has **92 node types** in eight categories. Port types are `gray` (single channel linear data) and `color` (RGB). A `gray` output can connect to a `color` input (it is promoted by replication); a `color` output cannot connect to a `gray` input.
+The library has **96 node types** in eight categories. Port types are `gray` (single channel linear data) and `color` (RGB). A `gray` output can connect to a `color` input (it is promoted by replication); a `color` output cannot connect to a `gray` input.
 
 All generators tile on the unit square. Pixel-sized parameters (blur radii, AO radius) are specified at 512 px and scaled to the render resolution.
 
@@ -799,6 +799,100 @@ Shape path: places evenly spaced copies of a circle, square, diamond or star alo
 | `samples` | int | 96 | 8..=256 | Polyline samples used to approximate the path. |
 
 **Example:** `{"id":"beads","type":"shape_path","params":{"path":"0.10,0.50;0.35,0.18;0.66,0.80;0.90,0.42","shape":"circle","count":8,"size":0.09,"jitter":0.2}}`
+
+### `bezier_curve`
+
+Cubic Bezier curve stroke generator: draws one cubic Bezier segment from four control points p0 to p3 and outputs a soft grayscale stroke mask. Distance wraps in both axes, so the stroke and its ends tile seamlessly across the edges.
+
+**Inputs:** none
+
+**Outputs:**
+
+- `out` (`gray`) - Bezier stroke mask, 1 on the stroke.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `p0` | text | `0.10,0.50` | text | Start point as x,y in 0..1. |
+| `p1` | text | `0.32,0.12` | text | First cubic Bezier control handle as x,y in 0..1. |
+| `p2` | text | `0.68,0.88` | text | Second cubic Bezier control handle as x,y in 0..1. |
+| `p3` | text | `0.90,0.50` | text | End point as x,y in 0..1. |
+| `thickness` | float | 0.06 | 0.005..=0.5 | Stroke half-width in tile units. |
+| `softness` | float | 0.03 | 0.001..=0.5 | Soft edge falloff beyond the stroke half-width. |
+| `samples` | int | 64 | 8..=256 | Polyline samples used to approximate the Bezier curve. |
+
+**Example:** `{"id":"bezier","type":"bezier_curve","params":{"p0":"0.10,0.50","p1":"0.32,0.12","p2":"0.68,0.88","p3":"0.90,0.50","thickness":0.05,"softness":0.03,"samples":64}}`
+
+### `curve_spline`
+
+Curve spline stroke generator: draws a smooth periodic Catmull-Rom curve through two to eight control points and outputs a soft grayscale stroke mask. Distance wraps in both axes, so the curve tiles seamlessly across the edges.
+
+**Inputs:** none
+
+**Outputs:**
+
+- `out` (`gray`) - Curve stroke mask, 1 on the stroke.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `points` | text | `0.10,0.50;0.35,0.18;0.66,0.80;0.90,0.42` | text | Curve control points as x,y pairs separated by semicolons (two to eight points). |
+| `thickness` | float | 0.06 | 0.005..=0.5 | Stroke half-width in tile units. |
+| `softness` | float | 0.03 | 0.001..=0.5 | Soft edge falloff beyond the stroke half-width. |
+| `samples` | int | 96 | 8..=256 | Polyline samples used to approximate the curve. |
+
+**Example:** `{"id":"curve_stroke","type":"curve_spline","params":{"points":"0.10,0.50;0.35,0.18;0.66,0.80;0.90,0.42","thickness":0.05,"softness":0.03,"samples":96}}`
+
+### `path_gradient`
+
+Path gradient: a seamless grayscale gradient driven by a smooth path through control points. Modes: along grades by arc-length position on the path, distance grades by shortest distance to the path, x and y grade along the tile axes. A mirror fold keeps every mode seamless when the tile repeats.
+
+**Inputs:** none
+
+**Outputs:**
+
+- `out` (`gray`) - Path-driven gradient value.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `points` | text | `0.10,0.50;0.35,0.18;0.66,0.80;0.90,0.42` | text | Path control points as x,y pairs separated by semicolons (two to eight points). |
+| `mode` | enum | along | along, distance, x, y | Gradient mode: arc-length along the path, distance to the path, or tile axis x or y. |
+| `phase` | float | 0 | 0..=1 | Phase offset in cycles. |
+| `repeat` | int | 1 | 1..=8 | Number of gradient cycles across the tile or path. |
+| `samples` | int | 128 | 8..=256 | Polyline samples used to approximate the path. |
+
+**Example:** `{"id":"path_ramp","type":"path_gradient","params":{"points":"0.10,0.50;0.35,0.18;0.66,0.80;0.90,0.42","mode":"along","phase":0,"repeat":1,"samples":128}}`
+
+### `path_scatter`
+
+Path scatter: places evenly spaced circles, squares, diamonds or stars along a smooth periodic Catmull-Rom path through control points. Shapes wrap across the tile edges and can be jittered in position, size and rotation.
+
+**Inputs:** none
+
+**Outputs:**
+
+- `out` (`gray`) - Scattered shape mask, 1 inside a shape.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `points` | text | `0.10,0.50;0.35,0.18;0.66,0.80;0.90,0.42` | text | Path control points as x,y pairs separated by semicolons (two to eight points). |
+| `shape` | enum | circle | circle, square, diamond, star | Shape placed along the path. |
+| `count` | int | 8 | 1..=64 | Number of shapes placed along the path. |
+| `size` | float | 0.07 | 0.02..=0.5 | Shape radius in tile units. |
+| `softness` | float | 0.02 | 0.001..=0.25 | Edge softness in tile units. |
+| `jitter` | float | 0 | 0..=1 | Random position, size and rotation jitter per shape. |
+| `rotation` | float | 0 | 0..=360 | Base shape rotation in degrees. |
+| `start` | float | 0 | 0..=1 | Start position along the path as a fraction of the path length. |
+| `seed` | int | 1 | 0..=1000000 | Seed for per-shape jitter. |
+| `samples` | int | 96 | 8..=256 | Polyline samples used to approximate the path. |
+
+**Example:** `{"id":"path_dots","type":"path_scatter","params":{"points":"0.10,0.50;0.35,0.18;0.66,0.80;0.90,0.42","shape":"circle","count":8,"size":0.07,"softness":0.02,"jitter":0.2,"seed":1}}`
 
 ## Masks
 
@@ -2014,13 +2108,15 @@ Closed in v1.7.0: `spline` and `polygon` cover curve-stroke and regular-polygon 
 
 Closed in v1.8.0: `curve_gradient`, `shape_path` and `spline_warp` cover curve-driven gradients, shape placement along a path and spline warps, with an editable curve editor in the editor; `tile_sampler` repeats and offsets patterns inside the graph.
 
-Remaining gaps after v1.8.0 (open, not stubs):
+Closed in v2.1.0: `bezier_curve` covers cubic Bezier strokes with explicit p0-p3 control handles; `curve_spline` covers up to eight control-point curve strokes; `path_gradient` covers path-driven gradients; `path_scatter` covers shape scatter along a path. These close the curve and path gaps.
 
-- Full arbitrary graph iterators (nested repeat/while FX-Map graphs) and the complete Designer shape-primitive library beyond `spline`, `polygon`, `shape_curve` and the scatter nodes.
+Remaining gaps after v2.1.0 (open, not stubs):
+
+- Full arbitrary graph iterators (nested repeat/while FX-Map graphs).
 - Ambient occlusion from arbitrary 3D meshes and mesh-aware baking; the built-in PBR utilities operate on 2D height and normal maps.
 - Pixel-processor scripting: `custom_function` evaluates one scalar expression per pixel over its two inputs at the current pixel, without loops, vector/matrix types, neighbour lookups, texture sampling or derivatives.
 - Procedural 3D/volumetric nodes, and Substance's built-in graph/asset library (Glaze ships its own built-in material library and preset packs).
-- Substance's `.sbs`/`.sbsar` formats are proprietary and not supported; Glaze uses its documented `.glaze` v3 format.
+- Substance's `.sbs`/`.sbsar` formats are proprietary and not supported; Glaze uses its documented `.glaze` v4 format.
 
 ## Plugin-supplied nodes
 
@@ -2048,4 +2144,4 @@ Seamless checker-style tile height and mask. Composes the built-in tiles generat
 | `bevel` | float | 0.06 | 0.01..=0.25 | Bevel width from the mortar edge to the tile top. |
 | `variation` | float | 0.25 | 0..=0.8 | Per-tile height variation. |
 
-Generated from the active registry for Glaze v2.0.0.
+Generated from the active registry for Glaze v2.1.0.

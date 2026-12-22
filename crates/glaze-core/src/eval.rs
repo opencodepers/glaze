@@ -1041,6 +1041,27 @@ fn parse_spline_points(text: &str) -> Result<Vec<(f32, f32)>> {
     Ok(pts)
 }
 
+/// Like [`parse_spline_points`] but caps the curve at eight control points.
+fn parse_curve_points(text: &str) -> Result<Vec<(f32, f32)>> {
+    let pts = parse_spline_points(text)?;
+    if pts.len() > 8 {
+        return Err(GlazeError::evaluation(format!(
+            "curve supports at most eight control points, got {}",
+            pts.len()
+        )));
+    }
+    Ok(pts)
+}
+
+/// Parse one `x,y` point for the Bezier control handles.
+fn parse_control_point(label: &str, text: &str) -> Result<(f32, f32)> {
+    parse_pair(text.trim()).ok_or_else(|| {
+        GlazeError::evaluation(format!(
+            "Bezier control point '{label}' must be an x,y pair, got '{text}'"
+        ))
+    })
+}
+
 /// Approximate a periodic Catmull-Rom spline through `pts` as a wrapped polyline.
 fn spline_polyline(pts: &[(f32, f32)], samples: usize) -> Vec<(f32, f32)> {
     let segs = pts.len() - 1;
@@ -3374,6 +3395,144 @@ fn eval_node<'a>(
                 }
             }
             return Ok(vec![out]);
+        }
+        "bezier_curve" => {
+            let p0 = parse_control_point("p0", p.text("p0"))?;
+            let p1 = parse_control_point("p1", p.text("p1"))?;
+            let p2 = parse_control_point("p2", p.text("p2"))?;
+            let p3 = parse_control_point("p3", p.text("p3"))?;
+            let samples = p.int("samples").max(8) as usize;
+            let thickness = p.float("thickness");
+            let soft = p.float("softness");
+            let mut poly: Vec<(f32, f32)> = Vec::with_capacity(samples + 1);
+            for i in 0..=samples {
+                let t = i as f32 / samples as f32;
+                let mt = 1.0 - t;
+                let w0 = mt * mt * mt;
+                let w1 = 3.0 * mt * mt * t;
+                let w2 = 3.0 * mt * t * t;
+                let w3 = t * t * t;
+                let x = w0 * p0.0 + w1 * p1.0 + w2 * p2.0 + w3 * p3.0;
+                let y = w0 * p0.1 + w1 * p1.1 + w2 * p2.1 + w3 * p3.1;
+                poly.push((x.rem_euclid(1.0), y.rem_euclid(1.0)));
+            }
+            gray(&|u, v| {
+                let d = nearest_on_polyline(&poly, u, v).2;
+                if d <= thickness {
+                    1.0
+                } else if d >= thickness + soft {
+                    0.0
+                } else {
+                    smoothstep(thickness + soft, thickness, d)
+                }
+            })
+        }
+        "curve_spline" => {
+            let pts = parse_curve_points(p.text("points"))?;
+            let poly = spline_polyline(&pts, p.int("samples").max(8) as usize);
+            let thickness = p.float("thickness");
+            let soft = p.float("softness");
+            gray(&|u, v| {
+                let d = nearest_on_polyline(&poly, u, v).2;
+                if d <= thickness {
+                    1.0
+                } else if d >= thickness + soft {
+                    0.0
+                } else {
+                    smoothstep(thickness + soft, thickness, d)
+                }
+            })
+        }
+        "path_gradient" => {
+            let pts = parse_curve_points(p.text("points"))?;
+            let poly = spline_polyline(&pts, p.int("samples").max(8) as usize);
+            let mode = p.text("mode").to_string();
+            let phase = p.float("phase");
+            let repeat = p.int("repeat").max(1) as f32;
+            gray(&|u, v| {
+                let t = match mode.as_str() {
+                    "distance" => nearest_on_polyline(&poly, u, v).2 * repeat * 2.0 + phase,
+                    "x" => (u - 0.5).abs() * repeat * 2.0 + phase,
+                    "y" => (v - 0.5).abs() * repeat * 2.0 + phase,
+                    _ => nearest_on_polyline(&poly, u, v).3 * repeat + phase,
+                };
+                let folded = 1.0 - (2.0 * frac(t) - 1.0).abs();
+                clamp01(folded)
+            })
+        }
+        "path_scatter" => {
+            let pts = parse_curve_points(p.text("points"))?;
+            let poly = spline_polyline(&pts, p.int("samples").max(8) as usize);
+            let kind = p.text("shape").to_string();
+            let count = p.int("count").max(1) as i32;
+            let size = p.float("size");
+            let soft = p.float("softness");
+            let jitter = p.float("jitter");
+            let base_rot = p.float("rotation");
+            let start = p.float("start");
+            let s0 = seed(p.int("seed"));
+            let mut shapes: Vec<(f32, f32, f32, f32)> = Vec::with_capacity(count as usize);
+            for i in 0..count {
+                let t = start + i as f32 / count as f32;
+                let (mut cx, mut cy) = point_along_polyline(&poly, t);
+                let jx = hash01(i, 1, 4096, s0) - 0.5;
+                let jy = hash01(i, 2, 4096, s0) - 0.5;
+                let js = hash01(i, 3, 4096, s0) - 0.5;
+                let jr = hash01(i, 4, 4096, s0) - 0.5;
+                cx = (cx + jx * jitter * 0.15).rem_euclid(1.0);
+                cy = (cy + jy * jitter * 0.15).rem_euclid(1.0);
+                let r = size * (1.0 + js * jitter * 0.8).max(0.05);
+                let ang = (base_rot + jr * jitter * 360.0).to_radians();
+                shapes.push((cx, cy, r, ang));
+            }
+            let mut img = Image::new_gray(w, h, 0.0);
+            let data = img.gray_data_mut();
+            let mut idx = 0usize;
+            for y in 0..h {
+                let v = (y as f32 + 0.5) / h as f32;
+                for x in 0..w {
+                    let u = (x as f32 + 0.5) / w as f32;
+                    let mut best = 1.0e9f32;
+                    for &(cx, cy, r, ang) in &shapes {
+                        let mut dx = u - cx;
+                        let mut dy = v - cy;
+                        dx -= dx.round();
+                        dy -= dy.round();
+                        if dx.abs() > r * 1.6 + soft || dy.abs() > r * 1.6 + soft {
+                            continue;
+                        }
+                        let (sa, ca) = ang.sin_cos();
+                        let lx = dx * ca - dy * sa;
+                        let ly = dx * sa + dy * ca;
+                        let d = match kind.as_str() {
+                            "square" => lx.abs().max(ly.abs()) / r,
+                            "diamond" => (lx.abs() + ly.abs()) / r,
+                            "star" => {
+                                let rr = lx.hypot(ly);
+                                let a = ly.atan2(lx);
+                                let lobe = 0.58 + 0.42 * (5.0 * a).cos().abs();
+                                rr / (r * lobe)
+                            }
+                            _ => lx.hypot(ly) / r,
+                        };
+                        if d < best {
+                            best = d;
+                        }
+                    }
+                    data[idx] = if soft <= 1e-5 {
+                        if best <= 1.0 {
+                            1.0
+                        } else {
+                            0.0
+                        }
+                    } else {
+                        let e = soft / size.max(1e-4);
+                        smoothstep(1.0 + e, 1.0 - e, best)
+                    };
+                    idx += 1;
+                }
+            }
+            return Ok(vec![img]);
         }
         "spline" => {
             let pts = parse_spline_points(p.text("points"))?;

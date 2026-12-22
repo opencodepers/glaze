@@ -1,7 +1,7 @@
 {
   "format": "glaze-maps",
   "version": 1,
-  "generator": "glaze 2.0.0",
+  "generator": "glaze 2.1.0",
   "material": "Rusted Metal",
   "resolution": 512,
   "seed": 303,

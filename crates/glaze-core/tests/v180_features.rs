@@ -41,7 +41,7 @@ fn new_nodes_are_registered_with_docs_and_examples() {
     }
     let count = glaze_core::node_count();
     assert_eq!(
-        count, 92,
+        count, 96,
         "88 built-in nodes plus curve_gradient, shape_path, spline_warp and baked_material"
     );
 }

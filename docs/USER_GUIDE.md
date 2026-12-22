@@ -404,3 +404,22 @@ MCP `glaze_queue_run`/`glaze_queue_status`. See [BATCH.md](BATCH.md).
   worker registry.
 - Disabled packs stay on disk; disabling removes plugin specs from the registry but does
   not rewrite existing projects. Conflicts are checked against other installed packs.
+
+
+### v2.1.0 Queue and Packs panel updates
+
+- **Queue panel:** choose **Workers** (1-8) next to the queue file and Resume checkbox,
+  press **Start** to run the distributed coordinator over loopback socket workers. The
+  panel shows worker badges (for example `local-1`, `local-2`), tile progress
+  (`tiles 16 / 16`), requeue count and per-job progress; recorded worker/tile values are
+  loaded from `<stem>.state.json` when the panel opens.
+- **Packs panel:** each installed pack shows a Primer badge `verified` (success),
+  `refused` (danger) or `unverified` (muted), plus a **Verify** button (`check-circle-16`)
+  that reruns `verify_pack_folder` and reports the file count, bytes and checks, or the
+  refusal reasons. Refused packs are never copied by install.
+- **CLI and MCP:** `glaze queue run <file> --workers N`, `glaze queue worker
+  --coordinator ADDR`, `glaze packs verify <dir>` and MCP `glaze_verify_pack`; MCP
+  `glaze_queue_run` takes an optional `workers` argument.
+- **Still no hardware GPU.** v2.1.0 numbers come from the software Vulkan VM
+  `p025s2ywg0` (AMD Ryzen 7 3800X, 4 logical CPUs, llvmpipe on CPU); no hardware GPU,
+  other-machine or competitor claims are made.

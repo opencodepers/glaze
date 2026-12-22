@@ -401,3 +401,36 @@ These paths are CPU-only, so no GPU is involved; the VM has no hardware GPU, and
 numbers are from software/CPU execution only. Small commands are dominated by process
 start; no hardware-GPU or other-machine claim is made. Editor screenshot capture and UI
 smoke tests used Mesa llvmpipe (software Vulkan) on the same VM.
+
+
+## v2.1.0: distributed queue, pack verification and peak memory (VM `p025s2ywg0`)
+
+VM `p025s2ywg0`: AMD Ryzen 7 3800X 8-Core Processor, 4 logical CPUs, Linux
+7.0.0-38-generic x86_64, no hardware GPU (llvmpipe software Vulkan). Release build,
+3 runs per case, measured 2026-12-22 by `scripts/bench_v210.py`; peak memory is Linux
+`ru_maxrss` per measured command. Saved in [`benchmarks/v210.json`](../benchmarks/v210.json).
+
+Wrote benchmarks/v210.json
+
+| Benchmark | Command | Median wall (ms) | Runs (ms) | Peak RSS (MB) | Result |
+| --- | --- | ---: | --- | ---: | --- |
+| queue_sequential | `glaze queue run examples/queue/jobs.json --json` | 69.099 | 70.463, 69.099, 65.099 | 18.8 | 4 ok, 0 worker(s), 0/0 tiles |
+| queue_1_worker | `glaze queue run examples/queue/jobs.json --workers 1 --json` | 98.280 | 85.677, 103.709, 98.280 | 18.7 | 4 ok, 1 worker(s), 16/16 tiles |
+| queue_2_workers | `glaze queue run examples/queue/jobs.json --workers 2 --json` | 89.279 | 89.279, 99.516, 88.798 | 18.8 | 4 ok, 2 worker(s), 16/16 tiles |
+| queue_resume_2_workers | `glaze queue run examples/queue/jobs.json --workers 2 --resume --json` | 3.735 | 3.393, 3.735, 3.872 | 18.8 | 4 ok, 0 worker(s), 0/0 tiles |
+| packs_verify | `glaze packs verify examples/packs/studio --json` | 5.220 | 5.593, 4.898, 5.220 | 18.8 | valid=True, 8 files |
+
+VM `p025s2ywg0`: 4 logical CPUs (AMD Ryzen 7 3800X 8-Core Processor), kernel 7.0.0-38-generic, no hardware GPU (llvmpipe software Vulkan).
+
+### What the numbers mean and do not mean
+
+- The one-worker and two-worker rows ran the same four-job 128 px set (16 pixel tiles)
+  and both completed 4/4 jobs. Real wall times: 1 worker median 98.280 ms, 2 workers
+  median 89.279 ms. The work per job is tiny, so process startup dominates; this is not a
+  claim of linear speedup.
+- Sequential `glaze queue run` (no `--workers`) takes 69.099 ms on the same set because
+  it avoids spawning worker processes and sending tile pixels over a socket.
+- Resume after the 2-worker run took 3.735 ms and reused all 4 ok jobs.
+- `glaze packs verify examples/packs/studio` took 5.220 ms and reported 8 files valid.
+- Peak RSS was 18.8 MB across all cases. No hardware GPU was available; the queue and
+  CLI paths are CPU-only. No other-machine or competitor claims are made.

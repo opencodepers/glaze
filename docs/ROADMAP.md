@@ -1,6 +1,6 @@
 # Glaze roadmap
 
-Glaze is built milestone by milestone. Each heading has the form `## vX.Y.Z - Title`; the release workflow reads the title for the matching `vX.Y.Z` tag. v1.0.0 reached parity with the big material tools; v1.1.0, v1.2.0, v1.3.0, v1.4.0, v1.5.0, v1.6.0, v1.7.0, v1.8.0 and v1.9.0 continue the 1.x follow-up line; v2.0.0 starts the 2.x line with packs, nested group editing and a render queue.
+Glaze is built milestone by milestone. Each heading has the form `## vX.Y.Z - Title`; the release workflow reads the title for the matching `vX.Y.Z` tag. v1.0.0 reached parity with the big material tools; v1.1.0, v1.2.0, v1.3.0, v1.4.0, v1.5.0, v1.6.0, v1.7.0, v1.8.0 and v1.9.0 continue the 1.x follow-up line; v2.0.0 starts the 2.x line with packs, nested group editing and a render queue; v2.1.0 adds distributed worker rendering, closes the curve/path node gaps and verifies packs before install.
 
 ## v0.1.0 - Graph core, PBR maps and CLI/MCP
 
@@ -167,6 +167,25 @@ These items remain open and are not half-built:
 - [x] Remote or headless render workers and a distributed queue (the batch farm runs locally). **Shipped in v1.4.0 as a documented headless worker with a stable atomic report; there is no queue server, leasing or worker registry.**
 - [ ] Bundle a licensed web font if Cudic wants exact Mona Sans glyphs on every OS instead of the Primer system font stack.
 - [x] Larger graph-editor gaps: flattening a layer stack into a single material and nested group editing (layers remain a live stack; groups expand at evaluation). **Nested group enter/leave and flatten shipped in v1.4.0; flattening a layer stack into one material is still open.**
+
+## v2.1.0 - Distributed render queue, closed curve/path gaps and safe packs
+
+Shipped. This release.
+
+- [x] **Distributed render queue.** `glaze queue run <file> --workers N [--listen ADDR]` binds a coordinator TCP listener and starts N local worker processes; `glaze queue worker --coordinator ADDR [--id NAME]` joins from another terminal or machine. Jobs split into 2x2 pixel tiles (four per job); the coordinator keeps a worker registry, dispatches tiles with job affinity, requeues an unfinished tile when a worker drops out (`requeues` count), waits up to `GLAZE_QUEUE_WORKER_TIMEOUT_MS` for a new worker when none remain, and writes atomic state per job so `--resume` works after a full stop. Summary and `queue status` add `workers`, `tiles_total`, `tiles_done`, `requeues`. MCP `glaze_queue_run` accepts optional `workers`.
+- [x] **Curve and path node gaps closed.** Four new Generator nodes after `shape_path` in the existing node-library tab order: `bezier_curve` (cubic Bezier stroke with explicit p0-p3 handles), `curve_spline` (smooth stroke through up to 8 points), `path_gradient` (along/distance/x/y path gradient) and `path_scatter` (deterministic seeds, shapes, jitter and rotation). Node count is 96 and `docs/NODES.md` marks the curve/path gaps closed; larger gaps (full graph iterators, the rest of the Designer shape library, mesh AO, pixel scripting, 3D/volumetric nodes, `.sbs`) stay open and listed honestly.
+- [x] **Pack safety verification.** `verify_pack_folder` runs before install and on demand: strict manifest schema, paths that cannot escape the pack folder (absolute, `..`, backslashes, drive colons, `%` tricks, symlinks), allowed UTF-8 text and image signatures, size limits (8 MiB file, 64 MiB pack, 512 files) and duplicate ids across materials, node presets, groups and plugins. Refusal names the reasons and changes nothing. `glaze packs verify <dir> [--json]`, MCP `glaze_verify_pack`, editor Packs panel verified/refused badges and Verify button.
+- [x] **Benchmark harness with peak memory.** `scripts/bench_v210.sh` (or `python3 scripts/bench_v210.py`) runs sequential, 1-worker and 2-worker queue, resume and pack verify three times each, measures wall time and peak RSS per command in a fresh helper process, writes `benchmarks/v210.json` and prints a Markdown table naming the VM and CPU count. Measured on `p025s2ywg0` (AMD Ryzen 7 3800X, 4 logical CPUs, software Vulkan llvmpipe, no hardware GPU).
+- [x] **UI quality.** Queue panel adds a Workers control (1-8), worker badges, tile progress and requeue count; Packs panel adds verified/refused/unverified badges and a Verify button. Primer tokens light/dark, Octicon SVGs only (`check-circle-16`, `alert-16`, `x-circle-16` etc.), no typed glyphs or emoji, key controls above the fold at 1440x900; new screenshots `packs-verify-*` and `queue-workers-*` in both themes.
+- [x] **Release bar.** Version 2.1.0 everywhere, release notes, CHANGELOG, README, regenerated NODES (96 nodes) and MCP (64 tools), refreshed showcase renders, `benchmarks/v210.json`, annotated tag `v2.1.0` with nine checksum-verified assets, CI/Showcase/Release green.
+
+### v2.1.0 known limits
+
+- No hardware GPU was available. All numbers come from VM `p025s2ywg0` (AMD Ryzen 7 3800X, 4 logical CPUs, Mesa llvmpipe, CPU-only CLI/queue paths); no hardware-GPU, other-machine or competitor claims are made.
+- Workers evaluate the material and return tile pixels; there is no per-tile regional graph evaluator, so wall-time gains are not guaranteed to be linear and are reported as measured side by side only.
+- The distributed queue uses a plain TCP JSON protocol with no authentication, TLS, priority or heartbeat reconnection; use it on a trusted network. `--workers` starts local child workers on one machine; `glaze queue worker` supports remote join.
+- Curve/path gaps are closed, but the remaining NODES.md gaps stay open: full arbitrary graph iterators, the complete Designer shape-primitive library, mesh AO, pixel scripting, 3D/volumetric nodes and `.sbs` import.
+- Still open from earlier releases: a licensed Mona Sans bundle. macOS and Windows builds are CI-built and unsigned.
 
 ## v2.0.0 - Cross-project plugin packs, free-form group editing and a resumable render queue
 

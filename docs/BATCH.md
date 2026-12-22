@@ -381,3 +381,29 @@ and `queue-light.png`.
 job leasing, heartbeat, worker authentication or priority; a farm must split queue files
 and collect state/outputs itself. `examples/queue/out/` and `examples/queue/jobs.state.json`
 are runtime output, not committed.
+
+
+## v2.1.0: distributed render queue (`--workers`, `glaze queue worker`)
+
+`glaze queue run <file> --workers N [--listen ADDR]` starts a coordinator TCP listener
+(default `127.0.0.1:0`), spawns N local `glaze queue worker` processes and renders the
+queue in distributed mode. `glaze queue worker --coordinator ADDR --id NAME` joins from
+another machine or terminal; `--workers 0` starts a coordinator with no local workers so
+only remote workers serve it (use a fixed `--listen` port).
+
+Each job is split into four pixel tiles (2x2 halves of the output). Workers register
+with an id, receive tile tasks, evaluate the job material and return the tile pixels;
+the coordinator assembles the maps, exports with the existing pipeline and writes the
+state file after every finished job. Job affinity keeps a job's tiles on one worker
+where possible; a worker that drops its connection gives its unfinished tile back to the
+queue (`requeues` counts these) and another worker can pick it up. With zero connected
+workers the coordinator waits `GLAZE_QUEUE_WORKER_TIMEOUT_MS` (default 15000 ms) before
+failing unfinished jobs. `--resume` reuses intact `ok` jobs exactly as in sequential
+runs. The summary and `queue status --json` add `workers`, `tiles_total`, `tiles_done`
+and `requeues`.
+
+The editor Queue panel runs the same coordinator with in-process socket workers, adds a
+Workers control (1-8), worker badges, tile progress and requeue count. Sequential stays
+the default without `--workers`; `--workers` runs the socket worker registry above.
+There is no authentication, TLS, priority or cross-machine state sharing beyond the one
+coordinator socket and state file.

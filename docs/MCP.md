@@ -1,6 +1,6 @@
 # Glaze MCP server
 
-The `glaze-mcp` binary (also available as `glaze mcp`) is a Model Context Protocol server over stdio. It implements protocol revision `2024-11-05` and exposes **63 tools**.
+The `glaze-mcp` binary (also available as `glaze mcp`) is a Model Context Protocol server over stdio. It implements protocol revision `2024-11-05` and exposes **64 tools**.
 
 ## Transport and startup
 
@@ -492,6 +492,14 @@ Install a pack folder (pack.json plus material projects, group presets, node pre
 | `library_dir` | string | no | Library folder; defaults to GLAZE_LIBRARY_DIR or .glaze-library. |
 | `path` | string (.glaze) | no | Pack folder containing pack.json; omit to install the bundled starter pack. |
 
+### `glaze_verify_pack`
+
+Verify a pack folder before install without changing anything on disk. Checks the manifest schema, relative paths that could escape the pack folder, oversized or binary files, allowed image signatures and duplicate ids across materials, node presets, groups and plugins. Returns a report with valid, file count, total bytes, checks and clear refusal reasons.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string (.glaze) | yes | Pack folder containing pack.json. |
+
 ### `glaze_export_pack`
 
 Save a .glaze project, or one saved group inside it, as a new pack folder (materials/, groups/ and pack.json) with an optional preview thumbnail copied into thumbs/. Fails if the output folder already contains pack.json. The new pack can then be installed with glaze_install_pack.
@@ -733,6 +741,7 @@ Run a resumable render queue file headlessly. Each job names a document, out fol
 | `path` | string (.glaze) | yes | Queue file (.json). |
 | `resume` | boolean | no | Reuse ok jobs from the recorded state file when their outputs are intact. Default: false. |
 | `state_path` | string | no | Optional state file path (default: <queue stem>.state.json next to the queue file). |
+| `workers` | integer | no | Optional number of local workers for a distributed run over loopback sockets; omitted runs sequentially. |
 
 ### `glaze_queue_status`
 
@@ -786,4 +795,4 @@ Show recorded job states of a render queue file without rendering anything. Retu
 - A single server process handles one request at a time in arrival order.
 - Node reference for tool responses: see `docs/NODES.md` (generated from the same registry).
 
-<!-- Generated with `glaze mcp-docs` (92 node types, 63 tools). -->
+<!-- Generated with `glaze mcp-docs` (96 node types, 64 tools). -->

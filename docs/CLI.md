@@ -701,3 +701,46 @@ the input file is overwritten. See [GROUPS.md](GROUPS.md).
 `GLAZE_QUEUE_FILE`) sets its queue file (default `examples/queue/jobs.json`). `--view
 packs` and `--view groups` include the new pack toggle/plugin and nested editing controls;
 `--library-dir DIR` selects the pack library.
+
+## v2.1.0: distributed queue workers and pack verification
+
+Still 30 top-level commands; `glaze queue worker` and `glaze packs verify` are new
+subcommands.
+
+### `glaze queue` additions
+
+```
+glaze queue run <file> --workers N [--listen ADDR] [--resume] [--progress] [--state FILE] [--json]
+glaze queue worker --coordinator <ADDR> [--id <WORKER_ID>]
+```
+
+`--workers N` binds a coordinator TCP listener on `--listen` (default
+`127.0.0.1:0`), starts `N` local `glaze queue worker` child processes over the socket
+and runs the queue in a distributed mode: each job splits into 2x2 pixel tiles (four
+tiles per job), the coordinator keeps a worker registry, assigns tiles with job affinity,
+requeues the tile of a worker that drops its connection and writes state after every
+finished job. `--workers 0` starts the coordinator without local workers so remote
+workers can join with `glaze queue worker --coordinator ADDR` (use a fixed `--listen`
+port such as `127.0.0.1:47800`). `--workers` omitted keeps the sequential in-process run.
+The JSON summary adds `workers`, `tiles_total`, `tiles_done` and `requeues` (omitted when
+zero/empty in a sequential run); `queue status --json` reports the recorded values.
+`glaze queue worker` connects, sends its id, renders tile tasks until the coordinator
+sends shutdown, and exits non-zero with a clear error if the coordinator cannot be
+reached. `GLAZE_QUEUE_WORKER_TIMEOUT_MS` (default 15000) controls how long the
+coordinator waits with zero connected workers before failing unfinished jobs.
+
+### `glaze packs verify`
+
+```
+glaze packs verify <pack-dir> [--json]
+```
+
+Runs every safety check before install without changing any file: pack folder exists and
+has no symbolic links, strict manifest schema and version, relative paths stay inside the
+pack folder, allowed file types (UTF-8 text with no NUL for manifests/projects/specs,
+PNG/JPEG/WebP signatures for images), single-file limit 8 MiB, total limit 64 MiB, file
+count limit 512, and unique ids within and across materials, node presets, groups and
+plugins. Prints `VALID ...` or `REFUSED ...` with every reason; exit code 0 valid, 2
+refused, 1 usage/read error. `--json` prints `PackVerifyReport { valid, pack_id, name,
+files, total_bytes, checks, errors }`. `glaze packs install` calls the same verification
+first and refuses with `pack refused: <reasons>` before copying anything.

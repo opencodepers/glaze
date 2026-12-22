@@ -270,3 +270,27 @@ screenshot is `examples/renders/editor-packs.png`.
   (`plugin_starter_tiles`), two materials, one group preset and two node presets.
   `examples/packs/studio/` carries two materials, one group preset, one node preset and
   the `studio_tiles` plugin spec.
+
+
+## v2.1.0: pre-install safety verification
+
+Every pack is checked before it is installed and can be checked on its own:
+
+```
+glaze packs verify <pack-dir> [--json]
+```
+
+MCP: `glaze_verify_pack`; editor: a `verified`/`refused` badge per pack and a **Verify**
+button in the Packs panel (Octicon `check-circle-16`, Primer light and dark).
+
+Checks, in order: the pack folder exists and contains no symbolic links; strict manifest
+schema and supported version; every relative path resolves inside the pack folder
+(absolute paths, `..`, backslashes, drive-like colons and `%` tricks are refused);
+allowed file types only (manifests, projects, specs and text as UTF-8 with no NUL bytes;
+PNG/JPEG/WebP thumbnails must have a valid signature; executables and other binary files
+are refused); file limits of 8 MiB per file, 64 MiB total and 512 files; and unique ids
+within each entry kind and across all materials, node presets, groups and plugins.
+`--json` returns `PackVerifyReport { valid, pack_id, name, files, total_bytes, checks,
+errors }`. `glaze packs verify` exits 0 valid and 2 refused; `glaze packs install`
+runs the same checks first and returns `pack refused: <reasons>` without copying or
+changing the library.
