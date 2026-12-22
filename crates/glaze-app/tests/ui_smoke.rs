@@ -586,7 +586,7 @@ fn window_shows_v200_packs_queue_and_nested_groups_views() {
             "--theme",
             "dark",
             "--size",
-            "1440x900",
+            "1280x800",
             "--screenshot",
             packs_shot.to_str().unwrap(),
         ],
@@ -601,7 +601,7 @@ fn window_shows_v200_packs_queue_and_nested_groups_views() {
         Some("1"),
         "bundled starter pack plugin loads into the registry"
     );
-    assert_real_ui_screenshot(&packs_shot, 1440, 900);
+    assert_real_ui_screenshot(&packs_shot, 1280, 800);
     let _ = std::fs::remove_file(&packs_shot);
 
     let queue_shot = temp_out("v200-queue");
@@ -614,7 +614,7 @@ fn window_shows_v200_packs_queue_and_nested_groups_views() {
             "--theme",
             "light",
             "--size",
-            "1440x900",
+            "1280x800",
             "--screenshot",
             queue_shot.to_str().unwrap(),
         ],
@@ -623,7 +623,7 @@ fn window_shows_v200_packs_queue_and_nested_groups_views() {
     let fields = smoke_line(&stdout);
     assert_eq!(fields.get("view").map(String::as_str), Some("queue"));
     assert_eq!(fields.get("valid").map(String::as_str), Some("true"));
-    assert_real_ui_screenshot(&queue_shot, 1440, 900);
+    assert_real_ui_screenshot(&queue_shot, 1280, 800);
     let _ = std::fs::remove_file(&queue_shot);
 
     let groups_shot = temp_out("v200-groups");
@@ -634,7 +634,7 @@ fn window_shows_v200_packs_queue_and_nested_groups_views() {
             "--view",
             "groups",
             "--size",
-            "1440x900",
+            "1280x800",
             "--screenshot",
             groups_shot.to_str().unwrap(),
         ],
@@ -644,7 +644,7 @@ fn window_shows_v200_packs_queue_and_nested_groups_views() {
     assert_eq!(fields.get("view").map(String::as_str), Some("groups"));
     assert_eq!(fields.get("valid").map(String::as_str), Some("true"));
     assert_eq!(fields.get("groups").map(String::as_str), Some("1"));
-    assert_real_ui_screenshot(&groups_shot, 1440, 900);
+    assert_real_ui_screenshot(&groups_shot, 1280, 800);
     let _ = std::fs::remove_file(&groups_shot);
     let _ = std::fs::remove_dir_all(&lib);
 }
