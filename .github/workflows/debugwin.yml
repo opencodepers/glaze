@@ -8,8 +8,6 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
       - name: Run tests and summarize failures
         shell: bash
         run: |
@@ -17,5 +15,6 @@ jobs:
           cargo test --workspace --locked --no-fail-fast > test.log 2>&1
           status=$?
           echo "cargo_exit=$status"
-          grep -n -E "FAILED|panicked|test result|failures:|error:" test.log | tail -80
+          grep -n -E "^---- |panicked at|^test .* FAILED|^test result: FAILED|^error: test failed" test.log | head -40
+          grep -n -A4 "panicked at" test.log | head -80
           exit 0
