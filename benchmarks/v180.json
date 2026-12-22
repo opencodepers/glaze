@@ -1,0 +1,94 @@
+{
+  "release": "1.8.0",
+  "measured_utc": "2026-12-22T04:25:02Z",
+  "machine": {
+    "host": "runnervmee2he",
+    "cpu_model": "AMD EPYC 9V45 96-Core Processor",
+    "logical_cpus": 4,
+    "platform": "Linux-7.0.0-1024-azure-x86_64-with-glibc2.43",
+    "cpu_only": true,
+    "note": "Headless GitHub Actions Ubuntu runner. These v1.8.0 measurements cover CPU evaluation, map-set rendering and preset file operations only; no GPU or wgpu device is used here. One graph per measurement; timings vary with runner load."
+  },
+  "curve_path_eval": {
+    "graph": "examples/materials/curve_paths.glaze",
+    "nodes": 13,
+    "resolution": 512,
+    "runs": 3,
+    "eval_ms": [
+      386.13,
+      388.55,
+      389.46
+    ],
+    "median_ms": 388.55,
+    "median_seconds": 0.3886,
+    "exercises": [
+      "curve_gradient",
+      "spline_warp",
+      "shape_path",
+      "tile_sampler"
+    ]
+  },
+  "map_set_2d": {
+    "graph": "examples/materials/curve_paths.glaze",
+    "resolution": 256,
+    "maps": [
+      "basecolor",
+      "height",
+      "normal",
+      "roughness",
+      "metallic",
+      "ao",
+      "orm"
+    ],
+    "runs": 3,
+    "wall_seconds": [
+      0.1104,
+      0.1084,
+      0.1071
+    ],
+    "median_wall_seconds": 0.1084,
+    "files": 9,
+    "output_bytes": 972937,
+    "note": "Same seven maps the editor 2D preview shows, rendered to PNG at 256 px with no lit previews."
+  },
+  "preset_save": {
+    "source": "examples/materials/curve_paths.glaze",
+    "kind": "material",
+    "runs": 3,
+    "wall_seconds": [
+      0.0026,
+      0.0027,
+      0.003
+    ],
+    "median_wall_seconds": 0.0027,
+    "preset_bytes": 5192
+  },
+  "preset_apply": {
+    "target": "examples/materials/enamel_paint.glaze",
+    "kind": "material",
+    "replace": true,
+    "runs": 3,
+    "wall_seconds": [
+      0.0026,
+      0.0027,
+      0.0027
+    ],
+    "median_wall_seconds": 0.0027,
+    "inserted_nodes": [
+      "ramp",
+      "ramp_col",
+      "stripes",
+      "bend",
+      "beads",
+      "bead_col",
+      "tiled",
+      "color",
+      "height",
+      "ao",
+      "rough",
+      "metal",
+      "material"
+    ],
+    "inserted_connections": 15
+  }
+}
