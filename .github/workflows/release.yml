@@ -101,7 +101,7 @@ jobs:
           V="${{ needs.meta.outputs.version }}"
           NAME="glaze-v${V}-${{ matrix.target }}"
           STAGE="dist/${NAME}"
-          mkdir -p "$STAGE/docs" "$STAGE/examples/materials" "$STAGE/examples/library" "$STAGE/examples/batch" "$STAGE/examples/migrations" "$STAGE/plugins" "$STAGE/packs"
+          mkdir -p "$STAGE/docs" "$STAGE/examples/materials" "$STAGE/examples/nodes" "$STAGE/examples/presets" "$STAGE/examples/library" "$STAGE/examples/batch" "$STAGE/examples/migrations" "$STAGE/plugins" "$STAGE/packs"
           if [ "${{ runner.os }}" = "Windows" ]; then
             cp target/release/glaze.exe "$STAGE/"
             cp target/release/glaze-mcp.exe "$STAGE/"
@@ -109,6 +109,8 @@ jobs:
             cp README.md LICENSE "$STAGE/"
             cp docs/*.md "$STAGE/docs/"
             cp examples/materials/*.glaze "$STAGE/examples/materials/"
+            cp examples/nodes/*.glaze "$STAGE/examples/nodes/"
+            cp examples/presets/*.glazepreset "$STAGE/examples/presets/"
             cp examples/library/*.glaze examples/library/README.md "$STAGE/examples/library/"
             cp examples/batch/jobs.json examples/batch/jobs.toml "$STAGE/examples/batch/"
             cp examples/migrations/*.glaze "$STAGE/examples/migrations/"
@@ -122,6 +124,8 @@ jobs:
             cp README.md LICENSE "$STAGE/"
             cp docs/*.md "$STAGE/docs/"
             cp examples/materials/*.glaze "$STAGE/examples/materials/"
+            cp examples/nodes/*.glaze "$STAGE/examples/nodes/"
+            cp examples/presets/*.glazepreset "$STAGE/examples/presets/"
             cp examples/library/*.glaze examples/library/README.md "$STAGE/examples/library/"
             cp examples/batch/jobs.json examples/batch/jobs.toml "$STAGE/examples/batch/"
             cp examples/migrations/*.glaze "$STAGE/examples/migrations/"
@@ -234,6 +238,9 @@ jobs:
           test -f "../smoke/glaze-v${V}-linux-x86_64/examples/batch/jobs.toml"
           test -f "../smoke/glaze-v${V}-linux-x86_64/packs/material-library/pack.json"
           test -f "../smoke/glaze-v${V}-linux-x86_64/examples/migrations/brick_wall_v1.glaze"
+          test -f "../smoke/glaze-v${V}-linux-x86_64/examples/materials/curve_paths.glaze"
+          test -f "../smoke/glaze-v${V}-linux-x86_64/examples/presets/curve_paths_material.glazepreset"
+          test -f "../smoke/glaze-v${V}-linux-x86_64/examples/nodes/tile_sampler.glaze"
           test -f "../smoke/glaze-v${V}-linux-x86_64/glaze_${V}_amd64.deb"
           "../smoke/glaze-v${V}-linux-x86_64/glaze" --version
           "../smoke/glaze-v${V}-linux-x86_64/glaze-app" --version
