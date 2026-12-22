@@ -15,6 +15,7 @@ on:
       - "crates/**"
       - "scripts/build-showcase.sh"
       - "scripts/bench_v180.sh"
+      - "scripts/bench_v190.sh"
       - ".github/workflows/showcase.yml"
   workflow_dispatch:
 
@@ -23,7 +24,7 @@ permissions:
 
 jobs:
   showcase:
-    name: Build showcase renders (llvmpipe), v1.8.0 screenshots and animation
+    name: Build showcase renders (llvmpipe), v1.9.0 screenshots and animation
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -92,6 +93,21 @@ jobs:
             SHOT18 "presets-${theme}" --open examples/materials/curve_paths.glaze --view presets --theme "$theme"
           done
           ls -l assets/screenshots
+      - name: Capture v1.9.0 Primer dark and light screenshots (evaluation setting, Layers flatten)
+        run: |
+          set -euo pipefail
+          mkdir -p assets/screenshots
+          SHOT19() {
+            name="$1"; shift
+            xvfb-run -a -s "-screen 0 1440x900x24" ./target/release/glaze-app "$@" \
+              --size 1440x900 --screenshot "assets/screenshots/${name}.png"
+            test -s "assets/screenshots/${name}.png"
+          }
+          for theme in dark light; do
+            SHOT19 "settings-evaluation-${theme}" --preset marble --view settings --theme "$theme"
+            SHOT19 "layers-flatten-${theme}" --preset painted_metal --view layers --theme "$theme"
+          done
+          ls -l assets/screenshots
       - name: Render the animation example to PNG, MP4 and looping GIF
         run: |
           set -euo pipefail
@@ -119,39 +135,61 @@ jobs:
           for f in examples/renders/library/brick_sample.png examples/renders/library/painted_metal_sample.png examples/renders/library/wood_sample.png examples/renders/library/terrain_sample.png; do
             test -s "$f"
           done
-          for name in timeline-dark timeline-light material-library-dark material-library-light displaced-preview-dark displaced-preview-light curve-editor-dark curve-editor-light map-set-preview-dark map-set-preview-light presets-dark presets-light; do
+          for name in timeline-dark timeline-light material-library-dark material-library-light displaced-preview-dark displaced-preview-light curve-editor-dark curve-editor-light map-set-preview-dark map-set-preview-light presets-dark presets-light settings-evaluation-dark settings-evaluation-light layers-flatten-dark layers-flatten-light; do
             test -s "assets/screenshots/${name}.png"
           done
       - name: Upload showcase artifact
         uses: actions/upload-artifact@v4
         with:
-          name: glaze-showcase-v1.8.0
+          name: glaze-showcase-v1.9.0
           path: |
             examples/renders
             assets/screenshots
             animation.json
           if-no-files-found: error
 
-  benchmark-v180:
-    name: Benchmark v1.8.0 features (Linux, CPU)
+  benchmark-v190:
+    name: Benchmark v1.9.0 CPU vs GPU path (Linux, llvmpipe)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - name: Install software Vulkan (lavapipe) for the GPU rows
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1
       - name: Build release CLI
         run: cargo build --release -p glaze-cli --locked
-      - name: Measure curve/path evaluation, 2D map set and reusable presets
-        run: bash scripts/bench_v180.sh
+      - name: Measure CPU and GPU evaluation at 1024 and 2048 px
+        run: bash scripts/bench_v190.sh
+      - name: Check the GPU rows ran on an adapter and matched the CPU device policy
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          d = json.load(open("benchmarks/v190.json"))
+          assert d["release"] == "1.9.0"
+          assert len(d["results"]) == 4
+          for g in ("enamel_paint", "marble", "velvet", "animated_ceramic"):
+              for sz in ("1024", "2048"):
+                  row = d["results"][g]["sizes"][sz]
+                  assert row["cpu"]["used"] == "cpu", row
+                  assert row["gpu"]["requested"] == "gpu", row
+                  assert row["gpu"]["used"] in ("cpu", "gpu"), row
+                  if row["gpu"]["used"] == "cpu":
+                      assert row["gpu"]["fallback_reason"], row
+          print("bench_v190 artifact valid; adapter:", d.get("adapter"))
+          PY
       - uses: actions/upload-artifact@v4
         with:
-          name: bench-v180
-          path: benchmarks/v180.json
+          name: bench-v190
+          path: benchmarks/v190.json
           if-no-files-found: error
 
-  publish-v180:
-    name: Commit v1.8.0 screenshots and benchmark to main
-    needs: [showcase, benchmark-v180]
+  publish-v190:
+    name: Commit v1.9.0 screenshots to main
+    needs: [showcase, benchmark-v190]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -160,34 +198,20 @@ jobs:
           fetch-depth: 0
       - uses: actions/download-artifact@v4
         with:
-          name: glaze-showcase-v1.8.0
+          name: glaze-showcase-v1.9.0
           path: incoming-showcase
-      - uses: actions/download-artifact@v4
-        with:
-          name: bench-v180
-          path: incoming-bench
-      - name: Copy evidence and commit
+      - name: Copy screenshots and commit
         run: |
           set -euo pipefail
-          mkdir -p assets/screenshots benchmarks examples/renders
+          mkdir -p assets/screenshots
           cp incoming-showcase/assets/screenshots/*.png assets/screenshots/
-          cp incoming-bench/v180.json benchmarks/v180.json
-          cp -r incoming-showcase/examples/renders/curve_paths examples/renders/
-          cp incoming-showcase/examples/renders/curve_paths_lit.png examples/renders/
-          cp incoming-showcase/examples/renders/curve_paths_tiled.png examples/renders/
-          cp incoming-showcase/examples/renders/curve_paths_graph.png examples/renders/
-          for n in curve_gradient shape_path spline_warp tile_sampler; do
-            cp "incoming-showcase/examples/renders/node_${n}.png" examples/renders/
-          done
-          cp incoming-showcase/examples/renders/editor-preview3d-dark.png examples/renders/
-          cp incoming-showcase/examples/renders/editor-preview3d-light.png examples/renders/
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add assets/screenshots benchmarks/v180.json examples/renders
+          git add assets/screenshots
           if git diff --cached --quiet; then
-            echo "No screenshot, render or benchmark changes to commit."
+            echo "No screenshot changes to commit."
           else
-            git commit -m "chore: v1.8.0 screenshots, renders and measured benchmark"
+            git commit -m "chore: v1.9.0 screenshots"
             git push origin main
           fi
           git log -1 --stat
