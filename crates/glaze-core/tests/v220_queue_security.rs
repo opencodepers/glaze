@@ -72,6 +72,8 @@ fn wrong_secret_is_refused_and_correct_secret_runs_all_tiles() {
         .unwrap_err()
         .one_line()
     });
+    // Let the intruder connect first so coordinator shutdown cannot race it.
+    std::thread::sleep(Duration::from_millis(100));
     let addr_good = addr.clone();
     let good = std::thread::spawn(move || {
         queue_dist::run_worker_with_options(
@@ -126,6 +128,8 @@ fn tls_with_shared_secret_runs_and_wrong_secret_is_refused() {
             .unwrap_err()
             .one_line()
     });
+    // Let the wrong-secret worker connect first so coordinator shutdown cannot race it.
+    std::thread::sleep(Duration::from_millis(100));
     let addr_good = addr.clone();
     let sec_good = worker_ok("trusted", "s3cret");
     let good = std::thread::spawn(move || {
@@ -208,6 +212,23 @@ fn tls_wrong_ca_is_rejected_with_clear_error() {
         tls_ca: Some(cert.clone()),
         tls_server_name: Some("localhost".to_string()),
     };
+    let addr_bad = addr.clone();
+    let bad_sec = QueueSecurity {
+        secret: Some("s".to_string()),
+        tls_cert: None,
+        tls_key: None,
+        tls_ca: Some(other_cert),
+        tls_server_name: Some("localhost".to_string()),
+    };
+    // Connect the wrong-CA worker first so its TCP connection sits in the
+    // listener backlog before the coordinator accepts. Then start the trusted
+    // worker; this keeps the wrong-CA attempt from racing coordinator shutdown.
+    let bad = std::thread::spawn(move || {
+        queue_dist::run_worker_with_options(&addr_bad, "wrong-ca", None, &bad_sec)
+            .unwrap_err()
+            .one_line()
+    });
+    std::thread::sleep(Duration::from_millis(100));
     let good = std::thread::spawn(move || {
         let mut last = None;
         for _ in 0..40 {
@@ -220,19 +241,6 @@ fn tls_wrong_ca_is_rejected_with_clear_error() {
             }
         }
         Err(last.unwrap_or_else(|| "worker did not connect".to_string()))
-    });
-    let addr_bad = addr.clone();
-    let bad_sec = QueueSecurity {
-        secret: Some("s".to_string()),
-        tls_cert: None,
-        tls_key: None,
-        tls_ca: Some(other_cert),
-        tls_server_name: Some("localhost".to_string()),
-    };
-    let bad = std::thread::spawn(move || {
-        queue_dist::run_worker_with_options(&addr_bad, "wrong-ca", None, &bad_sec)
-            .unwrap_err()
-            .one_line()
     });
     let summary = queue_dist::run_queue_on_listener_with_security(
         listener,
