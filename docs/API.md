@@ -208,3 +208,14 @@ See [ANIMATION.md](ANIMATION.md), [LIBRARY.md](LIBRARY.md), [BATCH.md](BATCH.md)
 - `glaze_app::AppView::{Curves, Presets}` drive the new editor views (`--view curves`, `--view presets`); `show_2d_maps` and `maps_tiled` control the 2D map grid shown beside the 3D preview.
 
 See [REUSE.md](REUSE.md) and [NODES.md](NODES.md).
+
+## v1.9.0 additions
+
+- `glaze_core::eval::EvalDevice::{Auto, Cpu, Gpu}` with `parse(&str)`, `as_str()` and `Default` (`Auto`); environment override `GLAZE_EVAL_DEVICE`. `Evaluation` and `evaluate_auto` are unchanged; the CPU eval module also exposes `gaussian_kernel` for the AO blur.
+- `glaze_render::compute`: `evaluate_project(project, resolution, device) -> Result<DeviceEvaluation>`, `DeviceEvaluation { evaluation, backend, eval_seconds }`, `EvaluationBackend { requested, used, adapter, backend, device_type, driver, driver_info, software, fallback_reason }` with `adapter_summary()` and `to_json()`, `gpu_unsupported_reason(project, resolution) -> Option<String>`, `shader_source()`, `GPU_NODE_TYPES` and `GPU_MAX_RESOLUTION` (2048). All are re-exported from `glaze_render`. The GPU path covers `uniform`, `fbm`, `ridged`, `turbulence`, `clouds`, `color_ramp`, `levels`, `invert`, `brightness_contrast`, `threshold`, `blend_gray`, `blend`, `ambient_occlusion` and `material`; unsupported graphs, layers, groups, extra channel nodes and resolutions above 2048 px fall back to the CPU with a reason. Tolerance of the GPU-vs-CPU test: float <= 1e-5, 8-bit <= 1/255.
+- `glaze_core::layers`: `flatten_layer_stack(project) -> Result<FlattenLayersReport>` and `FlattenLayersReport { layer_count, active_layers, node_id, nodes_before, nodes_after, connections_before, connections_after, stack_bytes, animation_cleared }`. New built-in node `baked_material` (92 built-in nodes) with the `stack` text parameter (4,000,000 character limit); `glaze_core::nodes::is_material_node_type` covers both `material` and `baked_material` (also used by `graph`, `groups`, `plugins` and evaluation).
+- `glaze_mcp`: `TOOL_COUNT` is 58; new tools `glaze_flatten_layers` and `glaze_eval_device`; `glaze_render` accepts `device` (`auto|cpu|gpu`) and returns a `device` object.
+- CLI: `--device auto|cpu|gpu` on `glaze eval` and `glaze render` (rejected with `--incremental`), `glaze layer flatten <file> [--out FILE] [--json]` (28 top-level commands).
+- `glaze_app`: `UiSettings.eval_device` (saved in the settings JSON as `eval_device`), `Editor::flatten_layers() -> Result<FlattenLayersReport>` (one undo step), and `glaze_app::export::ExportSettings.eval_device`. The preview, 3D preview, mesh export and map export honour the setting.
+
+See [releases/v1.9.0.md](releases/v1.9.0.md), [EVALUATION.md](EVALUATION.md) and [NODES.md](NODES.md).

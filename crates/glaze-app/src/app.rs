@@ -24,7 +24,7 @@ use glaze_core::batch::{
 };
 use glaze_core::builtin_library;
 use glaze_core::color::{parse_hex, sample_curve, to_hex};
-use glaze_core::eval::{evaluate_auto, EvalStats, IncrementalEvaluator};
+use glaze_core::eval::{evaluate_auto, EvalDevice, EvalStats, IncrementalEvaluator};
 use glaze_core::export::{normal_for_convention, NormalConvention};
 use glaze_core::graph::{load_project, save_project, Node, PortRef, Project};
 use glaze_core::groups::{self, GROUP_NODE_TYPE};
@@ -236,7 +236,9 @@ impl ReusePanelState {
 struct PreviewState {
     lit: Option<egui::TextureHandle>,
     tiled: Option<egui::TextureHandle>,
-    key: Option<(Project, String, Option<usize>, NormalConvention)>,
+    key: Option<(Project, String, Option<usize>, NormalConvention, EvalDevice)>,
+    /// Which evaluator produced the current preview, for the preview footer.
+    backend: Option<String>,
     eval_error: Option<Problem>,
     lit_error: Option<String>,
     info: Option<String>,
@@ -262,6 +264,7 @@ struct Preview3dKey {
     mid_tenths: i32,
     density: u32,
     time_tenths: i32,
+    device: EvalDevice,
 }
 
 struct Preview3dJob {
@@ -269,6 +272,7 @@ struct Preview3dJob {
     project: Project,
     convention: NormalConvention,
     settings: Preview3dSettings,
+    device: EvalDevice,
     size: usize,
 }
 
@@ -338,7 +342,9 @@ fn spawn_preview3d_worker(shared: Arc<Preview3dShared>) {
                 slot.take().unwrap()
             };
             let outcome = (|| -> std::result::Result<Preview3dImage, String> {
-                let ev = evaluate_auto(&job.project, Some(job.size)).map_err(|e| e.one_line())?;
+                let ev = glaze_render::evaluate_project(&job.project, Some(job.size), job.device)
+                    .map_err(|e| e.one_line())?
+                    .evaluation;
                 let preview = glaze_render::render_mesh_preview(
                     &ev.material,
                     job.convention,
@@ -811,6 +817,7 @@ impl GlazeApp {
                     self.new_from_preset("brick_wall");
                 }
                 self.export_dialog.open_for(self.editor.project());
+                self.export_dialog.settings.eval_device = self.settings.eval_device;
                 self.show_export = true;
                 self.status = "Export panel open: choose target, format, colour space, maps, destination and previews".to_string();
             }
@@ -1402,6 +1409,7 @@ impl GlazeApp {
             mid_tenths: (self.preview3d.settings.displacement_midlevel * 100.0).round() as i32,
             density: self.preview3d.settings.mesh_density,
             time_tenths: (self.preview3d.time * 100.0).round() as i32,
+            device: self.settings.eval_device,
         }
     }
 
@@ -1490,19 +1498,59 @@ impl GlazeApp {
     fn refresh_preview(&mut self, ctx: &egui::Context) {
         let project = self.preview_project();
         let map_key = MAP_KEYS[self.preview_map].to_string();
+        let device = self.settings.eval_device;
         let key = (
             project.clone(),
             map_key.clone(),
             self.preview_layers,
             self.preview_convention,
+            device,
         );
         if self.preview.key.as_ref() == Some(&key) {
             return;
         }
         let size = (project.resolution as usize).clamp(64, 4096).min(256);
-        match self.preview.inc.evaluate(&project, Some(size)) {
+        let evaluated: glaze_core::error::Result<glaze_core::eval::Evaluation> = if device
+            == EvalDevice::Cpu
+        {
+            match self.preview.inc.evaluate(&project, Some(size)) {
+                Ok(ev) => {
+                    self.preview.stats = self.preview.inc.stats();
+                    self.preview.backend = Some("CPU evaluation (incremental cache)".to_string());
+                    Ok(ev)
+                }
+                Err(e) => Err(e),
+            }
+        } else {
+            match glaze_render::evaluate_project(&project, Some(size), device) {
+                Ok(out) => {
+                    let total = out.evaluation.order.len();
+                    self.preview.stats = EvalStats {
+                        evaluated: total,
+                        cached: 0,
+                        total,
+                    };
+                    self.preview.backend = Some(if out.backend.used == EvalDevice::Gpu {
+                        let mut line = format!(
+                            "GPU compute on {}",
+                            out.backend.adapter_summary().unwrap_or_default()
+                        );
+                        if out.backend.software {
+                            line.push_str(" (software rasteriser)");
+                        }
+                        line
+                    } else if let Some(reason) = &out.backend.fallback_reason {
+                        format!("CPU evaluation (GPU path not used: {reason})")
+                    } else {
+                        "CPU evaluation".to_string()
+                    });
+                    Ok(out.evaluation)
+                }
+                Err(e) => Err(e),
+            }
+        };
+        match evaluated {
             Ok(ev) => {
-                self.preview.stats = self.preview.inc.stats();
                 let img = if map_key == "normal" {
                     normal_for_convention(&ev.material, self.preview_convention)
                 } else {
@@ -1603,7 +1651,9 @@ impl GlazeApp {
                 self.preview.key = Some(key);
             }
             Err(e) => {
-                self.preview.stats = self.preview.inc.stats();
+                if device == EvalDevice::Cpu {
+                    self.preview.stats = self.preview.inc.stats();
+                }
                 self.preview.eval_error = Some(Problem::from_error(e));
                 self.preview.lit = None;
                 self.preview.tiled = None;
@@ -1682,6 +1732,7 @@ impl GlazeApp {
                     project: self.preview3d_project(),
                     convention: self.preview_convention,
                     settings: self.preview3d.settings,
+                    device: self.settings.eval_device,
                     size: 256,
                 };
                 *self.preview3d.shared.job.lock().unwrap() = Some(job);
@@ -1838,6 +1889,7 @@ impl GlazeApp {
                 .clicked()
             {
                 self.export_dialog.open_for(self.editor.project());
+                self.export_dialog.settings.eval_device = self.settings.eval_device;
                 self.show_export = true;
             }
             if primer::icon_button_medium_enabled(
@@ -2715,6 +2767,69 @@ impl GlazeApp {
                 "Primer functional colour roles, type scale, 4 px spacing scale and border radii. Octicons come from @primer/octicons.",
             );
         });
+        ui.add_space(12.0);
+        ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+            primer::paint_icon(ui.painter(), rect, "cpu-16", p.fg_muted);
+            ui.add_space(2.0);
+            ui.label(
+                RichText::new("Evaluation")
+                    .font(primer::semibold_font(primer::TEXT_SM))
+                    .color(p.fg_default),
+            );
+        });
+        primer::caption(
+            ui,
+            "Choose how material maps are evaluated. Auto uses the GPU compute path only when a hardware compute adapter exists and every node is GPU-supported; CPU is always available and is the reference path.",
+        );
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            for (device, icon, label) in [
+                (EvalDevice::Auto, "sync-16", "Auto"),
+                (EvalDevice::Cpu, "cpu-16", "CPU"),
+                (EvalDevice::Gpu, "project-16", "GPU"),
+            ] {
+                let selected = self.settings.eval_device == device;
+                if primer::tab(ui, selected, label, icon).clicked() && !selected {
+                    self.settings.eval_device = device;
+                    let mut save_note = String::new();
+                    if !self.options.automated() {
+                        if let Err(e) = primer::save_settings(&self.settings) {
+                            save_note = format!(" · settings not saved: {e}");
+                        }
+                    }
+                    self.preview.key = None;
+                    self.preview3d.applied_key = None;
+                    self.status = format!("Evaluation device: {}{}", device.as_str(), save_note);
+                }
+            }
+        });
+        ui.add_space(8.0);
+        primer::card(ui).show(ui, |ui| {
+            let (badge, detail) = match self.settings.eval_device {
+                EvalDevice::Auto => (
+                    "Auto",
+                    "GPU compute when a hardware adapter and GPU-supported nodes are available; CPU otherwise.",
+                ),
+                EvalDevice::Cpu => (
+                    "CPU",
+                    "Always evaluate on the CPU. This is the reference path and the default fallback.",
+                ),
+                EvalDevice::Gpu => (
+                    "GPU",
+                    "Prefer the wgpu compute path. A software adapter is accepted and labelled; unsupported graphs fall back to CPU with a reason.",
+                ),
+            };
+            ui.horizontal(|ui| {
+                primer::badge(ui, badge, p.fg_accent, p.bg_muted);
+                ui.label(RichText::new(detail).small().color(p.fg_default));
+            });
+            ui.add_space(4.0);
+            primer::caption(
+                ui,
+                "The evaluation device applies to the preview, 3D preview, mesh export and map export. CLI: --device auto|cpu|gpu or GLAZE_EVAL_DEVICE.",
+            );
+        });
         ui.add_space(8.0);
         if primer::button(ui, "Close").clicked() {
             self.show_settings = false;
@@ -2742,6 +2857,7 @@ impl GlazeApp {
             Mode(String, String),
             Opacity(String, f32),
             Mask(String, Option<PortRef>),
+            Flatten,
         }
         let project = self.editor.project().clone();
         let selected_layer = self.editor.selected_layer().map(|s| s.to_string());
@@ -2761,6 +2877,17 @@ impl GlazeApp {
                     .clicked()
                 {
                     action = Some(Act::Add);
+                }
+                if primer::small_button_enabled(
+                    ui,
+                    !project.layers.is_empty(),
+                    "Flatten",
+                    Some("container-16"),
+                )
+                .on_hover_text("Bake every layer, mask, opacity and blend mode into one baked material node (one undo step)")
+                .clicked()
+                {
+                    action = Some(Act::Flatten);
                 }
             });
         });
@@ -3065,6 +3192,19 @@ impl GlazeApp {
             },
             Some(Act::Mask(id, mask)) => match self.editor.set_layer_mask(&id, mask) {
                 Ok(()) => self.status = format!("Updated layer '{id}' mask"),
+                Err(e) => self.status = e.one_line(),
+            },
+            Some(Act::Flatten) => match self.editor.flatten_layers() {
+                Ok(report) => {
+                    self.preview_layers = None;
+                    self.preview.key = None;
+                    self.refresh_buffers();
+                    self.canvas.request_fit();
+                    self.status = format!(
+                        "Flattened {} layer(s) ({} active) into baked material node '{}' ({} bytes); undo restores the stack",
+                        report.layer_count, report.active_layers, report.node_id, report.stack_bytes
+                    );
+                }
                 Err(e) => self.status = e.one_line(),
             },
             None => {}
@@ -4233,6 +4373,9 @@ impl GlazeApp {
             } else {
                 p.fg_muted
             }));
+        }
+        if let Some(backend) = &self.preview.backend {
+            ui.label(RichText::new(backend.clone()).small().color(p.fg_muted));
         }
 
         ui.add_space(8.0);
@@ -8136,6 +8279,7 @@ impl GlazeApp {
         }
         if export {
             self.export_dialog.open_for(self.editor.project());
+            self.export_dialog.settings.eval_device = self.settings.eval_device;
             self.show_export = true;
         }
         if delete {

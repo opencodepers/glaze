@@ -1,6 +1,32 @@
 # Glaze progress
 
-Status of the v1.8.0 line. Everything listed as shipped is covered by tests in the workspace suite and, where a GPU is needed, exercised on the GitHub Actions Ubuntu runner with Mesa llvmpipe (software Vulkan). `glaze_core::VERSION` and the workspace version are `1.8.0`.
+Status of the v1.9.0 line. Everything listed as shipped is covered by tests in the workspace suite and, where a GPU is needed, exercised on the GitHub Actions Ubuntu runner with Mesa llvmpipe (software Vulkan). `glaze_core::VERSION` and the workspace version are `1.9.0`.
+
+## Shipped in v1.9.0
+
+| Area | Status | Where |
+|---|---|---|
+| Optional GPU compute path for material evaluation with CPU default and fallback (14 node types, four GPU graphs, up to 2048 px, tolerance float <= 1e-5 / 8-bit <= 1/255) | Shipped | `crates/glaze-render/src/compute.rs`; `crates/glaze-render/tests/v190_compute.rs`; `EvalDevice` in `crates/glaze-core/src/eval.rs` |
+| Device switch: CLI `--device auto\|cpu\|gpu`, MCP `glaze_eval_device` and `device` on `glaze_render`, editor Settings Evaluation tabs | Shipped | `crates/glaze-cli/src/main.rs`, `crates/glaze-mcp/src/lib.rs`, `crates/glaze-app/src/{app.rs,primer.rs}` |
+| Layer-stack flatten into one `baked_material` node: one command, one MCP tool, one editor Layers action, byte-identical maps, one undo step | Shipped | `crates/glaze-core/src/{layers.rs,nodes.rs,eval.rs}`; `crates/glaze-core/tests/v190_features.rs`; CLI `glaze layer flatten`; MCP `glaze_flatten_layers`; `Editor::flatten_layers` |
+| Docs, generated references (92 nodes, 58 tools), screenshots, benchmark, tag and release | Shipped in v1.9.0 | this repo; see [releases/v1.9.0.md](releases/v1.9.0.md), `assets/screenshots/`, `benchmarks/v190.json` |
+
+## How to verify v1.9.0 locally
+
+```sh
+cargo test --workspace --locked
+cargo clippy --workspace --all-targets --locked -- -D warnings
+bash scripts/check-docs.sh
+glaze nodes | head                                  # 92 built-in nodes
+glaze eval examples/materials/marble.glaze --size 1024 --device cpu --json
+glaze layer flatten examples/materials/painted_metal.glaze --out /tmp/painted_flat.glaze --json
+glaze render examples/materials/painted_metal.glaze --out /tmp/live --size 64 --no-previews
+glaze render /tmp/painted_flat.glaze --out /tmp/flat --size 64 --no-previews
+cmp /tmp/live/basecolor.png /tmp/flat/basecolor.png  # byte-identical maps
+bash scripts/bench_v190.sh                           # CPU vs GPU, needs an ICD for the GPU rows
+glaze-app --preset marble --view settings           # Evaluation setting (needs a display)
+glaze-app --preset painted_metal --view layers      # Layers panel with Flatten (needs a display)
+```
 
 ## Shipped in v1.8.0
 

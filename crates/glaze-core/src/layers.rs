@@ -487,3 +487,90 @@ pub fn blend_layer_into(
     base.orm = crate::eval::pack_orm(&base.ao, &base.roughness, &base.metallic, w, h);
     Ok(())
 }
+
+/// Result of flattening a layer stack into one baked material node.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct FlattenLayersReport {
+    /// Id of the new `baked_material` node.
+    pub node_id: String,
+    /// Number of layers baked into the node.
+    pub layer_count: usize,
+    /// Number of active (unmuted, and solo when any layer is solo) layers that affect the result.
+    pub active_layers: usize,
+    /// Graph node count before flattening.
+    pub nodes_before: usize,
+    /// Graph node count after flattening.
+    pub nodes_after: usize,
+    /// Connection count before flattening.
+    pub connections_before: usize,
+    /// Connection count after flattening.
+    pub connections_after: usize,
+    /// Size of the embedded stack in bytes.
+    pub stack_bytes: usize,
+    /// True when the project had a timeline animation that was cleared by the bake.
+    pub animation_cleared: bool,
+}
+
+/// Flatten the whole layer stack into one `baked_material` node.
+///
+/// The base material, every layer, its mask, opacity and blend mode and every node
+/// that feeds them are baked into a single self-contained material node. The
+/// project then has one node and no connections or layers. Evaluating the flattened
+/// project renders byte-identical maps to the live stack at every resolution.
+/// The timeline animation, if any, is cleared because its tracks refer to the
+/// replaced nodes; the baked stack keeps the current parameter values.
+pub fn flatten_layer_stack(project: &mut Project) -> Result<FlattenLayersReport> {
+    if project.layers.is_empty() {
+        return Err(GlazeError::validation(
+            "project has no layers to flatten; add a layer with `glaze layer add` first",
+        ));
+    }
+    project.validate_strict()?;
+    let nodes_before = project.nodes.len();
+    let connections_before = project.connections.len();
+    let layer_count = project.layers.len();
+    let any_solo = project.layers.iter().any(|l| l.solo);
+    let active_layers = project
+        .layers
+        .iter()
+        .filter(|l| !l.muted && (!any_solo || l.solo))
+        .count();
+    let base = project.base_material_node().cloned().ok_or_else(|| {
+        GlazeError::validation("no base material node to bake into a flattened material")
+    })?;
+    let embedded = project.clone();
+    let stack_json = serde_json::to_string(&embedded)
+        .map_err(|e| GlazeError::evaluation(format!("cannot serialize the layer stack: {e}")))?;
+    if stack_json.len() > 4_000_000 {
+        return Err(GlazeError::validation(
+            "layer stack is too large to bake (limit 4000000 bytes of embedded project JSON)",
+        ));
+    }
+    let animation_cleared = project.animation.is_some();
+    let mut node =
+        Node::new(base.id.clone(), "baked_material").with_param("stack", stack_json.clone());
+    if let Some([x, y]) = base.position {
+        node = node.with_position(x, y);
+    }
+    if let Some(name) = base.name {
+        node = node.with_name(name);
+    }
+    project.nodes = vec![node];
+    project.connections.clear();
+    project.layers.clear();
+    project.groups.clear();
+    project.animation = None;
+    project.version = crate::graph::CURRENT_VERSION;
+    project.validate_strict()?;
+    Ok(FlattenLayersReport {
+        node_id: base.id,
+        layer_count,
+        active_layers,
+        nodes_before,
+        nodes_after: project.nodes.len(),
+        connections_before,
+        connections_after: project.connections.len(),
+        stack_bytes: stack_json.len(),
+        animation_cleared,
+    })
+}

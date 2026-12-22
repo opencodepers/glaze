@@ -219,6 +219,25 @@ impl Editor {
         }
     }
 
+    /// Flatten the whole layer stack into one baked material node as a single undo step.
+    pub fn flatten_layers(&mut self) -> Result<layers::FlattenLayersReport> {
+        let before = self.project.clone();
+        let report = match layers::flatten_layer_stack(&mut self.project) {
+            Ok(report) => report,
+            Err(e) => {
+                self.project = before;
+                return Err(e);
+            }
+        };
+        self.commit_snapshot(before);
+        self.selected_layer = None;
+        self.selected_group = None;
+        self.group_selection.clear();
+        self.group_view.clear();
+        self.selected = Some(report.node_id.clone());
+        Ok(report)
+    }
+
     /// Add a starter layer (fBm height, colour ramp, uniform channels, material node).
     pub fn add_layer(&mut self) -> Result<String> {
         let id = self.unique_layer_id();
@@ -1588,6 +1607,51 @@ mod tests {
             "{:?}",
             ed.validate()
         );
+    }
+
+    #[test]
+    fn flatten_layers_editor_action_is_one_undo_step_with_identical_maps() {
+        for (preset, use_mask) in [("painted_metal", true), ("layered_stone_wall", false)] {
+            let mut ed = Editor::new(glaze_core::presets::load_preset(preset).unwrap());
+            let layer_id = ed.add_layer().unwrap();
+            ed.set_layer_mode(&layer_id, "overlay").unwrap();
+            ed.set_layer_opacity(&layer_id, 0.55).unwrap();
+            if use_mask {
+                ed.set_layer_mask(&layer_id, Some(PortRef::new("paint_mask", "out")))
+                    .unwrap();
+            }
+            let live = ed.project().clone();
+            let undo_before = ed.undo_depth();
+            let report = ed.flatten_layers().unwrap();
+            assert_eq!(ed.undo_depth(), undo_before + 1, "flatten is one undo step");
+            assert_eq!(report.node_id, ed.selected().unwrap());
+            assert_eq!(ed.selected_layer(), None, "layer selection is cleared");
+            assert_eq!(ed.project().nodes.len(), 1);
+            assert_eq!(ed.project().nodes[0].node_type, "baked_material");
+            assert!(ed.project().layers.is_empty());
+            assert!(ed.is_dirty());
+            assert!(ed.validate().is_empty(), "{:?}", ed.validate());
+            let flat = ed.project().clone();
+            for size in [64usize, 128] {
+                let a = glaze_core::eval::evaluate_auto(&live, Some(size)).unwrap();
+                let b = glaze_core::eval::evaluate_auto(&flat, Some(size)).unwrap();
+                for key in glaze_core::MAP_KEYS {
+                    let am = a.material.map(key).expect("live map");
+                    let bm = b.material.map(key).expect("flattened map");
+                    let ap = glaze_core::export::encode_png(am, 8, true).unwrap();
+                    let bp = glaze_core::export::encode_png(bm, 8, true).unwrap();
+                    assert_eq!(ap, bp, "{preset} {size}px map {key} must be byte-identical");
+                }
+            }
+            // One undo restores the complete live stack, layer list and selection.
+            assert!(ed.undo());
+            assert_eq!(ed.project(), &live);
+            assert_eq!(ed.undo_depth(), undo_before);
+            // Redo returns the single baked material node.
+            assert!(ed.redo());
+            assert_eq!(ed.project().nodes.len(), 1);
+            assert_eq!(ed.project().nodes[0].node_type, "baked_material");
+        }
     }
 
     #[test]

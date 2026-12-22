@@ -2,7 +2,7 @@
 //! # glaze-mcp
 //!
 //! Model Context Protocol (MCP) server for Glaze. It speaks newline-delimited JSON-RPC
-//! 2.0 on stdin/stdout and exposes 56 tools for browsing the node library, creating and
+//! 2.0 on stdin/stdout and exposes 58 tools for browsing the node library, creating and
 //! editing projects and layer stacks, validating graphs, rendering maps and previews,
 //! checking tiling, listing presets, exporting map sets and engine interchange materials,
 //! working with groups/plugins and scanning and using the material library.
@@ -14,7 +14,7 @@
 use glaze_core::animation::apply_animation;
 use glaze_core::builtin_library;
 use glaze_core::error::{GlazeError, Result};
-use glaze_core::eval::{evaluate_auto, MaterialMaps};
+use glaze_core::eval::{evaluate_auto, EvalDevice, MaterialMaps};
 use glaze_core::export::{self, ExportPreset, NormalConvention};
 use glaze_core::graph::{load_project, load_validated, save_project, Node, Project};
 use glaze_core::groups::{
@@ -40,7 +40,7 @@ pub const PROTOCOL_VERSION: &str = "2024-11-05";
 /// Server name reported in `initialize`.
 pub const SERVER_NAME: &str = "glaze";
 /// Number of tools exposed through `tools/list`.
-pub const TOOL_COUNT: usize = 56;
+pub const TOOL_COUNT: usize = 58;
 
 /// Run the stdio JSON-RPC loop until stdin closes.
 pub fn serve_stdio() -> std::io::Result<()> {
@@ -362,8 +362,18 @@ pub fn tool_definitions() -> Vec<Json> {
             "size": {"type": "integer", "minimum": 64, "maximum": 4096, "description": "Override project resolution."},
             "tiled": {"type": "boolean", "default": false},
             "bit_depth": {"type": "integer", "enum": [8, 16], "default": 8},
-            "normal_convention": {"type": "string", "enum": ["opengl", "directx"], "default": "opengl"}
+            "normal_convention": {"type": "string", "enum": ["opengl", "directx"], "default": "opengl"},
+            "device": {"type": "string", "enum": ["auto", "cpu", "gpu"], "description": "Evaluation device: auto (GPU when a hardware adapter and supported graph exist), cpu or gpu. Defaults to GLAZE_EVAL_DEVICE or auto."}
         }), &["path", "out"]),
+    );
+    add(
+        "glaze_eval_device",
+        "Evaluate a project with the optional GPU compute path or the CPU path and report which device ran, the wgpu adapter details, any fallback reason and the wall time. Auto uses the GPU only on a hardware adapter and a GPU-supported graph; cpu always uses the CPU evaluator.",
+        schema(json!({
+            "path": path,
+            "size": {"type": "integer", "minimum": 64, "maximum": 4096, "description": "Override project resolution."},
+            "device": {"type": "string", "enum": ["auto", "cpu", "gpu"], "default": "auto", "description": "Evaluation device: auto, cpu or gpu."}
+        }), &["path"]),
     );
     add(
         "glaze_preview",
@@ -760,6 +770,15 @@ pub fn tool_definitions() -> Vec<Json> {
             &["name"],
         ),
     );
+    add(
+        "glaze_flatten_layers",
+        "Flatten a layered .glaze project into one baked material node. The base material, every layer with its mask, opacity and blend mode and the nodes that feed them are baked into a single baked_material node; layers, connections, groups and timeline animation are removed. The flattened project renders byte-identical maps to the live stack.",
+        schema(json!({
+            "path": path,
+            "out_path": {"type": "string", "description": "Optional output .glaze path (default: overwrite the input)."},
+            "overwrite": {"type": "boolean", "default": false, "description": "Allow replacing an existing out_path."}
+        }), &["path"]),
+    );
     out
 }
 
@@ -789,6 +808,15 @@ fn opt_bool(args: &Json, key: &str, default: bool) -> Result<bool> {
         Some(_) => Err(GlazeError::usage(format!(
             "argument '{key}' must be true or false"
         ))),
+    }
+}
+
+fn eval_device_arg(args: &Json) -> Result<EvalDevice> {
+    match opt_str(args, "device") {
+        Some(text) => EvalDevice::parse(text).ok_or_else(|| {
+            GlazeError::usage(format!("unknown device '{text}': use auto, cpu or gpu"))
+        }),
+        None => Ok(EvalDevice::from_env()),
     }
 }
 
@@ -1981,7 +2009,12 @@ pub fn call_tool(name: &str, args: &Json) -> Result<Json> {
             {
                 return Err(GlazeError::usage(format!("unknown map '{map}'")));
             }
-            let (_, maps, res) = evaluate_at(&path, opt_size(args, "size")?)?;
+            let project = load_validated(&path)?;
+            let device = eval_device_arg(args)?;
+            let out = glaze_render::evaluate_project(&project, opt_size(args, "size")?, device)?;
+            let backend = out.backend;
+            let res = out.evaluation.resolution;
+            let maps = out.evaluation.material;
             let normal;
             let image = if map == "normal" {
                 normal = export::normal_for_convention(&maps, conv);
@@ -2006,8 +2039,49 @@ pub fn call_tool(name: &str, args: &Json) -> Result<Json> {
                 "bit_depth": if map == "basecolor" { 8 } else { depth },
                 "normal_convention": conv.as_str(),
                 "map_resolution": res,
-                "bytes": bytes.len()
+                "bytes": bytes.len(),
+                "device": backend.to_json()
             }))
+        }
+        "glaze_eval_device" => {
+            let path = PathBuf::from(arg_str(args, "path")?);
+            let project = load_validated(&path)?;
+            let device = eval_device_arg(args)?;
+            let out = glaze_render::evaluate_project(&project, opt_size(args, "size")?, device)?;
+            Ok(json!({
+                "path": path.display().to_string(),
+                "project": project.name,
+                "resolution": out.evaluation.resolution,
+                "node_order": out.evaluation.order,
+                "channels": out.evaluation.channels,
+                "device": out.backend.to_json(),
+                "evaluation_seconds": (out.eval_seconds * 1_000_000.0).round() / 1_000_000.0
+            }))
+        }
+        "glaze_flatten_layers" => {
+            let path = PathBuf::from(arg_str(args, "path")?);
+            let mut project = load_validated(&path)?;
+            let out_path = opt_str(args, "out_path").map(PathBuf::from);
+            if let Some(p) = &out_path {
+                if *p != path && p.exists() && !opt_bool(args, "overwrite", false)? {
+                    return Err(GlazeError::io(format!(
+                        "'{}' already exists; pass overwrite=true to replace it",
+                        p.display()
+                    )));
+                }
+            }
+            let report = layers::flatten_layer_stack(&mut project)?;
+            let dest = out_path.unwrap_or(path);
+            save_project(&dest, &project)?;
+            let mut out = edit_result(&project);
+            out["path"] = json!(dest.display().to_string());
+            out["report"] = json!(report);
+            out["nodes"] = json!(project
+                .nodes
+                .iter()
+                .map(|n| json!({"id": n.id, "type": n.node_type}))
+                .collect::<Vec<_>>());
+            Ok(out)
         }
         "glaze_preview" => {
             let path = PathBuf::from(arg_str(args, "path")?);
@@ -2877,10 +2951,16 @@ pub fn tools_markdown() -> String {
     s.push_str("- `glaze_animate` renders a project's keyframed `animation` timeline to a PNG sequence and, through ffmpeg, an H.264 MP4 and a looping GIF. Timeline tracks animate numeric node parameters with linear, ease or hold interpolation; see docs/ANIMATION.md.\n");
     s.push_str("- `glaze_library` lists or searches the built-in 26-material library (metals, wood, stone, fabric, terrain, glass, ceramic, organic) and exports editable `.glaze` graphs.\n");
     s.push_str("- `glaze_batch` validates or runs a JSON or TOML batch manifest with channel/map selections, per-entry resolution, unity/unreal/gltf presets, folder expansion and parallel workers, and returns the report.\n\n");
+    s.push_str(
+        "## GPU compute path, layer stack flattening and reusable presets (v1.9.0 and v1.8.0)\n\n",
+    );
+    s.push_str("- `glaze_eval_device` evaluates a project on `auto`, `cpu` or `gpu` and reports the device that ran, the wgpu adapter details, any fallback reason and the wall time. `glaze_render` accepts the same `device` argument. `auto` uses the GPU path only when a hardware compute adapter exists and the graph uses GPU-supported nodes; otherwise the CPU evaluator runs.\n");
+    s.push_str("- `glaze_flatten_layers` bakes a layer stack (base material, every layer with its mask, opacity and blend mode, and the nodes that feed them) into one `baked_material` node; the result renders byte-identical maps to the live stack.\n");
+    s.push_str("- Reusable presets: `glaze_list_reuse_presets`, `glaze_save_reuse_preset`, `glaze_apply_reuse_preset`, `glaze_export_reuse_preset`, `glaze_import_reuse_preset` and `glaze_remove_reuse_preset` store and move `.glazepreset` material and graph presets.\n\n");
     s.push_str("## Limits\n\n");
     s.push_str("- Paths only: there is no tool that returns an image inline; render tools write PNG files and return their paths.\n");
     s.push_str("- No undo history is kept by the MCP server; the client owns rollback.\n");
-    s.push_str("- Rendering is CPU evaluation plus wgpu for the lit preview. On a machine without a Vulkan/Metal/DX12 adapter, map export and tile checks still work; `glaze_preview` and export with previews report `E_RENDER`.\n");
+    s.push_str("- Rendering is CPU evaluation by default, an optional wgpu compute path for the per-pixel node set, and wgpu for the lit preview. On a machine without a Vulkan/Metal/DX12 adapter, map export and tile checks still work on the CPU path; `glaze_preview` and export with previews report `E_RENDER`.\n");
     s.push_str("- A single server process handles one request at a time in arrival order.\n");
     s.push_str("- Node reference for tool responses: see `docs/NODES.md` (generated from the same registry).\n");
     s.push_str(&format!(

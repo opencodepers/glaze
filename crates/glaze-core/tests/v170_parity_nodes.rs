@@ -70,7 +70,7 @@ fn eval_output(node: Node, port: &str, input_port: Option<(&str, &str)>) -> Imag
 
 #[test]
 fn new_nodes_are_registered_and_documented() {
-    assert_eq!(node_count(), 91);
+    assert_eq!(node_count(), 92);
     for id in [
         "spline",
         "polygon",

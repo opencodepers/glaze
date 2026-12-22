@@ -1,6 +1,6 @@
 # Glaze roadmap
 
-Glaze is built milestone by milestone. Each heading has the form `## vX.Y.Z - Title`; the release workflow reads the title for the matching `vX.Y.Z` tag. v1.0.0 reached parity with the big material tools; v1.1.0, v1.2.0, v1.3.0, v1.4.0, v1.5.0, v1.6.0, v1.7.0 and v1.8.0 continue the 1.x follow-up line.
+Glaze is built milestone by milestone. Each heading has the form `## vX.Y.Z - Title`; the release workflow reads the title for the matching `vX.Y.Z` tag. v1.0.0 reached parity with the big material tools; v1.1.0, v1.2.0, v1.3.0, v1.4.0, v1.5.0, v1.6.0, v1.7.0, v1.8.0 and v1.9.0 continue the 1.x follow-up line.
 
 ## v0.1.0 - Graph core, PBR maps and CLI/MCP
 
@@ -168,9 +168,24 @@ These items remain open and are not half-built:
 - [ ] Bundle a licensed web font if Cudic wants exact Mona Sans glyphs on every OS instead of the Primer system font stack.
 - [x] Larger graph-editor gaps: flattening a layer stack into a single material and nested group editing (layers remain a live stack; groups expand at evaluation). **Nested group enter/leave and flatten shipped in v1.4.0; flattening a layer stack into one material is still open.**
 
-## v1.8.0 - Curve and path nodes, tile sampler, reusable presets and 2D map preview
+## v1.9.0 - Optional GPU compute and layer-stack flatten
 
 Shipped. This release.
+
+- [x] **Optional GPU compute path for material evaluation, with CPU fallback and CPU default.** New `glaze_render::compute` module: wgpu compute pipelines with WGSL kernels for 14 built-in node types (`uniform`, `fbm`, `ridged`, `turbulence`, `clouds`, `color_ramp`, `levels`, `invert`, `brightness_contrast`, `threshold`, `blend_gray`, `blend`, `ambient_occlusion`, `material` plus an internal AO `blur`) and read-back of the material node's seven maps. Supported graphs today: `enamel_paint`, `marble`, `velvet` and `examples/materials/animated_ceramic.glaze` up to 2048 px; other graphs, layer stacks, extra channel nodes and larger sizes fall back to the CPU with a stated reason. `EvalDevice { Auto, Cpu, Gpu }` in `glaze_core::eval` and `GLAZE_EVAL_DEVICE`; `Auto` (default) uses the GPU path only for a non-software adapter, explicit `Gpu` accepts a software adapter and labels it `software: true`, and every fallback records why. GPU maps match CPU maps with a written tolerance: max absolute float difference <= 1e-5 and max 8-bit difference <= 1/255, checked by `crates/glaze-render/tests/v190_compute.rs` at 96 and 192 px on four presets (observed 1.19e-7 and 0/255). CLI `--device auto|cpu|gpu` on `eval` and `render`, MCP `glaze_eval_device` and a `device` argument on `glaze_render`, and an editor **Evaluation** setting with Auto/CPU/GPU Primer tabs and Octicons (`sync-16`, `cpu-16`, `project-16`).
+- [x] **Flatten a layer stack into a single material.** New built-in node `baked_material` (92nd node) plus `layers::flatten_layer_stack`: one command (`glaze layer flatten`), one MCP tool (`glaze_flatten_layers`) and one editor Layers panel **Flatten** button bake every layer with its mask, opacity, mute/solo state and blend mode into one material node. Rendered maps are byte-identical to the live stack (tests at 64, 128 and 256 px across four layered presets, an added masked layer and a tiny stack), the editor action is one undo step, and the embedded stack JSON is guarded at 4,000,000 characters and depth 8.
+- [x] **Release bar.** Version 1.9.0, release notes in [releases/v1.9.0.md](releases/v1.9.0.md), CHANGELOG, README, regenerated NODES/MCP references, fresh dark and light Primer screenshots (`settings-evaluation-*`, `layers-flatten-*`), measured CPU-vs-GPU numbers in `benchmarks/v190.json` (software Vulkan llvmpipe on host `p025s2ywg0`; no hardware GPU claim; CPU stays the default because the software GPU path is slower) and the repository description updated to the current tool count and product kind.
+
+### v1.9.0 known limits
+
+- The GPU compute path covers 14 node types, four GPU-supported graphs and up to 2048 px; layer stacks are always evaluated on the CPU (including inside `baked_material`).
+- No hardware GPU was available. The GPU rows ran on Mesa llvmpipe (software Vulkan, device type `Cpu`) and were slower than the CPU path on the same host (1.36x to 1.79x CPU median); hardware GPU speed and behaviour are not verified and no hardware acceleration is claimed.
+- A flattened project embeds the full stack JSON, so it is larger than the live stack; there is no un-flatten command (the embedded stack can be read from the `stack` parameter).
+- Still open from earlier releases: cross-project plugin packs, a distributed render queue, free-form group editing, a licensed Mona Sans bundle and the curve/path gaps listed in NODES.md.
+
+## v1.8.0 - Curve and path nodes, tile sampler, reusable presets and 2D map preview
+
+Shipped.
 
 - [x] **Curve and path nodes.** `curve_gradient` drives a gradient from an editable curve, `spline_warp` bends images along a spline path and `shape_path` places shapes along a spline path. An editable **Curves** panel in the editor adds, removes and drags curve points and edits spline paths.
 - [x] **Tile sampler node.** `tile_sampler` repeats and offsets patterns inside the graph with repeat counts, offsets, row stagger, variation, rotation and flip.

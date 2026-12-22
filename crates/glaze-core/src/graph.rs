@@ -239,9 +239,9 @@ impl Project {
     /// The base `material` node: the one that no layer references.
     pub fn base_material_node(&self) -> Option<&Node> {
         let referenced: BTreeSet<&str> = self.layers.iter().map(|l| l.material.as_str()).collect();
-        self.nodes
-            .iter()
-            .find(|n| n.node_type == "material" && !referenced.contains(n.id.as_str()))
+        self.nodes.iter().find(|n| {
+            crate::nodes::is_material_node_type(&n.node_type) && !referenced.contains(n.id.as_str())
+        })
     }
 
     /// Find a layer by id.
@@ -627,7 +627,7 @@ impl Project {
                     .with_subject(subject.clone())
                     .with_node(layer.material.clone()),
                 ),
-                Some(n) if n.node_type != "material" => errors.push(
+                Some(n) if !crate::nodes::is_material_node_type(&n.node_type) => errors.push(
                     GlazeError::validation(format!(
                         "layer material '{}' must reference a material node, got '{}'",
                         layer.material, n.node_type
@@ -691,7 +691,7 @@ impl Project {
         let materials: Vec<&Node> = self
             .nodes
             .iter()
-            .filter(|n| n.node_type == "material")
+            .filter(|n| crate::nodes::is_material_node_type(&n.node_type))
             .collect();
         if !self.layers.is_empty() {
             let base: Vec<&Node> = materials

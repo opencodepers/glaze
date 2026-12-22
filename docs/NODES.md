@@ -2,7 +2,7 @@
 
 Generated from the `glaze-core` node registry for Glaze v1.8.0. Do not edit by hand; run `scripts/gen-nodes-doc.sh`.
 
-The library has **91 node types** in eight categories. Port types are `gray` (single channel linear data) and `color` (RGB). A `gray` output can connect to a `color` input (it is promoted by replication); a `color` output cannot connect to a `gray` input.
+The library has **92 node types** in eight categories. Port types are `gray` (single channel linear data) and `color` (RGB). A `gray` output can connect to a `color` input (it is promoted by replication); a `color` output cannot connect to a `gray` input.
 
 All generators tile on the unit square. Pixel-sized parameters (blur radii, AO radius) are specified at 512 px and scaled to the render resolution.
 
@@ -1979,6 +1979,30 @@ Master PBR output. Gathers base colour, height, roughness, metallic and ambient 
 | Name | Type | Default | Range / values | Description |
 |---|---|---|---|---|
 | `normal_strength` | float | 4 | 0.1..=16 | Strength used when the normal is generated from height. |
+
+### `baked_material`
+
+Flattened material. Carries a complete layer stack that was baked into one node by layer stack flattening: base material, every active layer with its mask, opacity and blend mode, and the nodes that feed them. It outputs the same seven maps as a material node and renders byte-identical maps to the live stack. An empty stack renders a neutral grey material.
+
+**Inputs:** none
+
+**Outputs:**
+
+- `base_color` (`color`) - Base colour of the baked stack.
+- `height` (`gray`) - Height of the baked stack.
+- `normal` (`color`) - Tangent-space normal (OpenGL convention) of the baked stack.
+- `roughness` (`gray`) - Roughness of the baked stack.
+- `metallic` (`gray`) - Metallic of the baked stack.
+- `ao` (`gray`) - Ambient occlusion of the baked stack.
+- `packed_orm` (`color`) - Packed map: R = AO, G = roughness, B = metallic.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `stack` | text | `` | text | Serialized .glaze project that holds the baked layer stack; written by layer stack flattening. |
+
+**Example:** `{"id":"material","type":"baked_material","params":{"stack":"<serialized .glaze project with layers>"}}`
 
 ## Substance Designer parity and remaining gaps
 

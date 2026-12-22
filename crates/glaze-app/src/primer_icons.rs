@@ -22,6 +22,7 @@ pub fn png(name: &str) -> Option<&'static [u8]> {
         "circle-16" => Some(include_bytes!("../assets/octicons-png/circle-16.png")),
         "columns-16" => Some(include_bytes!("../assets/octicons-png/columns-16.png")),
         "container-16" => Some(include_bytes!("../assets/octicons-png/container-16.png")),
+        "cpu-16" => Some(include_bytes!("../assets/octicons-png/cpu-16.png")),
         "crosshairs-16" => Some(include_bytes!("../assets/octicons-png/crosshairs-16.png")),
         "device-desktop-16" => Some(include_bytes!(
             "../assets/octicons-png/device-desktop-16.png"

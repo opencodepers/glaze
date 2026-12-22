@@ -105,6 +105,51 @@ pub struct Evaluation {
     pub order: Vec<String>,
 }
 
+/// Evaluation device selection for the optional GPU compute path.
+///
+/// `Auto` uses the GPU path only when a hardware compute adapter exists and the
+/// graph uses only GPU-supported nodes; otherwise it uses the CPU path.
+/// `Cpu` always uses the CPU path. `Gpu` requests the GPU path and falls back to
+/// the CPU path with a reported reason when no suitable adapter exists or the
+/// graph is not supported by the GPU path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum EvalDevice {
+    #[default]
+    Auto,
+    Cpu,
+    Gpu,
+}
+
+impl EvalDevice {
+    /// Parse `auto`, `cpu` or `gpu` (case-insensitive).
+    pub fn parse(text: &str) -> Option<Self> {
+        match text.trim().to_ascii_lowercase().as_str() {
+            "auto" => Some(EvalDevice::Auto),
+            "cpu" => Some(EvalDevice::Cpu),
+            "gpu" => Some(EvalDevice::Gpu),
+            _ => None,
+        }
+    }
+
+    /// Lowercase name used in CLI flags, JSON and settings files.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            EvalDevice::Auto => "auto",
+            EvalDevice::Cpu => "cpu",
+            EvalDevice::Gpu => "gpu",
+        }
+    }
+
+    /// Device from `GLAZE_EVAL_DEVICE` (`auto`, `cpu` or `gpu`); defaults to `auto`.
+    pub fn from_env() -> Self {
+        std::env::var("GLAZE_EVAL_DEVICE")
+            .ok()
+            .and_then(|v| Self::parse(&v))
+            .unwrap_or(EvalDevice::Auto)
+    }
+}
+
 /// Counts for one evaluation pass. Cached nodes reuse stored outputs from an
 /// earlier pass; evaluated nodes ran their node code.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -457,7 +502,7 @@ fn evaluate_flat(
             }
         }
         for node in &project.nodes {
-            if node.node_type == "material" {
+            if crate::nodes::is_material_node_type(&node.node_type) {
                 pinned_nodes.insert(node.id.clone());
             }
             if node.node_type == "channel" {
@@ -703,9 +748,12 @@ fn resolve_material(
     project: &Project,
     outputs: &BTreeMap<(String, String), Image>,
 ) -> Result<(MaterialMaps, Vec<ChannelInfo>)> {
-    let material_node = project
-        .base_material_node()
-        .or_else(|| project.nodes.iter().find(|n| n.node_type == "material"));
+    let material_node = project.base_material_node().or_else(|| {
+        project
+            .nodes
+            .iter()
+            .find(|n| crate::nodes::is_material_node_type(&n.node_type))
+    });
     let channel_nodes: Vec<_> = project
         .nodes
         .iter()
@@ -908,6 +956,10 @@ pub(crate) fn pack_orm(
         ];
     }
     out
+}
+
+thread_local! {
+    static BAKED_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
 fn fold_seed(seed: u64) -> u32 {
@@ -3665,6 +3717,49 @@ fn eval_node<'a>(
             let orm = pack_orm(&ao, &roughness, &metallic, w, h);
             return Ok(vec![base, height_img, normal, roughness, metallic, ao, orm]);
         }
+        "baked_material" => {
+            let text = p.text("stack").to_string();
+            if text.trim().is_empty() {
+                let base = Image::new_rgba(w, h, [0.5, 0.5, 0.5, 1.0]);
+                let height_img = Image::new_gray(w, h, 0.5);
+                let normal = compute_normal(&height_img, 4.0);
+                let roughness = Image::new_gray(w, h, 0.5);
+                let metallic = Image::new_gray(w, h, 0.0);
+                let ao = Image::new_gray(w, h, 1.0);
+                let orm = pack_orm(&ao, &roughness, &metallic, w, h);
+                return Ok(vec![base, height_img, normal, roughness, metallic, ao, orm]);
+            }
+            let inner: Project = serde_json::from_str(&text).map_err(|e| {
+                GlazeError::evaluation(format!("baked material stack is not valid JSON: {e}"))
+            })?;
+            BAKED_DEPTH.with(|depth| {
+                let next = depth.get() + 1;
+                depth.set(next);
+                next
+            });
+            if BAKED_DEPTH.with(|depth| depth.get()) > 8 {
+                BAKED_DEPTH.with(|depth| depth.set(depth.get() - 1));
+                return Err(GlazeError::evaluation(
+                    "baked material stacks are nested more than 8 levels deep",
+                ));
+            }
+            let result = (|| -> Result<Vec<Image>> {
+                inner.validate_strict()?;
+                let mut inner_stats = EvalStats::default();
+                let ev = evaluate_flat(&inner, Some(w), 1, false, None, None, &mut inner_stats)?;
+                Ok(vec![
+                    ev.material.base_color,
+                    ev.material.height,
+                    ev.material.normal,
+                    ev.material.roughness,
+                    ev.material.metallic,
+                    ev.material.ao,
+                    ev.material.orm,
+                ])
+            })();
+            BAKED_DEPTH.with(|depth| depth.set(depth.get() - 1));
+            return result;
+        }
         "pbr_base_color" | "pbr_height" | "pbr_roughness" | "pbr_metallic" | "pbr_ao"
         | "channel" => {
             // Terminal markers and Channel nodes: inputs are evaluated and read by resolve_material.
@@ -3755,7 +3850,8 @@ fn sobel_gray(img: &Image, x: isize, y: isize) -> (f32, f32) {
     (gx, gy)
 }
 
-fn gaussian_kernel(radius_px: f32) -> Vec<f32> {
+/// Normalised Gaussian blur kernel used by `blur`, `ambient_occlusion` and the GPU path.
+pub fn gaussian_kernel(radius_px: f32) -> Vec<f32> {
     let sigma = (radius_px * 0.5).max(0.35);
     let k = (sigma * 3.0).ceil().clamp(1.0, 256.0) as i32;
     let mut kernel = Vec::with_capacity((2 * k + 1) as usize);

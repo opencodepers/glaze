@@ -221,15 +221,19 @@ glaze layer set [OPTIONS] <FILE> <ID>
   --mask <MASK>          Blend mask as node.port, or "none" to clear
   --muted <true|false>   Mute or unmute the layer
   --solo <true|false>    Solo or unsolo the layer
+glaze layer flatten <FILE> [--out FILE] [--json]
 ```
 
 `list` prints the layer stack bottom to top with material node, mode, opacity, mask, mute/solo flags, and the base material node id. `--json` prints `{file, version, base_material, layers: [...]}`. `add` creates a starter layer graph (fBm height, colour ramp, uniform roughness/metallic/AO and a `material` node with ids `<id>_height`, `<id>_base`, `<id>_rough`, `<id>_metal`, `<id>_ao`, `<id>_material`) unless `--material` names an existing unreferenced `material` node. `remove` deletes the layer and prunes its material node and any nodes used only by that layer graph. `reorder` moves a layer to a zero-based index (`0` is the first layer over the base). `set` changes any combination of name, mode, opacity, mask, mute and solo; `--mask none` clears the mask. All commands validate the project after editing, save it as format v3 and keep layer ids unique. Errors use the stable codes above (`E_NOT_FOUND` for an unknown layer or node, `E_USAGE` for bad ids/modes/opacity and `E_VALIDATION` for mask/validation failures).
+
+`layer flatten` (v1.9.0) bakes the whole stack — base material, every layer with its mask, opacity, mute/solo state and blend mode — into one `baked_material` node whose `stack` text parameter holds the serialized project of the stack. It replaces the graph, clears layers, connections, groups and animation, validates the result and re-evaluates the embedded stack, so rendered maps are byte-identical to the live stack. `--out` writes to a new file instead of replacing `<FILE>`; `--json` prints `{path, project, report}` with `layer_count`, `active_layers`, `node_id`, layer/node/connection counts before and after, `stack_bytes` and `animation_cleared`. The stack JSON is limited to 4,000,000 characters. `--device auto|cpu|gpu` is also accepted on `glaze render` (v1.9.0) and selects how the maps are evaluated before export.
 
 ```bash
 glaze layer list examples/materials/painted_metal.glaze
 glaze layer add wall.glaze dust --name "Dust" --mode overlay --opacity 0.4 --mask wear.out
 glaze layer set wall.glaze dust --mask none --muted true --opacity 0.25
 glaze layer reorder wall.glaze dust 0
+glaze layer flatten wall.glaze --out wall_baked.glaze --json
 glaze layer remove wall.glaze dust
 ```
 
@@ -243,6 +247,7 @@ glaze render [OPTIONS] --out <OUT> <FILE>
   --normal <opengl|directx>      Normal map convention [default: opengl]
   --no-previews                  Skip preview_lit.png (wgpu); maps and preview_tiled.png are still written
   --preview-size <N>             Lit preview size [default: 768]
+  --device <auto|cpu|gpu>        Evaluation device (default: auto, or GLAZE_EVAL_DEVICE) [v1.9.0]
 ```
 
 Exports:
@@ -398,19 +403,26 @@ Runs the MCP server on stdin/stdout (newline-delimited JSON-RPC 2.0) and loads t
 glaze mcp-docs [--output <FILE>]
 ```
 
-Prints the generated MCP reference (the content of `docs/MCP.md`, 42 tools).
+Prints the generated MCP reference (the content of `docs/MCP.md`, 58 tools).
 
 ## `glaze eval`
 
 ```
-glaze eval <file> [--size N] [--incremental] [--repeat N] [--json]
+glaze eval <file> [--size N] [--incremental] [--repeat N] [--device auto|cpu|gpu] [--json]
 ```
 
-Evaluates a validated project. Without `--incremental` it runs one full pass with
-`evaluate_auto`. With `--incremental` it runs `--repeat` passes (default 2, clamped to
-1..=50) on one `IncrementalEvaluator` and prints evaluated, cached and total node
-counts plus milliseconds per pass. `--size` overrides the project resolution
-(64..=4096). `--json` prints the same data as JSON.
+Evaluates a validated project. Without `--incremental` it runs one pass through
+`glaze_render::evaluate_project` with the chosen evaluation device (default `Auto`, or
+`GLAZE_EVAL_DEVICE`): `Auto` uses the GPU compute path only when a non-software wgpu
+adapter exists and every node is GPU-supported, `Cpu` always uses the CPU path, and
+`Gpu` prefers the GPU path (accepting a software adapter and labelling it). Unsupported
+graphs and missing adapters fall back to the CPU with a reason. `--device` also accepts
+`auto|cpu|gpu` on `glaze render` (v1.9.0). With `--incremental` it runs `--repeat` passes
+(default 2, clamped to 1..=50) on one CPU `IncrementalEvaluator` and prints evaluated,
+cached and total node counts plus milliseconds per pass; `--incremental --device gpu` is
+rejected. `--size` overrides the project resolution (64..=4096). `--json` prints the same
+data as JSON, including a `device` object with `requested`, `used`, `adapter`, `backend`,
+`device_type`, `driver`, `driver_info`, `software` and `fallback_reason`.
 
 ## `glaze bench`
 
@@ -432,7 +444,7 @@ The interactive editor is a separate binary, `glaze-app`, bundled in the release
 glaze-app [OPTIONS]
   --open <FILE>        Open a .glaze project
   --preset <ID>        Start from a built-in preset (or 'starter')
-  --view <NAME>        Initial state: open, edit, export, errors, layers, post, groups, plugins, library, batch (default: open)
+  --view <NAME>        Initial state: open, edit, export, errors, layers, post, groups, plugins, library, batch, settings (default: open)
   --library-source <DIR>  Library source folder for the Library panel
   --library-dir <DIR>     Library cache folder (default .glaze-library)
   --jobs-file <FILE>      Batch job file for the Batch panel
@@ -613,3 +625,20 @@ Saves, lists, applies and shares reusable material and graph presets (`glaze-pre
 node and its upstream closure as a graph preset. `apply` replaces the target graph,
 layers and animation unless `--insert` is given. The store is `GLAZE_REUSE_DIR` or
 `<library>/reuse-presets/`. See [REUSE.md](REUSE.md).
+
+## v1.9.0: evaluation device and layer-stack flatten
+
+```
+glaze eval <FILE> --device auto|cpu|gpu
+glaze render <FILE> --out DIR --device auto|cpu|gpu
+glaze layer flatten <FILE> [--out FILE] [--json]
+```
+
+`--device` selects how the maps are evaluated: `auto` (default, or `GLAZE_EVAL_DEVICE`)
+uses the GPU compute path only for a hardware wgpu adapter and a GPU-supported graph,
+`cpu` always uses the CPU path, and `gpu` prefers the GPU path (accepting a software
+adapter and labelling it in the `device` JSON object). `glaze layer flatten` bakes every
+layer with its mask, opacity, mute/solo state and blend mode into one `baked_material`
+node with byte-identical rendered maps; the optional `baked_material` stack text is
+limited to 4,000,000 characters. See [releases/v1.9.0.md](releases/v1.9.0.md) and
+[BENCHMARKS.md](BENCHMARKS.md).

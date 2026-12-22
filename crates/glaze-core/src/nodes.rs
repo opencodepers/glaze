@@ -1646,7 +1646,28 @@ const PBR: &[NodeSpec] = &[
         ],
         params: &[pf("normal_strength", 0.1, 16.0, 4.0, "Strength used when the normal is generated from height.")],
     },
+    NodeSpec {
+        id: "baked_material",
+        category: NodeCategory::Pbr,
+        doc: "Flattened material. Carries a complete layer stack that was baked into one node by layer stack flattening: base material, every active layer with its mask, opacity and blend mode, and the nodes that feed them. It outputs the same seven maps as a material node and renders byte-identical maps to the live stack. An empty stack renders a neutral grey material.",
+        inputs: &[],
+        outputs: &[
+            output("base_color", DataType::Color, "Base colour of the baked stack."),
+            output("height", DataType::Gray, "Height of the baked stack."),
+            output("normal", DataType::Color, "Tangent-space normal (OpenGL convention) of the baked stack."),
+            output("roughness", DataType::Gray, "Roughness of the baked stack."),
+            output("metallic", DataType::Gray, "Metallic of the baked stack."),
+            output("ao", DataType::Gray, "Ambient occlusion of the baked stack."),
+            output("packed_orm", DataType::Color, "Packed map: R = AO, G = roughness, B = metallic."),
+        ],
+        params: &[pt("stack", "", "Serialized .glaze project that holds the baked layer stack; written by layer stack flattening.")],
+    },
 ];
+
+/// True for node types that act as a material output (`material` and `baked_material`).
+pub fn is_material_node_type(node_type: &str) -> bool {
+    node_type == "material" || node_type == "baked_material"
+}
 
 /// All node families in documentation order.
 pub fn node_groups() -> [&'static [NodeSpec]; 8] {
@@ -1924,6 +1945,26 @@ impl Params {
 fn variants_used(_p: &ParamSpec) {}
 
 fn validate_text_param(p: &ParamSpec, s: &str) -> std::result::Result<(), String> {
+    if p.name == "stack" {
+        // Baked layer stacks hold a complete embedded .glaze project.
+        if s.len() > 4_000_000 {
+            return Err("parameter 'stack' is too long (limit 4000000 characters)".to_string());
+        }
+        if !s.trim().is_empty() {
+            let inner: crate::graph::Project = serde_json::from_str(s)
+                .map_err(|e| format!("parameter 'stack': invalid baked project: {e}"))?;
+            if inner.nodes.is_empty() {
+                return Err("parameter 'stack': baked project has no nodes".to_string());
+            }
+            if inner.format != crate::graph::FORMAT_NAME {
+                return Err(format!(
+                    "parameter 'stack': baked project format must be '{}'",
+                    crate::graph::FORMAT_NAME
+                ));
+            }
+        }
+        return Ok(());
+    }
     if s.len() > 4096 {
         return Err(format!(
             "parameter '{}' is too long (limit 4096 characters)",
@@ -2123,6 +2164,9 @@ pub fn node_example(id: &str) -> Option<&'static str> {
         "tile_sampler" => {
             r##"{"id":"tiled","type":"tile_sampler","params":{"repeat_x":2,"repeat_y":2,"offset_x":0.0,"offset_y":0.0,"stagger":0.5,"variation":0.2}}"##
         }
+        "baked_material" => {
+            r##"{"id":"material","type":"baked_material","params":{"stack":"<serialized .glaze project with layers>"}}"##
+        }
         _ => return None,
     })
 }
@@ -2314,6 +2358,7 @@ mod tests {
                 "curve_gradient",
                 "shape_path",
                 "spline_warp",
+                "baked_material",
             ]
             .contains(&s.id)
             {
@@ -2324,7 +2369,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(specs.len(), 91, "node count");
+        assert_eq!(specs.len(), 92, "node count");
     }
 
     #[test]

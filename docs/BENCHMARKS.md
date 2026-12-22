@@ -110,3 +110,25 @@ Limits: one graph per measurement on one shared CI runner; CPU evaluation does n
 | Reusable preset apply | `Curve Paths Tile` replaces `enamel_paint.glaze` | 3 | 0.0030 s, 0.0032 s, 0.0029 s; **median 0.0030 s**; 13 nodes, 15 connections |
 
 Limits: these are CPU-only measurements (no GPU or wgpu device is used in this script). The 2D map set is the same set the editor 2D preview shows, rendered to PNG at 256 px. Preset timings are file operations on a small flat store folder. Not a hardware GPU claim and not a comparison with another tool.
+
+## v1.9.0 measured benchmark: CPU against GPU on the same machine
+
+`scripts/bench_v190.sh`, release build, 2 runs per cell, measured 2026-12-22T05:29:48Z.
+Method: `glaze eval examples/materials/<preset>.glaze --size N --device cpu|gpu --json`, value is `passes[0].ms`. Committed artifact: [`benchmarks/v190.json`](../benchmarks/v190.json).
+
+- Machine: host `p025s2ywg0`, AMD Ryzen 7 3800X 8-Core Processor, 4 logical CPUs visible, `Linux-7.0.0-38-generic-x86_64-with-glibc2.39`.
+- Adapter (GPU rows): `llvmpipe (LLVM 17.0.6, 256 bits)`, backend Vulkan, device type `Cpu`, driver `llvmpipe`, Mesa 24.0.5-1ubuntu1, **software rasteriser** (`software: true`). The host has no GPU hardware.
+- Tolerance for the accompanying GPU-vs-CPU comparison test: float <= 1e-5, 8-bit <= 1/255 (observed 1.19e-7 and 0/255 on this adapter).
+
+| Preset | Size | CPU median ms (runs) | GPU software median ms (runs) | GPU / CPU |
+|---|---|---|---|---|
+| `enamel_paint` | 1024 | 610.78 (645.95, 575.62) | 1071.06 (1070.76, 1071.36) | 1.75x |
+| `enamel_paint` | 2048 | 4032.92 (4127.54, 3938.30) | 5475.42 (5416.90, 5533.94) | 1.36x |
+| `marble` | 1024 | 635.31 (623.17, 647.45) | 954.45 (969.76, 939.13) | 1.50x |
+| `marble` | 2048 | 3880.46 (3648.49, 4112.44) | 5615.94 (5387.04, 5844.83) | 1.45x |
+| `velvet` | 1024 | 757.62 (704.79, 810.45) | 1277.05 (1228.91, 1325.20) | 1.69x |
+| `velvet` | 2048 | 4146.15 (4167.80, 4124.49) | 5761.57 (5653.56, 5869.59) | 1.39x |
+| `animated_ceramic` (example) | 1024 | 512.13 (496.42, 527.83) | 915.56 (947.28, 883.83) | 1.79x |
+| `animated_ceramic` (example) | 2048 | 2564.07 (2613.01, 2515.13) | 3901.89 (3814.61, 3989.17) | 1.52x |
+
+Limits: the only wgpu adapter on this host is a software Vulkan rasteriser running on the CPU, so the GPU rows are **slower** than the CPU rows (1.36x to 1.79x the CPU median). This is not a hardware GPU measurement and no hardware acceleration claim is made; it is the reason `Auto` does not select a software adapter. Two runs per cell on one host; timings vary with host load. No comparison with another tool is made.

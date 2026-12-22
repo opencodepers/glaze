@@ -229,3 +229,38 @@ the wgpu adapter name from the preview JSON. The committed result is
 `benchmarks/preview3d-v1.6.0.json`; its numbers and machine are quoted in
 [BENCHMARKS.md](BENCHMARKS.md) and the release notes. It is one preset on one CI
 runner with a software Vulkan rasteriser; it is not a hardware GPU claim.
+
+## Optional GPU compute path (v1.9.0)
+
+`glaze_render::compute` evaluates GPU-supported graphs with wgpu compute pipelines and
+WGSL kernels and reads back the material node's seven maps. `glaze_render::evaluate_project(project, resolution, device)` returns a `DeviceEvaluation` with the `Evaluation`,
+an `EvaluationBackend` record and wall-clock `eval_seconds`; it wraps the CPU path for
+`EvalDevice::Cpu`, for unsupported graphs and when no suitable adapter exists.
+
+- **Supported graph:** only nodes with WGSL kernels (`uniform`, `fbm`, `ridged`,
+  `turbulence`, `clouds`, `color_ramp`, `levels`, `invert`, `brightness_contrast`,
+  `threshold`, `blend_gray`, `blend`, `ambient_occlusion`, `material`, plus an internal AO
+  `blur` kernel), resolution up to 2048 px, no layer stack, no group instances, no extra
+  `channel` nodes and no connected `material.normal` input. Supported today:
+  `enamel_paint`, `marble`, `velvet`, `examples/materials/animated_ceramic.glaze`.
+  `gpu_unsupported_reason(project, resolution)` returns the stated reason otherwise.
+- **Device policy:** `Auto` uses the GPU path only for a non-software wgpu adapter and a
+  supported graph; `Cpu` always evaluates on the CPU; `Gpu` prefers the GPU path, accepts
+  a software adapter (llvmpipe) and labels it `software: true`. Any fallback records its
+  reason in `EvaluationBackend.fallback_reason`. `GLAZE_EVAL_DEVICE=auto|cpu|gpu` sets
+  the CLI default.
+- **Tolerance and test:** `crates/glaze-render/tests/v190_compute.rs` validates every
+  WGSL kernel with naga and compares GPU against CPU on the four supported graphs at 96
+  and 192 px. Written tolerance: **max absolute float difference <= 1e-5** and **max
+  8-bit difference <= 1/255**. Observed on Mesa llvmpipe (LLVM 17.0.6): max float
+  difference 1.19e-7 and max 8-bit difference 0/255 for all maps at both sizes. The test
+  also checks CPU fallback reasons for `brick_wall` and `painted_metal` and CPU-only mode.
+- **Measured:** `scripts/bench_v190.sh` measured CPU and GPU (Mesa llvmpipe, software
+  Vulkan) on host `p025s2ywg0` (AMD Ryzen 7 3800X, 4 logical CPUs) at 1024 and 2048 px for
+  `enamel_paint`, `marble`, `velvet` and `animated_ceramic`, 2 runs each. The software GPU
+  path was slower than the CPU path in every cell (1.36x to 1.79x the CPU median). See
+  [BENCHMARKS.md](BENCHMARKS.md) and `benchmarks/v190.json`. Hardware GPU speed is not
+  measured in this release, which is why `Auto` stays on the CPU path without a hardware
+  adapter.
+- **Incremental evaluation:** the incremental cache remains CPU-only; `glaze eval
+  --incremental --device gpu` is rejected with a usage error.

@@ -701,18 +701,22 @@ pub fn system_is_dark(ctx: &Context) -> bool {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct UiSettings {
     pub theme: ThemeMode,
+    /// Evaluation device preference: Auto, CPU or GPU.
+    #[serde(default)]
+    pub eval_device: glaze_core::eval::EvalDevice,
 }
 
 impl Default for UiSettings {
     fn default() -> Self {
         Self {
             theme: ThemeMode::System,
+            eval_device: glaze_core::eval::EvalDevice::Auto,
         }
     }
 }
 
 fn theme_serde() -> serde_json::Value {
-    serde_json::json!({ "theme": "system" })
+    serde_json::json!({ "theme": "system", "eval_device": "auto" })
 }
 
 pub fn settings_path() -> PathBuf {
@@ -746,12 +750,22 @@ pub fn load_settings() -> UiSettings {
     let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
         return UiSettings::default();
     };
+    parse_settings(&value)
+}
+
+/// Parse a settings JSON value, falling back to defaults for missing or unknown keys.
+pub(crate) fn parse_settings(value: &serde_json::Value) -> UiSettings {
     let theme = value
         .get("theme")
         .and_then(|v| v.as_str())
         .and_then(ThemeMode::parse)
         .unwrap_or(ThemeMode::System);
-    UiSettings { theme }
+    let eval_device = value
+        .get("eval_device")
+        .and_then(|v| v.as_str())
+        .and_then(glaze_core::eval::EvalDevice::parse)
+        .unwrap_or(glaze_core::eval::EvalDevice::Auto);
+    UiSettings { theme, eval_device }
 }
 
 pub fn save_settings(settings: &UiSettings) -> Result<(), String> {
@@ -768,6 +782,10 @@ pub fn save_settings(settings: &UiSettings) -> Result<(), String> {
             m.insert(
                 "theme".to_string(),
                 serde_json::Value::String(settings.theme.as_str().to_string()),
+            );
+            m.insert(
+                "eval_device".to_string(),
+                serde_json::Value::String(settings.eval_device.as_str().to_string()),
             );
             serde_json::Value::Object(m)
         })
@@ -1841,6 +1859,26 @@ mod tests {
         assert_eq!(d.fg_success, c(0x3fb950));
         assert_eq!(d.underline_active, c(0xf78166));
         assert_eq!(d.focus_outline, c(0x1f6feb));
+    }
+
+    #[test]
+    fn evaluation_device_setting_parses_and_defaults_to_auto() {
+        use glaze_core::eval::EvalDevice;
+        let auto = parse_settings(&serde_json::json!({}));
+        assert_eq!(auto.theme, ThemeMode::System);
+        assert_eq!(auto.eval_device, EvalDevice::Auto);
+        let gpu = parse_settings(&serde_json::json!({ "theme": "dark", "eval_device": "gpu" }));
+        assert_eq!(gpu.theme, ThemeMode::Dark);
+        assert_eq!(gpu.eval_device, EvalDevice::Gpu);
+        let cpu = parse_settings(&serde_json::json!({ "theme": "light", "eval_device": "cpu" }));
+        assert_eq!(cpu.eval_device, EvalDevice::Cpu);
+        let bad = parse_settings(&serde_json::json!({ "eval_device": "tpu" }));
+        assert_eq!(bad.eval_device, EvalDevice::Auto);
+        let saved = serde_json::json!(UiSettings {
+            theme: ThemeMode::Light,
+            eval_device: EvalDevice::Gpu
+        });
+        assert_eq!(saved["eval_device"], "gpu");
     }
 
     #[test]

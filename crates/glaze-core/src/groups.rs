@@ -190,7 +190,9 @@ fn ports_compatible(from: DataType, to: DataType) -> bool {
 }
 
 fn is_forbidden_group_member(node_type: &str) -> bool {
-    node_type == "material" || node_type.starts_with("pbr_") || node_type == "map_splitter"
+    crate::nodes::is_material_node_type(node_type)
+        || node_type.starts_with("pbr_")
+        || node_type == "map_splitter"
 }
 
 fn group_refs_in(def: &Group) -> Vec<String> {

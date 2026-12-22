@@ -92,9 +92,9 @@ fn node_library_is_complete_and_documented() {
     let (ok, out, _) = run(&["nodes", "--json"]);
     assert!(ok, "nodes --json failed");
     let doc: Value = serde_json::from_str(&out).expect("valid node JSON");
-    assert_eq!(doc["count"], 91, "node type count");
+    assert_eq!(doc["count"], 92, "node type count");
     let nodes = doc["nodes"].as_array().expect("nodes array");
-    assert_eq!(nodes.len(), 91);
+    assert_eq!(nodes.len(), 92);
     for n in nodes {
         assert!(!n["id"].as_str().unwrap_or("").is_empty());
         assert!(
@@ -176,8 +176,8 @@ fn node_library_is_complete_and_documented() {
     assert!(ok);
     assert_eq!(
         out.matches("### `glaze_").count(),
-        56,
-        "56 documented MCP tools"
+        58,
+        "58 documented MCP tools"
     );
     for tool in [
         "glaze_flatten_group",
@@ -718,7 +718,7 @@ fn plugin_commands_validate_install_list_remove_and_example() {
     let (ok, out, _) = run_env(&["nodes", "--json"], &envs);
     assert!(ok);
     let doc: Value = serde_json::from_str(&out).unwrap();
-    assert_eq!(doc["total"], 92, "91 built-in + 1 plugin node: {out}");
+    assert_eq!(doc["total"], 93, "92 built-in + 1 plugin node: {out}");
     let plugin_node = doc["nodes"]
         .as_array()
         .unwrap()
@@ -1232,5 +1232,135 @@ fn batch_farm_validate_run_parallel_and_failures() {
     let (ok, _, err) = run(&["batch", "run", ok_jobs.to_str().unwrap(), "--jobs", "0"]);
     assert!(!ok);
     assert!(err.contains("at least 1"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn v190_layer_flatten_command_keeps_maps_byte_identical() {
+    let dir = temp_dir("v190-flatten");
+    let src = dir.join("wall.glaze");
+    let flat = dir.join("wall_flat.glaze");
+    let (ok, out, err) = run(&[
+        "new",
+        src.to_str().unwrap(),
+        "--preset",
+        "layered_stone_wall",
+        "--resolution",
+        "64",
+    ]);
+    assert!(ok, "new failed: {out}{err}");
+    let (ok, out, err) = run(&[
+        "render",
+        src.to_str().unwrap(),
+        "--out",
+        dir.join("live").to_str().unwrap(),
+        "--size",
+        "64",
+        "--no-previews",
+    ]);
+    assert!(ok, "render live failed: {out}{err}");
+    let (ok, out, err) = run(&[
+        "layer",
+        "flatten",
+        src.to_str().unwrap(),
+        "--out",
+        flat.to_str().unwrap(),
+        "--json",
+    ]);
+    assert!(ok, "layer flatten failed: {out}{err}");
+    let report: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(report["report"]["nodes_after"], 1);
+    assert_eq!(report["report"]["connections_after"], 0);
+    assert!(report["report"]["layer_count"].as_u64().unwrap() >= 1);
+    let (ok, out, err) = run(&["validate", flat.to_str().unwrap()]);
+    assert!(ok, "flattened project must validate: {out}{err}");
+    let (ok, out, err) = run(&[
+        "render",
+        flat.to_str().unwrap(),
+        "--out",
+        dir.join("flat").to_str().unwrap(),
+        "--size",
+        "64",
+        "--no-previews",
+    ]);
+    assert!(ok, "render flat failed: {out}{err}");
+    let mut names: Vec<String> = std::fs::read_dir(dir.join("live"))
+        .unwrap()
+        .filter_map(|e| Some(e.ok()?.file_name().to_string_lossy().to_string()))
+        .filter(|n| n.ends_with(".png"))
+        .collect();
+    names.sort();
+    assert!(names.len() >= 5, "expected rendered maps, got {names:?}");
+    for name in &names {
+        let live = std::fs::read(dir.join("live").join(name)).unwrap();
+        let baked = std::fs::read(dir.join("flat").join(name)).unwrap();
+        assert_eq!(live, baked, "{name} must be byte-identical after flatten");
+    }
+    // Flattening again reports there are no layers to flatten and fails cleanly.
+    let (ok, _, err) = run(&["layer", "flatten", flat.to_str().unwrap()]);
+    assert!(!ok);
+    assert!(err.contains("no layers to flatten"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn v190_eval_device_switch_auto_cpu_gpu() {
+    let dir = temp_dir("v190-device");
+    let marble = dir.join("marble.glaze");
+    let (ok, out, err) = run(&[
+        "new",
+        marble.to_str().unwrap(),
+        "--preset",
+        "marble",
+        "--resolution",
+        "64",
+    ]);
+    assert!(ok, "new failed: {out}{err}");
+    let (ok, out, err) = run(&[
+        "eval",
+        marble.to_str().unwrap(),
+        "--size",
+        "64",
+        "--device",
+        "cpu",
+        "--json",
+    ]);
+    assert!(ok, "eval cpu failed: {out}{err}");
+    let v: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["device"]["requested"], "cpu");
+    assert_eq!(v["device"]["used"], "cpu");
+    assert!(v["device"]["fallback_reason"].is_null());
+    let (ok, out, err) = run(&[
+        "eval",
+        marble.to_str().unwrap(),
+        "--size",
+        "64",
+        "--device",
+        "gpu",
+        "--json",
+    ]);
+    assert!(ok, "eval gpu failed: {out}{err}");
+    let v: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["device"]["requested"], "gpu");
+    assert!(matches!(v["device"]["used"].as_str(), Some("cpu" | "gpu")));
+    if v["device"]["used"] == "cpu" {
+        assert!(
+            !v["device"]["fallback_reason"].is_null(),
+            "CPU fallback must state a reason: {out}"
+        );
+    } else {
+        assert!(v["device"]["adapter"].is_string(), "{out}");
+    }
+    let (ok, out, err) = run(&[
+        "eval",
+        marble.to_str().unwrap(),
+        "--incremental",
+        "--device",
+        "gpu",
+    ]);
+    assert!(!ok, "incremental + gpu must be rejected: {out}{err}");
+    assert!(format!("{out}{err}").contains("incremental"), "{out}{err}");
+    let (ok, _, _) = run(&["eval", marble.to_str().unwrap(), "--device", "nope"]);
+    assert!(!ok, "unknown device must be rejected");
     let _ = std::fs::remove_dir_all(&dir);
 }

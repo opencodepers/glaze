@@ -11,7 +11,7 @@ use glaze_core::animation::apply_animation;
 use glaze_core::batch::{self, BatchJobStatus};
 use glaze_core::builtin_library;
 use glaze_core::error::{GlazeError, Result};
-use glaze_core::eval::{evaluate_auto, IncrementalEvaluator};
+use glaze_core::eval::{evaluate_auto, EvalDevice, IncrementalEvaluator};
 use glaze_core::export::{self, ExportPreset, NormalConvention};
 use glaze_core::graph::{
     load_project, load_validated, project_to_json, save_project, Layer, Project,
@@ -150,6 +150,9 @@ enum Command {
         /// Reuse cached node outputs across repeated passes and report cache hits
         #[arg(long)]
         incremental: bool,
+        /// Evaluation device: auto (GPU when a hardware adapter and supported graph exist), cpu or gpu
+        #[arg(long)]
+        device: Option<String>,
         /// Number of passes with the incremental cache (default 2: cold + warm)
         #[arg(long, default_value_t = 2)]
         repeat: u32,
@@ -739,6 +742,17 @@ enum LayerCommand {
         #[arg(long)]
         solo: Option<bool>,
     },
+    /// Bake the whole layer stack into one baked material node
+    Flatten {
+        /// Project file (.glaze)
+        file: PathBuf,
+        /// Write the flattened project here instead of replacing the input
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Args)]
@@ -757,6 +771,9 @@ struct RenderArgs {
     /// Normal map convention: opengl or directx
     #[arg(long, default_value = "opengl")]
     normal: String,
+    /// Evaluation device: auto (GPU when a hardware adapter and supported graph exist), cpu or gpu
+    #[arg(long)]
+    device: Option<String>,
     /// Skip the wgpu lit preview (map set, manifest and 2x2 tiled preview are still written)
     #[arg(long)]
     no_previews: bool,
@@ -1052,9 +1069,10 @@ fn run(command: Command) -> Result<i32> {
             file,
             size,
             incremental,
+            device,
             repeat,
             json,
-        } => cmd_eval(&file, size, incremental, repeat, json),
+        } => cmd_eval(&file, size, incremental, device.as_deref(), repeat, json),
         Command::Bench {
             size,
             presets,
@@ -3454,6 +3472,49 @@ fn cmd_layer(args: LayerArgs) -> Result<i32> {
             );
             Ok(0)
         }
+        LayerCommand::Flatten { file, out, json } => {
+            let mut project = load_validated(&file)?;
+            let report = layers::flatten_layer_stack(&mut project)?;
+            let dest = out.unwrap_or_else(|| file.clone());
+            save_project(&dest, &project)?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "path": dest.display().to_string(),
+                        "project": project.name,
+                        "report": report
+                    }))
+                    .unwrap()
+                );
+            } else {
+                println!(
+                    "Flattened {} layer(s) ({} active) into baked material node '{}' in {}: {} -> {} node(s), {} -> {} connection(s), {} byte stack.",
+                    report.layer_count,
+                    report.active_layers,
+                    report.node_id,
+                    dest.display(),
+                    report.nodes_before,
+                    report.nodes_after,
+                    report.connections_before,
+                    report.connections_after,
+                    report.stack_bytes
+                );
+                if report.animation_cleared {
+                    println!("  note: the timeline animation was cleared because its tracks referred to replaced nodes.");
+                }
+            }
+            Ok(0)
+        }
+    }
+}
+
+fn eval_device_arg(device: Option<&str>) -> Result<EvalDevice> {
+    match device {
+        Some(text) => EvalDevice::parse(text).ok_or_else(|| {
+            GlazeError::usage(format!("unknown --device '{text}': use auto, cpu or gpu"))
+        }),
+        None => Ok(EvalDevice::from_env()),
     }
 }
 
@@ -3599,9 +3660,12 @@ fn cmd_import(args: ImportArgs) -> Result<i32> {
 fn cmd_render(args: RenderArgs) -> Result<i32> {
     let depth = check_bit_depth(args.bit_depth)?;
     let conv = NormalConvention::parse(&args.normal)?;
+    let device = eval_device_arg(args.device.as_deref())?;
     let project = load_validated(&args.file)?;
     let t0 = Instant::now();
-    let ev = evaluate_auto(&project, args.size)?;
+    let out = glaze_render::evaluate_project(&project, args.size, device)?;
+    let backend = &out.backend;
+    let ev = &out.evaluation;
     let t_eval = t0.elapsed();
     let manifest = export::export_map_set(
         &ev.material,
@@ -3631,6 +3695,20 @@ fn cmd_render(args: RenderArgs) -> Result<i32> {
         t_eval.as_secs_f32()
     );
     println!("Output: {}", args.out.display());
+    if backend.used == EvalDevice::Gpu {
+        println!(
+            "Evaluation: GPU compute ({})",
+            backend.adapter_summary().unwrap_or_default()
+        );
+        if backend.software {
+            println!("  note: the GPU adapter is a software rasteriser or CPU device; no hardware GPU acceleration was used.");
+        }
+    } else {
+        match &backend.fallback_reason {
+            Some(reason) => println!("Evaluation: CPU (GPU path not used: {reason})"),
+            None => println!("Evaluation: CPU"),
+        }
+    }
     println!(
         "Normal convention: {}   data bit depth: {}",
         conv.as_str(),
@@ -4980,13 +5058,21 @@ fn cmd_eval(
     file: &Path,
     size: Option<usize>,
     incremental: bool,
+    device: Option<&str>,
     repeat: u32,
     json: bool,
 ) -> Result<i32> {
+    let requested = eval_device_arg(device)?;
     let project = load_validated(file)?;
     let passes = repeat.clamp(1, 50);
     let mut rows = Vec::new();
+    let mut backend = glaze_render::EvaluationBackend::cpu(requested, None);
     if incremental {
+        if requested == EvalDevice::Gpu {
+            return Err(GlazeError::usage(
+                "the incremental evaluator always runs on the CPU; use --device cpu or auto with --incremental, or drop --incremental for the GPU path",
+            ));
+        }
         let mut inc = IncrementalEvaluator::new();
         for pass in 0..passes {
             let t = Instant::now();
@@ -5005,7 +5091,9 @@ fn cmd_eval(
         }
     } else {
         let t = Instant::now();
-        let ev = evaluate_auto(&project, size)?;
+        let out = glaze_render::evaluate_project(&project, size, requested)?;
+        let ev = out.evaluation;
+        backend = out.backend;
         let ms = t.elapsed().as_secs_f64() * 1000.0;
         rows.push(serde_json::json!({
             "pass": 0,
@@ -5022,6 +5110,11 @@ fn cmd_eval(
         "project": project.name,
         "mode": if incremental { "incremental" } else { "full" },
         "size": size,
+        "device": if incremental {
+            serde_json::json!({"requested": EvalDevice::Cpu.as_str(), "used": "cpu", "adapter": null, "backend": null, "device_type": null, "driver": null, "driver_info": null, "software": false, "fallback_reason": null})
+        } else {
+            backend.to_json()
+        },
         "passes": rows
     });
     if json {
@@ -5038,6 +5131,21 @@ fn cmd_eval(
             },
             passes
         );
+        if !incremental {
+            if backend.used == EvalDevice::Gpu {
+                println!(
+                    "  device: gpu ({})",
+                    backend.adapter_summary().unwrap_or_default()
+                );
+                if backend.software {
+                    println!("  note: the GPU adapter is a software rasteriser or CPU device; no hardware GPU acceleration was used.");
+                }
+            } else if let Some(reason) = &backend.fallback_reason {
+                println!("  device: cpu (GPU path not used: {reason})");
+            } else {
+                println!("  device: cpu");
+            }
+        }
         for row in out["passes"].as_array().unwrap() {
             println!(
                 "  pass {}: {} evaluated, {} cached of {} node(s), {:.1} ms",

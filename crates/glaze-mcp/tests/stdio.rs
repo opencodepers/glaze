@@ -123,7 +123,7 @@ fn stdio_server_speaks_jsonrpc_and_runs_tools() {
     assert!(init["result"]["capabilities"]["tools"].is_object());
 
     let tools = by_id(2)["result"]["tools"].as_array().unwrap().clone();
-    assert_eq!(tools.len(), 56, "MCP tool count");
+    assert_eq!(tools.len(), 58, "MCP tool count");
     let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
     for required in [
         "glaze_list_nodes",
@@ -145,6 +145,8 @@ fn stdio_server_speaks_jsonrpc_and_runs_tools() {
         "glaze_reorder_layer",
         "glaze_set_layer",
         "glaze_render",
+        "glaze_eval_device",
+        "glaze_flatten_layers",
         "glaze_preview",
         "glaze_tile_check",
         "glaze_export",
@@ -169,7 +171,7 @@ fn stdio_server_speaks_jsonrpc_and_runs_tools() {
     }
 
     let nodes = tool_result_text(by_id(3));
-    assert_eq!(nodes["nodes"].as_array().unwrap().len(), 91);
+    assert_eq!(nodes["nodes"].as_array().unwrap().len(), 92);
 
     assert_ne!(by_id(4)["result"]["isError"], true);
     let validation = tool_result_text(by_id(5));

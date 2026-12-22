@@ -9,7 +9,7 @@ use crate::primer;
 use eframe::egui;
 use egui::RichText;
 use glaze_core::error::{GlazeError, Result};
-use glaze_core::eval::evaluate_auto;
+use glaze_core::eval::{evaluate_auto, EvalDevice};
 use glaze_core::export::{self, ChannelExportReport, ExportPreset, NormalConvention, PresetReport};
 use glaze_core::graph::Project;
 use glaze_core::interchange::{self, ColorSpaceMode, ExportRequest, ExportTarget, ImageFormat};
@@ -39,6 +39,8 @@ pub struct ExportSettings {
     pub previews: bool,
     /// Lit preview size in pixels.
     pub preview_size: u32,
+    /// Evaluation device for the map evaluation: Auto, CPU or GPU.
+    pub eval_device: EvalDevice,
 }
 
 impl ExportSettings {
@@ -57,6 +59,7 @@ impl ExportSettings {
             maps: MAP_KEYS.iter().map(|s| s.to_string()).collect(),
             previews: true,
             preview_size: 768,
+            eval_device: EvalDevice::Auto,
         }
     }
 
@@ -125,6 +128,8 @@ pub struct ExportSummary {
     pub adapter: Option<String>,
     pub software: bool,
     pub elapsed_ms: u128,
+    /// One-line evaluation device note, for example `CPU` or `GPU compute on <adapter>`.
+    pub evaluation: String,
 }
 
 impl ExportSummary {
@@ -137,6 +142,9 @@ impl ExportSummary {
         );
         if let Some(adapter) = &self.adapter {
             line.push_str(&format!(" (lit preview via {adapter})"));
+        }
+        if !self.evaluation.is_empty() {
+            line.push_str(&format!(" · evaluation: {}", self.evaluation));
         }
         line
     }
@@ -171,7 +179,26 @@ pub fn run_export(project: &Project, settings: &ExportSettings) -> Result<Export
     }
     project.validate_strict()?;
     let started = std::time::Instant::now();
-    let ev = evaluate_auto(project, Some(settings.size as usize))?;
+    let evaluated = glaze_render::evaluate_project(
+        project,
+        Some(settings.size as usize),
+        settings.eval_device,
+    )?;
+    let evaluation = if evaluated.backend.used == EvalDevice::Gpu {
+        let mut note = format!(
+            "GPU compute on {}",
+            evaluated.backend.adapter_summary().unwrap_or_default()
+        );
+        if evaluated.backend.software {
+            note.push_str(" (software rasteriser)");
+        }
+        note
+    } else if let Some(reason) = &evaluated.backend.fallback_reason {
+        format!("CPU (GPU path not used: {reason})")
+    } else {
+        "CPU".to_string()
+    };
+    let ev = evaluated.evaluation;
     let req = settings.request(&maps);
     let report = interchange::export_target(
         &ev.material,
@@ -214,6 +241,7 @@ pub fn run_export(project: &Project, settings: &ExportSettings) -> Result<Export
         adapter,
         software,
         elapsed_ms: started.elapsed().as_millis(),
+        evaluation,
     })
 }
 
@@ -713,6 +741,7 @@ mod tests {
             maps: vec!["height".into(), "normal".into(), "basecolor".into()],
             previews: false,
             preview_size: 128,
+            eval_device: EvalDevice::Auto,
         };
         let planned = planned_files(&project, &settings);
         let summary = run_export(&project, &settings).expect("export succeeds");

@@ -1,6 +1,6 @@
 # Glaze MCP server
 
-The `glaze-mcp` binary (also available as `glaze mcp`) is a Model Context Protocol server over stdio. It implements protocol revision `2024-11-05` and exposes **56 tools**.
+The `glaze-mcp` binary (also available as `glaze mcp`) is a Model Context Protocol server over stdio. It implements protocol revision `2024-11-05` and exposes **58 tools**.
 
 ## Transport and startup
 
@@ -227,12 +227,23 @@ Evaluate a project and render one map to PNG. Set tiled=true for a 2x2 tiled ima
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `bit_depth` | integer | no |  Values: . |
+| `device` | string | no | Evaluation device: auto (GPU when a hardware adapter and supported graph exist), cpu or gpu. Defaults to GLAZE_EVAL_DEVICE or auto. Values: auto, cpu, gpu. |
 | `map` | string | no |  Values: basecolor, height, normal, roughness, metallic, ao, orm. |
 | `normal_convention` | string | no |  Values: opengl, directx. |
 | `out` | string | yes | Output PNG path. |
 | `path` | string (.glaze) | yes | Path to a .glaze project file. |
 | `size` | integer | no | Override project resolution. |
 | `tiled` | boolean | no |  Default: false. |
+
+### `glaze_eval_device`
+
+Evaluate a project with the optional GPU compute path or the CPU path and report which device ran, the wgpu adapter details, any fallback reason and the wall time. Auto uses the GPU only on a hardware adapter and a GPU-supported graph; cpu always uses the CPU evaluator.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `device` | string | no | Evaluation device: auto, cpu or gpu. Values: auto, cpu, gpu. |
+| `path` | string (.glaze) | yes | Path to a .glaze project file. |
+| `size` | integer | no | Override project resolution. |
 
 ### `glaze_preview`
 
@@ -666,6 +677,16 @@ Remove a stored reusable preset from the presets folder.
 | `dir` | string | no | Presets folder; defaults to GLAZE_REUSE_DIR or <library>/reuse-presets. |
 | `name` | string | yes | Preset name or file slug. |
 
+### `glaze_flatten_layers`
+
+Flatten a layered .glaze project into one baked material node. The base material, every layer with its mask, opacity and blend mode and the nodes that feed them are baked into a single baked_material node; layers, connections, groups and timeline animation are removed. The flattened project renders byte-identical maps to the live stack.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `out_path` | string | no | Optional output .glaze path (default: overwrite the input). |
+| `overwrite` | boolean | no | Allow replacing an existing out_path. Default: false. |
+| `path` | string (.glaze) | yes | Path to a .glaze project file. |
+
 ## Graph editing behaviour
 
 - `glaze_add_node`, `glaze_connect` and `glaze_remove_node` save the project and return `{valid, errors}`. Adds and connects that would make the graph structurally invalid (unknown node type, duplicate id, missing port, type mismatch, cycle, missing required input) are rejected with `isError: true` and the file is not changed.
@@ -695,12 +716,18 @@ Remove a stored reusable preset from the presets folder.
 - `glaze_library` lists or searches the built-in 26-material library (metals, wood, stone, fabric, terrain, glass, ceramic, organic) and exports editable `.glaze` graphs.
 - `glaze_batch` validates or runs a JSON or TOML batch manifest with channel/map selections, per-entry resolution, unity/unreal/gltf presets, folder expansion and parallel workers, and returns the report.
 
+## GPU compute path, layer stack flattening and reusable presets (v1.9.0 and v1.8.0)
+
+- `glaze_eval_device` evaluates a project on `auto`, `cpu` or `gpu` and reports the device that ran, the wgpu adapter details, any fallback reason and the wall time. `glaze_render` accepts the same `device` argument. `auto` uses the GPU path only when a hardware compute adapter exists and the graph uses GPU-supported nodes; otherwise the CPU evaluator runs.
+- `glaze_flatten_layers` bakes a layer stack (base material, every layer with its mask, opacity and blend mode, and the nodes that feed them) into one `baked_material` node; the result renders byte-identical maps to the live stack.
+- Reusable presets: `glaze_list_reuse_presets`, `glaze_save_reuse_preset`, `glaze_apply_reuse_preset`, `glaze_export_reuse_preset`, `glaze_import_reuse_preset` and `glaze_remove_reuse_preset` store and move `.glazepreset` material and graph presets.
+
 ## Limits
 
 - Paths only: there is no tool that returns an image inline; render tools write PNG files and return their paths.
 - No undo history is kept by the MCP server; the client owns rollback.
-- Rendering is CPU evaluation plus wgpu for the lit preview. On a machine without a Vulkan/Metal/DX12 adapter, map export and tile checks still work; `glaze_preview` and export with previews report `E_RENDER`.
+- Rendering is CPU evaluation by default, an optional wgpu compute path for the per-pixel node set, and wgpu for the lit preview. On a machine without a Vulkan/Metal/DX12 adapter, map export and tile checks still work on the CPU path; `glaze_preview` and export with previews report `E_RENDER`.
 - A single server process handles one request at a time in arrival order.
 - Node reference for tool responses: see `docs/NODES.md` (generated from the same registry).
 
-<!-- Generated with `glaze mcp-docs` (91 node types, 56 tools). -->
+<!-- Generated with `glaze mcp-docs` (92 node types, 58 tools). -->

@@ -81,3 +81,9 @@ Every icon in the editor is a real `@primer/octicons` 19.44.0 16px glyph from `a
 - **Presets** (`AppView::Presets`): Primer cards for saving a material or graph preset, the stored preset list with kind badges, and Octicon actions (open, insert, export, import, remove) with a status line.
 - **2D map set** inside the 3D preview tab: a grid of seven map thumbnails (basecolor, height, normal, roughness, metallic, AO, ORM) with a show/hide toggle and 1x1/2x2 tiling toggle, next to the 3D render. All controls use Primer buttons and Octicons; no typed glyphs or emoji.
 - New screenshots from the real app under Xvfb with llvmpipe: `curve-editor-dark.png`, `curve-editor-light.png`, `map-set-preview-dark.png`, `map-set-preview-light.png`, `presets-dark.png`, `presets-light.png` in `assets/screenshots/`.
+
+## v1.9.0 controls
+
+- **Settings - Evaluation section:** Primer underline tabs with real Octicons for Auto (`sync-16`), CPU (`cpu-16`, added from `@primer/octicons` 19.44.0 to `assets/octicons/` and `assets/octicons-png/`) and GPU (`project-16`), a caption, and a Primer card with a badge and the description of the selected policy. The choice is saved as `eval_device`.
+- **Layers panel - Flatten:** a Primer small button with the `container-16` Octicon in the Layers header, enabled only when the stack has at least one layer, disabled otherwise. No typed glyphs or emoji.
+- New screenshots from the real app under Xvfb with llvmpipe: `settings-evaluation-dark.png`, `settings-evaluation-light.png`, `layers-flatten-dark.png`, `layers-flatten-light.png` in `assets/screenshots/`.

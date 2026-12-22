@@ -353,3 +353,27 @@ Committed in [`benchmarks/v170.json`](../benchmarks/v170.json); see [BENCHMARKS.
 - Reusable preset apply (`Curve Paths Tile` replacing `enamel_paint.glaze`, 13 nodes and 15 connections), 3 runs: 0.0030 s, 0.0032 s, 0.0029 s; **median 0.0030 s**.
 
 Committed in [`benchmarks/v180.json`](../benchmarks/v180.json); see [BENCHMARKS.md](BENCHMARKS.md) for limits. CPU-only measurements; no wgpu device is used.
+
+## v1.9.0: optional GPU compute path against the CPU path (same machine)
+
+Measured with `scripts/bench_v190.sh` (release build, 2 runs per cell) on host
+`p025s2ywg0`: AMD Ryzen 7 3800X 8-Core Processor, 4 logical CPUs visible,
+`Linux-7.0.0-38-generic-x86_64-with-glibc2.39`, measured 2026-12-22T05:29:48Z. wgpu
+adapter: `llvmpipe (LLVM 17.0.6, 256 bits)` (Vulkan, device type `Cpu`, driver llvmpipe,
+Mesa 24.0.5-1ubuntu1) — a **software rasteriser**; the host has no GPU hardware. Values
+are `passes[0].ms` from `glaze eval <graph> --size N --device cpu|gpu --json`. Committed
+in [`benchmarks/v190.json`](../benchmarks/v190.json); table and raw runs in
+[BENCHMARKS.md](BENCHMARKS.md).
+
+- `enamel_paint`: CPU 610.78 ms vs GPU (software) 1071.06 ms at 1024 px; 4032.92 ms vs
+  5475.42 ms at 2048 px.
+- `marble`: 635.31 vs 954.45 ms at 1024 px; 3880.46 vs 5615.94 ms at 2048 px.
+- `velvet`: 757.62 vs 1277.05 ms at 1024 px; 4146.15 vs 5761.57 ms at 2048 px.
+- `animated_ceramic` (example): 512.13 vs 915.56 ms at 1024 px; 2564.07 vs 3901.89 ms at
+  2048 px.
+
+On this software adapter the GPU compute path is slower than the CPU path in every cell
+(GPU/CPU 1.36x to 1.79x). That is why `Auto` keeps the CPU path when only a software
+adapter exists; `Gpu` still runs the software adapter and labels it `software: true`.
+No hardware GPU timing is claimed. GPU maps match the CPU maps within max absolute float
+difference 1e-5 and max 8-bit difference 1/255 (observed 1.19e-7 and 0/255).

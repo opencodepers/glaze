@@ -319,3 +319,35 @@ collapse the grid and **1x1** / **2x2** to switch tiling.
   settings; the target project keeps its own.
 - Earlier limits still apply: no hardware GPU was available, macOS and Windows builds
   are CI-built and unsigned, and `ffmpeg` is required for MP4/GIF animation output.
+
+## 19. Evaluation device and flattening a layer stack (v1.9.0)
+
+**Evaluation device.** Open **Settings** (gear icon, or `glaze-app --view settings`) and
+use the **Evaluation** section: **Auto** (default), **CPU** or **GPU**, shown with the
+`sync-16`, `cpu-16` and `project-16` Octicons. The choice is saved in the settings file as
+`eval_device` and applies to the live preview, 3D preview, mesh export and map export.
+
+- **Auto** uses the GPU compute path only when a hardware (non-software) wgpu adapter is
+  present and every node in the graph is GPU-supported; otherwise it evaluates on the
+  CPU. This is the default and what most graphs use.
+- **CPU** always evaluates on the CPU. This is the reference path.
+- **GPU** prefers the GPU compute path. If only a software adapter (for example Mesa
+  llvmpipe) exists it uses it and labels it `software: true`; unsupported graphs fall
+  back to the CPU with a reason. The preview footer shows which evaluator ran.
+
+The same switch is available from the CLI (`glaze eval` and `glaze render` with
+`--device auto|cpu|gpu`, or `GLAZE_EVAL_DEVICE`) and MCP (`glaze_eval_device`, and the
+`device` argument on `glaze_render`). The GPU path supports 14 node types, four GPU graphs
+(`enamel_paint`, `marble`, `velvet`, `examples/materials/animated_ceramic.glaze`) and up
+to 2048 px. GPU maps match CPU maps within float <= 1e-5 and 8-bit <= 1/255. On a machine
+with only a software Vulkan adapter the GPU path is slower than the CPU path (measured
+1.36x to 1.79x on host `p025s2ywg0`); hardware GPU speed was not measured in this release.
+
+**Flatten a layer stack.** In the **Layers** panel, with at least one layer in the stack,
+click **Flatten** in the header (Octicon `container-16`). Every layer is baked with its
+mask, opacity, mute/solo state and blend mode into one `baked_material` node; rendered
+maps stay byte-identical to the live stack, and one **Undo** restores the stack. From the
+CLI run `glaze layer flatten <file> [--out FILE] [--json]`; from MCP call
+`glaze_flatten_layers`. The embedded stack lives in the node's `stack` parameter and is
+limited to 4,000,000 characters. Animation tracks are cleared when the stack is flattened
+(the CLI reports `animation_cleared`), because they refer to replaced nodes.

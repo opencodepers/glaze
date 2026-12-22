@@ -437,7 +437,7 @@ fn semantic_errors(spec: &PluginSpec) -> Vec<String> {
                 ));
                 continue;
             };
-            if gn.node_type == "material"
+            if crate::nodes::is_material_node_type(&gn.node_type)
                 || gn.node_type.starts_with("pbr_")
                 || gn.node_type == "map_splitter"
             {

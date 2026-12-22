@@ -108,7 +108,7 @@ fn evaluation_does_not_depend_on_node_insertion_order() {
 #[test]
 fn every_node_type_evaluates_and_tiles() {
     let specs = node_specs();
-    assert_eq!(specs.len(), 91, "documented node count");
+    assert_eq!(specs.len(), 92, "documented node count");
     let mut project = Project::empty("all-nodes");
     project.resolution = 128;
     project.add_node(Node::new("src_gray", "wave"));
@@ -126,7 +126,9 @@ fn every_node_type_evaluates_and_tiles() {
     project.connect("base", "out", "material", "ao");
 
     for spec in &specs {
-        if spec.id == "material" {
+        // Material-type nodes (material, baked_material) cannot share a graph; the
+        // synthetic graph already has one material node.
+        if glaze_core::nodes::is_material_node_type(spec.id) {
             continue;
         }
         let id = format!("t_{}", spec.id);
@@ -160,7 +162,9 @@ fn every_node_type_evaluates_and_tiles() {
 
     let mut failures = Vec::new();
     for spec in &specs {
-        if spec.id == "material" {
+        // Material-type nodes (material, baked_material) cannot share a graph; the
+        // synthetic graph already has one material node.
+        if glaze_core::nodes::is_material_node_type(spec.id) {
             continue;
         }
         let id = format!("t_{}", spec.id);
