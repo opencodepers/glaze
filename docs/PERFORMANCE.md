@@ -345,4 +345,11 @@ Committed in [`benchmarks/v170.json`](../benchmarks/v170.json); see [BENCHMARKS.
 
 ## Curve/path evaluation, 2D map set and reusable presets measured in v1.8.0
 
-`scripts/bench_v180.sh`, release build, CPU only (no wgpu device). @@V180PERF@@
+`scripts/bench_v180.sh`, release build, CPU only (no wgpu device). Measured 2026-12-22T04:26:47Z on GitHub Actions Ubuntu runner `runnervmee2he` (AMD EPYC 7763 64-Core Processor, 4 logical CPUs, `Linux-7.0.0-1024-azure-x86_64-with-glibc2.43`), release build:
+
+- Curve/path node evaluation (`examples/materials/curve_paths.glaze`, 13 nodes using `curve_gradient`, `spline_warp`, `shape_path` and `tile_sampler`, 512 px), 3 runs: 755.45 ms, 737.41 ms, 738.45 ms; **median 738.45 ms (0.7384 s)**.
+- 2D exported map set (`curve_paths`, 256 px, seven maps plus manifest, no lit previews), 3 runs: 0.2025 s, 0.2235 s, 0.2024 s wall; **median 0.2025 s**; 9 files, 972,937 B.
+- Reusable preset save (`Curve Paths Tile`, 5,192 B), 3 runs: 0.0030 s, 0.0030 s, 0.0034 s; **median 0.0030 s**.
+- Reusable preset apply (`Curve Paths Tile` replacing `enamel_paint.glaze`, 13 nodes and 15 connections), 3 runs: 0.0030 s, 0.0032 s, 0.0029 s; **median 0.0030 s**.
+
+Committed in [`benchmarks/v180.json`](../benchmarks/v180.json); see [BENCHMARKS.md](BENCHMARKS.md) for limits. CPU-only measurements; no wgpu device is used.

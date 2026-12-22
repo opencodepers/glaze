@@ -100,4 +100,13 @@ Limits: one graph per measurement on one shared CI runner; CPU evaluation does n
 <!-- v1.8.0-bench -->
 ## v1.8.0 measured benchmark (curve/path nodes, 2D map set, reusable presets)
 
-@@V180BENCH@@
+`scripts/bench_v180.sh`, release build, CPU only (no wgpu device), measured 2026-12-22T04:26:47Z. Machine: GitHub Actions Ubuntu runner `runnervmee2he`, AMD EPYC 7763 64-Core Processor, 4 logical CPUs, `Linux-7.0.0-1024-azure-x86_64-with-glibc2.43`. Committed artifact: [`benchmarks/v180.json`](../benchmarks/v180.json). One graph per measurement on a shared runner; timings vary with runner load.
+
+| Path | Graph / setup | Runs | Result |
+|---|---|---|---|
+| Curve/path node evaluation | `examples/materials/curve_paths.glaze` (13 nodes: `curve_gradient`, `spline_warp`, `shape_path`, `tile_sampler`), 512 px | 3 | 755.45 ms, 737.41 ms, 738.45 ms; **median 738.45 ms (0.7384 s)** |
+| 2D exported map set | `curve_paths`, 256 px, seven maps + manifest, no lit previews | 3 | 0.2025 s, 0.2235 s, 0.2024 s wall; **median 0.2025 s**; 9 files, 972,937 B |
+| Reusable preset save | `curve_paths` material node → `Curve Paths Tile` | 3 | 0.0030 s, 0.0030 s, 0.0034 s; **median 0.0030 s**; preset 5,192 B |
+| Reusable preset apply | `Curve Paths Tile` replaces `enamel_paint.glaze` | 3 | 0.0030 s, 0.0032 s, 0.0029 s; **median 0.0030 s**; 13 nodes, 15 connections |
+
+Limits: these are CPU-only measurements (no GPU or wgpu device is used in this script). The 2D map set is the same set the editor 2D preview shows, rendered to PNG at 256 px. Preset timings are file operations on a small flat store folder. Not a hardware GPU claim and not a comparison with another tool.
