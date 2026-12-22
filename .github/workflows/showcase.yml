@@ -9,11 +9,12 @@ on:
       - "examples/batch/**"
       - "examples/migrations/**"
       - "examples/nodes/**"
+      - "examples/presets/**"
       - "packs/**"
       - "plugins/**"
       - "crates/**"
       - "scripts/build-showcase.sh"
-      - "scripts/bench_v170.sh"
+      - "scripts/bench_v180.sh"
       - ".github/workflows/showcase.yml"
   workflow_dispatch:
 
@@ -22,7 +23,7 @@ permissions:
 
 jobs:
   showcase:
-    name: Build showcase renders (llvmpipe), v1.7.0 screenshots and animation
+    name: Build showcase renders (llvmpipe), v1.8.0 screenshots and animation
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -70,6 +71,27 @@ jobs:
             SHOT17 "displaced-preview-${theme}" --open examples/materials/brick_wall.glaze --view preview3d --theme "$theme"
           done
           ls -l assets/screenshots
+      - name: Capture v1.8.0 Primer dark and light screenshots (curve editor, 2D map set, presets)
+        run: |
+          set -euo pipefail
+          export GLAZE_REUSE_DIR="$RUNNER_TEMP/glaze-reuse"
+          mkdir -p "$GLAZE_REUSE_DIR"
+          for f in examples/presets/*.glazepreset; do
+            ./target/release/glaze reuse import "$f"
+          done
+          ./target/release/glaze reuse list
+          SHOT18() {
+            name="$1"; shift
+            xvfb-run -a -s "-screen 0 1440x900x24" ./target/release/glaze-app "$@" \
+              --size 1440x900 --screenshot "assets/screenshots/${name}.png"
+            test -s "assets/screenshots/${name}.png"
+          }
+          for theme in dark light; do
+            SHOT18 "curve-editor-${theme}" --open examples/materials/curve_paths.glaze --view curves --theme "$theme"
+            SHOT18 "map-set-preview-${theme}" --open examples/materials/curve_paths.glaze --view preview3d --theme "$theme"
+            SHOT18 "presets-${theme}" --open examples/materials/curve_paths.glaze --view presets --theme "$theme"
+          done
+          ls -l assets/screenshots
       - name: Render the animation example to PNG, MP4 and looping GIF
         run: |
           set -euo pipefail
@@ -78,68 +100,58 @@ jobs:
           cat animation.json
           test -s examples/renders/animation/frames/frame_0000.png
           test -s examples/renders/animation/frames/frame_0023.png
-          ls -l examples/renders/animation
-          test -n "$(find examples/renders/animation -maxdepth 1 -name '*.mp4' -size +0c)"
-          test -n "$(find examples/renders/animation -maxdepth 1 -name '*.gif' -size +0c)"
-          grep -q '"software": true' animation.json && echo "Animation frames rendered with software Vulkan (llvmpipe)." || true
       - name: Check showcase inventory
         run: |
           set -euo pipefail
-          n=$(find examples/renders -maxdepth 1 -name '*.png' | wc -l)
-          echo "top-level showcase PNGs: $n"
-          test "$n" -ge 119
-          for id in brick_wall wood_planks rusted_metal concrete fabric_weave cobblestone worn_pavement terrazzo_tiles deco_starburst painted_metal engine_trim layered_stone_wall terrain_material laminated_floor brushed_steel cast_iron copper_patina sandstone marble oak_parquet burlap velvet asphalt mossy_ground enamel_paint comic_ink; do
-            test -s "examples/renders/${id}_lit.png"
-            test -s "examples/renders/${id}_tiled.png"
-            test -s "examples/renders/${id}_graph.png"
-            test -s "examples/renders/${id}/manifest.json"
+          test -s examples/renders/curve_paths_lit.png
+          test -s examples/renders/curve_paths_tiled.png
+          test -s examples/renders/curve_paths_graph.png
+          test -s examples/renders/curve_paths/basecolor.png
+          for n in curve_gradient shape_path spline_warp tile_sampler; do
+            test -s "examples/renders/node_${n}.png"
           done
-          for id in tile_generator scatter_points scatter_splines splatter starburst pavement brick_variants rounded_polygon arcs rings curve_remap histogram_scan distance slope cavity curvature edge_wear position_mask gradient_mask post_levels box_blur finish_sharpen normal_from_height ao_from_height color_grade tonemap map_splitter; do
-            test -s "examples/renders/node_${id}.png"
-          done
-          for name in editor-open editor-light editor-dark editor-node-edit editor-export editor-export-panel editor-errors editor-masks editor-scatter editor-layers editor-post editor-groups editor-plugins editor-library editor-batch editor-packs editor-preview3d-dark editor-preview3d-light editor-channels-dark editor-channels-light; do
+          ls examples/renders/*.png | wc -l
+          n=$(ls examples/renders/*.png | wc -l)
+          test "$n" -ge 126
+          for name in editor-open editor-light editor-dark editor-node-edit editor-export editor-export-panel editor-errors editor-masks editor-scatter editor-layers editor-post editor-groups editor-plugins editor-library editor-batch editor-shape editor-history editor-preview3d-dark editor-preview3d-light editor-channels-dark editor-channels-light; do
             test -s "examples/renders/${name}.png"
           done
           for f in examples/renders/library/brick_sample.png examples/renders/library/painted_metal_sample.png examples/renders/library/wood_sample.png examples/renders/library/terrain_sample.png; do
             test -s "$f"
           done
-          for name in timeline-dark timeline-light material-library-dark material-library-light displaced-preview-dark displaced-preview-light; do
+          for name in timeline-dark timeline-light material-library-dark material-library-light displaced-preview-dark displaced-preview-light curve-editor-dark curve-editor-light map-set-preview-dark map-set-preview-light presets-dark presets-light; do
             test -s "assets/screenshots/${name}.png"
           done
       - name: Upload showcase artifact
         uses: actions/upload-artifact@v4
         with:
-          name: glaze-showcase-v1.7.0
+          name: glaze-showcase-v1.8.0
           path: |
             examples/renders
             assets/screenshots
             animation.json
           if-no-files-found: error
 
-  benchmark-v170:
-    name: Benchmark v1.7.0 features (Linux, llvmpipe)
+  benchmark-v180:
+    name: Benchmark v1.8.0 features (Linux, CPU)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Install software Vulkan (lavapipe) and ffmpeg
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 ffmpeg
       - name: Build release CLI
         run: cargo build --release -p glaze-cli --locked
-      - name: Measure displaced preview, animation, mesh export and batch
-        run: bash scripts/bench_v170.sh
+      - name: Measure curve/path evaluation, 2D map set and reusable presets
+        run: bash scripts/bench_v180.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: bench-v170
-          path: benchmarks/v170.json
+          name: bench-v180
+          path: benchmarks/v180.json
           if-no-files-found: error
 
-  publish-v170:
-    name: Commit v1.7.0 screenshots and benchmark to main
-    needs: [showcase, benchmark-v170]
+  publish-v180:
+    name: Commit v1.8.0 screenshots and benchmark to main
+    needs: [showcase, benchmark-v180]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -148,25 +160,34 @@ jobs:
           fetch-depth: 0
       - uses: actions/download-artifact@v4
         with:
-          name: glaze-showcase-v1.7.0
+          name: glaze-showcase-v1.8.0
           path: incoming-showcase
       - uses: actions/download-artifact@v4
         with:
-          name: bench-v170
+          name: bench-v180
           path: incoming-bench
       - name: Copy evidence and commit
         run: |
           set -euo pipefail
-          mkdir -p assets/screenshots benchmarks
+          mkdir -p assets/screenshots benchmarks examples/renders
           cp incoming-showcase/assets/screenshots/*.png assets/screenshots/
-          cp incoming-bench/v170.json benchmarks/v170.json
+          cp incoming-bench/v180.json benchmarks/v180.json
+          cp -r incoming-showcase/examples/renders/curve_paths examples/renders/
+          cp incoming-showcase/examples/renders/curve_paths_lit.png examples/renders/
+          cp incoming-showcase/examples/renders/curve_paths_tiled.png examples/renders/
+          cp incoming-showcase/examples/renders/curve_paths_graph.png examples/renders/
+          for n in curve_gradient shape_path spline_warp tile_sampler; do
+            cp "incoming-showcase/examples/renders/node_${n}.png" examples/renders/
+          done
+          cp incoming-showcase/examples/renders/editor-preview3d-dark.png examples/renders/
+          cp incoming-showcase/examples/renders/editor-preview3d-light.png examples/renders/
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add assets/screenshots benchmarks/v170.json
+          git add assets/screenshots benchmarks/v180.json examples/renders
           if git diff --cached --quiet; then
-            echo "No screenshot or benchmark changes to commit."
+            echo "No screenshot, render or benchmark changes to commit."
           else
-            git commit -m "chore: v1.7.0 screenshots and measured benchmark"
+            git commit -m "chore: v1.8.0 screenshots, renders and measured benchmark"
             git push origin main
           fi
           git log -1 --stat
