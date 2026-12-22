@@ -2,6 +2,15 @@
 
 All notable changes to Glaze are documented here. The format follows Keep a Changelog and the project uses semantic versioning. The release workflow publishes the section for the tagged version as the GitHub release body.
 
+## [1.8.0] - 2026-12-22
+
+- **Curve and path nodes.** `curve_gradient` (generator) samples a piecewise curve for a gradient with angle, repeat, phase and mirror/repeat modes. `spline_warp` (operation) bends an image along a Catmull-Rom spline path with strength, radius and sample count. `shape_path` (generator) places circles, squares, diamonds, triangles or rings along a spline path with count, size, softness, jitter, rotation, start offset and seed. Node count is 91.
+- **Tile sampler.** `tile_sampler` repeats an image up to 16 times per axis with offsets, a new row `stagger` parameter, per-tile variation, rotation and flipping. Example in `examples/nodes/tile_sampler.glaze`.
+- **Reusable material and graph presets.** New `glaze_core::reuse` module and `glaze-preset` v1 `.glazepreset` format (strict JSON, built-in nodes only). Save a material (graph, layers and animation) or a graph branch (selected node plus full upstream closure) and apply it to another project with replace or insert semantics. CLI `glaze reuse save|list|show|apply|export|import|remove` (27 top-level commands); six MCP tools (56 total); editor **Presets** panel and `--view presets`; bundled `examples/presets/` and `examples/materials/curve_paths.glaze`.
+- **Editable curve editor.** New **Curves** centre tab and `--view curves` with a pointer-editable curve (drag points, add, remove), Linear/Ease/S-Curve/Invert presets, reset, and path editing for `spline_warp` and `shape_path`, driven by the shared curve sampling in `glaze_core::color::sample_curve`.
+- **2D map preview beside the 3D preview.** The 3D preview centre tab now shows a 2D grid of the seven exported maps (basecolor, height, normal, roughness, metallic, AO, ORM) next to the 3D render, with a show/hide toggle and 1x1/2x2 tiling toggle.
+- **Docs, examples, tests and benchmark.** New [REUSE.md](REUSE.md), [releases/v1.8.0.md](releases/v1.8.0.md), node demos for the new nodes, regenerated NODES and MCP references, updated CLI/API/USER_GUIDE/EXPORT/PARITY/PROGRESS/BENCHMARKS/PERFORMANCE/DESIGN/ROADMAP/README, fresh dark and light Primer screenshots (curve editor, map set preview, presets) and a measured benchmark in `benchmarks/v180.json`.
+
 ## [1.7.0] - 2026-12-21
 
 Real height displacement in the 3D preview with OBJ/glTF mesh export, animated materials with a timeline and `glaze animate`, a built-in 26-material library, TOML batch manifests with presets, and six new parity nodes.

@@ -342,3 +342,7 @@ runner, software Vulkan: this is not a hardware GPU claim.
 - Batch (TOML, 4 materials, unity preset, 512 px, basecolor/normal/orm, 2 workers): 0.7932 s wall; 4/4 jobs ok, 0 failed; 4,603,306 B output.
 
 Committed in [`benchmarks/v170.json`](../benchmarks/v170.json); see [BENCHMARKS.md](BENCHMARKS.md) for limits. Single graph per row, shared CI runner, llvmpipe software Vulkan for wgpu: this is not a hardware GPU claim.
+
+## Curve/path evaluation, 2D map set and reusable presets measured in v1.8.0
+
+`scripts/bench_v180.sh`, release build, CPU only (no wgpu device). @@V180PERF@@

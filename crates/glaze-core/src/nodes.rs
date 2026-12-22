@@ -904,6 +904,39 @@ const GENERATORS: &[NodeSpec] = &[
             pi("seed", 0, 1_000_000, 1, "Seed for per-cell random rotation and scale."),
         ],
     },
+    NodeSpec {
+        id: "curve_gradient",
+        category: NodeCategory::Generator,
+        doc: "Curve gradient: a seamless gradient along an integer lattice direction whose profile comes from an editable curve. The curve maps gradient position (x) to output value (y). Mirror mode folds the gradient into a smooth triangle so the tile stays seamless with any curve; repeat mode wraps the curve directly and is seamless when both endpoints match.",
+        inputs: &[],
+        outputs: &[output("out", DataType::Gray, "Curve-driven gradient value.")],
+        params: &[
+            pt("curve", "0,0;0.25,0.12;0.5,0.5;0.75,0.88;1,1", "Curve control points as x,y pairs in 0..1 separated by semicolons."),
+            pf("angle", 0.0, 360.0, 0.0, "Direction in degrees. It is rounded to the nearest lattice direction for the chosen repeat."),
+            pi("repeat", 1, 16, 1, "Number of full gradient cycles across the tile."),
+            pf("phase", 0.0, 1.0, 0.0, "Phase offset in cycles."),
+            pe("mode", &["mirror", "repeat"], "mirror", "How the curve is applied: mirror folds the gradient into a triangle, repeat wraps it."),
+        ],
+    },
+    NodeSpec {
+        id: "shape_path",
+        category: NodeCategory::Generator,
+        doc: "Shape path: places evenly spaced copies of a circle, square, diamond or star along a smooth periodic Catmull-Rom spline path. Shapes wrap across the tile edges and can be jittered in position, size and rotation.",
+        inputs: &[],
+        outputs: &[output("out", DataType::Gray, "Shape mask, 1 inside a shape.")],
+        params: &[
+            pt("path", "0.10,0.50;0.35,0.18;0.66,0.80;0.90,0.42", "Path control points as x,y pairs separated by semicolons (at least two points)."),
+            pe("shape", &["circle", "square", "diamond", "star"], "circle", "Shape placed along the path."),
+            pi("count", 1, 64, 8, "Number of shapes placed along the path."),
+            pf("size", 0.02, 0.5, 0.09, "Shape radius in tile units."),
+            pf("softness", 0.001, 0.25, 0.02, "Edge softness in tile units."),
+            pf("jitter", 0.0, 1.0, 0.0, "Random position, size and rotation jitter per shape."),
+            pf("rotation", 0.0, 360.0, 0.0, "Base shape rotation in degrees."),
+            pf("start", 0.0, 1.0, 0.0, "Start position along the path as a fraction of the path length."),
+            pi("seed", 0, 1_000_000, 1, "Seed for per-shape jitter."),
+            pi("samples", 8, 256, 96, "Polyline samples used to approximate the path."),
+        ],
+    },
 ];
 
 const MASKS: &[NodeSpec] = &[
@@ -1289,18 +1322,32 @@ const OPERATIONS: &[NodeSpec] = &[
     NodeSpec {
         id: "tile_sampler",
         category: NodeCategory::Operation,
-        doc: "Repeats a tileable colour image over a grid and randomly rotates, flips and shifts each copy. Because every transform is a wrap-preserving symmetry of the tile, the result stays seamless.",
-        inputs: &[input("image", DataType::Color, false, "Tileable colour image to repeat.")],
+        doc: "Repeats a tileable colour or grayscale image over a grid and optionally rotates, flips, shifts and staggers copies. Offsets move the source tile inside each copy; stagger shifts every other row for brick-like repetition. Every transform is a wrap-preserving symmetry of the tile, so the result stays seamless.",
+        inputs: &[input("image", DataType::Color, false, "Tileable colour or grayscale image to repeat.")],
         outputs: &[output("out", DataType::Color, "Tiled and varied colour.")],
         params: &[
-            pi("repeat_x", 1, 8, 2, "Copies across."),
-            pi("repeat_y", 1, 8, 2, "Copies down."),
+            pi("repeat_x", 1, 16, 2, "Copies across."),
+            pi("repeat_y", 1, 16, 2, "Copies down."),
             pf("offset_x", 0.0, 1.0, 0.0, "Shared offset of the source tile."),
             pf("offset_y", 0.0, 1.0, 0.0, "Shared offset of the source tile."),
+            pf("stagger", 0.0, 1.0, 0.0, "Row offset: shifts every other row by this fraction of one copy."),
             pf("variation", 0.0, 1.0, 0.2, "Per-copy brightness and hue variation."),
             pb("rotate", true, "Allow random 90 degree rotations."),
             pb("flip", true, "Allow random mirroring."),
             pi("seed", 0, 1_000_000, 1, "Seed for per-copy variation."),
+        ],
+    },
+    NodeSpec {
+        id: "spline_warp",
+        category: NodeCategory::Operation,
+        doc: "Spline warp: pulls a grayscale image toward a periodic Catmull-Rom spline path. Pixels near the path move toward it, the pull fades smoothly to zero at the falloff radius, and sampling wraps, so patterns bend along a curve while staying seamless.",
+        inputs: &[input("image", DataType::Gray, false, "Image to warp.")],
+        outputs: &[output("out", DataType::Gray, "Image warped along the path.")],
+        params: &[
+            pt("path", "0.10,0.50;0.35,0.18;0.66,0.80;0.90,0.42", "Warp path control points as x,y pairs separated by semicolons (at least two points)."),
+            pf("strength", 0.0, 0.5, 0.12, "Maximum displacement toward the path in tile units."),
+            pf("radius", 0.02, 0.5, 0.2, "Distance from the path where the pull fades to zero."),
+            pi("samples", 8, 256, 96, "Polyline samples used to approximate the path."),
         ],
     },
     NodeSpec {
@@ -2064,6 +2111,18 @@ pub fn node_example(id: &str) -> Option<&'static str> {
         "bent_normals" => {
             r##"{"id":"bent","type":"bent_normals","params":{"strength":4.0,"blur":8}}"##
         }
+        "curve_gradient" => {
+            r##"{"id":"ramp","type":"curve_gradient","params":{"curve":"0,0;0.25,0.12;0.5,0.5;0.75,0.88;1,1","angle":0,"repeat":1,"mode":"mirror"}}"##
+        }
+        "shape_path" => {
+            r##"{"id":"beads","type":"shape_path","params":{"path":"0.10,0.50;0.35,0.18;0.66,0.80;0.90,0.42","shape":"circle","count":8,"size":0.09,"jitter":0.2}}"##
+        }
+        "spline_warp" => {
+            r##"{"id":"bent_stripes","type":"spline_warp","params":{"path":"0.10,0.50;0.35,0.18;0.66,0.80;0.90,0.42","strength":0.12,"radius":0.2}}"##
+        }
+        "tile_sampler" => {
+            r##"{"id":"tiled","type":"tile_sampler","params":{"repeat_x":2,"repeat_y":2,"offset_x":0.0,"offset_y":0.0,"stagger":0.5,"variation":0.2}}"##
+        }
         _ => return None,
     })
 }
@@ -2180,7 +2239,8 @@ pub fn node_reference_markdown(version: &str) -> String {
     out.push_str("This section is generated with the node reference so the gaps stay next to the library. It compares the built-in node set with Adobe Substance 3D Designer's node list using published documentation only; no Substance graph format or `.sbs` file is imported.\n\n");
     out.push_str("Delivered Designer-style nodes in this library: `curve`, `warp` and `warp_color`, `slope_blur`, `non_uniform_blur`, `histogram_scan`, `quantize`, `custom_function`, `normal_from_height`, `normal_to_height`, `thickness`, `bent_normals`, `spline`, `polygon`, `fx_map`, `blur`, `directional_blur`, `sharpen`, `levels`, `threshold`, `gradient_map`, `blend`, `invert`, `transform`, `tile_generator`, `shape_curve`, `flood_fill`, `flood_fill_random`, `map_splitter` and the PBR outputs including `channel`.\n\n");
     out.push_str("Closed in v1.7.0: `spline` and `polygon` cover curve-stroke and regular-polygon shape primitives; `fx_map` covers FX-Map-style iterated transforms; `normal_to_height`, `thickness` and `bent_normals` cover the core PBR utility gaps alongside the existing `curvature` and `ambient_occlusion` nodes.\n\n");
-    out.push_str("Remaining gaps after v1.7.0 (open, not stubs):\n\n");
+    out.push_str("Closed in v1.8.0: `curve_gradient`, `shape_path` and `spline_warp` cover curve-driven gradients, shape placement along a path and spline warps, with an editable curve editor in the editor; `tile_sampler` repeats and offsets patterns inside the graph.\n\n");
+    out.push_str("Remaining gaps after v1.8.0 (open, not stubs):\n\n");
     out.push_str("- Full arbitrary graph iterators (nested repeat/while FX-Map graphs) and the complete Designer shape-primitive library beyond `spline`, `polygon`, `shape_curve` and the scatter nodes.\n");
     out.push_str("- Ambient occlusion from arbitrary 3D meshes and mesh-aware baking; the built-in PBR utilities operate on 2D height and normal maps.\n");
     out.push_str("- Pixel-processor scripting: `custom_function` evaluates one scalar expression per pixel over its two inputs at the current pixel, without loops, vector/matrix types, neighbour lookups, texture sampling or derivatives.\n");
@@ -2251,6 +2311,9 @@ mod tests {
                 "normal_to_height",
                 "thickness",
                 "bent_normals",
+                "curve_gradient",
+                "shape_path",
+                "spline_warp",
             ]
             .contains(&s.id)
             {
@@ -2261,7 +2324,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(specs.len(), 88, "node count");
+        assert_eq!(specs.len(), 91, "node count");
     }
 
     #[test]

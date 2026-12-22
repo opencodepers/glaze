@@ -364,3 +364,16 @@ The normal map is the material's normal map, not re-baked from the displaced mes
 
 From the editor, use **Export OBJ** or **Export glTF** in the 3D preview controls. From
 the CLI use `glaze mesh`; from MCP use `glaze_export_mesh`. Mesh export needs no GPU.
+
+## 2D map preview and reusable presets (v1.8.0)
+
+The 3D preview centre tab shows the seven exported maps (basecolor, height, normal,
+roughness, metallic, AO, ORM) as a 2D grid next to the 3D render. **Hide 2D maps** /
+**Show 2D maps** toggles the grid and **1x1** / **2x2** switches between a single tile and
+a tiled preview. The grid uses the same evaluated maps as the export set at the preview
+resolution; it is a preview, not an extra export.
+
+**Reusable presets** (`glaze-preset` v1, `.glazepreset`) save a complete material or a
+graph branch and apply it to another project from the editor **Presets** panel or
+`glaze reuse`. They are separate from export presets (`glaze preset`, Unity/Unreal/glTF
+layouts) and from preset packs. See [REUSE.md](REUSE.md).

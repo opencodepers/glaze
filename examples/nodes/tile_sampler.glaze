@@ -1,0 +1,102 @@
+{
+  "format": "glaze",
+  "version": 3,
+  "name": "Tile Sampler",
+  "description": "A noise ramp repeated 3 by 2 with a shared offset and staggered rows.",
+  "resolution": 512,
+  "seed": 21,
+  "nodes": [
+    {
+      "id": "noise",
+      "type": "fbm",
+      "params": {
+        "scale": 4,
+        "octaves": 4,
+        "gain": 0.5,
+        "seed": 21,
+        "contrast": 1.5
+      }
+    },
+    {
+      "id": "color",
+      "type": "color_ramp",
+      "params": {
+        "stops": "0:#1c3440;0.5:#3a7d8a;1:#ecd6a4",
+        "mode": "smooth"
+      }
+    },
+    {
+      "id": "tiles",
+      "type": "tile_sampler",
+      "params": {
+        "repeat_x": 3,
+        "repeat_y": 2,
+        "offset_x": 0.25,
+        "offset_y": 0.1,
+        "stagger": 0.5,
+        "variation": 0.2,
+        "rotate": false,
+        "flip": true,
+        "seed": 21
+      }
+    },
+    {
+      "id": "metal",
+      "type": "uniform",
+      "params": {
+        "value": 0.1
+      }
+    },
+    {
+      "id": "material",
+      "type": "material",
+      "params": {
+        "normal_strength": 1.8
+      }
+    }
+  ],
+  "connections": [
+    {
+      "from_node": "noise",
+      "from_port": "out",
+      "to_node": "color",
+      "to_port": "in"
+    },
+    {
+      "from_node": "color",
+      "from_port": "out",
+      "to_node": "tiles",
+      "to_port": "image"
+    },
+    {
+      "from_node": "tiles",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "base_color"
+    },
+    {
+      "from_node": "noise",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "height"
+    },
+    {
+      "from_node": "noise",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "roughness"
+    },
+    {
+      "from_node": "metal",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "metallic"
+    },
+    {
+      "from_node": "noise",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "ao"
+    }
+  ]
+}

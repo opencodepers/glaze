@@ -31,6 +31,24 @@ for id in brick_wall wood_planks rusted_metal concrete fabric_weave cobblestone 
   count=$((count + 3))
 done
 
+# v1.8.0 example material (not one of the 26 built-in presets): curve, path and tile nodes.
+for id in curve_paths; do
+  project="examples/materials/${id}.glaze"
+  out="examples/renders/${id}"
+  echo "== ${id} (maps ${MAP_SIZE}px, lit preview ${PREVIEW_SIZE}px)"
+  rm -rf "$out"
+  "$BIN" render "$project" \
+    --out "$out" \
+    --size "$MAP_SIZE" \
+    --bit-depth 8 \
+    --normal opengl \
+    --preview-size "$PREVIEW_SIZE"
+  cp "$out/preview_lit.png" "examples/renders/${id}_lit.png"
+  cp "$out/preview_tiled.png" "examples/renders/${id}_tiled.png"
+  "$BIN" graph "$project" --format png --output "examples/renders/${id}_graph.png"
+  count=$((count + 3))
+done
+
 # Renders for every demo node project (v0.3.0 mask/generator/shape nodes and v0.4.0 post nodes).
 for project in examples/nodes/*.glaze; do
   id="$(basename "$project" .glaze)"

@@ -595,3 +595,21 @@ glaze library builtin [--query TEXT] [--category metals|wood|stone|fabric|terrai
 
 Lists or searches the 26 built-in materials, or exports one material (or all matches)
 as editable `.glaze` files into `DIR`. See [LIBRARY.md](LIBRARY.md).
+
+## `glaze reuse` (v1.8.0)
+
+```
+glaze reuse save <FILE> --node <ID> --name <NAME> [--description TEXT] [--out FILE.glazepreset] [--json]
+glaze reuse list [--json]
+glaze reuse show <NAME> [--json]
+glaze reuse apply <NAME> <FILE> [--out FILE] [--insert] [--json]
+glaze reuse export <NAME> --out FILE.glazepreset
+glaze reuse import <FILE.glazepreset> [--json]
+glaze reuse remove <NAME>
+```
+
+Saves, lists, applies and shares reusable material and graph presets (`glaze-preset` v1,
+`.glazepreset`). `--node material` saves a material preset; any other node saves that
+node and its upstream closure as a graph preset. `apply` replaces the target graph,
+layers and animation unless `--insert` is given. The store is `GLAZE_REUSE_DIR` or
+`<library>/reuse-presets/`. See [REUSE.md](REUSE.md).

@@ -2,7 +2,7 @@
 //! # glaze-mcp
 //!
 //! Model Context Protocol (MCP) server for Glaze. It speaks newline-delimited JSON-RPC
-//! 2.0 on stdin/stdout and exposes 50 tools for browsing the node library, creating and
+//! 2.0 on stdin/stdout and exposes 56 tools for browsing the node library, creating and
 //! editing projects and layer stacks, validating graphs, rendering maps and previews,
 //! checking tiling, listing presets, exporting map sets and engine interchange materials,
 //! working with groups/plugins and scanning and using the material library.
@@ -40,7 +40,7 @@ pub const PROTOCOL_VERSION: &str = "2024-11-05";
 /// Server name reported in `initialize`.
 pub const SERVER_NAME: &str = "glaze";
 /// Number of tools exposed through `tools/list`.
-pub const TOOL_COUNT: usize = 50;
+pub const TOOL_COUNT: usize = 56;
 
 /// Run the stdio JSON-RPC loop until stdin closes.
 pub fn serve_stdio() -> std::io::Result<()> {
@@ -700,6 +700,66 @@ pub fn tool_definitions() -> Vec<Json> {
             "passes": {"type": "integer", "minimum": 1, "maximum": 20, "default": 2, "description": "Number of evaluation passes on the same graph."}
         }), &["path"]),
     );
+    add(
+        "glaze_list_reuse_presets",
+        "List reusable material and graph presets stored in the presets folder. Returns kind, name, description, node count and file for each preset.",
+        schema(json!({
+            "dir": {"type": "string", "description": "Presets folder; defaults to GLAZE_REUSE_DIR or <library>/reuse-presets."}
+        }), &[]),
+    );
+    add(
+        "glaze_save_reuse_preset",
+        "Save a reusable preset from a project: pass a material node id to save the complete material (material preset), or one or more other node ids to save their upstream graph branch (graph preset). The preset is stored in the presets folder and can be applied to other documents.",
+        schema(json!({
+            "path": path,
+            "node": {"type": "string", "description": "Node id to save, or comma separated node ids."},
+            "nodes": {"type": "array", "items": {"type": "string"}, "description": "Node ids to save (alternative to node)."},
+            "name": {"type": "string", "description": "Preset display name."},
+            "kind": {"type": "string", "enum": ["auto", "material", "graph"], "default": "auto"},
+            "description": {"type": "string", "default": ""},
+            "dir": {"type": "string", "description": "Presets folder; defaults to GLAZE_REUSE_DIR or <library>/reuse-presets."},
+            "out": {"type": "string", "description": "Also write the portable preset file to this path."}
+        }), &["path", "name"]),
+    );
+    add(
+        "glaze_apply_reuse_preset",
+        "Apply a stored reusable preset to a project. Material presets replace the project graph by default, or are inserted as a new top layer when replace is false; graph presets are inserted as a new branch with fresh ids. Validates the result and writes the project to path or out.",
+        schema(json!({
+            "path": path,
+            "name": {"type": "string", "description": "Preset name or file slug."},
+            "replace": {"type": "boolean", "default": true, "description": "Material presets replace the graph when true and are inserted as a top layer when false."},
+            "out": {"type": "string", "description": "Output project path; defaults to path."},
+            "dir": {"type": "string", "description": "Presets folder; defaults to GLAZE_REUSE_DIR or <library>/reuse-presets."}
+        }), &["path", "name"]),
+    );
+    add(
+        "glaze_export_reuse_preset",
+        "Export a stored reusable preset to a portable .glazepreset file that can be imported on another machine or document set.",
+        schema(json!({
+            "name": {"type": "string", "description": "Preset name or file slug."},
+            "out": {"type": "string", "description": "Output preset file path."},
+            "dir": {"type": "string", "description": "Presets folder; defaults to GLAZE_REUSE_DIR or <library>/reuse-presets."}
+        }), &["name", "out"]),
+    );
+    add(
+        "glaze_import_reuse_preset",
+        "Import a .glazepreset file into the presets folder. The file is validated strictly (format, version, node types, parameters, ports, cycles).",
+        schema(json!({
+            "path": {"type": "string", "description": "Preset file (.glazepreset) to import."},
+            "dir": {"type": "string", "description": "Presets folder; defaults to GLAZE_REUSE_DIR or <library>/reuse-presets."}
+        }), &["path"]),
+    );
+    add(
+        "glaze_remove_reuse_preset",
+        "Remove a stored reusable preset from the presets folder.",
+        schema(
+            json!({
+                "name": {"type": "string", "description": "Preset name or file slug."},
+                "dir": {"type": "string", "description": "Presets folder; defaults to GLAZE_REUSE_DIR or <library>/reuse-presets."}
+            }),
+            &["name"],
+        ),
+    );
     out
 }
 
@@ -1205,6 +1265,142 @@ pub fn call_tool(name: &str, args: &Json) -> Result<Json> {
                 "passes": rows,
                 "cache_entries": inc.cached_entries()
             }))
+        }
+        "glaze_list_reuse_presets" => {
+            let dir = reuse_dir_from_args(args);
+            let presets = glaze_core::reuse::list_presets(&dir)?;
+            Ok(json!({
+                "dir": dir.display().to_string(),
+                "count": presets.len(),
+                "presets": presets
+            }))
+        }
+        "glaze_save_reuse_preset" => {
+            let path = PathBuf::from(arg_str(args, "path")?);
+            let project = load_validated(&path)?;
+            let name = arg_str(args, "name")?.to_string();
+            let description = opt_str(args, "description").unwrap_or("").to_string();
+            let mut nodes: Vec<String> = Vec::new();
+            if let Some(node) = opt_str(args, "node") {
+                for part in node.split(',') {
+                    let trimmed = part.trim();
+                    if !trimmed.is_empty() {
+                        nodes.push(trimmed.to_string());
+                    }
+                }
+            }
+            if let Some(arr) = args.get("nodes").and_then(|v| v.as_array()) {
+                for v in arr {
+                    if let Some(s) = v.as_str() {
+                        nodes.push(s.to_string());
+                    }
+                }
+            }
+            if nodes.is_empty() {
+                return Err(GlazeError::usage("give node or nodes to save as a preset"));
+            }
+            let kind_text = opt_str(args, "kind").unwrap_or("auto").to_ascii_lowercase();
+            let is_material = nodes.len() == 1
+                && project
+                    .node(&nodes[0])
+                    .map(|n| n.node_type == "material")
+                    .unwrap_or(false);
+            let kind = match kind_text.as_str() {
+                "auto" => {
+                    if is_material {
+                        glaze_core::reuse::PresetKind::Material
+                    } else {
+                        glaze_core::reuse::PresetKind::Graph
+                    }
+                }
+                _ => glaze_core::reuse::PresetKind::parse(&kind_text)?,
+            };
+            let preset = match kind {
+                glaze_core::reuse::PresetKind::Material => {
+                    if nodes.len() != 1 {
+                        return Err(GlazeError::usage(
+                            "a material preset takes exactly one material node",
+                        ));
+                    }
+                    glaze_core::reuse::extract_material_preset(
+                        &project,
+                        &nodes[0],
+                        &name,
+                        &description,
+                    )?
+                }
+                glaze_core::reuse::PresetKind::Graph => {
+                    glaze_core::reuse::extract_graph_preset(&project, &nodes, &name, &description)?
+                }
+            };
+            let dir = reuse_dir_from_args(args);
+            let stored = glaze_core::reuse::save_preset(&dir, &preset)?;
+            let extra = match opt_str(args, "out") {
+                Some(out) => {
+                    let out_path = PathBuf::from(out);
+                    if let Some(parent) = out_path.parent() {
+                        if !parent.as_os_str().is_empty() {
+                            std::fs::create_dir_all(parent).map_err(|e| {
+                                GlazeError::io(format!("cannot create '{}': {e}", parent.display()))
+                            })?;
+                        }
+                    }
+                    glaze_core::batch::write_text_atomic(
+                        &out_path,
+                        &glaze_core::reuse::preset_to_json(&preset)?,
+                    )?;
+                    Some(out_path.display().to_string())
+                }
+                None => None,
+            };
+            Ok(json!({
+                "stored": stored.display().to_string(),
+                "out": extra,
+                "dir": dir.display().to_string(),
+                "preset": glaze_core::reuse::summary_of(&preset),
+                "nodes": preset.nodes.iter().map(|n| n.id.clone()).collect::<Vec<_>>(),
+                "connections": preset.connections.len()
+            }))
+        }
+        "glaze_apply_reuse_preset" => {
+            let path = PathBuf::from(arg_str(args, "path")?);
+            let name = arg_str(args, "name")?;
+            let replace = opt_bool(args, "replace", true)?;
+            let dir = reuse_dir_from_args(args);
+            let (_, preset) = glaze_core::reuse::find_preset(&dir, name)?;
+            let mut project = load_validated(&path)?;
+            let report = glaze_core::reuse::apply_preset(&mut project, &preset, replace)?;
+            let target = match opt_str(args, "out") {
+                Some(out) => PathBuf::from(out),
+                None => path.clone(),
+            };
+            save_project(&target, &project)?;
+            Ok(json!({
+                "out": target.display().to_string(),
+                "report": report
+            }))
+        }
+        "glaze_export_reuse_preset" => {
+            let name = arg_str(args, "name")?;
+            let out = PathBuf::from(arg_str(args, "out")?);
+            let dir = reuse_dir_from_args(args);
+            let written = glaze_core::reuse::export_preset_file(&dir, name, &out)?;
+            Ok(json!({"out": written.display().to_string()}))
+        }
+        "glaze_import_reuse_preset" => {
+            let path = PathBuf::from(arg_str(args, "path")?);
+            let dir = reuse_dir_from_args(args);
+            let stored = glaze_core::reuse::import_preset(&dir, &path)?;
+            Ok(json!({
+                "stored": stored.display().to_string(),
+                "dir": dir.display().to_string()
+            }))
+        }
+        "glaze_remove_reuse_preset" => {
+            let name = arg_str(args, "name")?;
+            let dir = reuse_dir_from_args(args);
+            let removed = glaze_core::reuse::remove_preset(&dir, name)?;
+            Ok(json!({"removed": removed.display().to_string()}))
         }
         "glaze_list_packs" => {
             let dir = library_dir_from_args(args);
@@ -2498,6 +2694,10 @@ pub fn call_tool(name: &str, args: &Json) -> Result<Json> {
         }
         other => Err(GlazeError::usage(format!("unknown tool '{other}'"))),
     }
+}
+
+fn reuse_dir_from_args(args: &Json) -> PathBuf {
+    glaze_core::reuse::resolve_reuse_dir(opt_str(args, "dir").map(Path::new))
 }
 
 fn library_dir_from_args(args: &Json) -> PathBuf {

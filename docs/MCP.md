@@ -1,6 +1,6 @@
 # Glaze MCP server
 
-The `glaze-mcp` binary (also available as `glaze mcp`) is a Model Context Protocol server over stdio. It implements protocol revision `2024-11-05` and exposes **50 tools**.
+The `glaze-mcp` binary (also available as `glaze mcp`) is a Model Context Protocol server over stdio. It implements protocol revision `2024-11-05` and exposes **56 tools**.
 
 ## Transport and startup
 
@@ -603,6 +603,69 @@ Evaluate a project with the incremental evaluator. Run one or more passes over t
 | `path` | string (.glaze) | yes | Path to a .glaze project file. |
 | `size` | integer | no | Optional output resolution override. |
 
+### `glaze_list_reuse_presets`
+
+List reusable material and graph presets stored in the presets folder. Returns kind, name, description, node count and file for each preset.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `dir` | string | no | Presets folder; defaults to GLAZE_REUSE_DIR or <library>/reuse-presets. |
+
+### `glaze_save_reuse_preset`
+
+Save a reusable preset from a project: pass a material node id to save the complete material (material preset), or one or more other node ids to save their upstream graph branch (graph preset). The preset is stored in the presets folder and can be applied to other documents.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `description` | string | no |  Default: "". |
+| `dir` | string | no | Presets folder; defaults to GLAZE_REUSE_DIR or <library>/reuse-presets. |
+| `kind` | string | no |  Values: auto, material, graph. |
+| `name` | string | yes | Preset display name. |
+| `node` | string | no | Node id to save, or comma separated node ids. |
+| `nodes` | array | no | Node ids to save (alternative to node). |
+| `out` | string | no | Also write the portable preset file to this path. |
+| `path` | string (.glaze) | yes | Path to a .glaze project file. |
+
+### `glaze_apply_reuse_preset`
+
+Apply a stored reusable preset to a project. Material presets replace the project graph by default, or are inserted as a new top layer when replace is false; graph presets are inserted as a new branch with fresh ids. Validates the result and writes the project to path or out.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `dir` | string | no | Presets folder; defaults to GLAZE_REUSE_DIR or <library>/reuse-presets. |
+| `name` | string | yes | Preset name or file slug. |
+| `out` | string | no | Output project path; defaults to path. |
+| `path` | string (.glaze) | yes | Path to a .glaze project file. |
+| `replace` | boolean | no | Material presets replace the graph when true and are inserted as a top layer when false. Default: true. |
+
+### `glaze_export_reuse_preset`
+
+Export a stored reusable preset to a portable .glazepreset file that can be imported on another machine or document set.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `dir` | string | no | Presets folder; defaults to GLAZE_REUSE_DIR or <library>/reuse-presets. |
+| `name` | string | yes | Preset name or file slug. |
+| `out` | string | yes | Output preset file path. |
+
+### `glaze_import_reuse_preset`
+
+Import a .glazepreset file into the presets folder. The file is validated strictly (format, version, node types, parameters, ports, cycles).
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `dir` | string | no | Presets folder; defaults to GLAZE_REUSE_DIR or <library>/reuse-presets. |
+| `path` | string (.glaze) | yes | Preset file (.glazepreset) to import. |
+
+### `glaze_remove_reuse_preset`
+
+Remove a stored reusable preset from the presets folder.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `dir` | string | no | Presets folder; defaults to GLAZE_REUSE_DIR or <library>/reuse-presets. |
+| `name` | string | yes | Preset name or file slug. |
+
 ## Graph editing behaviour
 
 - `glaze_add_node`, `glaze_connect` and `glaze_remove_node` save the project and return `{valid, errors}`. Adds and connects that would make the graph structurally invalid (unknown node type, duplicate id, missing port, type mismatch, cycle, missing required input) are rejected with `isError: true` and the file is not changed.
@@ -640,4 +703,4 @@ Evaluate a project with the incremental evaluator. Run one or more passes over t
 - A single server process handles one request at a time in arrival order.
 - Node reference for tool responses: see `docs/NODES.md` (generated from the same registry).
 
-<!-- Generated with `glaze mcp-docs` (88 node types, 50 tools). -->
+<!-- Generated with `glaze mcp-docs` (91 node types, 56 tools). -->

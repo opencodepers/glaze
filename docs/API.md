@@ -197,3 +197,14 @@ Add `glaze-core = "1.1"` and `glaze-render = "1.1"` as path or git dependencies 
 - `glaze_mcp`: `TOOL_COUNT` is 50; new tools `glaze_export_mesh`, `glaze_animate`, `glaze_library`, `glaze_batch`.
 
 See [ANIMATION.md](ANIMATION.md), [LIBRARY.md](LIBRARY.md), [BATCH.md](BATCH.md) and [EXPORT.md](EXPORT.md).
+
+## v1.8.0 additions
+
+- `glaze_core::reuse`: `ReusePreset`, `PresetKind::{Material, Graph}`, `PresetSummary`, `ApplyReport`, `validate_preset`, `extract_material_preset`, `extract_graph_preset`, `apply_preset`, `preset_slug`, `resolve_reuse_dir`, `parse_preset_str`, `preset_to_json`, `load_preset_file`, `save_preset`, `list_presets`, `find_preset`, `remove_preset`, `import_preset`, `export_preset_file`, `apply_preset_to_file`. The file format is `glaze-preset` v1 with extension `.glazepreset`.
+- `glaze_core::nodes`: new built-in nodes `curve_gradient`, `shape_path`, `spline_warp`; `tile_sampler` extended with `repeat_x`/`repeat_y` up to 16 and `stagger` (91 built-in nodes).
+- `glaze_core::eval`: spline helpers `spline_polyline`, `wrapped_segments`, `point_along_polyline`, `nearest_on_polyline`; evaluation arms for the three new nodes and the staggered `tile_sampler`.
+- `glaze_core::color::sample_curve`: shared piecewise curve sampling used by `curve_gradient` and the editor curve panel.
+- `glaze_mcp`: `TOOL_COUNT` is 56; new tools `glaze_list_reuse_presets`, `glaze_save_reuse_preset`, `glaze_apply_reuse_preset`, `glaze_export_reuse_preset`, `glaze_import_reuse_preset`, `glaze_remove_reuse_preset`.
+- `glaze_app::AppView::{Curves, Presets}` drive the new editor views (`--view curves`, `--view presets`); `show_2d_maps` and `maps_tiled` control the 2D map grid shown beside the 3D preview.
+
+See [REUSE.md](REUSE.md) and [NODES.md](NODES.md).

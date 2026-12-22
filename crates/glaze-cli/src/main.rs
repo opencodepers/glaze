@@ -29,6 +29,7 @@ use glaze_core::plugins::{
     PluginSpec,
 };
 use glaze_core::presets::{load_preset, starter_project, PRESETS};
+use glaze_core::reuse::{self, PresetKind};
 use glaze_core::tile::{all_seamless, tile_check_maps};
 use glaze_render::mesh::{export_mesh_gltf, export_mesh_obj, MeshExportReport};
 use glaze_render::{Preview3dSettings, PreviewEnvironment, PreviewMesh};
@@ -100,6 +101,8 @@ enum Command {
     Channels(ChannelsArgs),
     /// One-click engine preset export: unity, unreal or gltf with base colour, normal and packed ORM (1024/2048/4096)
     Preset(PresetArgs),
+    /// Save, list, apply, export and import reusable material and graph presets
+    Reuse(ReuseArgs),
     /// Render the channel set on a 3D mesh (sphere, plane, cube) with wgpu PBR shading and displacement
     Preview3d(Preview3dArgs),
     /// Export a displaced 3D mesh (OBJ + MTL or glTF 2.0) with its PBR material and textures
@@ -1017,6 +1020,7 @@ fn run(command: Command) -> Result<i32> {
         Command::Preview(args) => cmd_preview(args),
         Command::Channels(args) => cmd_channels(args),
         Command::Preset(args) => cmd_preset(args),
+        Command::Reuse(args) => cmd_reuse(args),
         Command::Preview3d(args) => cmd_preview3d(args),
         Command::Mesh(args) => cmd_mesh(args),
         Command::Animate(args) => cmd_animate(args),
@@ -3779,6 +3783,368 @@ fn cmd_channels(args: ChannelsArgs) -> Result<i32> {
         println!("  channels.json");
     }
     Ok(0)
+}
+
+#[derive(Args)]
+struct ReuseArgs {
+    #[command(subcommand)]
+    command: ReuseCommand,
+}
+
+#[derive(Subcommand)]
+#[command(rename_all = "kebab-case")]
+enum ReuseCommand {
+    /// Save a material node (with its upstream graph) or a node branch as a reusable preset
+    Save {
+        /// Project file (.glaze)
+        file: PathBuf,
+        /// Node id(s) to save; a material node saves a material preset, other nodes save their upstream branch
+        #[arg(long = "node", value_delimiter = ',', required = true)]
+        nodes: Vec<String>,
+        /// Preset display name
+        #[arg(long)]
+        name: String,
+        /// Preset kind: material, graph or auto (default)
+        #[arg(long, default_value = "auto")]
+        kind: String,
+        /// Optional description
+        #[arg(long, default_value = "")]
+        description: String,
+        /// Also write the portable preset file to this path
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Presets folder (default: GLAZE_REUSE_DIR or <library>/reuse-presets)
+        #[arg(long)]
+        dir: Option<PathBuf>,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// List saved reusable presets
+    List {
+        /// Presets folder (default: GLAZE_REUSE_DIR or <library>/reuse-presets)
+        #[arg(long)]
+        dir: Option<PathBuf>,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Print one saved reusable preset as JSON
+    Show {
+        /// Preset name or file slug
+        name: String,
+        /// Presets folder
+        #[arg(long)]
+        dir: Option<PathBuf>,
+        /// Print JSON (the preset file is always JSON)
+        #[arg(long)]
+        json: bool,
+    },
+    /// Apply a reusable preset to a project
+    Apply {
+        /// Preset name or file slug
+        name: String,
+        /// Project file (.glaze)
+        file: PathBuf,
+        /// Insert the material as a new top layer or the graph as a new branch instead of replacing material graphs
+        #[arg(long)]
+        insert: bool,
+        /// Write the updated project here (default: overwrite the input file)
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Presets folder
+        #[arg(long)]
+        dir: Option<PathBuf>,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Export a saved preset to a portable .glazepreset file
+    Export {
+        /// Preset name or file slug
+        name: String,
+        /// Output file path
+        #[arg(long)]
+        out: PathBuf,
+        /// Presets folder
+        #[arg(long)]
+        dir: Option<PathBuf>,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Import a .glazepreset file into the presets folder
+    Import {
+        /// Preset file (.glazepreset)
+        file: PathBuf,
+        /// Presets folder
+        #[arg(long)]
+        dir: Option<PathBuf>,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Remove a saved preset from the presets folder
+    Remove {
+        /// Preset name or file slug
+        name: String,
+        /// Presets folder
+        #[arg(long)]
+        dir: Option<PathBuf>,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+fn cmd_reuse(args: ReuseArgs) -> Result<i32> {
+    let default_dir = reuse::resolve_reuse_dir(None);
+    match args.command {
+        ReuseCommand::Save {
+            file,
+            nodes,
+            name,
+            kind,
+            description,
+            out,
+            dir: explicit,
+            json,
+        } => {
+            let store = explicit.unwrap_or(default_dir);
+            let project = load_validated(&file)?;
+            let kind_text = kind.trim().to_ascii_lowercase();
+            let is_material_node = nodes.len() == 1
+                && project
+                    .node(&nodes[0])
+                    .map(|n| n.node_type == "material")
+                    .unwrap_or(false);
+            let resolved = match kind_text.as_str() {
+                "auto" => {
+                    if is_material_node {
+                        PresetKind::Material
+                    } else {
+                        PresetKind::Graph
+                    }
+                }
+                _ => PresetKind::parse(&kind_text)?,
+            };
+            let preset = match resolved {
+                PresetKind::Material => {
+                    if nodes.len() != 1 {
+                        return Err(GlazeError::usage(
+                            "a material preset takes exactly one --node (a material node)",
+                        ));
+                    }
+                    reuse::extract_material_preset(&project, &nodes[0], &name, &description)?
+                }
+                PresetKind::Graph => {
+                    reuse::extract_graph_preset(&project, &nodes, &name, &description)?
+                }
+            };
+            let stored = reuse::save_preset(&store, &preset)?;
+            let extra = match &out {
+                Some(path) => {
+                    if let Some(parent) = path.parent() {
+                        if !parent.as_os_str().is_empty() {
+                            std::fs::create_dir_all(parent).map_err(|e| {
+                                GlazeError::io(format!("cannot create '{}': {e}", parent.display()))
+                            })?;
+                        }
+                    }
+                    glaze_core::batch::write_text_atomic(path, &reuse::preset_to_json(&preset)?)?;
+                    Some(path.display().to_string())
+                }
+                None => None,
+            };
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "stored": stored.display().to_string(),
+                        "out": extra,
+                        "dir": store.display().to_string(),
+                        "preset": reuse::summary_of(&preset),
+                        "nodes": preset.nodes.iter().map(|n| n.id.clone()).collect::<Vec<_>>(),
+                        "connections": preset.connections.len()
+                    }))
+                    .unwrap()
+                );
+            } else {
+                println!(
+                    "Saved {} preset \"{}\" ({} nodes, {} connections) to {}",
+                    preset.kind.as_str(),
+                    preset.name,
+                    preset.nodes.len(),
+                    preset.connections.len(),
+                    stored.display()
+                );
+                if let Some(path) = extra {
+                    println!("Wrote portable preset file {path}");
+                }
+            }
+            Ok(0)
+        }
+        ReuseCommand::List {
+            dir: explicit,
+            json,
+        } => {
+            let store = explicit.unwrap_or(default_dir);
+            let presets = reuse::list_presets(&store)?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "dir": store.display().to_string(),
+                        "count": presets.len(),
+                        "presets": presets
+                    }))
+                    .unwrap()
+                );
+            } else if presets.is_empty() {
+                println!("No reusable presets in {}", store.display());
+            } else {
+                println!(
+                    "{:<10} {:<24} {:>5} {:>5}  {:<28} {}",
+                    "KIND", "NAME", "NODES", "CONNS", "FILE", "DESCRIPTION"
+                );
+                for p in &presets {
+                    println!(
+                        "{:<10} {:<24} {:>5} {:>5}  {:<28} {}",
+                        p.kind.as_str(),
+                        p.name,
+                        p.nodes,
+                        p.connections,
+                        p.file,
+                        p.description
+                    );
+                }
+            }
+            Ok(0)
+        }
+        ReuseCommand::Show {
+            name,
+            dir: explicit,
+            json: _,
+        } => {
+            let store = explicit.unwrap_or(default_dir);
+            let (path, preset) = reuse::find_preset(&store, &name)?;
+            eprintln!("Preset: {} ({})", path.display(), preset.kind.as_str());
+            println!("{}", serde_json::to_string_pretty(&preset).unwrap());
+            Ok(0)
+        }
+        ReuseCommand::Apply {
+            name,
+            file,
+            insert,
+            out,
+            dir: explicit,
+            json,
+        } => {
+            let store = explicit.unwrap_or(default_dir);
+            let (_, preset) = reuse::find_preset(&store, &name)?;
+            let t0 = Instant::now();
+            let mut project = load_validated(&file)?;
+            let report = reuse::apply_preset(&mut project, &preset, !insert)?;
+            let t_apply = t0.elapsed();
+            let target = out.clone().unwrap_or_else(|| file.clone());
+            let t1 = Instant::now();
+            save_project(&target, &project)?;
+            let t_save = t1.elapsed();
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "out": target.display().to_string(),
+                        "apply_seconds": t_apply.as_secs_f64(),
+                        "save_seconds": t_save.as_secs_f64(),
+                        "report": report
+                    }))
+                    .unwrap()
+                );
+            } else {
+                println!(
+                    "Applied {} preset \"{}\" to '{}' -> {} ({} nodes, {} connections{}).",
+                    report.kind.as_str(),
+                    report.name,
+                    file.display(),
+                    target.display(),
+                    report.inserted_nodes.len(),
+                    report.inserted_connections,
+                    if report.replaced {
+                        ", replaced graph"
+                    } else {
+                        ""
+                    }
+                );
+                for warning in &report.warnings {
+                    println!("note: {warning}");
+                }
+            }
+            Ok(0)
+        }
+        ReuseCommand::Export {
+            name,
+            out,
+            dir: explicit,
+            json,
+        } => {
+            let store = explicit.unwrap_or(default_dir);
+            let written = reuse::export_preset_file(&store, &name, &out)?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "out": written.display().to_string()
+                    }))
+                    .unwrap()
+                );
+            } else {
+                println!("Exported preset to {}", written.display());
+            }
+            Ok(0)
+        }
+        ReuseCommand::Import {
+            file,
+            dir: explicit,
+            json,
+        } => {
+            let store = explicit.unwrap_or(default_dir);
+            let stored = reuse::import_preset(&store, &file)?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "stored": stored.display().to_string(),
+                        "dir": store.display().to_string()
+                    }))
+                    .unwrap()
+                );
+            } else {
+                println!("Imported preset into {}", stored.display());
+            }
+            Ok(0)
+        }
+        ReuseCommand::Remove {
+            name,
+            dir: explicit,
+            json,
+        } => {
+            let store = explicit.unwrap_or(default_dir);
+            let removed = reuse::remove_preset(&store, &name)?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "removed": removed.display().to_string()
+                    }))
+                    .unwrap()
+                );
+            } else {
+                println!("Removed preset {}", removed.display());
+            }
+            Ok(0)
+        }
+    }
 }
 
 fn cmd_preset(args: PresetArgs) -> Result<i32> {

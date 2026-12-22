@@ -92,9 +92,9 @@ fn node_library_is_complete_and_documented() {
     let (ok, out, _) = run(&["nodes", "--json"]);
     assert!(ok, "nodes --json failed");
     let doc: Value = serde_json::from_str(&out).expect("valid node JSON");
-    assert_eq!(doc["count"], 88, "node type count");
+    assert_eq!(doc["count"], 91, "node type count");
     let nodes = doc["nodes"].as_array().expect("nodes array");
-    assert_eq!(nodes.len(), 88);
+    assert_eq!(nodes.len(), 91);
     for n in nodes {
         assert!(!n["id"].as_str().unwrap_or("").is_empty());
         assert!(
@@ -176,8 +176,8 @@ fn node_library_is_complete_and_documented() {
     assert!(ok);
     assert_eq!(
         out.matches("### `glaze_").count(),
-        50,
-        "50 documented MCP tools"
+        56,
+        "56 documented MCP tools"
     );
     for tool in [
         "glaze_flatten_group",
@@ -718,7 +718,7 @@ fn plugin_commands_validate_install_list_remove_and_example() {
     let (ok, out, _) = run_env(&["nodes", "--json"], &envs);
     assert!(ok);
     let doc: Value = serde_json::from_str(&out).unwrap();
-    assert_eq!(doc["total"], 89, "88 built-in + 1 plugin node: {out}");
+    assert_eq!(doc["total"], 92, "91 built-in + 1 plugin node: {out}");
     let plugin_node = doc["nodes"]
         .as_array()
         .unwrap()

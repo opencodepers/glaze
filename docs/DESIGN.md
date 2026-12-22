@@ -74,3 +74,10 @@ Every icon in the editor is a real `@primer/octicons` 19.44.0 16px glyph from `a
 - Octicons are embedded as pre-rendered 64px white PNGs rather than parsed at runtime from SVG; the source SVGs and version are committed for audit.
 - Native file dialogs are OS-provided and do not follow Primer colours.
 - Screenshots and UI verification ran only under Xvfb with llvmpipe on Linux. macOS and Windows builds are produced by CI but were not launched here.
+
+## v1.8.0 panels
+
+- **Curves** (`AppView::Curves`): a Primer card with an interactive curve editor canvas (drag, add and remove points), Octicon buttons for Linear, Ease, S-Curve, Invert and Reset, path lists for `spline_warp`/`shape_path`, and a node selector. Uses the same tokens, control heights and focus colours as the node editor in light and dark themes.
+- **Presets** (`AppView::Presets`): Primer cards for saving a material or graph preset, the stored preset list with kind badges, and Octicon actions (open, insert, export, import, remove) with a status line.
+- **2D map set** inside the 3D preview tab: a grid of seven map thumbnails (basecolor, height, normal, roughness, metallic, AO, ORM) with a show/hide toggle and 1x1/2x2 tiling toggle, next to the 3D render. All controls use Primer buttons and Octicons; no typed glyphs or emoji.
+- New screenshots from the real app under Xvfb with llvmpipe: `curve-editor-dark.png`, `curve-editor-light.png`, `map-set-preview-dark.png`, `map-set-preview-light.png`, `presets-dark.png`, `presets-light.png` in `assets/screenshots/`.

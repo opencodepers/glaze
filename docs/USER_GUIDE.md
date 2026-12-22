@@ -269,3 +269,53 @@ Unity preset at 64 px. Manifests can be JSON or TOML and accept per-entry `prese
   can be authored in JSON. MP4 and GIF need `ffmpeg`.
 - Keep the `packs/material-library/` folder next to the binaries so the built-in library
   is found in an extracted archive.
+
+## 17. Curve nodes, tile sampler, reusable presets and 2D map preview (v1.8.0)
+
+### Curve and path nodes
+
+- **`curve_gradient`** turns an X/Y curve into a gradient. `curve` holds points as
+  `x,y;x,y;...` in 0..1, and `angle`, `repeat`, `phase` and `mode` (mirror or repeat)
+  control how the gradient tiles.
+- **`spline_warp`** bends its `image` input along a `path` (0..1 coordinates) with
+  `strength`, `radius` and `samples`.
+- **`shape_path`** places `count` shapes (`circle`, `square`, `diamond`, `triangle`,
+  `ring`) along a `path`, with `size`, `softness`, `jitter`, `rotation`, `start`, `seed`
+  and `samples`.
+- Open **Curves** in the centre tab bar (or `glaze-app --open <file> --view curves`).
+  Pick the curve parameter, drag points, double-click or use the add button to insert a
+  point, remove the selected point, or apply **Linear**, **Ease**, **S-Curve** or
+  **Invert**. Path parameters for `spline_warp` and `shape_path` are edited in the same
+  panel. Changes apply to the selected node and refresh the previews.
+
+### Tile sampler
+
+`tile_sampler` repeats its `image` input `repeat_x` by `repeat_y` times (1..16), with
+`offset_x`/`offset_y`, `stagger` (shifts odd rows sideways), `variation`, `rotate`, `flip`
+and `seed`. The sample is `examples/nodes/tile_sampler.glaze`.
+
+### Reusable presets
+
+Open **Presets** in the toolbar (or `--view presets`). Save the current project as a
+material preset or the selected node as a graph preset, then **Open material**, **Insert
+as layer**, **Insert branch**, **Export**, **Import** or **Remove**. The same operations
+are available as `glaze reuse save|list|show|apply|export|import|remove` and six MCP
+tools. Bundled examples live in `examples/presets/`. The full format is in
+[REUSE.md](REUSE.md).
+
+### 2D map preview
+
+The 3D preview tab shows the seven exported maps (basecolor, height, normal, roughness,
+metallic, AO, ORM) in a 2D grid to the left of the 3D render. Use **Hide 2D maps** to
+collapse the grid and **1x1** / **2x2** to switch tiling.
+
+## 18. v1.8.0 limits
+
+- The curve editor edits X/Y points and joins them as a polyline; spline nodes resample
+  that polyline with Catmull-Rom in the evaluator. There are no Bezier handles.
+- Reusable presets contain built-in nodes only and sit in one flat folder (`GLAZE_REUSE_DIR`
+  or `<library>/reuse-presets/`) with no tags, search or remote registry.
+- A reusable material preset does not carry a project name, resolution or preview
+  settings; the target project keeps its own.
+- Earlier limits still apply: no hardware GPU was available, macOS and Windows builds
+  are CI-built and unsigned, and `ffmpeg` is required for MP4/GIF animation output.

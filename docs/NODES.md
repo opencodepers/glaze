@@ -1,8 +1,8 @@
 # Glaze node reference
 
-Generated from the `glaze-core` node registry for Glaze v1.7.0. Do not edit by hand; run `scripts/gen-nodes-doc.sh`.
+Generated from the `glaze-core` node registry for Glaze v1.8.0. Do not edit by hand; run `scripts/gen-nodes-doc.sh`.
 
-The library has **88 node types** in eight categories. Port types are `gray` (single channel linear data) and `color` (RGB). A `gray` output can connect to a `color` input (it is promoted by replication); a `color` output cannot connect to a `gray` input.
+The library has **91 node types** in eight categories. Port types are `gray` (single channel linear data) and `color` (RGB). A `gray` output can connect to a `color` input (it is promoted by replication); a `color` output cannot connect to a `gray` input.
 
 All generators tile on the unit square. Pixel-sized parameters (blur radii, AO radius) are specified at 512 px and scaled to the render resolution.
 
@@ -751,6 +751,55 @@ Repeating grid of regular n-gon shapes with per-cell random rotation and scale v
 
 **Example:** `{"id":"hexes","type":"polygon","params":{"cols":4,"rows":4,"sides":6,"radius":0.38,"rotation":0,"softness":0.02,"variation":0.15}}`
 
+### `curve_gradient`
+
+Curve gradient: a seamless gradient along an integer lattice direction whose profile comes from an editable curve. The curve maps gradient position (x) to output value (y). Mirror mode folds the gradient into a smooth triangle so the tile stays seamless with any curve; repeat mode wraps the curve directly and is seamless when both endpoints match.
+
+**Inputs:** none
+
+**Outputs:**
+
+- `out` (`gray`) - Curve-driven gradient value.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `curve` | text | `0,0;0.25,0.12;0.5,0.5;0.75,0.88;1,1` | text | Curve control points as x,y pairs in 0..1 separated by semicolons. |
+| `angle` | float | 0 | 0..=360 | Direction in degrees. It is rounded to the nearest lattice direction for the chosen repeat. |
+| `repeat` | int | 1 | 1..=16 | Number of full gradient cycles across the tile. |
+| `phase` | float | 0 | 0..=1 | Phase offset in cycles. |
+| `mode` | enum | mirror | mirror, repeat | How the curve is applied: mirror folds the gradient into a triangle, repeat wraps it. |
+
+**Example:** `{"id":"ramp","type":"curve_gradient","params":{"curve":"0,0;0.25,0.12;0.5,0.5;0.75,0.88;1,1","angle":0,"repeat":1,"mode":"mirror"}}`
+
+### `shape_path`
+
+Shape path: places evenly spaced copies of a circle, square, diamond or star along a smooth periodic Catmull-Rom spline path. Shapes wrap across the tile edges and can be jittered in position, size and rotation.
+
+**Inputs:** none
+
+**Outputs:**
+
+- `out` (`gray`) - Shape mask, 1 inside a shape.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `path` | text | `0.10,0.50;0.35,0.18;0.66,0.80;0.90,0.42` | text | Path control points as x,y pairs separated by semicolons (at least two points). |
+| `shape` | enum | circle | circle, square, diamond, star | Shape placed along the path. |
+| `count` | int | 8 | 1..=64 | Number of shapes placed along the path. |
+| `size` | float | 0.09 | 0.02..=0.5 | Shape radius in tile units. |
+| `softness` | float | 0.02 | 0.001..=0.25 | Edge softness in tile units. |
+| `jitter` | float | 0 | 0..=1 | Random position, size and rotation jitter per shape. |
+| `rotation` | float | 0 | 0..=360 | Base shape rotation in degrees. |
+| `start` | float | 0 | 0..=1 | Start position along the path as a fraction of the path length. |
+| `seed` | int | 1 | 0..=1000000 | Seed for per-shape jitter. |
+| `samples` | int | 96 | 8..=256 | Polyline samples used to approximate the path. |
+
+**Example:** `{"id":"beads","type":"shape_path","params":{"path":"0.10,0.50;0.35,0.18;0.66,0.80;0.90,0.42","shape":"circle","count":8,"size":0.09,"jitter":0.2}}`
+
 ## Masks
 
 ### `curve_remap`
@@ -1395,11 +1444,11 @@ Displaces a grayscale image along one direction by an amount taken from a graysc
 
 ### `tile_sampler`
 
-Repeats a tileable colour image over a grid and randomly rotates, flips and shifts each copy. Because every transform is a wrap-preserving symmetry of the tile, the result stays seamless.
+Repeats a tileable colour or grayscale image over a grid and optionally rotates, flips, shifts and staggers copies. Offsets move the source tile inside each copy; stagger shifts every other row for brick-like repetition. Every transform is a wrap-preserving symmetry of the tile, so the result stays seamless.
 
 **Inputs:**
 
-- `image` (`color`) - Tileable colour image to repeat.
+- `image` (`color`) - Tileable colour or grayscale image to repeat.
 
 **Outputs:**
 
@@ -1409,14 +1458,40 @@ Repeats a tileable colour image over a grid and randomly rotates, flips and shif
 
 | Name | Type | Default | Range / values | Description |
 |---|---|---|---|---|
-| `repeat_x` | int | 2 | 1..=8 | Copies across. |
-| `repeat_y` | int | 2 | 1..=8 | Copies down. |
+| `repeat_x` | int | 2 | 1..=16 | Copies across. |
+| `repeat_y` | int | 2 | 1..=16 | Copies down. |
 | `offset_x` | float | 0 | 0..=1 | Shared offset of the source tile. |
 | `offset_y` | float | 0 | 0..=1 | Shared offset of the source tile. |
+| `stagger` | float | 0 | 0..=1 | Row offset: shifts every other row by this fraction of one copy. |
 | `variation` | float | 0.2 | 0..=1 | Per-copy brightness and hue variation. |
 | `rotate` | bool | true | true or false | Allow random 90 degree rotations. |
 | `flip` | bool | true | true or false | Allow random mirroring. |
 | `seed` | int | 1 | 0..=1000000 | Seed for per-copy variation. |
+
+**Example:** `{"id":"tiled","type":"tile_sampler","params":{"repeat_x":2,"repeat_y":2,"offset_x":0.0,"offset_y":0.0,"stagger":0.5,"variation":0.2}}`
+
+### `spline_warp`
+
+Spline warp: pulls a grayscale image toward a periodic Catmull-Rom spline path. Pixels near the path move toward it, the pull fades smoothly to zero at the falloff radius, and sampling wraps, so patterns bend along a curve while staying seamless.
+
+**Inputs:**
+
+- `image` (`gray`) - Image to warp.
+
+**Outputs:**
+
+- `out` (`gray`) - Image warped along the path.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `path` | text | `0.10,0.50;0.35,0.18;0.66,0.80;0.90,0.42` | text | Warp path control points as x,y pairs separated by semicolons (at least two points). |
+| `strength` | float | 0.12 | 0..=0.5 | Maximum displacement toward the path in tile units. |
+| `radius` | float | 0.2 | 0.02..=0.5 | Distance from the path where the pull fades to zero. |
+| `samples` | int | 96 | 8..=256 | Polyline samples used to approximate the path. |
+
+**Example:** `{"id":"bent_stripes","type":"spline_warp","params":{"path":"0.10,0.50;0.35,0.18;0.66,0.80;0.90,0.42","strength":0.12,"radius":0.2}}`
 
 ### `transform`
 
@@ -1913,7 +1988,9 @@ Delivered Designer-style nodes in this library: `curve`, `warp` and `warp_color`
 
 Closed in v1.7.0: `spline` and `polygon` cover curve-stroke and regular-polygon shape primitives; `fx_map` covers FX-Map-style iterated transforms; `normal_to_height`, `thickness` and `bent_normals` cover the core PBR utility gaps alongside the existing `curvature` and `ambient_occlusion` nodes.
 
-Remaining gaps after v1.7.0 (open, not stubs):
+Closed in v1.8.0: `curve_gradient`, `shape_path` and `spline_warp` cover curve-driven gradients, shape placement along a path and spline warps, with an editable curve editor in the editor; `tile_sampler` repeats and offsets patterns inside the graph.
+
+Remaining gaps after v1.8.0 (open, not stubs):
 
 - Full arbitrary graph iterators (nested repeat/while FX-Map graphs) and the complete Designer shape-primitive library beyond `spline`, `polygon`, `shape_curve` and the scatter nodes.
 - Ambient occlusion from arbitrary 3D meshes and mesh-aware baking; the built-in PBR utilities operate on 2D height and normal maps.
@@ -1947,4 +2024,4 @@ Seamless checker-style tile height and mask. Composes the built-in tiles generat
 | `bevel` | float | 0.06 | 0.01..=0.25 | Bevel width from the mortar edge to the tile top. |
 | `variation` | float | 0.25 | 0..=0.8 | Per-tile height variation. |
 
-Generated from the active registry for Glaze v1.7.0.
+Generated from the active registry for Glaze v1.8.0.

@@ -50,6 +50,7 @@ pub mod noise;
 pub mod packs;
 pub mod plugins;
 pub mod presets;
+pub mod reuse;
 pub mod tile;
 
 /// Glaze version.
@@ -89,3 +90,10 @@ pub use interchange::{
 };
 pub use layers::LAYER_BLEND_MODES;
 pub use nodes::{node_count, node_spec, node_specs, NodeSpec};
+pub use reuse::{
+    apply_preset, apply_preset_to_file, export_preset_file, extract_graph_preset,
+    extract_material_preset, find_preset, import_preset, list_presets, load_preset_file,
+    parse_preset_str, preset_slug, preset_to_json, remove_preset, resolve_reuse_dir, save_preset,
+    summary_of, validate_preset, ApplyReport, PresetKind, PresetSummary, ReusePreset, REUSE_DIR,
+    REUSE_EXTENSION, REUSE_FORMAT, REUSE_VERSION,
+};

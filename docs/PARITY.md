@@ -1,6 +1,6 @@
 # Parity matrix
 
-This matrix compares Glaze 1.7.0 with established material authoring tools using **published documentation only**. `Documented` means the linked official documentation describes the capability (with the scope in the cell). `Unknown` means this review did not verify the capability in published documentation; it is **not** a claim that the tool lacks it. No speed comparison is made, and no performance numbers for other tools are reproduced.
+This matrix compares Glaze 1.8.0 with established material authoring tools using **published documentation only**. `Documented` means the linked official documentation describes the capability (with the scope in the cell). `Unknown` means this review did not verify the capability in published documentation; it is **not** a claim that the tool lacks it. No speed comparison is made, and no performance numbers for other tools are reproduced.
 
 Sources reviewed (official documentation entry points, December 2026):
 
@@ -13,9 +13,9 @@ Glaze claims are backed by this repository's docs, tests and fixtures.
 
 ## Feature matrix
 
-| Capability | Glaze 1.7.0 | Blender | Substance 3D Designer | Material Maker | ArmorPaint |
+| Capability | Glaze 1.8.0 | Blender | Substance 3D Designer | Material Maker | ArmorPaint |
 |---|---|---|---|---|---|
-| Node-graph procedural material authoring | Documented — 88 built-in tileable nodes in eight categories ([NODES.md](NODES.md)), including spline, polygon, FX-Map-style iteration, normal-to-height, thickness and bent normal utilities | Documented (shader node editor) | Documented (node graphs) | Documented (node-based PBR materials) | Unknown |
+| Node-graph procedural material authoring | Documented — 91 built-in tileable nodes in eight categories ([NODES.md](NODES.md)), including spline, polygon, FX-Map-style iteration, normal-to-height, thickness and bent normal utilities, curve gradients, spline warps, shape paths and a tile sampler | Documented (shader node editor) | Documented (node graphs) | Documented (node-based PBR materials) | Unknown |
 | Tileable / seamless map generation | Documented (`tile-check`, seamless eval) | Documented (procedural shader nodes; baking) | Documented (procedural graphs) | Documented (tileable textures) | Unknown |
 | PBR map outputs (basecolour, height, normal, roughness, metallic, AO, ORM) | Documented ([FORMAT.md](FORMAT.md)) | Documented (shader/bake outputs) | Documented (PBR map export) | Documented (PBR maps) | Unknown |
 | 8/16-bit PNG plus EXR/TIFF export | Documented ([EXPORT.md](EXPORT.md)) | Documented (render/bake formats) | Unknown | Unknown | Unknown |

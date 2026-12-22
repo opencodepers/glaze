@@ -23,7 +23,7 @@ use glaze_core::batch::{
     self, BatchJob, BatchJobFile, BatchJobStatus, BatchProgress, BatchReport, BatchRunOptions,
 };
 use glaze_core::builtin_library;
-use glaze_core::color::{parse_hex, to_hex};
+use glaze_core::color::{parse_hex, sample_curve, to_hex};
 use glaze_core::eval::{evaluate_auto, EvalStats, IncrementalEvaluator};
 use glaze_core::export::{normal_for_convention, NormalConvention};
 use glaze_core::graph::{load_project, save_project, Node, PortRef, Project};
@@ -39,6 +39,7 @@ use glaze_core::plugins::{
     active_registry, default_plugins_dir, set_active_registry, NodeLookup, PluginRegistry,
 };
 use glaze_core::presets::{load_preset, starter_project, PRESETS};
+use glaze_core::reuse::{self, PresetKind as ReuseKind, PresetSummary};
 use glaze_core::MAP_KEYS;
 use glaze_render::mesh::{export_mesh_gltf, export_mesh_obj};
 use glaze_render::{Preview3dSettings, PreviewEnvironment, PreviewMesh};
@@ -69,6 +70,8 @@ pub enum AppView {
     Preview3d,
     Channels,
     Timeline,
+    Curves,
+    Presets,
 }
 
 impl AppView {
@@ -91,6 +94,8 @@ impl AppView {
             "preview3d" | "preview-3d" | "3d" | "3d-preview" => Some(AppView::Preview3d),
             "channels" | "channel-set" => Some(AppView::Channels),
             "timeline" | "animate" | "animation" => Some(AppView::Timeline),
+            "curves" | "curve-editor" | "curve-graph" => Some(AppView::Curves),
+            "presets" | "reuse" => Some(AppView::Presets),
             _ => None,
         }
     }
@@ -114,6 +119,8 @@ impl AppView {
             AppView::Preview3d => "preview3d",
             AppView::Channels => "channels",
             AppView::Timeline => "timeline",
+            AppView::Curves => "curves",
+            AppView::Presets => "presets",
         }
     }
 }
@@ -184,6 +191,47 @@ struct ChannelPreview {
     explicit: bool,
 }
 
+struct MapPreview {
+    key: &'static str,
+    label: &'static str,
+    texture: egui::TextureHandle,
+}
+
+struct ReusePanelState {
+    dir: PathBuf,
+    presets: Vec<PresetSummary>,
+    message: String,
+    error: Option<String>,
+    save_name: String,
+    save_description: String,
+    save_kind: ReuseKind,
+    save_node: String,
+    refreshed: bool,
+}
+
+enum ReusePanelAction {
+    Apply { name: String, replace: bool },
+    Export { name: String },
+    Remove { name: String },
+    Import { path: PathBuf },
+}
+
+impl ReusePanelState {
+    fn new() -> Self {
+        Self {
+            dir: reuse::resolve_reuse_dir(None),
+            presets: Vec::new(),
+            message: String::new(),
+            error: None,
+            save_name: String::new(),
+            save_description: String::new(),
+            save_kind: ReuseKind::Material,
+            save_node: String::new(),
+            refreshed: false,
+        }
+    }
+}
+
 #[derive(Default)]
 struct PreviewState {
     lit: Option<egui::TextureHandle>,
@@ -195,6 +243,7 @@ struct PreviewState {
     software: bool,
     eval_res: usize,
     channels: Vec<ChannelPreview>,
+    export_maps: Vec<MapPreview>,
     inc: IncrementalEvaluator,
     stats: EvalStats,
 }
@@ -383,6 +432,12 @@ struct GlazeApp {
     preview3d: Preview3dState,
     show_3d_center: bool,
     show_timeline: bool,
+    show_curves_center: bool,
+    show_2d_maps: bool,
+    maps_tiled: bool,
+    curve_point_sel: Option<usize>,
+    show_reuse_panel: bool,
+    reuse: ReusePanelState,
     timeline_track_node: String,
     timeline_track_param: String,
     timeline_message: String,
@@ -467,6 +522,21 @@ fn default_library_source(options: &AppOptions) -> PathBuf {
         repo_examples
     } else {
         PathBuf::from(".")
+    }
+}
+
+fn example_material_path(file: &str) -> Option<PathBuf> {
+    let direct = Path::new("examples/materials").join(file);
+    if direct.exists() {
+        return Some(direct);
+    }
+    let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/materials")
+        .join(file);
+    if repo.exists() {
+        Some(repo)
+    } else {
+        None
     }
 }
 
@@ -578,6 +648,12 @@ impl GlazeApp {
             preview3d: Preview3dState::new(),
             show_3d_center: false,
             show_timeline: false,
+            show_curves_center: false,
+            show_2d_maps: true,
+            maps_tiled: false,
+            curve_point_sel: None,
+            show_reuse_panel: false,
+            reuse: ReusePanelState::new(),
             timeline_track_node: String::new(),
             timeline_track_param: String::new(),
             timeline_message: String::new(),
@@ -997,6 +1073,57 @@ impl GlazeApp {
                 self.preview3d.playing = false;
                 self.status = "Timeline: add tracks, key node parameters, scrub or play. The 3D preview plays the animation in real time.".to_string();
             }
+            AppView::Curves => {
+                if self.options.open.is_none() && self.options.preset.is_none() {
+                    if let Some(path) = example_material_path("curve_paths.glaze") {
+                        self.open_path(&path);
+                    }
+                }
+                self.show_3d_center = false;
+                self.show_timeline = false;
+                self.show_curves_center = true;
+                let pick = self
+                    .editor
+                    .selected()
+                    .filter(|id| {
+                        self.editor
+                            .project()
+                            .node(id)
+                            .map(|n| curve_editor_param(&n.node_type).is_some())
+                            .unwrap_or(false)
+                    })
+                    .map(|s| s.to_string())
+                    .or_else(|| {
+                        self.editor
+                            .project()
+                            .nodes
+                            .iter()
+                            .find(|n| n.node_type == "curve_gradient")
+                            .or_else(|| {
+                                self.editor
+                                    .project()
+                                    .nodes
+                                    .iter()
+                                    .find(|n| curve_editor_param(&n.node_type).is_some())
+                            })
+                            .map(|n| n.id.clone())
+                    });
+                if let Some(id) = pick {
+                    let _ = self.editor.select(Some(&id));
+                }
+                self.status = "Curves: drag control points in the curve editor. curve_gradient drives gradients, spline_warp bends patterns along a path and shape_path places shapes on it.".to_string();
+            }
+            AppView::Presets => {
+                if self.options.open.is_none() && self.options.preset.is_none() {
+                    if let Some(path) = example_material_path("curve_paths.glaze") {
+                        self.open_path(&path);
+                    }
+                }
+                self.show_reuse_panel = true;
+                self.reuse.refreshed = false;
+                self.refresh_reuse_presets();
+                self.status = "Presets: save a material or graph branch from this project, then open or insert it in another document.".to_string();
+            }
             AppView::Channels => {
                 self.show_3d_center = false;
                 let existing: Vec<String> = self
@@ -1414,6 +1541,41 @@ impl GlazeApp {
                     });
                 }
                 self.preview.channels = channel_thumbs;
+                let mut export_maps = Vec::new();
+                for (key, label) in [
+                    ("basecolor", "Base colour"),
+                    ("height", "Height"),
+                    ("normal", "Normal"),
+                    ("roughness", "Roughness"),
+                    ("metallic", "Metallic"),
+                    ("ao", "Ambient occlusion"),
+                    ("orm", "ORM"),
+                ] {
+                    let map_img = if key == "normal" {
+                        normal_for_convention(&ev.material, self.preview_convention)
+                    } else {
+                        ev.material
+                            .map(key)
+                            .cloned()
+                            .unwrap_or_else(|| ev.material.base_color.clone())
+                    };
+                    let tex = Self::preview_texture_from_image(
+                        ctx,
+                        &format!("glaze-export-map-{key}"),
+                        &map_img,
+                    );
+                    let static_key = MAP_KEYS
+                        .iter()
+                        .find(|k| **k == key)
+                        .copied()
+                        .unwrap_or("basecolor");
+                    export_maps.push(MapPreview {
+                        key: static_key,
+                        label,
+                        texture: tex,
+                    });
+                }
+                self.preview.export_maps = export_maps;
                 match glaze_render::render_lit_preview(
                     &ev.material,
                     self.preview_convention,
@@ -1447,6 +1609,7 @@ impl GlazeApp {
                 self.preview.tiled = None;
                 self.preview.info = None;
                 self.preview.channels.clear();
+                self.preview.export_maps.clear();
                 self.preview.eval_res = size;
                 self.preview.key = Some(key);
             }
@@ -1708,6 +1871,12 @@ impl GlazeApp {
                     self.show_packs_panel = !self.show_packs_panel;
                     if self.show_packs_panel {
                         self.refresh_packs();
+                    }
+                }
+                if primer::tab(ui, self.show_reuse_panel, "Presets", "bookmark-16").clicked() {
+                    self.show_reuse_panel = !self.show_reuse_panel;
+                    if self.show_reuse_panel {
+                        self.refresh_reuse_presets();
                     }
                 }
             });
@@ -2041,6 +2210,420 @@ impl GlazeApp {
                 }
             }
         }
+    }
+
+    fn apply_curve_points(&mut self, node_id: &str, param_name: &str, text: String) {
+        match self.editor.set_param(node_id, param_name, json!(text)) {
+            Ok(()) => {
+                self.param_text_buffers
+                    .remove(&format!("text:{node_id}:{param_name}"));
+                self.curve_drag = None;
+                self.param_drag_before = None;
+                self.status = format!("Updated {node_id}.{param_name}");
+            }
+            Err(e) => self.status = e.one_line(),
+        }
+    }
+
+    /// Editable curve / path editor for the `points`, `curve` and `path` parameters of
+    /// curve and path nodes. Control points are dragged directly; buttons add or remove
+    /// points, reset the parameter and apply curve presets.
+    #[allow(clippy::too_many_arguments)]
+    fn curve_points_editor_ui(
+        &mut self,
+        ui: &mut Ui,
+        node_id: &str,
+        param_name: &str,
+        raw: &BTreeMap<String, Json>,
+        default_text: &str,
+        is_path: bool,
+        size: f32,
+    ) {
+        let p = primer::pal(ui);
+        let text = raw
+            .get(param_name)
+            .and_then(|v| v.as_str())
+            .unwrap_or(default_text)
+            .to_string();
+        let mut pts = parse_xy_points(&text);
+        if pts.len() < 2 {
+            pts = parse_xy_points(default_text);
+        }
+        if pts.len() < 2 {
+            primer::caption(
+                ui,
+                "This parameter needs at least two x,y points to edit it here.",
+            );
+            return;
+        }
+        if is_path {
+            primer::caption(
+                ui,
+                "Drag the path control points in tile space. Patterns follow the periodic Catmull-Rom path and wrap at the tile edges.",
+            );
+        } else {
+            primer::caption(
+                ui,
+                "Drag the curve points. X is the input value, Y is the output value.",
+            );
+        }
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            if primer::small_button_icon(ui, "Add point", "plus-16")
+                .on_hover_text(if is_path {
+                    "Split the longest segment with a new control point"
+                } else {
+                    "Insert a point in the widest gap of the curve"
+                })
+                .clicked()
+            {
+                let mut best = (0usize, -1.0f32);
+                for i in 0..pts.len().saturating_sub(1) {
+                    let d = if is_path {
+                        (pts[i].0 - pts[i + 1].0).hypot(pts[i].1 - pts[i + 1].1)
+                    } else {
+                        pts[i + 1].0 - pts[i].0
+                    };
+                    if d > best.1 {
+                        best = (i, d);
+                    }
+                }
+                let i = best.0;
+                if is_path {
+                    let mid = (
+                        (pts[i].0 + pts[i + 1].0) * 0.5,
+                        (pts[i].1 + pts[i + 1].1) * 0.5,
+                    );
+                    pts.insert(i + 1, mid);
+                } else {
+                    let xm = (pts[i].0 + pts[i + 1].0) * 0.5;
+                    let curve_pts: Vec<[f32; 2]> = pts.iter().map(|(x, y)| [*x, *y]).collect();
+                    let ym = sample_curve(&curve_pts, xm);
+                    pts.insert(i + 1, (xm, ym));
+                }
+                self.curve_point_sel = Some(i + 1);
+                self.apply_curve_points(node_id, param_name, encode_xy_points(&pts));
+            }
+            if pts.len() > 2
+                && primer::small_button_icon(ui, "Remove point", "trash-16")
+                    .on_hover_text("Remove the selected control point")
+                    .clicked()
+            {
+                let mut idx = self
+                    .curve_point_sel
+                    .unwrap_or(pts.len().saturating_sub(2))
+                    .min(pts.len() - 1);
+                if !is_path {
+                    if idx == 0 {
+                        idx = 1;
+                    } else if idx + 1 == pts.len() {
+                        idx = pts.len() - 2;
+                    }
+                }
+                pts.remove(idx);
+                self.curve_point_sel = Some(idx.min(pts.len() - 1));
+                self.apply_curve_points(node_id, param_name, encode_xy_points(&pts));
+            }
+            if primer::small_button_icon(ui, "Reset", "sync-16")
+                .on_hover_text("Reset to the default points")
+                .clicked()
+            {
+                pts = parse_xy_points(default_text);
+                self.curve_point_sel = None;
+                self.apply_curve_points(node_id, param_name, default_text.to_string());
+            }
+            if !is_path {
+                for (label, preset_text) in [
+                    ("Linear", "0,0;1,1"),
+                    ("Ease", "0,0;0.5,0.5;1,1"),
+                    ("S-Curve", "0,0;0.25,0.08;0.75,0.92;1,1"),
+                    ("Invert", "0,1;1,0"),
+                ] {
+                    if primer::small_button(ui, label)
+                        .on_hover_text(format!("Replace the curve with {label}"))
+                        .clicked()
+                    {
+                        pts = parse_xy_points(preset_text);
+                        self.curve_point_sel = None;
+                        self.apply_curve_points(node_id, param_name, preset_text.to_string());
+                    }
+                }
+            }
+        });
+        ui.add_space(4.0);
+        let (resp, painter) =
+            ui.allocate_painter(egui::vec2(size, size), egui::Sense::click_and_drag());
+        let rect = resp.rect;
+        painter.rect_filled(rect, 6.0, p.bg_muted);
+        painter.rect_stroke(rect, 6.0, egui::Stroke::new(1.0_f32, p.border_muted));
+        for i in 1..8 {
+            let f = i as f32 / 8.0;
+            let x = rect.left() + rect.width() * f;
+            let y = rect.top() + rect.height() * f;
+            painter.line_segment(
+                [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
+                egui::Stroke::new(1.0_f32, p.border_muted),
+            );
+            painter.line_segment(
+                [egui::pos2(rect.left(), y), egui::pos2(rect.right(), y)],
+                egui::Stroke::new(1.0_f32, p.border_muted),
+            );
+        }
+        let to_screen = |x: f32, y: f32| {
+            let yy = if is_path { y } else { 1.0 - y };
+            egui::pos2(
+                rect.left() + x.clamp(0.0, 1.0) * rect.width(),
+                rect.top() + yy.clamp(0.0, 1.0) * rect.height(),
+            )
+        };
+        if !is_path {
+            for pair in pts.windows(2) {
+                painter.line_segment(
+                    [
+                        to_screen(pair[0].0, pair[0].1),
+                        to_screen(pair[1].0, pair[1].1),
+                    ],
+                    egui::Stroke::new(1.0_f32, p.border_default),
+                );
+            }
+        }
+        let line_pts: Vec<(f32, f32)> = if is_path {
+            sample_editor_path(&pts)
+        } else {
+            let cpts: Vec<[f32; 2]> = pts.iter().map(|(x, y)| [*x, *y]).collect();
+            (0..=64)
+                .map(|i| {
+                    let x = i as f32 / 64.0;
+                    (x, sample_curve(&cpts, x))
+                })
+                .collect()
+        };
+        for pair in line_pts.windows(2) {
+            painter.line_segment(
+                [
+                    to_screen(pair[0].0, pair[0].1),
+                    to_screen(pair[1].0, pair[1].1),
+                ],
+                egui::Stroke::new(2.5_f32, p.fg_accent),
+            );
+        }
+        for (i, (x, y)) in pts.iter().enumerate() {
+            let pos = to_screen(*x, *y);
+            let active = self.curve_drag == Some((0, i)) || self.curve_point_sel == Some(i);
+            painter.circle_filled(
+                pos,
+                if active { 6.0 } else { 4.5 },
+                if active { p.fg_accent } else { p.bg_default },
+            );
+            painter.circle_stroke(pos, 4.5, egui::Stroke::new(1.5_f32, p.fg_accent));
+        }
+        let pointer = ui.input(|i| i.pointer.interact_pos());
+        let down = ui.input(|i| i.pointer.primary_down());
+        if resp.is_pointer_button_down_on() && down {
+            if let Some(pos) = pointer {
+                if self.curve_drag.is_none() {
+                    let mut best: Option<(f32, usize)> = None;
+                    for (i, (x, y)) in pts.iter().enumerate() {
+                        let d = to_screen(*x, *y).distance(pos);
+                        if d <= 16.0 && best.map(|b| d < b.0).unwrap_or(true) {
+                            best = Some((d, i));
+                        }
+                    }
+                    if let Some((_, i)) = best {
+                        self.curve_drag = Some((0, i));
+                        self.curve_point_sel = Some(i);
+                        self.param_drag_before = Some((
+                            (format!("curvepts:{node_id}"), param_name.to_string()),
+                            self.editor.project().clone(),
+                        ));
+                    }
+                }
+                if let Some((_, idx)) = self.curve_drag {
+                    let px = ((pos.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
+                    let py = ((pos.y - rect.top()) / rect.height()).clamp(0.0, 1.0);
+                    let (mut nx, mut ny) = if is_path { (px, py) } else { (px, 1.0 - py) };
+                    if !is_path {
+                        if idx == 0 {
+                            nx = 0.0;
+                        } else if idx + 1 == pts.len() {
+                            nx = 1.0;
+                        } else {
+                            let lo = pts[idx - 1].0 + 0.01;
+                            let hi = pts[idx + 1].0 - 0.01;
+                            if hi > lo {
+                                nx = nx.clamp(lo, hi);
+                            }
+                        }
+                    }
+                    nx = (nx * 1000.0).round() / 1000.0;
+                    ny = (ny * 1000.0).round() / 1000.0;
+                    if let Some(pt) = pts.get_mut(idx) {
+                        if (pt.0 - nx).abs() > 0.0005 || (pt.1 - ny).abs() > 0.0005 {
+                            *pt = (nx, ny);
+                            let _ = self.editor.set_param_live(
+                                node_id,
+                                param_name,
+                                json!(encode_xy_points(&pts)),
+                            );
+                            self.param_text_buffers
+                                .remove(&format!("text:{node_id}:{param_name}"));
+                        }
+                    }
+                }
+            }
+        } else if self.curve_drag.take().is_some() {
+            if let Some((key, before)) = self.param_drag_before.take() {
+                if key.0 == format!("curvepts:{node_id}") && key.1 == param_name {
+                    self.editor.commit_snapshot(before);
+                    self.status = format!("Edited {node_id}.{param_name}");
+                }
+            }
+        }
+    }
+
+    fn curves_center_ui(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        let p = primer::pal(ui);
+        let project = self.editor.project().clone();
+        let node = self
+            .editor
+            .selected()
+            .and_then(|id| project.node(id).cloned())
+            .filter(|n| curve_editor_param(&n.node_type).is_some())
+            .or_else(|| {
+                project
+                    .nodes
+                    .iter()
+                    .find(|n| n.node_type == "curve_gradient")
+                    .or_else(|| {
+                        project
+                            .nodes
+                            .iter()
+                            .find(|n| curve_editor_param(&n.node_type).is_some())
+                    })
+                    .cloned()
+            });
+        let Some(node) = node else {
+            primer::muted(
+                ui,
+                "Add a curve_gradient, spline_warp or shape_path node to edit its curve or path here.",
+            );
+            return;
+        };
+        let (param_name, is_path) = curve_editor_param(&node.node_type).unwrap();
+        let spec = node_spec(&node.node_type).unwrap();
+        let default_text = spec
+            .params
+            .iter()
+            .find(|pp| pp.name == param_name)
+            .and_then(|pp| match pp.kind {
+                ParamKind::Text { default } => Some(default),
+                _ => None,
+            })
+            .unwrap_or("");
+        let total = ui.available_width();
+        let editor_w = (total * 0.5).clamp(360.0, 560.0);
+        ui.horizontal_top(|ui| {
+            ui.vertical(|ui| {
+                ui.set_width(editor_w);
+                egui::Frame::none()
+                    .fill(p.bg_default)
+                    .stroke(egui::Stroke::new(1.0_f32, p.border_default))
+                    .rounding(egui::Rounding::same(6.0))
+                    .inner_margin(egui::Margin::same(12.0))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            let (rect, _) = ui.allocate_exact_size(
+                                egui::vec2(18.0, 18.0),
+                                egui::Sense::hover(),
+                            );
+                            primer::paint_icon(ui.painter(), rect, "pencil-16", p.fg_muted);
+                            ui.add_space(2.0);
+                            ui.label(
+                                RichText::new(if is_path {
+                                    "Path editor"
+                                } else {
+                                    "Curve editor"
+                                })
+                                .font(primer::semibold_font(primer::TEXT_MD))
+                                .color(p.fg_default),
+                            );
+                            primer::badge(
+                                ui,
+                                &format!("{}.{}", node.id, param_name),
+                                p.fg_accent,
+                                p.bg_accent_muted,
+                            );
+                            primer::badge(ui, &node.node_type, p.fg_muted, p.bg_neutral_muted);
+                        });
+                        ui.add_space(6.0);
+                        let size = (editor_w - 60.0).clamp(240.0, 440.0);
+                        self.curve_points_editor_ui(
+                            ui,
+                            &node.id,
+                            param_name,
+                            &node.params,
+                            default_text,
+                            is_path,
+                            size,
+                        );
+                    });
+            });
+            ui.add_space(8.0);
+            ui.vertical(|ui| {
+                ui.set_width((total - editor_w - 8.0).max(240.0));
+                egui::Frame::none()
+                    .fill(p.bg_default)
+                    .stroke(egui::Stroke::new(1.0_f32, p.border_default))
+                    .rounding(egui::Rounding::same(6.0))
+                    .inner_margin(egui::Margin::same(12.0))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            let (rect, _) = ui.allocate_exact_size(
+                                egui::vec2(18.0, 18.0),
+                                egui::Sense::hover(),
+                            );
+                            primer::paint_icon(ui.painter(), rect, "image-16", p.fg_muted);
+                            ui.add_space(2.0);
+                            ui.label(
+                                RichText::new("Live preview")
+                                    .font(primer::semibold_font(primer::TEXT_MD))
+                                    .color(p.fg_default),
+                            );
+                            primer::badge(
+                                ui,
+                                &format!("{} px", self.preview.eval_res.max(1)),
+                                p.fg_muted,
+                                p.bg_neutral_muted,
+                            );
+                        });
+                        ui.add_space(6.0);
+                        if let Some(tex) = &self.preview.tiled {
+                            let side = (ui.available_width() - 8.0)
+                                .min(ui.available_height() - 48.0)
+                                .clamp(160.0, 380.0);
+                            primer::card(ui)
+                                .inner_margin(egui::Margin::same(4.0))
+                                .show(ui, |ui| {
+                                    ui.add(egui::Image::new((tex.id(), egui::vec2(side, side))));
+                                });
+                        } else {
+                            primer::muted(
+                                ui,
+                                "The tiled map appears after the graph evaluates.",
+                            );
+                        }
+                        ui.add_space(4.0);
+                        primer::caption(
+                            ui,
+                            format!(
+                                "Node '{}' ({}) drives this preview; change the curve to update colour, warp and shape placement.",
+                                node.id, node.node_type
+                            ),
+                        );
+                    });
+            });
+        });
+        let _ = ctx;
     }
 
     fn settings_ui(&mut self, ui: &mut Ui, ctx: &egui::Context) {
@@ -3185,6 +3768,135 @@ impl GlazeApp {
         });
     }
 
+    // ---- UI: 2D exported map set ---------------------------------------------
+    fn export_maps_panel_ui(&mut self, ui: &mut Ui) {
+        let p = primer::pal(ui);
+        ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+            primer::paint_icon(ui.painter(), rect, "image-16", p.fg_muted);
+            ui.add_space(2.0);
+            ui.label(
+                RichText::new("Exported maps (2D)")
+                    .font(primer::semibold_font(primer::TEXT_MD))
+                    .color(p.fg_default),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if primer::tiny_icon_button(ui, "columns-16", "Hide the 2D map set")
+                    .on_hover_text("Hide the 2D map set; show it again with Show 2D maps")
+                    .clicked()
+                {
+                    self.show_2d_maps = false;
+                }
+            });
+        });
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            primer::badge(
+                ui,
+                &format!("{} maps", self.preview.export_maps.len()),
+                p.fg_accent,
+                p.bg_accent_muted,
+            );
+            primer::badge(
+                ui,
+                &format!("{} px", self.preview.eval_res.max(1)),
+                p.fg_muted,
+                p.bg_neutral_muted,
+            );
+            let conv = if self.preview_convention == NormalConvention::OpenGl {
+                "OpenGL normals"
+            } else {
+                "DirectX normals"
+            };
+            primer::badge(ui, conv, p.fg_muted, p.bg_neutral_muted);
+        });
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            primer::caption(ui, "TILING");
+            if primer::tab(ui, !self.maps_tiled, "1x1", "table-16").clicked() {
+                self.maps_tiled = false;
+            }
+            if primer::tab(ui, self.maps_tiled, "2x2", "table-16").clicked() {
+                self.maps_tiled = true;
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                primer::caption(ui, "Same maps as the export set");
+            });
+        });
+        ui.add_space(4.0);
+        if self.preview.export_maps.is_empty() {
+            primer::muted(
+                ui,
+                "The exported texture set appears here: base colour, height, normal, roughness, metallic, AO and ORM.",
+            );
+            return;
+        }
+        let gap = 8.0;
+        let cols = 2usize;
+        let tile_w = ((ui.available_width() - gap * (cols as f32 - 1.0)) / cols as f32).max(96.0);
+        let tile_h = tile_w + 26.0;
+        let maps: Vec<(String, String, egui::TextureId)> = self
+            .preview
+            .export_maps
+            .iter()
+            .map(|m| (m.key.to_string(), m.label.to_string(), m.texture.id()))
+            .collect();
+        let tiled = self.maps_tiled;
+        let res = self.preview.eval_res;
+        let uv = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
+        for row in maps.chunks(cols) {
+            ui.horizontal(|ui| {
+                for (key, label, tex) in row {
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(tile_w, tile_h),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            let (rect, resp) =
+                                ui.allocate_exact_size(egui::vec2(tile_w, tile_w), egui::Sense::hover());
+                            let rounding = egui::Rounding::same(5.0);
+                            ui.painter().rect_filled(rect, rounding, p.canvas_bg);
+                            if tiled {
+                                let hw = rect.width() * 0.5;
+                                let hh = rect.height() * 0.5;
+                                for (ix, iy) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
+                                    let cell = egui::Rect::from_min_size(
+                                        egui::pos2(rect.left() + ix * hw, rect.top() + iy * hh),
+                                        egui::vec2(hw, hh),
+                                    );
+                                    ui.painter().image(*tex, cell, uv, egui::Color32::WHITE);
+                                }
+                            } else {
+                                ui.painter().image(*tex, rect.shrink(1.0), uv, egui::Color32::WHITE);
+                            }
+                            ui.painter()
+                                .rect_stroke(rect, rounding, egui::Stroke::new(1.0_f32, p.border_muted));
+                            let _ = resp.on_hover_text(format!(
+                                "Exported map '{key}' ({label}), previewed at {} px; the export set writes it at the chosen project size.",
+                                res
+                            ));
+                            ui.add_space(2.0);
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(label.clone())
+                                        .font(primer::medium_font(primer::TEXT_SM))
+                                        .color(p.fg_default),
+                                );
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        primer::mono(ui, key.to_string(), p.fg_muted);
+                                    },
+                                );
+                            });
+                        },
+                    );
+                    ui.add_space(gap);
+                }
+            });
+            ui.add_space(6.0);
+        }
+    }
+
     // ---- UI: 3D preview viewport ---------------------------------------------
     fn preview3d_center_ui(&mut self, ui: &mut Ui) {
         let p = primer::pal(ui);
@@ -3255,6 +3967,19 @@ impl GlazeApp {
                 self.preview3d.settings.light_yaw = defaults.light_yaw;
                 self.preview3d.settings.light_pitch = defaults.light_pitch;
                 settings_changed = true;
+            }
+            let maps_label = if self.show_2d_maps {
+                "Hide 2D maps"
+            } else {
+                "Show 2D maps"
+            };
+            if primer::small_button_icon(ui, maps_label, "columns-16")
+                .on_hover_text(
+                    "Show the 2D preview of the exported texture set next to the 3D preview",
+                )
+                .clicked()
+            {
+                self.show_2d_maps = !self.show_2d_maps;
             }
         });
         ui.add_space(4.0);
@@ -3342,10 +4067,28 @@ impl GlazeApp {
         );
         ui.add_space(8.0);
         let avail = ui.available_size();
-        let side = (avail.x - 16.0).min(avail.y - 62.0).clamp(220.0, 640.0);
-        let half = ((avail.x - side) * 0.5).max(0.0);
-        ui.horizontal(|ui| {
-            ui.add_space(half);
+        let show_maps = self.show_2d_maps;
+        let maps_width = if show_maps {
+            (avail.x * 0.44).clamp(260.0, 400.0)
+        } else {
+            0.0
+        };
+        let side = (avail.x - maps_width - 24.0)
+            .min(avail.y - 62.0)
+            .clamp(200.0, 640.0);
+        ui.horizontal_top(|ui| {
+            if show_maps {
+                ui.vertical(|ui| {
+                    ui.set_width(maps_width);
+                    ui.set_max_height(avail.y - 6.0);
+                    egui::ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            self.export_maps_panel_ui(ui);
+                        });
+                });
+                ui.add_space(8.0);
+            }
             ui.vertical(|ui| {
                 let (rect, resp) =
                     ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::click_and_drag());
@@ -3687,6 +4430,35 @@ impl GlazeApp {
                 })
                 .unwrap_or("");
             self.curve_editor_ui(ui, &node_id, &node.params, default_shapes);
+        }
+        if let Some((param_name, is_path)) = curve_editor_param(&node.node_type) {
+            ui.add_space(8.0);
+            primer::subheading(
+                ui,
+                if is_path {
+                    "Path editor"
+                } else {
+                    "Curve editor"
+                },
+            );
+            let default_text = spec
+                .params
+                .iter()
+                .find(|param| param.name == param_name)
+                .and_then(|param| match param.kind {
+                    ParamKind::Text { default } => Some(default),
+                    _ => None,
+                })
+                .unwrap_or("");
+            self.curve_points_editor_ui(
+                ui,
+                &node_id,
+                param_name,
+                &node.params,
+                default_text,
+                is_path,
+                264.0,
+            );
         }
 
         // Connections.
@@ -4762,6 +5534,494 @@ impl GlazeApp {
     }
 
     // ---- UI: packs panel -----------------------------------------------------
+    fn refresh_reuse_presets(&mut self) {
+        self.reuse.dir = reuse::resolve_reuse_dir(None);
+        match reuse::list_presets(&self.reuse.dir) {
+            Ok(list) => {
+                self.reuse.presets = list;
+                self.reuse.error = None;
+            }
+            Err(e) => {
+                self.reuse.presets.clear();
+                self.reuse.error = Some(e.one_line());
+            }
+        }
+        self.reuse.refreshed = true;
+        let project = self.editor.project().clone();
+        let selected = self.editor.selected().map(|s| s.to_string());
+        let ok = project.nodes.iter().any(|n| {
+            n.id == self.reuse.save_node
+                && match self.reuse.save_kind {
+                    ReuseKind::Material => n.node_type == "material",
+                    ReuseKind::Graph => n.node_type != "material",
+                }
+        });
+        if !ok {
+            self.reuse.save_node = match self.reuse.save_kind {
+                ReuseKind::Material => project
+                    .nodes
+                    .iter()
+                    .find(|n| n.node_type == "material")
+                    .map(|n| n.id.clone()),
+                ReuseKind::Graph => selected
+                    .filter(|id| {
+                        project
+                            .node(id)
+                            .map(|n| n.node_type != "material")
+                            .unwrap_or(false)
+                    })
+                    .or_else(|| {
+                        project
+                            .nodes
+                            .iter()
+                            .rev()
+                            .find(|n| n.node_type != "material")
+                            .map(|n| n.id.clone())
+                    }),
+            }
+            .unwrap_or_default();
+        }
+    }
+
+    fn reuse_panel_ui(&mut self, ui: &mut Ui, _ctx: &egui::Context) {
+        let p = primer::pal(ui);
+        let mut refresh = false;
+        let mut save_now = false;
+        let mut action: Option<ReusePanelAction> = None;
+        ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+            primer::paint_icon(ui.painter(), rect, "bookmark-16", p.fg_muted);
+            ui.add_space(2.0);
+            ui.label(
+                RichText::new("Presets")
+                    .font(primer::semibold_font(primer::TEXT_MD))
+                    .color(p.fg_default),
+            );
+            primer::badge(
+                ui,
+                &format!("{} saved", self.reuse.presets.len()),
+                p.fg_accent,
+                p.bg_accent_muted,
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if primer::tiny_icon_button(ui, "x-16", "Close Presets").clicked() {
+                    self.show_reuse_panel = false;
+                }
+                if primer::small_button_icon(ui, "Refresh", "sync-16").clicked() {
+                    refresh = true;
+                }
+            });
+        });
+        ui.add_space(2.0);
+        primer::caption(
+            ui,
+            "Material and graph presets save a graph once and reuse it in any document. Stored as portable .glazepreset files.",
+        );
+        primer::caption(ui, format!("Folder: {}", self.reuse.dir.display()));
+        if let Some(err) = &self.reuse.error {
+            ui.add_space(4.0);
+            primer::notice(ui, primer::NoticeKind::Danger, err);
+        }
+        if !self.reuse.message.is_empty() {
+            ui.add_space(4.0);
+            primer::notice(ui, primer::NoticeKind::Success, &self.reuse.message);
+        }
+        ui.add_space(6.0);
+        let project = self.editor.project().clone();
+        primer::card(ui)
+            .inner_margin(egui::Margin::same(10.0))
+            .show(ui, |ui| {
+                primer::subheading(ui, "Save from this project");
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Name").small().color(p.fg_muted));
+                    primer::text_edit(ui, &mut self.reuse.save_name, "e.g. Tiled ramp", 170.0);
+                    ui.label(RichText::new("Notes").small().color(p.fg_muted));
+                    primer::text_edit(
+                        ui,
+                        &mut self.reuse.save_description,
+                        "Optional description",
+                        180.0,
+                    );
+                });
+                ui.add_space(2.0);
+                ui.horizontal(|ui| {
+                    primer::caption(ui, "KIND");
+                    if primer::tab(
+                        ui,
+                        self.reuse.save_kind == ReuseKind::Material,
+                        "Material",
+                        "paintbrush-16",
+                    )
+                    .clicked()
+                        && self.reuse.save_kind != ReuseKind::Material
+                    {
+                        self.reuse.save_kind = ReuseKind::Material;
+                        self.reuse.save_node.clear();
+                    }
+                    if primer::tab(
+                        ui,
+                        self.reuse.save_kind == ReuseKind::Graph,
+                        "Graph branch",
+                        "workflow-16",
+                    )
+                    .clicked()
+                        && self.reuse.save_kind != ReuseKind::Graph
+                    {
+                        self.reuse.save_kind = ReuseKind::Graph;
+                        self.reuse.save_node.clear();
+                    }
+                });
+                let candidates: Vec<(String, String)> = project
+                    .nodes
+                    .iter()
+                    .filter(|n| match self.reuse.save_kind {
+                        ReuseKind::Material => n.node_type == "material",
+                        ReuseKind::Graph => n.node_type != "material",
+                    })
+                    .map(|n| (n.id.clone(), format!("{} ({})", n.id, n.node_type)))
+                    .collect();
+                if candidates.is_empty() {
+                    primer::muted(
+                        ui,
+                        if self.reuse.save_kind == ReuseKind::Material {
+                            "This project has no material node to save."
+                        } else {
+                            "This project has no non-material node to save as a graph branch."
+                        },
+                    );
+                } else {
+                    if !candidates.iter().any(|(id, _)| id == &self.reuse.save_node) {
+                        self.reuse.save_node =
+                            candidates.last().map(|c| c.0.clone()).unwrap_or_default();
+                    }
+                    ui.add_space(2.0);
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Node").small().color(p.fg_muted));
+                        let selected_label = candidates
+                            .iter()
+                            .find(|(id, _)| id == &self.reuse.save_node)
+                            .map(|c| c.1.clone())
+                            .unwrap_or_default();
+                        egui::ComboBox::from_id_salt("reuse-save-node")
+                            .selected_text(selected_label)
+                            .width(210.0)
+                            .show_ui(ui, |ui| {
+                                for (id, label) in &candidates {
+                                    ui.selectable_value(&mut self.reuse.save_node, id.clone(), label);
+                                }
+                            });
+                        let can_save =
+                            !self.reuse.save_name.trim().is_empty() && !self.reuse.save_node.is_empty();
+                        if primer::primary_button_enabled(
+                            ui,
+                            can_save,
+                            "Save preset",
+                            Some("bookmark-16"),
+                        )
+                        .clicked()
+                        {
+                            save_now = true;
+                        }
+                    });
+                    primer::caption(
+                        ui,
+                        match self.reuse.save_kind {
+                            ReuseKind::Material => {
+                                "Saves the material node and every node upstream of it as a reusable material preset."
+                            }
+                            ReuseKind::Graph => {
+                                "Saves the chosen node and its upstream nodes as a reusable graph branch (no material node)."
+                            }
+                        },
+                    );
+                }
+            });
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            primer::subheading(ui, "Saved presets");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if primer::small_button_icon(ui, "Import file...", "upload-16")
+                    .on_hover_text("Import a .glazepreset file into the presets folder")
+                    .clicked()
+                {
+                    if let Some(path) = rfd::FileDialog::new()
+                        .set_title("Import Glaze preset")
+                        .add_filter("Glaze preset", &["glazepreset", "json"])
+                        .pick_file()
+                    {
+                        action = Some(ReusePanelAction::Import { path });
+                    }
+                }
+            });
+        });
+        ui.add_space(2.0);
+        if self.reuse.presets.is_empty() {
+            primer::muted(
+                ui,
+                "No saved presets yet. Save the current material or a graph branch above, or import a .glazepreset file.",
+            );
+        }
+        for summary in self.reuse.presets.clone() {
+            let invalid = summary.description.starts_with("invalid preset:");
+            primer::card(ui)
+                .inner_margin(egui::Margin::same(8.0))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        let (fg, bg) = match summary.kind {
+                            ReuseKind::Material => (p.fg_accent, p.bg_accent_muted),
+                            ReuseKind::Graph => (p.fg_success, p.bg_success_muted),
+                        };
+                        primer::badge(
+                            ui,
+                            if summary.kind == ReuseKind::Material {
+                                "Material"
+                            } else {
+                                "Graph"
+                            },
+                            fg,
+                            bg,
+                        );
+                        ui.label(
+                            RichText::new(&summary.name)
+                                .font(primer::semibold_font(primer::TEXT_SM))
+                                .color(p.fg_default),
+                        );
+                        if !invalid {
+                            primer::badge(
+                                ui,
+                                &format!("{} nodes", summary.nodes),
+                                p.fg_muted,
+                                p.bg_neutral_muted,
+                            );
+                            primer::badge(
+                                ui,
+                                &format!("{} links", summary.connections),
+                                p.fg_muted,
+                                p.bg_neutral_muted,
+                            );
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            primer::mono(ui, summary.file.clone(), p.fg_muted);
+                        });
+                    });
+                    if invalid {
+                        primer::notice(ui, primer::NoticeKind::Danger, &summary.description);
+                    } else if !summary.description.is_empty() {
+                        primer::caption(ui, &summary.description);
+                    }
+                    if !invalid {
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            match summary.kind {
+                                ReuseKind::Material => {
+                                    if primer::primary_button(
+                                        ui,
+                                        "Open material",
+                                        Some("file-directory-16"),
+                                    )
+                                    .on_hover_text(
+                                        "Replace this project's graph with the saved material (one undo step)",
+                                    )
+                                    .clicked()
+                                    {
+                                        action = Some(ReusePanelAction::Apply {
+                                            name: summary.name.clone(),
+                                            replace: true,
+                                        });
+                                    }
+                                    if primer::small_button_icon(ui, "Insert as layer", "plus-16")
+                                        .on_hover_text(
+                                            "Insert the saved material as a new top layer",
+                                        )
+                                        .clicked()
+                                    {
+                                        action = Some(ReusePanelAction::Apply {
+                                            name: summary.name.clone(),
+                                            replace: false,
+                                        });
+                                    }
+                                }
+                                ReuseKind::Graph => {
+                                    if primer::primary_button(ui, "Insert branch", Some("plus-16"))
+                                        .on_hover_text(
+                                            "Insert the saved graph branch into this project with fresh node ids",
+                                        )
+                                        .clicked()
+                                    {
+                                        action = Some(ReusePanelAction::Apply {
+                                            name: summary.name.clone(),
+                                            replace: false,
+                                        });
+                                    }
+                                }
+                            }
+                            if primer::small_button_icon(ui, "Export...", "download-16")
+                                .on_hover_text(
+                                    "Write this preset to a portable .glazepreset file",
+                                )
+                                .clicked()
+                            {
+                                action = Some(ReusePanelAction::Export {
+                                    name: summary.name.clone(),
+                                });
+                            }
+                            if primer::small_button_icon(ui, "Remove", "trash-16").clicked() {
+                                action = Some(ReusePanelAction::Remove {
+                                    name: summary.name.clone(),
+                                });
+                            }
+                        });
+                    }
+                });
+            ui.add_space(4.0);
+        }
+        if refresh {
+            self.refresh_reuse_presets();
+        }
+        if save_now {
+            let name = self.reuse.save_name.trim().to_string();
+            let description = self.reuse.save_description.trim().to_string();
+            let node = self.reuse.save_node.clone();
+            let project = self.editor.project().clone();
+            let result = match self.reuse.save_kind {
+                ReuseKind::Material => {
+                    reuse::extract_material_preset(&project, &node, &name, &description)
+                }
+                ReuseKind::Graph => reuse::extract_graph_preset(
+                    &project,
+                    std::slice::from_ref(&node),
+                    &name,
+                    &description,
+                ),
+            };
+            match result.and_then(|preset| {
+                reuse::save_preset(&self.reuse.dir, &preset).map(|path| (preset, path))
+            }) {
+                Ok((preset, path)) => {
+                    self.reuse.message = format!(
+                        "Saved {} preset \"{}\" to {}",
+                        preset.kind.as_str(),
+                        preset.name,
+                        path.display()
+                    );
+                    self.reuse.error = None;
+                    self.reuse.save_name.clear();
+                    self.reuse.save_description.clear();
+                    self.reuse.refreshed = false;
+                    self.refresh_reuse_presets();
+                    self.status = self.reuse.message.clone();
+                }
+                Err(e) => {
+                    self.reuse.error = Some(e.one_line());
+                    self.reuse.message.clear();
+                }
+            }
+        }
+        if let Some(action) = action {
+            match action {
+                ReusePanelAction::Apply { name, replace } => {
+                    match reuse::find_preset(&self.reuse.dir, &name) {
+                        Ok((_, preset)) => {
+                            let result = self
+                                .editor
+                                .mutate_project(|p| reuse::apply_preset(p, &preset, replace));
+                            match result {
+                                Ok(report) => {
+                                    self.preview.key = None;
+                                    self.preview3d.applied_key = None;
+                                    self.preview3d.submitted_key = None;
+                                    self.canvas.request_fit();
+                                    let msg = if report.replaced {
+                                        format!(
+                                            "Opened material preset \"{}\" ({} nodes)",
+                                            report.name,
+                                            report.inserted_nodes.len()
+                                        )
+                                    } else if let Some(layer) = &report.layer {
+                                        format!(
+                                            "Inserted material preset \"{}\" as layer '{}'",
+                                            report.name, layer
+                                        )
+                                    } else {
+                                        format!(
+                                            "Inserted {} preset \"{}\" ({} nodes, {} links)",
+                                            report.kind.as_str(),
+                                            report.name,
+                                            report.inserted_nodes.len(),
+                                            report.inserted_connections
+                                        )
+                                    };
+                                    self.reuse.message = msg.clone();
+                                    self.reuse.error = None;
+                                    self.status = msg;
+                                }
+                                Err(e) => {
+                                    self.reuse.error = Some(e.one_line());
+                                    self.reuse.message.clear();
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            self.reuse.error = Some(e.one_line());
+                            self.reuse.message.clear();
+                        }
+                    }
+                }
+                ReusePanelAction::Export { name } => {
+                    let default_name = format!("{}.glazepreset", reuse::preset_slug(&name));
+                    if let Some(out) = rfd::FileDialog::new()
+                        .set_title("Export Glaze preset")
+                        .set_file_name(&default_name)
+                        .add_filter("Glaze preset", &["glazepreset"])
+                        .save_file()
+                    {
+                        match reuse::export_preset_file(&self.reuse.dir, &name, &out) {
+                            Ok(path) => {
+                                self.reuse.message =
+                                    format!("Exported preset to {}", path.display());
+                                self.reuse.error = None;
+                                self.status = self.reuse.message.clone();
+                            }
+                            Err(e) => {
+                                self.reuse.error = Some(e.one_line());
+                                self.reuse.message.clear();
+                            }
+                        }
+                    }
+                }
+                ReusePanelAction::Remove { name } => {
+                    match reuse::remove_preset(&self.reuse.dir, &name) {
+                        Ok(path) => {
+                            self.reuse.message = format!("Removed {}", path.display());
+                            self.reuse.error = None;
+                            self.refresh_reuse_presets();
+                            self.status = self.reuse.message.clone();
+                        }
+                        Err(e) => {
+                            self.reuse.error = Some(e.one_line());
+                            self.reuse.message.clear();
+                        }
+                    }
+                }
+                ReusePanelAction::Import { path } => {
+                    match reuse::import_preset(&self.reuse.dir, &path) {
+                        Ok(stored) => {
+                            self.reuse.message =
+                                format!("Imported preset into {}", stored.display());
+                            self.reuse.error = None;
+                            self.refresh_reuse_presets();
+                            self.status = self.reuse.message.clone();
+                        }
+                        Err(e) => {
+                            self.reuse.error = Some(e.one_line());
+                            self.reuse.message.clear();
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     fn refresh_packs(&mut self) {
         match packs::list_packs(&self.packs.library_dir) {
             Ok(list) => {
@@ -7053,6 +8313,9 @@ impl eframe::App for GlazeApp {
         self.autosave_tick();
         self.refresh_preview(ctx);
         self.poll_preview3d(ctx);
+        if self.show_reuse_panel && !self.reuse.refreshed {
+            self.refresh_reuse_presets();
+        }
         if ctx.input(|i| i.pointer.primary_released()) {
             // release is handled in the canvas; nothing else to do here
         }
@@ -7195,28 +8458,48 @@ impl eframe::App for GlazeApp {
                     .inner_margin(egui::Margin::symmetric(12.0, 6.0))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            if primer::tab(ui, !self.show_3d_center, "Graph", "workflow-16")
-                                .clicked()
+                            if primer::tab(
+                                ui,
+                                !self.show_3d_center && !self.show_curves_center,
+                                "Graph",
+                                "workflow-16",
+                            )
+                            .clicked()
                             {
                                 self.show_3d_center = false;
                                 self.show_timeline = false;
+                                self.show_curves_center = false;
                             }
-                            if primer::tab(ui, self.show_3d_center && !self.show_timeline, "3D preview", "apps-16")
-                                .clicked()
+                            if primer::tab(
+                                ui,
+                                self.show_3d_center && !self.show_timeline,
+                                "3D preview",
+                                "apps-16",
+                            )
+                            .clicked()
                             {
                                 self.show_3d_center = true;
                                 self.show_timeline = false;
+                                self.show_curves_center = false;
                             }
                             if primer::tab(ui, self.show_timeline, "Timeline", "play-16")
                                 .clicked()
                             {
                                 self.show_3d_center = true;
                                 self.show_timeline = true;
+                                self.show_curves_center = false;
                                 let has_anim = self.editor.project().animation.is_some();
                                 if !has_anim {
                                     self.seed_demo_animation();
                                 }
                                 self.preview3d.playing = false;
+                            }
+                            if primer::tab(ui, self.show_curves_center, "Curves", "pencil-16")
+                                .clicked()
+                            {
+                                self.show_3d_center = false;
+                                self.show_timeline = false;
+                                self.show_curves_center = true;
                             }
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
@@ -7226,10 +8509,15 @@ impl eframe::App for GlazeApp {
                                             ui,
                                             "Keyframes - play, pause and scrub - 3D preview plays in real time",
                                         );
+                                    } else if self.show_curves_center {
+                                        primer::caption(
+                                            ui,
+                                            "Curve and path editor - drag control points - live tiled preview",
+                                        );
                                     } else if self.show_3d_center {
                                         primer::caption(
                                             ui,
-                                            "Displaced sphere, plane and cube - draggable light",
+                                            "2D exported map set - displaced sphere, plane and cube - draggable light",
                                         );
                                     } else {
                                         primer::caption(ui, "Node graph");
@@ -7244,6 +8532,15 @@ impl eframe::App for GlazeApp {
                         .inner_margin(egui::Margin::same(10.0))
                         .show(ui, |ui| {
                             self.timeline_center_ui(ui, ctx);
+                        });
+                    return;
+                }
+                if self.show_curves_center {
+                    egui::Frame::none()
+                        .fill(p.canvas_bg)
+                        .inner_margin(egui::Margin::same(10.0))
+                        .show(ui, |ui| {
+                            self.curves_center_ui(ui, ctx);
                         });
                     return;
                 }
@@ -7320,6 +8617,20 @@ impl eframe::App for GlazeApp {
                 .resizable(true)
                 .show(ctx, |ui| {
                     self.packs_panel_ui(ui);
+                });
+        }
+        if self.show_reuse_panel {
+            egui::Window::new("Presets")
+                .title_bar(false)
+                .frame(primer::dialog_frame(ctx))
+                .default_pos(egui::pos2(520.0, 112.0))
+                .default_size(egui::vec2(620.0, 600.0))
+                .min_width(480.0)
+                .max_height(720.0)
+                .vscroll(true)
+                .resizable(true)
+                .show(ctx, |ui| {
+                    self.reuse_panel_ui(ui, ctx);
                 });
         }
         if self.show_plugins_panel {
@@ -7516,6 +8827,83 @@ pub fn run_app(options: AppOptions) -> i32 {
     }
 }
 
+/// Parameter that the curve editor edits for a node type: `(param name, is_path)`.
+fn curve_editor_param(node_type: &str) -> Option<(&'static str, bool)> {
+    match node_type {
+        "curve_gradient" => Some(("curve", false)),
+        "curve" | "curve_remap" => Some(("points", false)),
+        "spline" => Some(("points", true)),
+        "spline_warp" | "shape_path" => Some(("path", true)),
+        _ => None,
+    }
+}
+
+fn parse_xy_points(text: &str) -> Vec<(f32, f32)> {
+    let mut pts = Vec::new();
+    for part in text.split(';') {
+        let trimmed = part.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let mut it = trimmed.split(',');
+        let (Some(xs), Some(ys)) = (it.next(), it.next()) else {
+            continue;
+        };
+        let (Ok(x), Ok(y)) = (xs.trim().parse::<f32>(), ys.trim().parse::<f32>()) else {
+            continue;
+        };
+        if x.is_finite() && y.is_finite() {
+            pts.push((x.clamp(0.0, 1.0), y.clamp(0.0, 1.0)));
+        }
+    }
+    pts
+}
+
+fn encode_xy_points(pts: &[(f32, f32)]) -> String {
+    pts.iter()
+        .map(|(x, y)| format!("{x:.3},{y:.3}"))
+        .collect::<Vec<_>>()
+        .join(";")
+}
+
+/// Sample the periodic Catmull-Rom path used by spline nodes for the path editor.
+fn sample_editor_path(pts: &[(f32, f32)]) -> Vec<(f32, f32)> {
+    if pts.len() < 2 {
+        return pts.to_vec();
+    }
+    let segs = pts.len() - 1;
+    let steps = 16usize;
+    let mut out = Vec::with_capacity(segs * steps + 1);
+    for i in 0..segs {
+        let p0 = if i == 0 { pts[0] } else { pts[i - 1] };
+        let p1 = pts[i];
+        let p2 = pts[i + 1];
+        let p3 = if i + 2 < pts.len() {
+            pts[i + 2]
+        } else {
+            pts[segs]
+        };
+        for s in 0..steps {
+            let t = s as f32 / steps as f32;
+            let t2 = t * t;
+            let t3 = t2 * t;
+            let x = 0.5
+                * ((2.0 * p1.0)
+                    + (-p0.0 + p2.0) * t
+                    + (2.0 * p0.0 - 5.0 * p1.0 + 4.0 * p2.0 - p3.0) * t2
+                    + (-p0.0 + 3.0 * p1.0 - 3.0 * p2.0 + p3.0) * t3);
+            let y = 0.5
+                * ((2.0 * p1.1)
+                    + (-p0.1 + p2.1) * t
+                    + (2.0 * p0.1 - 5.0 * p1.1 + 4.0 * p2.1 - p3.1) * t2
+                    + (-p0.1 + 3.0 * p1.1 - 3.0 * p2.1 + p3.1) * t3);
+            out.push((x, y));
+        }
+    }
+    out.push(pts[segs]);
+    out
+}
+
 fn parse_shape_anchors(text: &str) -> Vec<Vec<(f32, f32)>> {
     let mut out = Vec::new();
     for part in text.split('|') {
@@ -7612,6 +9000,8 @@ mod tests {
         assert_eq!(AppView::parse("history"), Some(AppView::History));
         assert_eq!(AppView::parse("recent"), Some(AppView::History));
         assert_eq!(AppView::parse("shape"), Some(AppView::Shape));
+        assert_eq!(AppView::parse("curves"), Some(AppView::Curves));
+        assert_eq!(AppView::parse("presets"), Some(AppView::Presets));
         assert_eq!(AppView::parse("nope"), None);
     }
 

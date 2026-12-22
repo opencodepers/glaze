@@ -1,6 +1,6 @@
 # Glaze roadmap
 
-Glaze is built milestone by milestone. Each heading has the form `## vX.Y.Z - Title`; the release workflow reads the title for the matching `vX.Y.Z` tag. v1.0.0 reached parity with the big material tools; v1.1.0, v1.2.0, v1.3.0, v1.4.0, v1.5.0 and v1.6.0 continue the 1.x follow-up line.
+Glaze is built milestone by milestone. Each heading has the form `## vX.Y.Z - Title`; the release workflow reads the title for the matching `vX.Y.Z` tag. v1.0.0 reached parity with the big material tools; v1.1.0, v1.2.0, v1.3.0, v1.4.0, v1.5.0, v1.6.0, v1.7.0 and v1.8.0 continue the 1.x follow-up line.
 
 ## v0.1.0 - Graph core, PBR maps and CLI/MCP
 
@@ -168,9 +168,26 @@ These items remain open and are not half-built:
 - [ ] Bundle a licensed web font if Cudic wants exact Mona Sans glyphs on every OS instead of the Primer system font stack.
 - [x] Larger graph-editor gaps: flattening a layer stack into a single material and nested group editing (layers remain a live stack; groups expand at evaluation). **Nested group enter/leave and flatten shipped in v1.4.0; flattening a layer stack into one material is still open.**
 
-## v1.7.0 - Displacement, animated materials, built-in library and batch manifests
+## v1.8.0 - Curve and path nodes, tile sampler, reusable presets and 2D map preview
 
 Shipped. This release.
+
+- [x] **Curve and path nodes.** `curve_gradient` drives a gradient from an editable curve, `spline_warp` bends images along a spline path and `shape_path` places shapes along a spline path. An editable **Curves** panel in the editor adds, removes and drags curve points and edits spline paths.
+- [x] **Tile sampler node.** `tile_sampler` repeats and offsets patterns inside the graph with repeat counts, offsets, row stagger, variation, rotation and flip.
+- [x] **Reusable material and graph presets.** Save a material or graph branch to a portable `.glazepreset` file (`glaze-preset` v1) and apply or export it across documents from the editor **Presets** panel, `glaze reuse` and six MCP tools; examples in `examples/presets/`.
+- [x] **2D exported map preview.** The 3D preview tab shows the seven exported maps in 2D beside the 3D render, with show/hide and 1x1/2x2 tiling toggles.
+- [x] **Release bar.** Version 1.8.0, release notes, CHANGELOG, README, regenerated NODES/MCP references, fresh dark and light Primer screenshots under `assets/screenshots/`, fresh showcase renders on main and a measured benchmark on a named machine.
+
+### v1.8.0 known limits
+
+- Curve editing works on X/Y point lists stored in node `curve`/`path` parameters; the editor does not offer Bezier handles (the spline nodes resample with Catmull-Rom in the evaluator).
+- Reusable presets contain built-in nodes only and sit in one flat store folder with no tags or search; they are separate from preset packs and have no remote registry.
+- A reusable material preset does not carry a project name, resolution or preview settings.
+- Still open from earlier releases: optional GPU compute with CPU fallback, cross-project plugin packs, a distributed render queue, layer-stack flattening, free-form group editing, a licensed Mona Sans bundle and the curve/path gaps listed in NODES.md.
+
+## v1.7.0 - Displacement, animated materials, built-in library and batch manifests
+
+Shipped in v1.7.0.
 
 - [x] **Displaced 3D preview.** Height-channel displacement of the sphere, plane and cube at a chosen mesh density, with strength and midlevel controls, on the existing background worker.
 - [x] **Displaced mesh export.** OBJ + MTL and glTF 2.0 + BIN with basecolor/normal/ORM maps and a material, from the editor 3D preview, CLI `glaze mesh` and MCP `glaze_export_mesh`.

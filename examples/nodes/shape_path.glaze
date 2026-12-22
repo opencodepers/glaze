@@ -1,0 +1,86 @@
+{
+  "format": "glaze",
+  "version": 3,
+  "name": "Shape Path",
+  "description": "Circular beads placed along a spline path on a dark glaze field.",
+  "resolution": 512,
+  "seed": 20,
+  "nodes": [
+    {
+      "id": "beads",
+      "type": "shape_path",
+      "params": {
+        "path": "0.06,0.52;0.3,0.16;0.62,0.82;0.94,0.46",
+        "shape": "circle",
+        "count": 10,
+        "size": 0.075,
+        "softness": 0.015,
+        "jitter": 0.12,
+        "rotation": 0,
+        "start": 0.04,
+        "seed": 20,
+        "samples": 96
+      }
+    },
+    {
+      "id": "color",
+      "type": "color_ramp",
+      "params": {
+        "stops": "0:#122a33;0.5:#2f6f7a;1:#f2d79c",
+        "mode": "smooth"
+      }
+    },
+    {
+      "id": "metal",
+      "type": "uniform",
+      "params": {
+        "value": 0.35
+      }
+    },
+    {
+      "id": "material",
+      "type": "material",
+      "params": {
+        "normal_strength": 2.8
+      }
+    }
+  ],
+  "connections": [
+    {
+      "from_node": "beads",
+      "from_port": "out",
+      "to_node": "color",
+      "to_port": "in"
+    },
+    {
+      "from_node": "color",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "base_color"
+    },
+    {
+      "from_node": "beads",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "height"
+    },
+    {
+      "from_node": "beads",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "roughness"
+    },
+    {
+      "from_node": "metal",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "metallic"
+    },
+    {
+      "from_node": "beads",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "ao"
+    }
+  ]
+}

@@ -1,0 +1,98 @@
+{
+  "format": "glaze",
+  "version": 3,
+  "name": "Spline Warp",
+  "description": "Sine stripes pulled along a periodic spline path, coloured from the warped height.",
+  "resolution": 512,
+  "seed": 19,
+  "nodes": [
+    {
+      "id": "stripes",
+      "type": "wave",
+      "params": {
+        "frequency": 6,
+        "angle": 0,
+        "phase": 0.0,
+        "wave_type": "sine",
+        "warp": 0.0,
+        "seed": 19
+      }
+    },
+    {
+      "id": "bend",
+      "type": "spline_warp",
+      "params": {
+        "path": "0.06,0.5;0.3,0.16;0.62,0.82;0.94,0.46",
+        "strength": 0.16,
+        "radius": 0.24,
+        "samples": 96
+      }
+    },
+    {
+      "id": "color",
+      "type": "color_ramp",
+      "params": {
+        "stops": "0:#1a2f3a;0.5:#3c8a94;1:#f0d8a8",
+        "mode": "smooth"
+      }
+    },
+    {
+      "id": "metal",
+      "type": "uniform",
+      "params": {
+        "value": 0.15
+      }
+    },
+    {
+      "id": "material",
+      "type": "material",
+      "params": {
+        "normal_strength": 2.4
+      }
+    }
+  ],
+  "connections": [
+    {
+      "from_node": "stripes",
+      "from_port": "out",
+      "to_node": "bend",
+      "to_port": "image"
+    },
+    {
+      "from_node": "bend",
+      "from_port": "out",
+      "to_node": "color",
+      "to_port": "in"
+    },
+    {
+      "from_node": "color",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "base_color"
+    },
+    {
+      "from_node": "bend",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "height"
+    },
+    {
+      "from_node": "bend",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "roughness"
+    },
+    {
+      "from_node": "metal",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "metallic"
+    },
+    {
+      "from_node": "bend",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "ao"
+    }
+  ]
+}

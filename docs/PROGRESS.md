@@ -1,8 +1,42 @@
 # Glaze progress
 
-Status of the v1.7.0 line. Everything listed as shipped is covered by tests in the workspace suite and, where a GPU is needed, exercised on the GitHub Actions Ubuntu runner with Mesa llvmpipe (software Vulkan). `glaze_core::VERSION` and the workspace version are `1.7.0`.
+Status of the v1.8.0 line. Everything listed as shipped is covered by tests in the workspace suite and, where a GPU is needed, exercised on the GitHub Actions Ubuntu runner with Mesa llvmpipe (software Vulkan). `glaze_core::VERSION` and the workspace version are `1.8.0`.
 
-## Shipped in v1.7.0
+## Shipped in v1.8.0
+
+| Area | Status | Where |
+|---|---|---|
+| Curve gradient, spline warp and shape path nodes | Shipped | `crates/glaze-core/src/nodes.rs`, `eval.rs`; `examples/materials/curve_paths.glaze`, `examples/nodes/{curve_gradient,spline_warp,shape_path}.glaze` |
+| Tile sampler repeats and staggers patterns inside the graph | Shipped | `tile_sampler` in `nodes.rs`/`eval.rs`; `examples/nodes/tile_sampler.glaze` |
+| Editable curve editor panel and Curves view | Shipped | `curve_editor_param`, `curve_points_editor_ui`, `curves_center_ui` in `crates/glaze-app/src/app.rs`; `--view curves` |
+| Reusable material and graph presets (`glaze-preset` v1, `.glazepreset`) | Shipped | `crates/glaze-core/src/reuse.rs`; CLI `glaze reuse`; six MCP tools (56 total); `examples/presets/` |
+| Editor Presets panel and Presets view | Shipped | `reuse_panel_ui`, `reuse_panel_action` in `crates/glaze-app/src/app.rs`; `--view presets` |
+| 2D exported map set beside the 3D preview with tiling toggle | Shipped | `export_maps_panel_ui`, `preview3d_center_ui`, `show_2d_maps` in `crates/glaze-app/src/app.rs` |
+| Docs, examples, generated references, screenshots, benchmark, tag and release | Shipped in v1.8.0 | this repo; see [releases/v1.8.0.md](releases/v1.8.0.md), [REUSE.md](REUSE.md), `assets/screenshots/`, `benchmarks/v180.json` |
+
+## How to verify v1.8.0 locally
+
+```sh
+cargo test --workspace --locked
+cargo clippy --workspace --all-targets --locked -- -D warnings
+bash scripts/check-docs.sh
+glaze nodes | head                                  # 91 built-in nodes
+glaze validate examples/materials/curve_paths.glaze
+export GLAZE_REUSE_DIR=$(mktemp -d)
+glaze reuse save examples/materials/curve_paths.glaze --node material --name "Curve Paths Tile"
+glaze reuse list
+glaze reuse apply "Curve Paths Tile" examples/materials/enamel_paint.glaze --out /tmp/reused.glaze
+glaze validate /tmp/reused.glaze
+glaze-app --open examples/materials/curve_paths.glaze --view curves      # curve editor (needs a display)
+glaze-app --open examples/materials/curve_paths.glaze --view preview3d   # 2D map set beside 3D preview
+glaze-app --open examples/materials/curve_paths.glaze --view presets     # Presets panel
+```
+
+`glaze reuse`, validation and node listing need no GPU; the editor views need a display
+and a wgpu adapter (under Xvfb they use Mesa llvmpipe, software Vulkan). Measured numbers
+and the machine name are in [BENCHMARKS.md](BENCHMARKS.md) and `benchmarks/v180.json`.
+
+## Shipped in v1.7.0 (previous release)
 
 | Area | Status | Where |
 |---|---|---|
@@ -67,7 +101,7 @@ glaze channels examples/materials/engine_trim.glaze --packed --out /tmp/trim_cha
 
 A wgpu adapter (Vulkan, Metal or DX12) is needed for `preview3d` and `preview --mode lit`; map and preset export work without one. The benchmark that names the machine is committed as `benchmarks/preview3d-v1.6.0.json` and summarised in [BENCHMARKS.md](BENCHMARKS.md).
 
-## Open items after v1.6.0 (still open after v1.7.0 where not listed above)
+## Open items after v1.6.0 (still open after v1.8.0 where not listed above)
 
 - Optional GPU compute path for material evaluation with CPU fallback (only previews use wgpu; channel evaluation is CPU).
 - Cross-project plugin packs / plugin registry (node and material packs are shipped; plugins remain folder-local JSON).

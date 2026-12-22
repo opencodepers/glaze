@@ -1,0 +1,241 @@
+{
+  "format": "glaze",
+  "version": 3,
+  "name": "Curve Paths Tile",
+  "description": "Decorative glazed tile that shows the v1.8.0 nodes: a curve gradient drives the colour ramp, a spline warp bends the stripes along a path, shapes are placed along the same path and the tile sampler repeats and staggers the pattern.",
+  "resolution": 512,
+  "seed": 180,
+  "nodes": [
+    {
+      "id": "ramp",
+      "type": "curve_gradient",
+      "position": [40.0, 80.0],
+      "params": {
+        "curve": "0,0.08;0.18,0.2;0.34,0.72;0.55,0.36;0.78,0.9;1,0.08",
+        "angle": 35,
+        "repeat": 2,
+        "phase": 0.0,
+        "mode": "mirror"
+      }
+    },
+    {
+      "id": "ramp_col",
+      "type": "color_ramp",
+      "position": [280.0, 60.0],
+      "params": {
+        "stops": "0:#173c4c;0.35:#2f7f8c;0.68:#e2c48a;1:#b4532a",
+        "mode": "smooth"
+      }
+    },
+    {
+      "id": "stripes",
+      "type": "wave",
+      "position": [40.0, 260.0],
+      "params": {
+        "frequency": 6,
+        "angle": 0,
+        "phase": 0.0,
+        "wave_type": "sine",
+        "warp": 0.0,
+        "warp_scale": 4,
+        "seed": 181
+      }
+    },
+    {
+      "id": "bend",
+      "type": "spline_warp",
+      "position": [280.0, 240.0],
+      "params": {
+        "path": "0.06,0.52;0.3,0.16;0.62,0.82;0.94,0.46",
+        "strength": 0.14,
+        "radius": 0.22,
+        "samples": 96
+      }
+    },
+    {
+      "id": "beads",
+      "type": "shape_path",
+      "position": [280.0, 430.0],
+      "params": {
+        "path": "0.06,0.52;0.3,0.16;0.62,0.82;0.94,0.46",
+        "shape": "circle",
+        "count": 9,
+        "size": 0.075,
+        "softness": 0.015,
+        "jitter": 0.12,
+        "rotation": 0,
+        "start": 0.04,
+        "seed": 182,
+        "samples": 96
+      }
+    },
+    {
+      "id": "bead_col",
+      "type": "color_ramp",
+      "position": [520.0, 420.0],
+      "params": {
+        "stops": "0:#f6e6bd;0.5:#e6a65a;1:#8c3d22",
+        "mode": "smooth"
+      }
+    },
+    {
+      "id": "tiled",
+      "type": "tile_sampler",
+      "position": [520.0, 60.0],
+      "params": {
+        "repeat_x": 2,
+        "repeat_y": 2,
+        "offset_x": 0.0,
+        "offset_y": 0.0,
+        "stagger": 0.5,
+        "variation": 0.22,
+        "rotate": false,
+        "flip": true,
+        "seed": 183
+      }
+    },
+    {
+      "id": "color",
+      "type": "blend",
+      "position": [760.0, 200.0],
+      "params": {
+        "mode": "mix",
+        "opacity": 1.0
+      }
+    },
+    {
+      "id": "height",
+      "type": "blend_gray",
+      "position": [760.0, 380.0],
+      "params": {
+        "mode": "max",
+        "opacity": 0.85
+      }
+    },
+    {
+      "id": "ao",
+      "type": "ambient_occlusion",
+      "position": [980.0, 380.0],
+      "params": {
+        "radius": 6.0,
+        "intensity": 2.2
+      }
+    },
+    {
+      "id": "rough",
+      "type": "uniform",
+      "position": [980.0, 480.0],
+      "params": {
+        "value": 0.34
+      }
+    },
+    {
+      "id": "metal",
+      "type": "uniform",
+      "position": [980.0, 560.0],
+      "params": {
+        "value": 0.12
+      }
+    },
+    {
+      "id": "material",
+      "type": "material",
+      "position": [1200.0, 320.0],
+      "params": {
+        "normal_strength": 2.2
+      }
+    }
+  ],
+  "connections": [
+    {
+      "from_node": "ramp",
+      "from_port": "out",
+      "to_node": "ramp_col",
+      "to_port": "in"
+    },
+    {
+      "from_node": "ramp_col",
+      "from_port": "out",
+      "to_node": "tiled",
+      "to_port": "image"
+    },
+    {
+      "from_node": "stripes",
+      "from_port": "out",
+      "to_node": "bend",
+      "to_port": "image"
+    },
+    {
+      "from_node": "beads",
+      "from_port": "out",
+      "to_node": "bead_col",
+      "to_port": "in"
+    },
+    {
+      "from_node": "tiled",
+      "from_port": "out",
+      "to_node": "color",
+      "to_port": "a"
+    },
+    {
+      "from_node": "bead_col",
+      "from_port": "out",
+      "to_node": "color",
+      "to_port": "b"
+    },
+    {
+      "from_node": "beads",
+      "from_port": "out",
+      "to_node": "color",
+      "to_port": "mask"
+    },
+    {
+      "from_node": "bend",
+      "from_port": "out",
+      "to_node": "height",
+      "to_port": "a"
+    },
+    {
+      "from_node": "beads",
+      "from_port": "out",
+      "to_node": "height",
+      "to_port": "b"
+    },
+    {
+      "from_node": "height",
+      "from_port": "out",
+      "to_node": "ao",
+      "to_port": "height"
+    },
+    {
+      "from_node": "color",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "base_color"
+    },
+    {
+      "from_node": "height",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "height"
+    },
+    {
+      "from_node": "rough",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "roughness"
+    },
+    {
+      "from_node": "metal",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "metallic"
+    },
+    {
+      "from_node": "ao",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "ao"
+    }
+  ]
+}

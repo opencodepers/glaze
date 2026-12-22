@@ -96,3 +96,8 @@ Limits: the first preview run includes wgpu adapter/device initialisation (3.60 
 - Batch (TOML, 4 materials, unity preset, 512 px, basecolor/normal/orm, 2 workers): 0.7932 s wall; 4/4 jobs ok, 0 failed; 4,603,306 B output.
 
 Limits: one graph per measurement on one shared CI runner; CPU evaluation does not use the GPU and wgpu rendering here used Mesa llvmpipe (software Vulkan on the CPU). The first displaced preview run includes wgpu adapter and device setup. The MP4/GIF run uses ffmpeg. Committed in [`benchmarks/v170.json`](../benchmarks/v170.json); this is not a hardware GPU claim and not a comparison with another tool.
+
+<!-- v1.8.0-bench -->
+## v1.8.0 measured benchmark (curve/path nodes, 2D map set, reusable presets)
+
+@@V180BENCH@@

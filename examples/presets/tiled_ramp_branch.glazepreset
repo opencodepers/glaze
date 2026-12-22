@@ -1,0 +1,70 @@
+{
+  "format": "glaze-preset",
+  "version": 1,
+  "kind": "graph",
+  "name": "Tiled Ramp Branch",
+  "description": "Curve gradient through a colour ramp and a staggered tile sampler.",
+  "created_with": "1.8.0",
+  "nodes": [
+    {
+      "id": "ramp",
+      "type": "curve_gradient",
+      "params": {
+        "angle": 35,
+        "curve": "0,0.08;0.18,0.2;0.34,0.72;0.55,0.36;0.78,0.9;1,0.08",
+        "mode": "mirror",
+        "phase": 0.0,
+        "repeat": 2
+      },
+      "position": [
+        40.0,
+        80.0
+      ]
+    },
+    {
+      "id": "ramp_col",
+      "type": "color_ramp",
+      "params": {
+        "mode": "smooth",
+        "stops": "0:#173c4c;0.35:#2f7f8c;0.68:#e2c48a;1:#b4532a"
+      },
+      "position": [
+        280.0,
+        60.0
+      ]
+    },
+    {
+      "id": "tiled",
+      "type": "tile_sampler",
+      "params": {
+        "flip": true,
+        "offset_x": 0.0,
+        "offset_y": 0.0,
+        "repeat_x": 2,
+        "repeat_y": 2,
+        "rotate": false,
+        "seed": 183,
+        "stagger": 0.5,
+        "variation": 0.22
+      },
+      "position": [
+        520.0,
+        60.0
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "from_node": "ramp",
+      "from_port": "out",
+      "to_node": "ramp_col",
+      "to_port": "in"
+    },
+    {
+      "from_node": "ramp_col",
+      "from_port": "out",
+      "to_node": "tiled",
+      "to_port": "image"
+    }
+  ]
+}

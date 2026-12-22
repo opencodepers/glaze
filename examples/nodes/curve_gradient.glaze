@@ -1,0 +1,81 @@
+{
+  "format": "glaze",
+  "version": 3,
+  "name": "Curve Gradient",
+  "description": "Curve gradient driving a teal-to-copper ramp, with the same curve feeding height and roughness.",
+  "resolution": 512,
+  "seed": 18,
+  "nodes": [
+    {
+      "id": "ramp",
+      "type": "curve_gradient",
+      "params": {
+        "curve": "0,0.05;0.2,0.25;0.42,0.78;0.62,0.3;0.82,0.9;1,0.05",
+        "angle": 35,
+        "repeat": 2,
+        "phase": 0.0,
+        "mode": "mirror"
+      }
+    },
+    {
+      "id": "color",
+      "type": "color_ramp",
+      "params": {
+        "stops": "0:#12313f;0.4:#2b7a88;0.72:#e6c890;1:#b4542c",
+        "mode": "smooth"
+      }
+    },
+    {
+      "id": "metal",
+      "type": "uniform",
+      "params": {
+        "value": 0.2
+      }
+    },
+    {
+      "id": "material",
+      "type": "material",
+      "params": {
+        "normal_strength": 2.0
+      }
+    }
+  ],
+  "connections": [
+    {
+      "from_node": "ramp",
+      "from_port": "out",
+      "to_node": "color",
+      "to_port": "in"
+    },
+    {
+      "from_node": "color",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "base_color"
+    },
+    {
+      "from_node": "ramp",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "height"
+    },
+    {
+      "from_node": "ramp",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "roughness"
+    },
+    {
+      "from_node": "metal",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "metallic"
+    },
+    {
+      "from_node": "ramp",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "ao"
+    }
+  ]
+}
