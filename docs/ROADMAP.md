@@ -168,7 +168,7 @@ These items remain open and are not half-built:
 - [ ] Bundle a licensed web font if Cudic wants exact Mona Sans glyphs on every OS instead of the Primer system font stack.
 - [x] Larger graph-editor gaps: flattening a layer stack into a single material and nested group editing (layers remain a live stack; groups expand at evaluation). **Nested group enter/leave and flatten shipped in v1.4.0; flattening a layer stack into one material is still open.**
 
-## v2.3.0 - {V230_TITLE}
+## v2.3.0 - Mesh AO, Designer filters, engine presets and queue hardening
 
 Shipped. This release.
 
