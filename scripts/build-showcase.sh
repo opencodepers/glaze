@@ -49,13 +49,9 @@ for id in curve_paths; do
   count=$((count + 3))
 done
 
-# v2.2.0 example materials (iteration/scatter/scripting and 3D/volumetric/mesh AO).
-for id in v220_scripted_cells v220_volumetric; do
-  render_material "$id"
-done
-
-# v2.3.0 example materials (Designer filters and OBJ mesh AO bake).
-for id in v230_filters v230_mesh_bake; do
+# v2.2.0 and v2.3.0 example materials (iteration/scatter/scripting, 3D/volumetric/mesh AO,
+# Designer filters and OBJ mesh AO bake).
+for id in v220_scripted_cells v220_volumetric v230_filters v230_mesh_bake; do
   project="examples/materials/${id}.glaze"
   out="examples/renders/${id}"
   echo "== ${id} (maps ${MAP_SIZE}px, lit preview ${PREVIEW_SIZE}px)"

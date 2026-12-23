@@ -886,7 +886,7 @@ fn window_shows_v230_filters_mesh_ao_export_presets_and_queue_hardening() {
             "--theme",
             theme,
             "--size",
-            "1440x900",
+            "1280x800",
             "--frames",
             "30",
             "--screenshot",
@@ -900,7 +900,7 @@ fn window_shows_v230_filters_mesh_ao_export_presets_and_queue_hardening() {
         assert_eq!(fields.get("view").map(String::as_str), Some("filters"));
         assert_eq!(fields.get("theme").map(String::as_str), Some(theme));
         assert_eq!(fields.get("valid").map(String::as_str), Some("true"));
-        assert_real_ui_screenshot(&shot, 1440, 900);
+        assert_real_ui_screenshot(&shot, 1280, 800);
         if !keep {
             let _ = std::fs::remove_file(&shot);
         }
@@ -921,7 +921,7 @@ fn window_shows_v230_filters_mesh_ao_export_presets_and_queue_hardening() {
             "--theme",
             theme,
             "--size",
-            "1440x900",
+            "1280x800",
             "--frames",
             "30",
             "--screenshot",
@@ -934,7 +934,7 @@ fn window_shows_v230_filters_mesh_ao_export_presets_and_queue_hardening() {
         let fields = smoke_line(&stdout);
         assert_eq!(fields.get("view").map(String::as_str), Some("meshao"));
         assert_eq!(fields.get("valid").map(String::as_str), Some("true"));
-        assert_real_ui_screenshot(&shot, 1440, 900);
+        assert_real_ui_screenshot(&shot, 1280, 800);
         if !keep {
             let _ = std::fs::remove_file(&shot);
         }
@@ -949,7 +949,7 @@ fn window_shows_v230_filters_mesh_ao_export_presets_and_queue_hardening() {
             "--theme",
             theme,
             "--size",
-            "1440x900",
+            "1280x800",
             "--frames",
             "20",
             "--screenshot",
@@ -958,7 +958,7 @@ fn window_shows_v230_filters_mesh_ao_export_presets_and_queue_hardening() {
         let fields = smoke_line(&stdout);
         assert_eq!(fields.get("view").map(String::as_str), Some("export"));
         assert_eq!(fields.get("valid").map(String::as_str), Some("true"));
-        assert_real_ui_screenshot(&shot, 1440, 900);
+        assert_real_ui_screenshot(&shot, 1280, 800);
         if !keep {
             let _ = std::fs::remove_file(&shot);
         }
@@ -975,7 +975,7 @@ fn window_shows_v230_filters_mesh_ao_export_presets_and_queue_hardening() {
             "--theme",
             theme,
             "--size",
-            "1440x900",
+            "1280x800",
             "--frames",
             "20",
             "--screenshot",
@@ -984,7 +984,7 @@ fn window_shows_v230_filters_mesh_ao_export_presets_and_queue_hardening() {
         let fields = smoke_line(&stdout);
         assert_eq!(fields.get("view").map(String::as_str), Some("queue"));
         assert_eq!(fields.get("valid").map(String::as_str), Some("true"));
-        assert_real_ui_screenshot(&shot, 1440, 900);
+        assert_real_ui_screenshot(&shot, 1280, 800);
         if !keep {
             let _ = std::fs::remove_file(&shot);
         }
