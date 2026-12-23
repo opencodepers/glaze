@@ -1082,6 +1082,7 @@ mod tests {
             metallic: metal,
             ao,
             orm,
+            packed: None,
         }
     }
 

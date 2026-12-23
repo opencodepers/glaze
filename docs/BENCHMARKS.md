@@ -236,3 +236,17 @@ Per-map combined PNG+EXR bytes at 512 px (`game`): basecolor 1,607,633; normal 1
 `queue_auth_token_drain_2_workers` drains the 4-job example queue with 2 local socket workers, TLS, a shared secret, an auth token, 4 retry attempts with 25 ms base backoff, 16 px tiles, worker heartbeats and a 5000 ms stale-worker timeout, and stops its workers when the queue is empty. The queue is tiny and TLS plus auth adds handshake/check cost; the numbers are reported as measured.
 
 Committed in [`benchmarks/v240.json`](../benchmarks/v240.json).
+
+## v2.5.0 benchmark (VM `nei3k2ikg0`)
+
+`scripts/bench_v250.sh` / `scripts/bench_v250.py` record wall time and peak RSS per fresh helper process in `benchmarks/v250.json`. Environment: VM `nei3k2ikg0`, AMD Ryzen 7 3800X 8-Core, 4 logical CPUs, kernel 7.0.0-38-generic, x86_64, no hardware GPU (llvmpipe software Vulkan for previews only), release build. No comparison with another tool and no hardware-GPU claim is made.
+
+| Case | Runs | Median wall (ms) | Peak RSS (MB) | Result |
+| --- | ---: | ---: | ---: | --- |
+| `image_eval_1024` | 3 | 287.392 | 246.0 | Image node evaluation at 1024 px: eval 260.6 ms, 6 nodes, CPU |
+| `image_eval_2048` | 2 | 1,204.985 | 699.5 | Image node evaluation at 2048 px: eval 1,119.7 ms, streaming |
+| `channel_pack_render_1024` | 3 | 1,446.173 | 442.0 | Channel pack render at 1024 px: 16-bit RGBA PNG, 4,327,642 bytes |
+| `bake_mesh_1024` | 3 | 1,873.882 | 570.4 | Bake to mesh UVs at 1024 px: 5 maps, 43.45% coverage, 455,625 covered px, 23,720 dilated px, 1,111,917 bytes |
+| `bake_mesh_2048` | 2 | 10,471.025 | 1,449.9 | Bake to mesh UVs at 2048 px: 5 maps, 43.65% coverage, 1,830,609 covered px, 47,224 dilated px, 3,364,918 bytes |
+
+See [PERFORMANCE.md](PERFORMANCE.md) for command details and notes.

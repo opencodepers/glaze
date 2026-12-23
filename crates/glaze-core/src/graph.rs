@@ -13,7 +13,7 @@ use std::path::Path;
 /// Format identifier stored in every project file.
 pub const FORMAT_NAME: &str = "glaze";
 /// Highest project format version understood by this build.
-pub const CURRENT_VERSION: u32 = 4;
+pub const CURRENT_VERSION: u32 = 5;
 /// Lowest allowed project resolution.
 pub const MIN_RESOLUTION: u32 = 64;
 /// Highest allowed project resolution.
@@ -216,6 +216,9 @@ pub struct Project {
     /// Optional timeline animation of numeric node parameters (v1.7.0+).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub animation: Option<crate::animation::Animation>,
+    /// Optional custom packed-map output (format version 5+).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel_pack: Option<crate::channel_pack::ChannelPack>,
 }
 
 impl Project {
@@ -233,6 +236,7 @@ impl Project {
             layers: Vec::new(),
             groups: Vec::new(),
             animation: None,
+            channel_pack: None,
         }
     }
 
@@ -340,6 +344,17 @@ impl Project {
                 )
                 .with_subject("project"),
             );
+        }
+
+        // Channel pack (format v5+).
+        if let Some(pack) = &self.channel_pack {
+            if self.version < 5 {
+                errors.push(
+                    GlazeError::validation("channel_pack requires project format version 5")
+                        .with_subject("channel_pack"),
+                );
+            }
+            errors.extend(pack.validate(self));
         }
         if self.name.trim().is_empty() {
             errors.push(GlazeError::validation("name must not be empty").with_subject("project"));
@@ -995,16 +1010,17 @@ pub fn parse_project_str(text: &str) -> Result<Project> {
             format!("project does not match the .glaze format: {e}"),
         )
     })?;
-    // v1, v2 and v3 are migrated losslessly in memory; saving writes v4.
+    // v1 to v4 are migrated losslessly in memory; saving writes v5.
     if project.version < CURRENT_VERSION {
         project.version = CURRENT_VERSION;
     }
     Ok(project)
 }
 
-/// Migrate project JSON from v1, v2, v3 or v4 to the current stable format v4 and
+/// Migrate project JSON from v1, v2, v3, v4 or v5 to the current stable format v5 and
 /// return the migrated project plus the source format version. The migration is
-/// lossless: existing nodes, connections, layers and groups are preserved.
+/// lossless: existing nodes, connections, layers, groups and animations are preserved;
+/// a v5 file keeps its channel pack.
 pub fn migrate_project_str(text: &str) -> Result<(Project, u32)> {
     let value: Json = serde_json::from_str(text).map_err(|e| {
         GlazeError::parse(format!(

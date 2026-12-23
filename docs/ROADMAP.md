@@ -1,6 +1,6 @@
 # Glaze roadmap
 
-Glaze is built milestone by milestone. Each heading has the form `## vX.Y.Z - Title`; the release workflow reads the title for the matching `vX.Y.Z` tag. v1.0.0 reached parity with the big material tools; v1.1.0, v1.2.0, v1.3.0, v1.4.0, v1.5.0, v1.6.0, v1.7.0, v1.8.0 and v1.9.0 continue the 1.x follow-up line; v2.0.0 starts the 2.x line with packs, nested group editing and a render queue; v2.1.0 adds distributed worker rendering, closes the curve/path node gaps and verifies packs before install; v2.2.0 adds graph iteration and scatter-over-shape, the complete basic shape library, height-field mesh AO, pixel scripting, 3D/volumetric nodes and queue shared-secret plus optional TLS security; v2.3.0 adds real 3D mesh AO, the remaining Designer filter nodes, engine presets with displaced meshes and queue priority/heartbeat/drain; v2.4.0 adds texture-set baking (PNG + tiled EXR), queue auth tokens with retry/backoff and resume, and a tested CI screenshot capture guard.
+Glaze is built milestone by milestone. Each heading has the form `## vX.Y.Z - Title`; the release workflow reads the title for the matching `vX.Y.Z` tag. v1.0.0 reached parity with the big material tools; v1.1.0, v1.2.0, v1.3.0, v1.4.0, v1.5.0, v1.6.0, v1.7.0, v1.8.0 and v1.9.0 continue the 1.x follow-up line; v2.0.0 starts the 2.x line with packs, nested group editing and a render queue; v2.1.0 adds distributed worker rendering, closes the curve/path node gaps and verifies packs before install; v2.2.0 adds graph iteration and scatter-over-shape, the complete basic shape library, height-field mesh AO, pixel scripting, 3D/volumetric nodes and queue shared-secret plus optional TLS security; v2.3.0 adds real 3D mesh AO, the remaining Designer filter nodes, engine presets with displaced meshes and queue priority/heartbeat/drain; v2.4.0 adds texture-set baking (PNG + tiled EXR), queue auth tokens with retry/backoff and resume, and a tested CI screenshot capture guard; v2.5.0 adds the image input node, a document channel pack exported through every target, bake-to-mesh-UVs with coverage and an optional cage, material import wiring and `.glaze` format v5.
 
 ## v0.1.0 - Graph core, PBR maps and CLI/MCP
 
@@ -167,6 +167,27 @@ These items remain open and are not half-built:
 - [x] Remote or headless render workers and a distributed queue (the batch farm runs locally). **Shipped in v1.4.0 as a documented headless worker with a stable atomic report; there is no queue server, leasing or worker registry.**
 - [ ] Bundle a licensed web font if Cudic wants exact Mona Sans glyphs on every OS instead of the Primer system font stack.
 - [x] Larger graph-editor gaps: flattening a layer stack into a single material and nested group editing (layers remain a live stack; groups expand at evaluation). **Nested group enter/leave and flatten shipped in v1.4.0; flattening a layer stack into one material is still open.**
+
+## v2.5.0 - Image input, channel pack and bake to mesh UVs
+
+Shipped. This release.
+
+- [x] **Image input node.** Built-in `image` node loads PNG (8/16-bit), TIFF (8/16-bit) and EXR (half-float/float) files with `color_space=srgb|linear`, `wrap=tile|clamp`, `color`/`gray`/`alpha` outputs and tileable wrapped sampling. Works in the editor Image panel (`--view image`), CLI evaluation and MCP `glaze_set_image_path` (sets or clears the path). `.glaze` format bumps to v5 with lossless migration from v1-v4. `glaze import` wires recorded texture references into `image` nodes and unpacks ORM with `channel_split`, so imported materials evaluate. Example `examples/materials/v250_image_input.glaze`.
+- [x] **Channel pack editor.** Saved top-level `channel_pack` (format v5): up to four sources (canonical maps or `node:port` graph outputs) into R/G/B/A, per-channel invert, 8 or 16 bits. Rendered in the editor preview (`--view channel-pack`), exported through every existing export target as the `packed` map, plus CLI `glaze channel-pack` and MCP `glaze_render_channel_pack`/`glaze_set_channel_pack`. Example `examples/materials/v250_channel_pack.glaze`.
+- [x] **Bake to mesh UVs.** `mesh_uv_bake` rasterises an OBJ UV layout and bakes basecolor, normal, roughness, metalness and AO with padding, UV island dilation, per-face tangent normals and measured coverage in `mesh-bake.json`; an optional low-poly cage OBJ adds simple high-to-low projection with a ray offset. CLI `glaze bake-mesh`, MCP `glaze_bake_mesh_uv` and the editor Bake to Mesh panel. **FBX import is not supported; this is stated plainly in the docs.**
+- [x] **Full-quality UI.** Primer light/dark tokens, Octicon SVGs only, no typed glyphs or emoji. New Image, Channel Pack and Bake to Mesh panels with coverage report; six new 1440x900 screenshots in both themes (`image-*`, `channel-pack-*`, `meshbake-*`), nothing clipped.
+- [x] **Docs and repo upkeep.** README, CHANGELOG, ROADMAP, FORMAT (v5), NODES (122 nodes), CLI, MCP (79 tools, regenerated and diffed), EXPORT, DECISIONS, PERFORMANCE, BENCHMARKS, PROGRESS, API, USER_GUIDE and `docs/releases/v2.5.0.md`.
+- [x] **Benchmarks.** `scripts/bench_v250.sh` / `scripts/bench_v250.py` wrote `benchmarks/v250.json` on VM `nei3k2ikg0`: image node evaluation at 1024 and 2048 px, channel pack render at 1024 px, bake-to-mesh at 1024 and 2048 px with coverage percent.
+- [x] **Release bar.** Version 2.5.0 everywhere, annotated tag `v2.5.0`, GitHub Release with CHANGELOG body and nine checksum-verified assets, CI, Showcase and Release green.
+
+### v2.5.0 known limits
+
+- FBX import stays open and unsupported (OBJ only); native `.sbs`/`.sbsar` support stays open and unsupported.
+- Image node relative paths resolve from the current working directory; imported material paths are resolved to absolute paths at import time, so moving the referenced textures breaks the project and evaluation reports the missing file. Files are decoded on evaluation (no cross-run file cache).
+- Channel pack values are quantised to 8 or 16 bits; packed exports use the selected export format and the raw quantised channel values (no colour-space conversion).
+- Bake-to-mesh cage projection is a simple single-ray high-to-low projection (one ray per cage texel, brute-force nearest hit) without cage smoothing, multi-sample anti-aliasing or tangent-space blending across seams. Coverage is the fraction of covered UV texels (or cage ray hits) in the atlas.
+- No hardware GPU was available; lit previews, 3D viewport renders and editor screenshots ran with Mesa llvmpipe software Vulkan, and all measured timings are CPU timings on VM `nei3k2ikg0`. No hardware-GPU timing is claimed.
+- macOS and Windows builds are CI-built and unsigned; real desktop dialogs and the macOS/Windows archives were not run on real machines here.
 
 ## v2.4.0 - Texture-set bake, queue auth tokens and CI capture guard
 

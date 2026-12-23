@@ -33,6 +33,8 @@ fn maps() -> MaterialMaps {
         metallic,
         ao,
         orm,
+
+        packed: None,
     }
 }
 

@@ -44,10 +44,10 @@ fn migrate_cli_migrates_v1_fixture_and_keeps_project_valid() {
     ]);
     assert!(ok, "stdout={out} stderr={err}");
     let text = std::fs::read_to_string(&out_path).unwrap();
-    assert!(text.contains("\"version\": 4"));
+    assert!(text.contains("\"version\": 5"));
     let summary: serde_json::Value = serde_json::from_str(out.trim()).unwrap();
     assert_eq!(summary["from_version"], 1);
-    assert_eq!(summary["to_version"], 4);
+    assert_eq!(summary["to_version"], 5);
     assert_eq!(summary["migrated"], true);
     let (ok, out, err) = run(&["validate", out_path.to_str().unwrap()]);
     assert!(ok, "stdout={out} stderr={err}");

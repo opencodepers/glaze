@@ -123,7 +123,7 @@ fn stdio_server_speaks_jsonrpc_and_runs_tools() {
     assert!(init["result"]["capabilities"]["tools"].is_object());
 
     let tools = by_id(2)["result"]["tools"].as_array().unwrap().clone();
-    assert_eq!(tools.len(), 75, "MCP tool count");
+    assert_eq!(tools.len(), 79, "MCP tool count");
     let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
     for required in [
         "glaze_list_nodes",
@@ -173,7 +173,7 @@ fn stdio_server_speaks_jsonrpc_and_runs_tools() {
     }
 
     let nodes = tool_result_text(by_id(3));
-    assert_eq!(nodes["nodes"].as_array().unwrap().len(), 120);
+    assert_eq!(nodes["nodes"].as_array().unwrap().len(), 122);
 
     assert_ne!(by_id(4)["result"]["isError"], true);
     let validation = tool_result_text(by_id(5));
@@ -476,7 +476,7 @@ fn mcp_validates_plugins_and_creates_and_expands_groups() {
     assert!(grouped.exists());
     let read = tool_result_text(by_id(6));
     assert_eq!(read["valid"], true, "{read}");
-    assert_eq!(read["project"]["version"], 4);
+    assert_eq!(read["project"]["version"], 5);
     assert_eq!(read["project"]["groups"].as_array().unwrap().len(), 1);
     let expanded = tool_result_text(by_id(7));
     assert_eq!(expanded["saved"], true, "{expanded}");
@@ -625,7 +625,7 @@ fn mcp_scans_lists_gets_and_creates_from_library() {
     assert!(out_project.is_file());
     let saved: Value =
         serde_json::from_str(&std::fs::read_to_string(&out_project).unwrap()).unwrap();
-    assert_eq!(saved["version"], 4);
+    assert_eq!(saved["version"], 5);
     assert!(!saved["nodes"].as_array().unwrap().is_empty());
 
     assert_eq!(
@@ -731,7 +731,7 @@ fn mcp_v200_pack_group_and_queue_tools_work_end_to_end() {
     };
 
     let tools = by_id(2)["result"]["tools"].as_array().unwrap().clone();
-    assert_eq!(tools.len(), 75, "MCP tool count");
+    assert_eq!(tools.len(), 79, "MCP tool count");
     let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
     for required in [
         "glaze_enable_pack",

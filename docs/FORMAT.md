@@ -2,12 +2,12 @@
 
 ## Project file
 
-A `.glaze` file is UTF-8 JSON. **Format version 4 is the current stable published format** (introduced in v2.0.0 for nested exposed group parameters; see [Compatibility guarantee](#compatibility-guarantee)). Glaze 2.0.0 reads format versions 1, 2, 3 and 4 and writes version 4. Group definitions live in format v3+ and nested exposed parameters in format v4; v1, v2 and v3 files load losslessly and migrate to v4 in memory or explicitly with `glaze migrate` (the next save writes v4). Unknown top-level, node, group or connection fields are rejected on load (`E_FORMAT` / `E_PARSE`), while missing optional fields take their defaults. A file whose `version` is newer than the running build returns `E_VERSION` telling you to upgrade Glaze, even if the rest of the document would not parse as v4.
+A `.glaze` file is UTF-8 JSON. **Format version 5 is the current stable published format** (introduced in v2.5.0 for the optional top-level `channel_pack` object; see [Format version 5](#format-version-5-v250) and [Compatibility guarantee](#compatibility-guarantee)). Glaze 2.5.0 reads format versions 1, 2, 3, 4 and 5 and writes version 5. Group definitions live in format v3+, nested exposed parameters in format v4 and the channel pack in format v5; v1, v2, v3 and v4 files load losslessly and migrate to v5 in memory or explicitly with `glaze migrate` (the next save writes v5). Unknown top-level, node, group or connection fields are rejected on load (`E_FORMAT` / `E_PARSE`), while missing optional fields take their defaults. A file whose `version` is newer than the running build returns `E_VERSION` telling you to upgrade Glaze, even if the rest of the document would not parse as v5.
 
 ```json
 {
   "format": "glaze",
-  "version": 3,
+  "version": 5,
   "name": "Painted Metal",
   "description": "Optional notes.",
   "resolution": 1024,
@@ -47,7 +47,7 @@ A `.glaze` file is UTF-8 JSON. **Format version 4 is the current stable publishe
 | Field | Type | Required | Notes |
 |---|---|---|---|
 | `format` | string | yes | Must be exactly `"glaze"`. |
-| `version` | integer | yes | Format version. Glaze 1.0.0 supports `1..=3`; files are saved as the stable version `3`. |
+| `version` | integer | yes | Format version. Glaze 2.5.0 supports `1..=5`; files are saved as the stable version `5`. |
 | `name` | string | yes | Display name; also used in manifest and graph drawings. |
 | `description` | string | no | Notes; omitted when empty. |
 | `resolution` | integer | yes | Preferred square map size, 64..=4096. Used when `render`/`preview` have no `--size`. |
@@ -56,6 +56,7 @@ A `.glaze` file is UTF-8 JSON. **Format version 4 is the current stable publishe
 | `connections` | array | no | Connection objects. Default empty. |
 | `layers` | array | no | Layer objects (format version 2+). Omitted when empty. |
 | `groups` | array | no | Group definitions (format version 3+). Omitted when empty. See [Group object](#group-object-format-version-3). |
+| `channel_pack` | object | no | Custom packed-map output (format version 5+). Omitted when absent. See [Format version 5](#format-version-5-v250). |
 
 ### Node object
 
@@ -146,7 +147,7 @@ Full migration steps, the CLI, fixtures and the compatibility guarantee are in [
 
 - **v1 -> v2 (lossless):** a version 1 file has no `layers`; it loads with an empty layer stack, evaluates exactly as before and is written as version 2 the next time it is saved. No node, parameter or position changes. A version 1 file that declares a non-empty `layers` array fails validation (`layers require project format version 2`).
 - **v2 -> v3 (lossless):** a version 2 file has no `groups` and no `nodes[].group`. It loads with an empty `groups` array and no group fields; every existing node, parameter, position, connection and layer is preserved, and validation/evaluation are unchanged. The next save writes version 3. Version 2 files without `layers` remain valid as long as the project has one `material` node (or the fallback marker set); `layers` and `groups` are omitted on save when empty.
-- **v1 files** pass through both migrations in memory (empty layers, empty groups) and save as version 3.
+- **v1 files** pass through both migrations in memory (empty layers, empty groups) and save as version 3 (and later versions through the chain below).
 - A `.glaze` file with `version` below 3 that declares a non-empty `groups` array fails validation (`groups require project format version 3`).
 - A version 2 file read by Glaze v0.3.0 or earlier fails with `E_VERSION` and an upgrade message; a version 3 file read by Glaze v0.5.0 or earlier also fails with `E_VERSION` and an upgrade message.
 - Saving always writes the current format version (`3` in Glaze 1.x) regardless of the version read.
@@ -206,6 +207,8 @@ The legacy `glaze render` / `glaze_export` layout above is unchanged in v0.5.0. 
 - `format` stays `"glaze"`. `version` increments only for breaking file changes: renamed or removed fields, changed parameter encodings, new schema that older readers cannot safely ignore, or changed node math that alters golden outputs.
 - Version 2 was introduced in v0.4.0 for the `layers` array. Version 1 files remain readable with an empty layer stack and upgrade on save as described above. v0.5.0 added no `.glaze` fields and kept format version 2.
 - **Version 3 was introduced in v0.6.0** for `groups` and `nodes[].group`. v1 and v2 files load losslessly and upgrade on save as described above.
+- **Version 4 was introduced in v2.0.0** for nested exposed group parameters (v3 files with nested targets require v4). v1-v3 files load losslessly and save as v4.
+- **Version 5 was introduced in v2.5.0** for the optional top-level `channel_pack` object. v1-v4 files load losslessly and save as v5; only v5 may declare `channel_pack`.
 - Additive changes (new built-in node types, new optional parameters or fields with defaults) keep the version and are listed in [CHANGELOG.md](CHANGELOG.md). Plugin node types are supplied by installed plugin specs rather than the base format.
 - A newer file on an older binary must fail with `E_VERSION` and an upgrade message. This is tested.
 ### Compatibility guarantee
@@ -239,3 +242,61 @@ effective parameters and then mapped to that definition's own exposed parameters
 - **Grouped save/reopen:** definitions, nested instances, exposed ports, exposed
   parameters, internal node positions and internal connections round-trip exactly; the
   v2.0.0 tests compare every field and expand/evaluate the reopened project.
+
+## Format version 5 (v2.5.0)
+
+v5 adds one optional top-level object, `channel_pack`, and the built-in `image` and
+`channel_split` node types. Existing nodes, parameters, connections, layers, groups and
+exposed parameters are unchanged.
+
+### `channel_pack` object
+
+| Field | Type | Required | Notes |
+|---|---|---|---|
+| `enabled` | boolean | no | Default `true`. Enabled packs render during evaluation (`MaterialMaps.packed`) and are exported automatically. |
+| `bit_depth` | integer | no | `8` (default) or `16`. Channel values are quantised to this bit depth when the pack is rendered. |
+| `r`, `g`, `b`, `a` | object | no | Channel source objects. Missing channels default to `{ "source": "", "invert": false }`. |
+
+Each channel object has:
+
+| Field | Type | Required | Notes |
+|---|---|---|---|
+| `source` | string | no | Empty string (default) uses a constant: `0` in R/G/B, `1` in A. Otherwise a canonical map (`basecolor`, `height`, `normal`, `roughness`, `metallic`, `ao`, `orm`) or a graph output reference `<node_id>:<port>` (e.g. `ao:out`). Grayscale sources feed every target channel; colour sources take R, G, B or A respectively. |
+| `invert` | boolean | no | Default `false`. `true` writes `1 - value` before quantisation. |
+
+Example:
+
+```json
+"channel_pack": {
+  "enabled": true,
+  "bit_depth": 16,
+  "r": { "source": "basecolor", "invert": false },
+  "g": { "source": "roughness", "invert": false },
+  "b": { "source": "metallic", "invert": true },
+  "a": { "source": "ao:out", "invert": false }
+}
+```
+
+Validation: `bit_depth` must be `8` or `16`; every non-empty `source` must be a canonical
+map name or an existing node id with a non-empty port; a `channel_pack` in a project
+whose version is below 5 is rejected. `channel_pack` is omitted from saved JSON when it
+is `None`. The packed map exports through every export target as the extra map key
+`packed` (see [EXPORT.md](EXPORT.md)).
+
+### `image` and `channel_split` nodes
+
+- `image` (Generator) has parameters `path` (text, default `""`), `color_space`
+  (`srgb` default or `linear`) and `wrap` (`tile` default or `clamp`), and outputs
+  `color` (color), `gray` (gray, linear Rec. 709 luma) and `alpha` (gray). It loads PNG
+  8/16-bit, TIFF 8/16-bit and EXR half-float/float files. Relative paths resolve from
+  the current working directory; `glaze import` writes absolute paths resolved against
+  the material description file. An empty path renders a neutral grey placeholder; a
+  missing or unreadable file is an evaluation error naming the node and path.
+- `channel_split` (Operation) has one colour input `in` and four gray outputs `r`, `g`,
+  `b`, `a`.
+
+### Migration
+
+v1, v2, v3 and v4 files load losslessly: they receive `channel_pack: None` and version
+5 in memory; the next save writes version 5. A v1-v4 file that declares `channel_pack`
+fails validation. A version 6+ file fails with `E_VERSION` and an upgrade message.

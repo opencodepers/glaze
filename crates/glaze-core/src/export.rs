@@ -855,6 +855,7 @@ mod tests {
             metallic,
             ao,
             orm,
+            packed: None,
         }
     }
 
@@ -967,7 +968,7 @@ mod tests {
             metallic: Image::new_gray(2, 2, 0.0),
             ao: Image::new_gray(2, 2, 1.0),
             orm: Image::new_rgba(2, 2, [1.0, 0.5, 0.0, 1.0]),
-        };
+        packed: None };
         let gl = normal_for_convention(&maps, NormalConvention::OpenGl);
         let dx = normal_for_convention(&maps, NormalConvention::DirectX);
         assert_eq!(gl.rgba_data()[0][0], 0.25);

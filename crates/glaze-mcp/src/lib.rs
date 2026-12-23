@@ -40,7 +40,7 @@ pub const PROTOCOL_VERSION: &str = "2024-11-05";
 /// Server name reported in `initialize`.
 pub const SERVER_NAME: &str = "glaze";
 /// Number of tools exposed through `tools/list`.
-pub const TOOL_COUNT: usize = 75;
+pub const TOOL_COUNT: usize = 79;
 
 /// Run the stdio JSON-RPC loop until stdin closes.
 pub fn serve_stdio() -> std::io::Result<()> {
@@ -913,6 +913,71 @@ pub fn tool_definitions() -> Vec<Json> {
             "bias": {"type": "number", "minimum": 0, "maximum": 1, "default": 0.001},
             "size": {"type": "integer", "minimum": 32, "maximum": 2048, "default": 512}
         }), &["mesh", "out"]),
+    );
+    add(
+        "glaze_set_image_path",
+        "Set or clear the file path of an `image` node in a project, and optionally its color_space and wrap parameters. Pass an empty image_path to clear the path back to the neutral grey placeholder. The image node reads PNG (8/16-bit), TIFF (8/16-bit) and EXR (half/float) files. Saves and validates the project.",
+        schema(json!({
+            "path": path,
+            "node": {"type": "string", "description": "Id of an existing image node."},
+            "image_path": {"type": "string", "description": "Path to a PNG, TIFF or EXR file; empty clears the path."},
+            "color_space": {"type": "string", "enum": ["srgb", "linear"], "description": "Optional colour space override: srgb (default) or linear."},
+            "wrap": {"type": "string", "enum": ["tile", "clamp"], "description": "Optional wrap override: tile (default) or clamp."},
+            "out_path": {"type": "string", "description": "Optional output project path (default: overwrite the input path)."},
+            "overwrite": {"type": "boolean", "default": false}
+        }), &["path", "node", "image_path"]),
+    );
+    add(
+        "glaze_render_channel_pack",
+        "Render the project's custom packed RGBA map (or override the four channel sources, invert flags and bit depth) to a PNG. Sources are canonical map names (basecolor, height, normal, roughness, metallic, ao, orm) or node:port graph outputs; empty sources use constants (0 in R/G/B, 1 in A).",
+        schema(json!({
+            "path": path,
+            "out": {"type": "string", "description": "Output RGBA PNG path."},
+            "size": {"type": "integer", "minimum": 64, "maximum": 4096, "description": "Square output size in pixels (default: project resolution)."},
+            "bit_depth": {"type": "integer", "enum": [8, 16], "description": "Bit depth override: 8 or 16."},
+            "r": {"type": "string", "description": "Optional red channel source override."},
+            "g": {"type": "string", "description": "Optional green channel source override."},
+            "b": {"type": "string", "description": "Optional blue channel source override."},
+            "a": {"type": "string", "description": "Optional alpha channel source override."},
+            "invert_r": {"type": "boolean", "default": false},
+            "invert_g": {"type": "boolean", "default": false},
+            "invert_b": {"type": "boolean", "default": false},
+            "invert_a": {"type": "boolean", "default": false}
+        }), &["path", "out"]),
+    );
+    add(
+        "glaze_set_channel_pack",
+        "Save a custom packed-map channel pack in the project document: up to four sources into R, G, B and A, per-channel invert and 8/16-bit choice. Enabled packs render during evaluation and export through the existing export targets as the `packed` map. Saves and validates the project.",
+        schema(json!({
+            "path": path,
+            "r": {"type": "string", "description": "Red source: map name or node:port; empty for constant."},
+            "g": {"type": "string", "description": "Green source: map name or node:port; empty for constant."},
+            "b": {"type": "string", "description": "Blue source: map name or node:port; empty for constant."},
+            "a": {"type": "string", "description": "Alpha source: map name or node:port; empty for constant 1."},
+            "invert_r": {"type": "boolean", "default": false},
+            "invert_g": {"type": "boolean", "default": false},
+            "invert_b": {"type": "boolean", "default": false},
+            "invert_a": {"type": "boolean", "default": false},
+            "bit_depth": {"type": "integer", "enum": [8, 16], "default": 8},
+            "enabled": {"type": "boolean", "default": true},
+            "out_path": {"type": "string", "description": "Optional output project path (default: overwrite the input path)."},
+            "overwrite": {"type": "boolean", "default": false}
+        }), &["path"]),
+    );
+    add(
+        "glaze_bake_mesh_uv",
+        "Bake the five standard PBR maps (basecolor, normal, roughness, metalness, ao) into an existing OBJ mesh UV layout by rasterising its UV triangles, with padding, UV island dilation, per-face tangent normals and measured coverage in the report. An optional low-poly cage OBJ adds simple high-to-low projection with a ray offset. FBX is not supported.",
+        schema(json!({
+            "path": path,
+            "mesh": {"type": "string", "description": "Wavefront OBJ mesh with UVs that receives the bake."},
+            "out_dir": {"type": "string", "description": "Output folder for the five maps and mesh-bake.json."},
+            "size": {"type": "integer", "minimum": 64, "maximum": 2048, "default": 1024},
+            "padding": {"type": "integer", "minimum": 0, "maximum": 32, "default": 4},
+            "format": {"type": "string", "enum": ["png8", "png16", "exr-half"], "default": "png8"},
+            "cage": {"type": "string", "description": "Optional low-poly cage OBJ path for high-to-low projection."},
+            "cage_offset": {"type": "number", "minimum": 0, "maximum": 10, "default": 0.05},
+            "normal_convention": {"type": "string", "enum": ["opengl", "directx"], "default": "opengl"}
+        }), &["path", "mesh", "out_dir"]),
     );
     out
 }
@@ -2032,6 +2097,216 @@ pub fn call_tool(name: &str, args: &Json) -> Result<Json> {
                 obj.insert("workers_stopped".to_string(), json!(summary.workers.len()));
             }
             Ok(value)
+        }
+        "glaze_set_image_path" => {
+            let path = PathBuf::from(arg_str(args, "path")?);
+            let node_id = arg_str(args, "node")?.to_string();
+            let image_path = arg_str(args, "image_path")?.to_string();
+            let out_path = opt_str(args, "out_path").map(PathBuf::from);
+            if let Some(p) = &out_path {
+                if *p != path && p.exists() && !opt_bool(args, "overwrite", false)? {
+                    return Err(GlazeError::io(format!(
+                        "'{}' already exists; pass overwrite=true to replace it",
+                        p.display()
+                    )));
+                }
+            }
+            let mut project = load_validated(&path)?;
+            let node = project
+                .nodes
+                .iter_mut()
+                .find(|n| n.id == node_id)
+                .ok_or_else(|| GlazeError::not_found(format!("node '{node_id}' does not exist")))?;
+            if node.node_type != "image" {
+                return Err(GlazeError::usage(format!(
+                    "node '{node_id}' is a {} node; glaze_set_image_path needs an image node",
+                    node.node_type
+                )));
+            }
+            node.params
+                .insert("path".to_string(), Json::from(image_path.clone()));
+            if let Some(cs) = opt_str(args, "color_space") {
+                if cs != "srgb" && cs != "linear" {
+                    return Err(GlazeError::usage(format!(
+                        "color_space must be srgb or linear, got '{cs}'"
+                    )));
+                }
+                node.params
+                    .insert("color_space".to_string(), Json::from(cs.to_string()));
+            }
+            if let Some(wrap) = opt_str(args, "wrap") {
+                if wrap != "tile" && wrap != "clamp" {
+                    return Err(GlazeError::usage(format!(
+                        "wrap must be tile or clamp, got '{wrap}'"
+                    )));
+                }
+                node.params
+                    .insert("wrap".to_string(), Json::from(wrap.to_string()));
+            }
+            project.validate_strict()?;
+            let dest = out_path.unwrap_or_else(|| path.clone());
+            save_project(&dest, &project)?;
+            let node = project.node(&node_id).unwrap();
+            Ok(json!({
+                "path": dest.display().to_string(),
+                "node": node_id,
+                "image_path": image_path,
+                "cleared": image_path.trim().is_empty(),
+                "color_space": node.params.get("color_space").and_then(|v| v.as_str()).unwrap_or("srgb"),
+                "wrap": node.params.get("wrap").and_then(|v| v.as_str()).unwrap_or("tile")
+            }))
+        }
+        "glaze_render_channel_pack" => {
+            let path = PathBuf::from(arg_str(args, "path")?);
+            let out = PathBuf::from(arg_str(args, "out")?);
+            let size = opt_size(args, "size")?;
+            let project = load_validated(&path)?;
+            let base = project
+                .channel_pack
+                .clone()
+                .unwrap_or_else(glaze_core::channel_pack::ChannelPack::default);
+            let mut channels = [base.r.clone(), base.g.clone(), base.b.clone(), base.a.clone()];
+            let mut any = false;
+            for (i, key) in ["r", "g", "b", "a"].iter().enumerate() {
+                if let Some(s) = opt_str(args, key) {
+                    channels[i].source = s.to_string();
+                    any = true;
+                }
+                let inv_key = format!("invert_{key}");
+                if opt_bool(args, &inv_key, false)? {
+                    channels[i].invert = true;
+                    any = true;
+                }
+            }
+            let bit_depth = match opt_u64(args, "bit_depth")? {
+                Some(8) => Some(8u8),
+                Some(16) => Some(16u8),
+                Some(v) => {
+                    return Err(GlazeError::usage(format!(
+                        "bit_depth must be 8 or 16, got {v}"
+                    )))
+                }
+                None => None,
+            };
+            let result = glaze_core::channel_pack::render_channel_pack_with_overrides(
+                &project,
+                size,
+                if any { Some(channels) } else { None },
+                bit_depth,
+            )?;
+            export::write_bytes(&out, &result.png)?;
+            Ok(json!({
+                "path": path.display().to_string(),
+                "out": out.display().to_string(),
+                "resolution": result.resolution,
+                "bit_depth": result.bit_depth,
+                "bytes": result.png.len(),
+                "fnv1a64": format!("{:016x}", export::fnv1a64(&result.png)),
+                "channels": result.channels
+            }))
+        }
+        "glaze_set_channel_pack" => {
+            let path = PathBuf::from(arg_str(args, "path")?);
+            let out_path = opt_str(args, "out_path").map(PathBuf::from);
+            if let Some(p) = &out_path {
+                if *p != path && p.exists() && !opt_bool(args, "overwrite", false)? {
+                    return Err(GlazeError::io(format!(
+                        "'{}' already exists; pass overwrite=true to replace it",
+                        p.display()
+                    )));
+                }
+            }
+            let mut project = load_validated(&path)?;
+            let mut pack = project
+                .channel_pack
+                .clone()
+                .unwrap_or_else(glaze_core::channel_pack::ChannelPack::default);
+            for (i, key) in ["r", "g", "b", "a"].iter().enumerate() {
+                if let Some(s) = opt_str(args, key) {
+                    pack.channel_mut(i).source = s.to_string();
+                }
+                let inv_key = format!("invert_{key}");
+                if args.get(&inv_key).is_some() {
+                    pack.channel_mut(i).invert = opt_bool(args, &inv_key, false)?;
+                }
+            }
+            match opt_u64(args, "bit_depth")? {
+                Some(8) => pack.bit_depth = 8,
+                Some(16) => pack.bit_depth = 16,
+                Some(v) => {
+                    return Err(GlazeError::usage(format!(
+                        "bit_depth must be 8 or 16, got {v}"
+                    )))
+                }
+                None => {}
+            }
+            if args.get("enabled").is_some() {
+                pack.enabled = opt_bool(args, "enabled", true)?;
+            }
+            project.channel_pack = Some(pack.clone());
+            project.validate_strict()?;
+            let dest = out_path.unwrap_or_else(|| path.clone());
+            save_project(&dest, &project)?;
+            Ok(json!({
+                "path": dest.display().to_string(),
+                "channel_pack": pack
+            }))
+        }
+        "glaze_bake_mesh_uv" => {
+            let path = PathBuf::from(arg_str(args, "path")?);
+            let mesh_path = PathBuf::from(arg_str(args, "mesh")?);
+            let out_dir = PathBuf::from(arg_str(args, "out_dir")?);
+            let size = args.get("size").and_then(|v| v.as_u64()).unwrap_or(1024) as usize;
+            let padding = args.get("padding").and_then(|v| v.as_u64()).unwrap_or(4) as u32;
+            let cage_offset = args
+                .get("cage_offset")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.05) as f32;
+            let format = ImageFormat::parse(opt_str(args, "format").unwrap_or("png8"))?;
+            if !matches!(
+                format,
+                ImageFormat::Png8 | ImageFormat::Png16 | ImageFormat::ExrHalf
+            ) {
+                return Err(GlazeError::usage(
+                    "bake_mesh_uv format must be png8, png16 or exr-half",
+                ));
+            }
+            let conv = convention(args)?;
+            let request = glaze_core::mesh_uv_bake::MeshUvBakeRequest {
+                size,
+                padding,
+                format,
+                cage_offset,
+            };
+            request.validate()?;
+            let project = load_validated(&path)?;
+            let t0 = std::time::Instant::now();
+            let ev = evaluate_auto(&project, Some(size))?;
+            let eval_ms = t0.elapsed().as_secs_f64() * 1000.0;
+            let mut maps = ev.material;
+            maps.normal = export::normal_for_convention(&maps, conv);
+            let mesh = glaze_core::mesh_bake::load_obj(&mesh_path)?;
+            let cage_path = opt_str(args, "cage").map(PathBuf::from);
+            let cage = match &cage_path {
+                Some(p) => Some(glaze_core::mesh_bake::load_obj(p)?),
+                None => None,
+            };
+            let out = glaze_core::mesh_uv_bake::bake_mesh_uv_with_paths(
+                &maps,
+                &mesh,
+                &mesh_path.display().to_string(),
+                cage.as_ref(),
+                cage_path.as_ref().map(|p| p.display().to_string()).as_deref(),
+                &out_dir,
+                &request,
+            )?;
+            Ok(json!({
+                "path": path.display().to_string(),
+                "mesh": mesh_path.display().to_string(),
+                "out_dir": out_dir.display().to_string(),
+                "eval_ms": eval_ms,
+                "report": out.report
+            }))
         }
         "glaze_bake_mesh_ao" => {
             let mesh_path = PathBuf::from(arg_str(args, "mesh")?);
@@ -3195,8 +3470,18 @@ pub fn call_tool(name: &str, args: &Json) -> Result<Json> {
                     ))
                 }
             };
-            let refs: Vec<&str> = maps.iter().map(|s| s.as_str()).collect();
             let (project, maps_eval, res) = evaluate_at(&path, opt_size(args, "size")?)?;
+            let mut maps = maps;
+            if project
+                .channel_pack
+                .as_ref()
+                .map(|p| p.enabled)
+                .unwrap_or(false)
+                && !maps.iter().any(|m| m == "packed")
+            {
+                maps.push("packed".to_string());
+            }
+            let refs: Vec<&str> = maps.iter().map(|s| s.as_str()).collect();
             let req = ExportRequest {
                 target,
                 format,

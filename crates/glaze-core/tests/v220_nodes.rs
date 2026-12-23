@@ -81,7 +81,7 @@ fn solid_name(name: &str, img: &Image) {
 
 #[test]
 fn registry_lists_v220_nodes_and_closes_parity_rows() {
-    assert_eq!(node_count(), 120);
+    assert_eq!(node_count(), 122);
     let shape_ids = [
         "shape_ellipse",
         "shape_rectangle",

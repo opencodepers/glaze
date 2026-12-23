@@ -105,8 +105,22 @@ fn slug(name: &str) -> String {
 }
 
 /// File names the Export panel will write, for the live preview list.
+pub fn selected_maps_with_pack<'a>(project: &Project, settings: &'a ExportSettings) -> Vec<&'a str> {
+    let mut maps = settings.selected_maps();
+    if project
+        .channel_pack
+        .as_ref()
+        .map(|p| p.enabled)
+        .unwrap_or(false)
+        && !maps.contains(&"packed")
+    {
+        maps.push("packed");
+    }
+    maps
+}
+
 pub fn planned_files(project: &Project, settings: &ExportSettings) -> Vec<String> {
-    let maps = settings.selected_maps();
+    let maps = selected_maps_with_pack(project, settings);
     let req = settings.request(&maps);
     let mut files = match interchange::planned_file_names(&project.name, &req) {
         Ok(f) => f,
@@ -175,7 +189,7 @@ pub fn run_export(project: &Project, settings: &ExportSettings) -> Result<Export
             )));
         }
     }
-    let maps = settings.selected_maps();
+    let maps = selected_maps_with_pack(project, settings);
     if maps.is_empty() {
         return Err(GlazeError::usage("select at least one map to export"));
     }

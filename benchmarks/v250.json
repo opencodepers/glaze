@@ -1,0 +1,184 @@
+{
+  "benchmark": "v250",
+  "version": "2.5.0",
+  "generated_at": "2026-12-23T19:02:00Z",
+  "binary": "target/release/glaze",
+  "runs_per_case": {
+    "image_eval_1024": 3,
+    "image_eval_2048": 2,
+    "channel_pack_render_1024": 3,
+    "bake_mesh_1024": 3,
+    "bake_mesh_2048": 2
+  },
+  "vm": {
+    "hostname": "nei3k2ikg0",
+    "cpu_count": 4,
+    "cpu_model": "AMD Ryzen 7 3800X 8-Core Processor",
+    "kernel": "7.0.0-38-generic",
+    "machine": "x86_64",
+    "memory_total_kb": 16371860,
+    "hardware_gpu": false,
+    "vulkan_adapter": "llvmpipe (software Vulkan, no hardware GPU)"
+  },
+  "cases": [
+    {
+      "id": "image_eval_1024",
+      "description": "Evaluate v250_image_input.glaze at 1024 px: two image nodes read a 256x256 PNG (sRGB + linear, tileable wrap) and drive base colour and height",
+      "command": "target/release/glaze eval examples/materials/v250_image_input.glaze --size 1024 --device cpu --json",
+      "runs": 3,
+      "wall_ms_runs": [
+        512.533,
+        270.287,
+        287.392
+      ],
+      "median_wall_ms": 287.392,
+      "peak_rss_kb": 251916,
+      "peak_rss_mb": 246.0,
+      "peak_rss_kb_runs": [
+        251916,
+        251748,
+        251680
+      ],
+      "resolution": 1024,
+      "device_used": "cpu",
+      "eval_ms": 260.596,
+      "nodes_evaluated": 6,
+      "total_nodes": 6,
+      "mode": "full"
+    },
+    {
+      "id": "image_eval_2048",
+      "description": "Evaluate v250_image_input.glaze at 2048 px with streaming evaluation",
+      "command": "target/release/glaze eval examples/materials/v250_image_input.glaze --size 2048 --device cpu --json",
+      "runs": 2,
+      "wall_ms_runs": [
+        1218.056,
+        1191.914
+      ],
+      "median_wall_ms": 1204.985,
+      "peak_rss_kb": 716248,
+      "peak_rss_mb": 699.5,
+      "peak_rss_kb_runs": [
+        716248,
+        716104
+      ],
+      "resolution": 2048,
+      "device_used": "cpu",
+      "eval_ms": 1119.696,
+      "nodes_evaluated": 6,
+      "total_nodes": 6,
+      "mode": "full"
+    },
+    {
+      "id": "channel_pack_render_1024",
+      "description": "Render the saved 16-bit channel pack of v250_channel_pack.glaze at 1024 px (R=basecolor, G=roughness, B=metallic inverted, A=ao:out) to RGBA PNG",
+      "command": "target/release/glaze channel-pack examples/materials/v250_channel_pack.glaze --out /tmp/glaze-bench-v250/pack.png --size 1024 --json",
+      "runs": 3,
+      "wall_ms_runs": [
+        1446.173,
+        1319.425,
+        1526.28
+      ],
+      "median_wall_ms": 1446.173,
+      "peak_rss_kb": 452644,
+      "peak_rss_mb": 442.0,
+      "peak_rss_kb_runs": [
+        452524,
+        444600,
+        452644
+      ],
+      "resolution": 1024,
+      "bit_depth": 16,
+      "bytes": 4327642,
+      "channels": [
+        {
+          "channel": "r",
+          "source": "basecolor",
+          "invert": false
+        },
+        {
+          "channel": "g",
+          "source": "roughness",
+          "invert": false
+        },
+        {
+          "channel": "b",
+          "source": "metallic",
+          "invert": true
+        },
+        {
+          "channel": "a",
+          "source": "ao:out",
+          "invert": false
+        }
+      ]
+    },
+    {
+      "id": "bake_mesh_1024",
+      "description": "Bake 5 PBR maps of brick_wall.glaze into the UV layout of v230_notched_block.obj at 1024 px with 4 px padding and UV island dilation",
+      "command": "target/release/glaze bake-mesh examples/materials/brick_wall.glaze --mesh examples/meshes/v230_notched_block.obj --out /tmp/glaze-bench-v250/uv1024 --size 1024 --padding 4 --json",
+      "runs": 3,
+      "wall_ms_runs": [
+        1682.151,
+        1873.882,
+        2046.373
+      ],
+      "median_wall_ms": 1873.882,
+      "peak_rss_kb": 584064,
+      "peak_rss_mb": 570.4,
+      "peak_rss_kb_runs": [
+        583924,
+        559244,
+        584064
+      ],
+      "resolution": 1024,
+      "padding": 4,
+      "triangles": 128,
+      "coverage_percent": 43.451786041259766,
+      "rasterised_pixels": 455625,
+      "dilated_pixels": 23720,
+      "raster_ms": 636.947551,
+      "encode_ms": 119.126926,
+      "report_total_ms": 756.291748,
+      "eval_ms": 1207.344899,
+      "output_bytes": 1111917,
+      "files": 5
+    },
+    {
+      "id": "bake_mesh_2048",
+      "description": "Bake 5 PBR maps of brick_wall.glaze into the UV layout of v230_notched_block.obj at 2048 px with 4 px padding and UV island dilation",
+      "command": "target/release/glaze bake-mesh examples/materials/brick_wall.glaze --mesh examples/meshes/v230_notched_block.obj --out /tmp/glaze-bench-v250/uv2048 --size 2048 --padding 4 --json",
+      "runs": 2,
+      "wall_ms_runs": [
+        11142.403,
+        9799.647
+      ],
+      "median_wall_ms": 10471.025,
+      "peak_rss_kb": 1484716,
+      "peak_rss_mb": 1449.9,
+      "peak_rss_kb_runs": [
+        1484716,
+        1468084
+      ],
+      "resolution": 2048,
+      "padding": 4,
+      "triangles": 128,
+      "coverage_percent": 43.645118713378906,
+      "rasterised_pixels": 1830609,
+      "dilated_pixels": 47224,
+      "raster_ms": 2536.048792,
+      "encode_ms": 839.210731,
+      "report_total_ms": 3375.6519439999997,
+      "eval_ms": 6261.929836,
+      "output_bytes": 3364918,
+      "files": 5
+    }
+  ],
+  "notes": [
+    "All numbers are wall-clock times measured on this VM only; no hardware-GPU, other-machine or competitor claims are made.",
+    "Peak memory is the maximum RSS (ru_maxrss) of the measured process tree for each run, reported as the highest of the runs.",
+    "image_eval rows use the CPU evaluator on examples/materials/v250_image_input.glaze, whose two image nodes decode examples/textures/v250_pattern.png each evaluation; eval_ms comes from the eval JSON pass and median_wall_ms includes process start and graph load.",
+    "channel_pack_render_1024 writes a 16-bit RGBA PNG from the saved channel pack (R=basecolor, G=roughness, B=metallic inverted, A=ao:out) at 1024 px.",
+    "bake_mesh rows evaluate brick_wall.glaze at the same resolution, rasterise the 128-triangle UV layout of examples/meshes/v230_notched_block.obj with 4 px padding and island dilation, and write five 8-bit PNG maps plus mesh-bake.json; coverage_percent, rasterised_pixels, raster_ms and encode_ms come from that report."
+  ]
+}

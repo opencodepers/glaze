@@ -25,6 +25,7 @@ fn test_maps(ao: Image) -> MaterialMaps {
         metallic,
         ao,
         orm,
+        packed: None,
     }
 }
 

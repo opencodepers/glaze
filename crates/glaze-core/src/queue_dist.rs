@@ -1033,23 +1033,17 @@ fn worker_handler(
                     let _ = &mut st.next_task_id;
                     break Some((job, tile, task_id));
                 }
-                // Nothing to do now. Exit if no pending tiles and no job is in flight.
-                let in_flight = st
-                    .worker_task
-                    .values()
-                    .filter(|s| matches!(s, WorkerState::Busy(..)))
-                    .count();
-                if st.pending_tiles() == 0 && in_flight == 0 && st.ready_jobs.is_empty() {
-                    break None;
-                }
-                let (guard, timeout) = shared
+                // Nothing to do now. Stay connected until the coordinator sets
+                // `shutdown` (other workers may still be finishing tiles, or a
+                // finished job may still be exporting). Closing early here drops
+                // the socket before `Shutdown` is sent and races the worker into
+                // a reconnect attempt against a coordinator that is already done.
+                let (guard, _timeout) = shared
                     .cv
                     .wait_timeout(st, Duration::from_millis(50))
                     .unwrap();
                 st = guard;
-                if timeout.timed_out() {
-                    continue;
-                }
+                let _ = _timeout;
             }
         };
         let Some((job, tile, task_id)) = next else {
@@ -1235,6 +1229,7 @@ fn assemble_maps(
         metallic: images.remove("metallic").expect("metallic"),
         ao: images.remove("ao").expect("ao"),
         orm: images.remove("orm").expect("orm"),
+        packed: None,
     })
 }
 
@@ -1276,7 +1271,16 @@ fn export_tiles(
         Ok(f) => f,
         Err(e) => return failed_record(job, id, e.one_line()),
     };
-    let selected = job.effective_maps();
+    let mut selected = job.effective_maps();
+    if project
+        .channel_pack
+        .as_ref()
+        .map(|p| p.enabled)
+        .unwrap_or(false)
+        && !selected.iter().any(|m| m == "packed")
+    {
+        selected.push("packed".to_string());
+    }
     let selected_refs: Vec<&str> = selected.iter().map(String::as_str).collect();
     let request = ExportRequest {
         target,

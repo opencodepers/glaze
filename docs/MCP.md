@@ -1,6 +1,6 @@
 # Glaze MCP server
 
-The `glaze-mcp` binary (also available as `glaze mcp`) is a Model Context Protocol server over stdio. It implements protocol revision `2024-11-05` and exposes **75 tools**.
+The `glaze-mcp` binary (also available as `glaze mcp`) is a Model Context Protocol server over stdio. It implements protocol revision `2024-11-05` and exposes **79 tools**.
 
 ## Transport and startup
 
@@ -898,6 +898,75 @@ Bake real 3D mesh ambient occlusion from a Wavefront OBJ file with a BVH ray tes
 | `samples` | integer | no |  Default: 64. |
 | `size` | integer | no |  Default: 512. |
 
+### `glaze_set_image_path`
+
+Set or clear the file path of an `image` node in a project, and optionally its color_space and wrap parameters. Pass an empty image_path to clear the path back to the neutral grey placeholder. The image node reads PNG (8/16-bit), TIFF (8/16-bit) and EXR (half/float) files. Saves and validates the project.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `color_space` | string | no | Optional colour space override: srgb (default) or linear. Values: srgb, linear. |
+| `image_path` | string | yes | Path to a PNG, TIFF or EXR file; empty clears the path. |
+| `node` | string | yes | Id of an existing image node. |
+| `out_path` | string | no | Optional output project path (default: overwrite the input path). |
+| `overwrite` | boolean | no |  Default: false. |
+| `path` | string (.glaze) | yes | Path to a .glaze project file. |
+| `wrap` | string | no | Optional wrap override: tile (default) or clamp. Values: tile, clamp. |
+
+### `glaze_render_channel_pack`
+
+Render the project's custom packed RGBA map (or override the four channel sources, invert flags and bit depth) to a PNG. Sources are canonical map names (basecolor, height, normal, roughness, metallic, ao, orm) or node:port graph outputs; empty sources use constants (0 in R/G/B, 1 in A).
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `a` | string | no | Optional alpha channel source override. |
+| `b` | string | no | Optional blue channel source override. |
+| `bit_depth` | integer | no | Bit depth override: 8 or 16. Values: . |
+| `g` | string | no | Optional green channel source override. |
+| `invert_a` | boolean | no |  Default: false. |
+| `invert_b` | boolean | no |  Default: false. |
+| `invert_g` | boolean | no |  Default: false. |
+| `invert_r` | boolean | no |  Default: false. |
+| `out` | string | yes | Output RGBA PNG path. |
+| `path` | string (.glaze) | yes | Path to a .glaze project file. |
+| `r` | string | no | Optional red channel source override. |
+| `size` | integer | no | Square output size in pixels (default: project resolution). |
+
+### `glaze_set_channel_pack`
+
+Save a custom packed-map channel pack in the project document: up to four sources into R, G, B and A, per-channel invert and 8/16-bit choice. Enabled packs render during evaluation and export through the existing export targets as the `packed` map. Saves and validates the project.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `a` | string | no | Alpha source: map name or node:port; empty for constant 1. |
+| `b` | string | no | Blue source: map name or node:port; empty for constant. |
+| `bit_depth` | integer | no |  Values: . |
+| `enabled` | boolean | no |  Default: true. |
+| `g` | string | no | Green source: map name or node:port; empty for constant. |
+| `invert_a` | boolean | no |  Default: false. |
+| `invert_b` | boolean | no |  Default: false. |
+| `invert_g` | boolean | no |  Default: false. |
+| `invert_r` | boolean | no |  Default: false. |
+| `out_path` | string | no | Optional output project path (default: overwrite the input path). |
+| `overwrite` | boolean | no |  Default: false. |
+| `path` | string (.glaze) | yes | Path to a .glaze project file. |
+| `r` | string | no | Red source: map name or node:port; empty for constant. |
+
+### `glaze_bake_mesh_uv`
+
+Bake the five standard PBR maps (basecolor, normal, roughness, metalness, ao) into an existing OBJ mesh UV layout by rasterising its UV triangles, with padding, UV island dilation, per-face tangent normals and measured coverage in the report. An optional low-poly cage OBJ adds simple high-to-low projection with a ray offset. FBX is not supported.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `cage` | string | no | Optional low-poly cage OBJ path for high-to-low projection. |
+| `cage_offset` | number | no |  Default: 0.05. |
+| `format` | string | no |  Values: png8, png16, exr-half. |
+| `mesh` | string | yes | Wavefront OBJ mesh with UVs that receives the bake. |
+| `normal_convention` | string | no |  Values: opengl, directx. |
+| `out_dir` | string | yes | Output folder for the five maps and mesh-bake.json. |
+| `padding` | integer | no |  Default: 4. |
+| `path` | string (.glaze) | yes | Path to a .glaze project file. |
+| `size` | integer | no |  Default: 1024. |
+
 ## Graph editing behaviour
 
 - `glaze_add_node`, `glaze_connect` and `glaze_remove_node` save the project and return `{valid, errors}`. Adds and connects that would make the graph structurally invalid (unknown node type, duplicate id, missing port, type mismatch, cycle, missing required input) are rejected with `isError: true` and the file is not changed.
@@ -943,4 +1012,4 @@ Bake real 3D mesh ambient occlusion from a Wavefront OBJ file with a BVH ray tes
 - A single server process handles one request at a time in arrival order.
 - Node reference for tool responses: see `docs/NODES.md` (generated from the same registry).
 
-<!-- Generated with `glaze mcp-docs` (120 node types, 75 tools). -->
+<!-- Generated with `glaze mcp-docs` (122 node types, 79 tools). -->

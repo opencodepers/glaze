@@ -1189,7 +1189,16 @@ pub(crate) fn execute_job(
         names.insert("preset.json".to_string());
         return collect_result_files(job, id, started, export_started, export_ms, &out_dir, names);
     }
-    let maps = job.effective_maps();
+    let mut maps = job.effective_maps();
+    if project
+        .channel_pack
+        .as_ref()
+        .map(|p| p.enabled)
+        .unwrap_or(false)
+        && !maps.iter().any(|m| m == "packed")
+    {
+        maps.push("packed".to_string());
+    }
     let selected: Vec<&str> = maps.iter().map(|s| s.as_str()).collect();
     let target = match ExportTarget::parse(&job.target) {
         Ok(target) => target,

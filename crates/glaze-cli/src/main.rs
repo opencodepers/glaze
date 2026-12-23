@@ -69,14 +69,14 @@ enum Command {
         /// Project file (.glaze)
         file: PathBuf,
     },
-    /// Migrate a v1, v2 or v3 .glaze project losslessly to format v4
+    /// Migrate a v1, v2, v3 or v4 .glaze project losslessly to format v5
     Migrate {
         /// Project file (.glaze)
         file: PathBuf,
-        /// Write the migrated format v4 project here
+        /// Write the migrated format v5 project here
         #[arg(long)]
         out: Option<PathBuf>,
-        /// Overwrite the input file with format v4
+        /// Overwrite the input file with format v5
         #[arg(long)]
         in_place: bool,
         /// Print JSON summary
@@ -93,7 +93,7 @@ enum Command {
     Render(RenderArgs),
     /// Export engine-ready maps and an optional portable material (Unity, Unreal, glTF, USD, generic)
     Export(ExportArgs),
-    /// Read a Glaze glTF or USD material description back into a starter .glaze project
+    /// Read a Glaze glTF or USD material description back into a .glaze project wired with image nodes
     Import(ImportArgs),
     /// Render a preview PNG: lit PBR preview (wgpu), 2x2 tiled map or real 3D PBR mesh preview
     Preview(PreviewArgs),
@@ -103,6 +103,10 @@ enum Command {
     Preset(PresetArgs),
     /// Bake a PBR texture set (basecolor, normal, roughness, metalness, ao) at 256/512/1024/2048 px as PNG and tiled EXR
     Bake(BakeArgs),
+    /// Render the project's custom packed RGBA map (or override channels) to a PNG
+    ChannelPack(ChannelPackArgs),
+    /// Bake the five PBR maps into an OBJ mesh UV layout with padding, island dilation and optional cage projection
+    BakeMesh(BakeMeshArgs),
     /// Save, list, apply, export and import reusable material and graph presets
     Reuse(ReuseArgs),
     /// Render the channel set on a 3D mesh (sphere, plane, cube) with wgpu PBR shading and displacement
@@ -1229,6 +1233,81 @@ struct BakeArgs {
 }
 
 #[derive(Args)]
+struct ChannelPackArgs {
+    /// Project file (.glaze)
+    file: PathBuf,
+    /// Output packed RGBA PNG path
+    #[arg(long)]
+    out: PathBuf,
+    /// Square output size in pixels (default: project resolution)
+    #[arg(long)]
+    size: Option<usize>,
+    /// Bit depth: 8 or 16 (default: saved channel pack or 8)
+    #[arg(long)]
+    bit_depth: Option<u8>,
+    /// Red source: map name (basecolor, height, normal, roughness, metallic, ao, orm) or node:port; empty clears
+    #[arg(long)]
+    r: Option<String>,
+    /// Green source: map name or node:port; empty clears
+    #[arg(long)]
+    g: Option<String>,
+    /// Blue source: map name or node:port; empty clears
+    #[arg(long)]
+    b: Option<String>,
+    /// Alpha source: map name or node:port; empty clears
+    #[arg(long)]
+    a: Option<String>,
+    /// Invert the red channel
+    #[arg(long)]
+    invert_r: bool,
+    /// Invert the green channel
+    #[arg(long)]
+    invert_g: bool,
+    /// Invert the blue channel
+    #[arg(long)]
+    invert_b: bool,
+    /// Invert the alpha channel
+    #[arg(long)]
+    invert_a: bool,
+    /// Print JSON
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Args)]
+struct BakeMeshArgs {
+    /// Project file (.glaze)
+    file: PathBuf,
+    /// Wavefront OBJ mesh with UVs that receives the bake
+    #[arg(long)]
+    mesh: PathBuf,
+    /// Output folder for the five baked maps and mesh-bake.json
+    #[arg(long)]
+    out: PathBuf,
+    /// Atlas size in pixels (64..=2048)
+    #[arg(long, default_value_t = 1024)]
+    size: usize,
+    /// Padding in pixels around UV islands (0..=32)
+    #[arg(long, default_value_t = 4)]
+    padding: u32,
+    /// Image format: png8, png16 or exr-half
+    #[arg(long, default_value = "png8")]
+    format: String,
+    /// Optional low-poly cage OBJ for simple high-to-low projection
+    #[arg(long)]
+    cage: Option<PathBuf>,
+    /// Cage ray offset in mesh units (0..=10)
+    #[arg(long, default_value_t = 0.05)]
+    cage_offset: f32,
+    /// Normal map convention: opengl or directx
+    #[arg(long, default_value = "opengl")]
+    normal: String,
+    /// Print JSON
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Args)]
 struct MeshAoArgs {
     /// Wavefront OBJ mesh with UVs
     mesh: PathBuf,
@@ -1433,6 +1512,8 @@ fn run(command: Command) -> Result<i32> {
         Command::Channels(args) => cmd_channels(args),
         Command::Preset(args) => cmd_preset(args),
         Command::Bake(args) => cmd_bake(args),
+        Command::ChannelPack(args) => cmd_channel_pack(args),
+        Command::BakeMesh(args) => cmd_bake_mesh(args),
         Command::Reuse(args) => cmd_reuse(args),
         Command::Preview3d(args) => cmd_preview3d(args),
         Command::Mesh(args) => cmd_mesh(args),
@@ -4784,8 +4865,18 @@ fn cmd_export(args: ExportArgs) -> Result<i32> {
     if selected.is_empty() {
         return Err(GlazeError::usage("select at least one map with --maps"));
     }
-    let selected_refs: Vec<&str> = selected.iter().map(|s| s.as_str()).collect();
+    let mut selected: Vec<String> = selected;
     let project = load_validated(&args.file)?;
+    if project
+        .channel_pack
+        .as_ref()
+        .map(|p| p.enabled)
+        .unwrap_or(false)
+        && !selected.iter().any(|m| m == "packed")
+    {
+        selected.push("packed".to_string());
+    }
+    let selected_refs: Vec<&str> = selected.iter().map(|s| s.as_str()).collect();
     let t0 = Instant::now();
     let ev = evaluate_auto(&project, args.size)?;
     let t_eval = t0.elapsed();
@@ -4845,7 +4936,7 @@ fn cmd_import(args: ImportArgs) -> Result<i32> {
         println!("{}", serde_json::to_string_pretty(&desc).unwrap());
     } else {
         println!(
-            "Imported material \"{}\" from {} as starter project {} ({} nodes, {} layers).",
+            "Imported material \"{}\" from {} into {} ({} nodes, {} layers).",
             project.name,
             args.file.display(),
             args.out.display(),
@@ -5561,6 +5652,166 @@ fn cmd_bake(args: BakeArgs) -> Result<i32> {
         "  bake.json            {} bytes",
         report.manifest_bytes
     );
+    Ok(0)
+}
+
+fn cmd_channel_pack(args: ChannelPackArgs) -> Result<i32> {
+    let project = load_validated(&args.file)?;
+    let base = project
+        .channel_pack
+        .clone()
+        .unwrap_or_else(glaze_core::channel_pack::ChannelPack::default);
+    let mut channels = [
+        base.r.clone(),
+        base.g.clone(),
+        base.b.clone(),
+        base.a.clone(),
+    ];
+    let mut any = false;
+    let overrides = [
+        (&args.r, args.invert_r),
+        (&args.g, args.invert_g),
+        (&args.b, args.invert_b),
+        (&args.a, args.invert_a),
+    ];
+    for (i, (src, invert)) in overrides.iter().enumerate() {
+        if let Some(s) = src {
+            channels[i].source = s.clone();
+            any = true;
+        }
+        if *invert {
+            channels[i].invert = true;
+            any = true;
+        }
+    }
+    let result = glaze_core::channel_pack::render_channel_pack_with_overrides(
+        &project,
+        args.size,
+        if any { Some(channels) } else { None },
+        args.bit_depth,
+    )?;
+    export::write_bytes(&args.out, &result.png)?;
+    if args.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "out": args.out.display().to_string(),
+                "resolution": result.resolution,
+                "bit_depth": result.bit_depth,
+                "bytes": result.png.len(),
+                "fnv1a64": format!("{:016x}", export::fnv1a64(&result.png)),
+                "channels": result.channels,
+            }))
+            .unwrap()
+        );
+        return Ok(0);
+    }
+    println!(
+        "Packed \"{}\" at {}x{} ({} bit RGBA PNG, {} bytes) to {}.",
+        project.name,
+        result.resolution,
+        result.resolution,
+        result.bit_depth,
+        result.png.len(),
+        args.out.display()
+    );
+    for ch in &result.channels {
+        println!(
+            "  {} <- {}{}",
+            ch.channel,
+            if ch.source.is_empty() {
+                format!("constant {}", ch.constant)
+            } else {
+                ch.source.clone()
+            },
+            if ch.invert { " (inverted)" } else { "" }
+        );
+    }
+    Ok(0)
+}
+
+fn cmd_bake_mesh(args: BakeMeshArgs) -> Result<i32> {
+    let req_format = ImageFormat::parse(&args.format)?;
+    if !matches!(
+        req_format,
+        ImageFormat::Png8 | ImageFormat::Png16 | ImageFormat::ExrHalf
+    ) {
+        return Err(GlazeError::usage(
+            "bake-mesh format must be png8, png16 or exr-half",
+        ));
+    }
+    let conv = NormalConvention::parse(&args.normal)?;
+    let project = load_validated(&args.file)?;
+    let request = glaze_core::mesh_uv_bake::MeshUvBakeRequest {
+        size: args.size,
+        padding: args.padding,
+        format: req_format,
+        cage_offset: args.cage_offset,
+    };
+    request.validate()?;
+    let t0 = Instant::now();
+    let ev = evaluate_auto(&project, Some(args.size))?;
+    let eval_ms = t0.elapsed().as_secs_f64() * 1000.0;
+    let mut maps = ev.material;
+    maps.normal = export::normal_for_convention(&maps, conv);
+    let mesh = glaze_core::mesh_bake::load_obj(&args.mesh)?;
+    let cage = match &args.cage {
+        Some(path) => Some(glaze_core::mesh_bake::load_obj(path)?),
+        None => None,
+    };
+    let mesh_path = args.mesh.display().to_string();
+    let cage_path = args.cage.as_ref().map(|p| p.display().to_string());
+    let out = glaze_core::mesh_uv_bake::bake_mesh_uv_with_paths(
+        &maps,
+        &mesh,
+        &mesh_path,
+        cage.as_ref(),
+        cage_path.as_deref(),
+        &args.out,
+        &request,
+    )?;
+    if args.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "out_dir": args.out.display().to_string(),
+                "eval_ms": eval_ms,
+                "report": out.report,
+            }))
+            .unwrap()
+        );
+        return Ok(0);
+    }
+    let r = &out.report;
+    println!(
+        "Baked \"{}\" into {} UV layout at {}x{} ({} triangles, {:.1}% coverage, {} covered px, {} dilated px, padding {}) in {:.1} ms (eval {:.1} + raster {:.1} + encode {:.1}).",
+        project.name,
+        r.layout,
+        r.size,
+        r.size,
+        r.triangles,
+        r.coverage_percent,
+        r.rasterised_pixels,
+        r.dilated_pixels,
+        r.padding,
+        r.total_ms + eval_ms,
+        eval_ms,
+        r.raster_ms,
+        r.encode_ms
+    );
+    if r.cage.is_some() {
+        println!(
+            "  cage: {} triangles, offset {}, hits {}, misses {}",
+            r.cage_triangles, r.cage_offset, r.cage_hits, r.cage_misses
+        );
+    }
+    for f in &r.files {
+        println!(
+            "  {:<16} {:<8} {:<5} {:<6} {}x{}  {} bytes",
+            f.file, f.format, f.channels, f.color_space, f.width, f.height, f.bytes
+        );
+    }
+    println!("  mesh-bake.json   {} bytes", r.manifest_bytes);
     Ok(0)
 }
 

@@ -1,6 +1,18 @@
 # Glaze progress
 
-Status of the v2.4.0 line. Everything listed as shipped is covered by tests in the workspace suite and, where a GPU is needed, exercised on the GitHub Actions Ubuntu runner with Mesa llvmpipe (software Vulkan). `glaze_core::VERSION` and the workspace version are `2.4.0`.
+Status of the v2.5.0 line. Everything listed as shipped is covered by tests in the workspace suite and, where a GPU is needed, exercised on the GitHub Actions Ubuntu runner with Mesa llvmpipe (software Vulkan). `glaze_core::VERSION` and the workspace version are `2.5.0`.
+
+## Shipped in v2.5.0
+
+| Area | Status | Where |
+| --- | --- | --- |
+| Image input node: `image` loads PNG/TIFF 8/16-bit and EXR half/float, `color_space=srgb|linear`, `wrap=tile|clamp`, tileable sampling, `color`/`gray`/`alpha` outputs; CLI evaluation, MCP `glaze_set_image_path`, Image panel | Shipped in v2.5.0 | `crates/glaze-core/src/{image_input,nodes,eval}.rs`, `v250_features.rs` tests, `crates/glaze-app/src/app.rs`, `examples/materials/v250_image_input.glaze` |
+| `.glaze` format v5 with lossless v1-v4 migration; `channel_pack` saved in the document | Shipped in v2.5.0 | `crates/glaze-core/src/{graph,channel_pack}.rs`, `docs/FORMAT.md`, v250 tests |
+| Channel pack: up to four sources (maps or `node:port`), per-channel invert, 8/16-bit, preview, packed export through all targets, CLI `glaze channel-pack`, MCP tools | Shipped in v2.5.0 | `crates/glaze-core/src/{channel_pack,interchange}.rs`, `crates/glaze-cli/src/main.rs`, `crates/glaze-mcp/src/lib.rs`, `examples/materials/v250_channel_pack.glaze` |
+| Bake to mesh UVs: OBJ UV raster, padding and island dilation, per-face tangent normals, coverage report, optional low-poly cage projection; no FBX | Shipped in v2.5.0 | `crates/glaze-core/src/mesh_uv_bake.rs`, CLI `bake-mesh`, MCP `glaze_bake_mesh_uv`, Bake to Mesh panel |
+| `glaze import` wires texture references into `image` nodes and unpacks ORM with `channel_split`; imported materials evaluate | Shipped in v2.5.0 | `crates/glaze-core/src/interchange.rs`, v250 core/CLI tests |
+| UI: Image, Channel Pack and Bake to Mesh panels in Primer light/dark, Octicons only, six 1440x900 screenshots | Shipped in v2.5.0 | `crates/glaze-app/src/app.rs`, `tests/ui_smoke.rs`, `assets/screenshots/{image,channel-pack,meshbake}-{dark,light}.png` |
+| Docs, regenerated NODES (122) and MCP (79), benchmark `benchmarks/v250.json`, annotated tag and GitHub Release | Shipped in v2.5.0 | this repo; see [releases/v2.5.0.md](releases/v2.5.0.md) |
 
 ## Shipped in v2.4.0
 

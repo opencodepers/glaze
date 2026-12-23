@@ -224,19 +224,24 @@ was not opened in a USD tool.
 
 `glaze import <FILE> --out <PROJECT> [--name <NAME>] [--json]` reads a Glaze-written
 `.gltf` (JSON) or `.usda` (ASCII) material description back and creates a valid `.glaze`
-starter project (the neutral starter graph at 512 px, format v2) with:
+project (512 px, format v5) with:
 
 - the imported material name (or `--name`),
 - a project description that records the source format, material name, texture URIs for
   base colour, normal, ORM and height, and the factors (base colour, metallic, roughness,
   normal scale, occlusion strength),
-- the starter graph nodes/connections, which you can edit; Glaze has no image-texture
-  node yet, so the imported texture files are **not** wired into the graph.
+- `image` nodes for every recorded texture reference (since v2.5.0): each path is
+  resolved against the description file folder, base colour uses `color_space=srgb` and
+  data maps use `color_space=linear`; the nodes feed the `material` node directly and a
+  packed ORM texture is unpacked through a `channel_split` node (R = AO, G = roughness,
+  B = metallic). Missing required maps fall back to `uniform` constants, so the imported
+  material validates and evaluates instead of being an inert starter graph.
 
 `--json` prints the parsed `MaterialDescription` (`name`, `source_format`, texture
 fields, factors, notes). The reader supports the Glaze-generated glTF/USD fields above;
 it is not a general glTF or USD importer for arbitrary third-party files (no binary
-`.glb`, no USD crate, no texture decoding).
+`.glb`, no USD crate; texture files are read through the `image` node at evaluation time,
+with PNG/TIFF/EXR decoding only).
 
 Round trip coverage: `crates/glaze-core/tests/v050_export.rs` exports glTF with
 `--material` and USD, parses both back, compares name and texture references, creates
@@ -404,4 +409,28 @@ By default each preset also exports the displaced mesh as OBJ + MTL next to the 
 
 Sizes are 256, 512, 1024 and 2048 px (presets `draft`, `game`, `hero`, `film`); formats are `png`, `exr` or `both` (default). EXR files are written by the `exr` crate with its default `FAST_LOSSLESS` encoding: half-float channels in 64x64 tile blocks with lossless RLE compression. `bake.json` lists every file with width, height, channels, bit depth, real byte size, FNV-1a 64-bit hash and the measured `eval_ms`, `encode_ms`, `total_ms` and `total_bytes`. Bakes are deterministic for the same project and request.
 
-Limits: this bakes the evaluated material; there is no cage, high-to-low projection, bake-to-mesh unwrap, lighting bake or FBX / `.sbs` / `.sbsar` import.
+Limits: this texture-set bake writes the evaluated material in its own UV space; it has no cage, high-to-low projection, UV unwrap, lighting bake or FBX / `.sbs` / `.sbsar` import. Use `glaze bake-mesh` (v2.5.0, below) to rasterise the five maps into an existing OBJ mesh UV layout with padding, island dilation, per-face tangent normals, measured coverage and an optional low-poly cage; FBX is still not supported.
+
+## v2.5.0: channel pack export (packed map)
+
+A project with an enabled `channel_pack` (format v5) also exports the packed map
+through every existing export target. When the channel pack is enabled, CLI
+`glaze export`, MCP `glaze_export_interchange`, batch jobs, queue jobs and the
+editor Export panel add the map key `packed` to the selected maps
+automatically; `packed` can also be requested explicitly with `--maps packed`
+and is rejected with a clear error when the project has no enabled pack.
+
+| Target | Packed file name | Channels | Colour space |
+| --- | --- | --- | --- |
+| `generic` | `packed.<ext>` | RGBA | linear (raw quantised values) |
+| `unity` | `T_<Name>_Packed.<ext>` | RGBA | linear |
+| `unreal` | `T_<Name>_Packed.<ext>` | RGBA | linear |
+| `gltf` | `<name>_packed.<ext>` | RGBA | linear |
+| `usd` | `<name>_packed.<ext>` | RGBA | linear |
+
+The output uses the export `--format` (PNG 8/16, EXR half/float, TIFF 8/16) and
+records `role: "packed"` in `manifest.json`. Channel values are already
+quantised to the pack's saved `bit_depth` (8 or 16) before export. The
+`glaze channel-pack` command and MCP `glaze_render_channel_pack` write the packed
+map directly as an RGBA PNG at the saved bit depth (8 or 16) with optional
+per-channel overrides.

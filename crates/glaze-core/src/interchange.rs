@@ -7,9 +7,8 @@
 use crate::error::{GlazeError, Result};
 use crate::eval::{MaterialMaps, MAP_KEYS};
 use crate::export::{fnv1a64, normal_for_convention, write_bytes, NormalConvention};
-use crate::graph::{save_project, Project};
+use crate::graph::{save_project, Node, Project};
 use crate::image::{to_u16, to_u8, Image};
-use crate::presets::starter_project;
 use exr::prelude::Image as ExrImage;
 use serde::{Deserialize, Serialize};
 use std::io::Cursor;
@@ -871,6 +870,40 @@ fn push_map_file(
     Ok(())
 }
 
+fn push_packed_file(
+    pending: &mut Vec<PendingFile>,
+    maps: &MaterialMaps,
+    file_stem: String,
+    ext: &str,
+) -> Result<()> {
+    let image = maps.packed.as_ref().ok_or_else(|| {
+        GlazeError::usage(
+            "map 'packed' selected but the project has no enabled channel_pack; enable or add one first",
+        )
+    })?;
+    let rgba = image.to_rgba();
+    let mut data = Vec::with_capacity(rgba.width * rgba.height * 4);
+    for p in rgba.rgba_data() {
+        data.extend_from_slice(&[
+            p[0].clamp(0.0, 1.0),
+            p[1].clamp(0.0, 1.0),
+            p[2].clamp(0.0, 1.0),
+            p[3].clamp(0.0, 1.0),
+        ]);
+    }
+    pending.push(PendingFile {
+        role: "packed".to_string(),
+        file: format!("{file_stem}.{ext}"),
+        raster: Raster::new(rgba.width, rgba.height, 4, data),
+        encoding: MapEncoding::Linear,
+    });
+    Ok(())
+}
+
+fn is_export_key(key: &str) -> bool {
+    MAP_KEYS.contains(&key) || key == "packed"
+}
+
 /// Export material maps and (for glTF/USD) a portable material description.
 /// Returns the report and writes `manifest.json` in `out_dir`.
 pub fn export_target(
@@ -884,11 +917,16 @@ pub fn export_target(
         return Err(GlazeError::usage("select at least one map to export"));
     }
     for key in req.selected {
-        if !MAP_KEYS.contains(key) {
+        if !is_export_key(key) {
             return Err(GlazeError::usage(format!(
-                "unknown map '{key}'; choose basecolor, height, normal, roughness, metallic, ao or orm"
+                "unknown map '{key}'; choose basecolor, height, normal, roughness, metallic, ao, orm or packed"
             )));
         }
+    }
+    if req.selected.contains(&"packed") && maps.packed.is_none() {
+        return Err(GlazeError::usage(
+            "map 'packed' selected but the project has no enabled channel_pack; enable or add one first",
+        ));
     }
     if req.target == ExportTarget::Gltf
         && req.glb
@@ -1206,6 +1244,16 @@ pub fn export_target(
                 }
             }
         }
+    }
+
+    if req.selected.contains(&"packed") {
+        let stem = match req.target {
+            ExportTarget::Generic => "packed".to_string(),
+            ExportTarget::Unity => format!("T_{s}_Packed"),
+            ExportTarget::Unreal => format!("T_{s}_Packed"),
+            ExportTarget::Gltf | ExportTarget::Usd => format!("{s}_packed"),
+        };
+        push_packed_file(&mut pending, maps, stem, ext)?;
     }
 
     let mut files = Vec::new();
@@ -1684,21 +1732,162 @@ fn parse_usd_material(text: &str) -> Result<MaterialDescription> {
     })
 }
 
-/// Create a valid `.glaze` starter project from a material description. The imported
-/// material name and texture references are stored in the project description; the
-/// node graph is the neutral Glaze starter graph (image import nodes do not exist yet).
+fn import_texture_path(base_dir: &Path, uri: &str) -> String {
+    let p = Path::new(uri);
+    let joined = if p.is_absolute() {
+        p.to_path_buf()
+    } else {
+        base_dir.join(p)
+    };
+    match std::fs::canonicalize(&joined) {
+        Ok(canonical) => canonical.display().to_string(),
+        Err(_) => joined.display().to_string(),
+    }
+}
+
+/// Create a valid `.glaze` v5 project from a material description. Every recorded
+/// texture reference becomes an `image` node with its path resolved relative to the
+/// description file folder; `image` nodes feed the material node directly, and a
+/// packed ORM texture is unpacked through `channel_split` (R = AO, G = roughness,
+/// B = metallic). Missing required maps fall back to uniform constants. The factors
+/// and source notes stay in the project description.
 pub fn import_material(path: &Path, out: &Path, name_override: Option<&str>) -> Result<Project> {
     let desc = read_material_description(path)?;
     let name = name_override.unwrap_or(&desc.name);
-    let mut project = starter_project(name, 512);
+    let base_dir = path.parent().filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let mut project = Project::empty(name);
+    project.resolution = 512;
+    project.seed = 1;
+    let mut wired: Vec<String> = Vec::new();
+
+    let add_image = |project: &mut Project,
+                         id: &str,
+                         uri: &str,
+                         color_space: &str,
+                         pos: [f32; 2],
+                         wired: &mut Vec<String>| {
+        let resolved = import_texture_path(base_dir, uri);
+        project.add_node(
+            Node::new(id, "image")
+                .with_param("path", resolved.clone())
+                .with_param("color_space", color_space)
+                .with_param("wrap", "tile")
+                .with_position(pos[0], pos[1]),
+        );
+        wired.push(format!("{id} <- {uri}"));
+        resolved
+    };
+
+    let add_uniform = |project: &mut Project, id: &str, value: f64, pos: [f32; 2]| {
+        project.add_node(
+            Node::new(id, "uniform")
+                .with_param("value", value)
+                .with_position(pos[0], pos[1]),
+        );
+    };
+
+    project.add_node(
+        Node::new("material", "material")
+            .with_param("normal_strength", 4.0)
+            .with_position(560.0, 260.0),
+    );
+
+    // Base colour (sRGB colour texture) or neutral grey.
+    if let Some(uri) = &desc.base_color {
+        add_image(&mut project, "img_basecolor", uri, "srgb", [40.0, 40.0], &mut wired);
+        project.connect("img_basecolor", "color", "material", "base_color");
+    } else {
+        add_uniform(&mut project, "default_base_color", 0.5, [40.0, 40.0]);
+        project.connect("default_base_color", "out", "material", "base_color");
+    }
+    // Height (linear data texture) or flat 0.5.
+    if let Some(uri) = &desc.height {
+        add_image(&mut project, "img_height", uri, "linear", [40.0, 160.0], &mut wired);
+        project.connect("img_height", "gray", "material", "height");
+    } else {
+        add_uniform(&mut project, "default_height", 0.5, [40.0, 160.0]);
+        project.connect("default_height", "out", "material", "height");
+    }
+    // Normal map (linear data texture); unconnected lets the material derive it from height.
+    if let Some(uri) = &desc.normal {
+        add_image(&mut project, "img_normal", uri, "linear", [40.0, 280.0], &mut wired);
+        project.connect("img_normal", "color", "material", "normal");
+    }
+    // Packed ORM texture (R = AO, G = roughness, B = metallic) split into channels.
+    let orm = match &desc.orm {
+        Some(uri) => {
+            add_image(&mut project, "img_orm", uri, "linear", [40.0, 400.0], &mut wired);
+            project.add_node(
+                Node::new("orm_split", "channel_split").with_position(300.0, 400.0),
+            );
+            project.connect("img_orm", "color", "orm_split", "in");
+            true
+        }
+        None => false,
+    };
+    let wire_scalar = |project: &mut Project,
+                       id: &str,
+                       uri: &Option<String>,
+                       orm_port: &str,
+                       default_value: f64,
+                       material_port: &str,
+                       y: f32,
+                       wired: &mut Vec<String>|
+     -> Result<()> {
+        if let Some(uri) = uri {
+            add_image(project, id, uri, "linear", [40.0, y], wired);
+            project.connect(id, "gray", "material", material_port);
+        } else if orm {
+            project.connect("orm_split", orm_port, "material", material_port);
+        } else {
+            let fallback = format!("{id}_default");
+            add_uniform(project, &fallback, default_value, [40.0, y]);
+            project.connect(&fallback, "out", "material", material_port);
+        }
+        Ok(())
+    };
+    wire_scalar(
+        &mut project,
+        "img_roughness",
+        &desc.roughness,
+        "g",
+        0.5,
+        "roughness",
+        520.0,
+        &mut wired,
+    )?;
+    wire_scalar(
+        &mut project,
+        "img_metallic",
+        &desc.metallic,
+        "b",
+        0.0,
+        "metallic",
+        640.0,
+        &mut wired,
+    )?;
+    wire_scalar(
+        &mut project,
+        "img_ao",
+        &desc.ao,
+        "r",
+        1.0,
+        "ao",
+        760.0,
+        &mut wired,
+    )?;
+
     let mut lines = vec![format!(
-        "Imported {} material '{}' as a starting point. Textures referenced: baseColor={:?}, normal={:?}, orm={:?}, height={:?}. Factors: baseColor={:?}, metallic={}, roughness={}, normalScale={}, occlusionStrength={}. The graph is the neutral Glaze starter graph; rebuild the texture chain or edit it manually.",
+        "Imported {} material '{}'. {} texture reference(s) wired into image nodes: {}. Factors recorded: baseColor={:?}, metallic={}, roughness={}, normalScale={}, occlusionStrength={}. Texture paths are resolved relative to the imported description file; missing files are reported when the project is evaluated.",
         desc.source_format,
         desc.name,
-        desc.base_color,
-        desc.normal,
-        desc.orm,
-        desc.height,
+        wired.len(),
+        if wired.is_empty() {
+            "none".to_string()
+        } else {
+            wired.join(", ")
+        },
         desc.base_color_factor,
         desc.metallic_factor,
         desc.roughness_factor,
@@ -1719,9 +1908,9 @@ pub fn planned_file_names(name: &str, req: &ExportRequest) -> Result<Vec<String>
         return Err(GlazeError::usage("select at least one map to export"));
     }
     for key in req.selected {
-        if !MAP_KEYS.contains(key) {
+        if !is_export_key(key) {
             return Err(GlazeError::usage(format!(
-                "unknown map '{key}'; choose basecolor, height, normal, roughness, metallic, ao or orm"
+                "unknown map '{key}'; choose basecolor, height, normal, roughness, metallic, ao, orm or packed"
             )));
         }
     }
@@ -1811,6 +2000,15 @@ pub fn planned_file_names(name: &str, req: &ExportRequest) -> Result<Vec<String>
         }
         ExportTarget::Usd => files.push(format!("{s}.usda")),
         _ => {}
+    }
+    if req.selected.contains(&"packed") {
+        let stem = match req.target {
+            ExportTarget::Generic => "packed".to_string(),
+            ExportTarget::Unity => format!("T_{s}_Packed"),
+            ExportTarget::Unreal => format!("T_{s}_Packed"),
+            ExportTarget::Gltf | ExportTarget::Usd => format!("{s}_packed"),
+        };
+        files.push(format!("{stem}.{ext}"));
     }
     Ok(files)
 }

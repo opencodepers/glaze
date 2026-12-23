@@ -1,8 +1,8 @@
 # Glaze node reference
 
-Generated from the `glaze-core` node registry for Glaze v2.4.0. Do not edit by hand; run `scripts/gen-nodes-doc.sh`.
+Generated from the `glaze-core` node registry for Glaze v2.5.0. Do not edit by hand; run `scripts/gen-nodes-doc.sh`.
 
-The library has **120 node types** in eight categories. Port types are `gray` (single channel linear data) and `color` (RGB). A `gray` output can connect to a `color` input (it is promoted by replication); a `color` output cannot connect to a `gray` input.
+The library has **122 node types** in eight categories. Port types are `gray` (single channel linear data) and `color` (RGB). A `gray` output can connect to a `color` input (it is promoted by replication); a `color` output cannot connect to a `gray` input.
 
 All generators tile on the unit square. Pixel-sized parameters (blur radii, AO radius) are specified at 512 px and scaled to the render resolution.
 
@@ -18,6 +18,28 @@ All generators tile on the unit square. Pixel-sized parameters (blur radii, AO r
 - [PBR and output](#pbr-and-output)
 
 ## Generators
+
+### `image`
+
+Image input: loads a PNG, TIFF or EXR file from disk and samples it as a tileable colour or grayscale source. Reads 8-bit and 16-bit PNG and TIFF files (grayscale, RGB or RGBA) and half-float or float OpenEXR files. color_space=srgb (default) treats the stored RGB values as sRGB-encoded colour; color_space=linear treats them as linear light and converts them into the sRGB-encoded colour space Glaze colour nodes use. The gray output is always linear. wrap=tile (default) repeats the image seamlessly outside 0..1; wrap=clamp holds the edge pixels. Relative paths resolve from the current working directory. An empty path renders a neutral grey placeholder; a missing or unreadable file is an evaluation error (FBX is not an image format and is not supported).
+
+**Inputs:** none
+
+**Outputs:**
+
+- `color` (`color`) - Colour image (sRGB-encoded RGB, alpha preserved).
+- `gray` (`gray`) - Linear grayscale version (Rec. 709 luma of the linear colour).
+- `alpha` (`gray`) - Alpha channel; 1.0 for files without alpha.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `path` | text | `` | text | Path to a PNG, TIFF or EXR image file. Empty renders a neutral grey placeholder. |
+| `color_space` | enum | srgb | srgb, linear | How to interpret RGB values read from the file: srgb (default) or linear light. |
+| `wrap` | enum | tile | tile, clamp | Sampling outside 0..1: tile wraps seamlessly (default), clamp holds edge pixels. |
+
+**Example:** `{"id":"tex","type":"image","params":{"path":"textures/albedo.png","color_space":"srgb","wrap":"tile"}}`
 
 ### `uniform`
 
@@ -1986,6 +2008,25 @@ Pixel scripting: runs a short script for every pixel with a documented API. Inpu
 
 ## Operations
 
+### `channel_split`
+
+Split a colour image into its R, G, B and A channels as four grayscale outputs. Useful for unpacking packed maps such as ORM (R = AO, G = roughness, B = metallic) into separate material inputs.
+
+**Inputs:**
+
+- `in` (`color`) - Colour image to split.
+
+**Outputs:**
+
+- `r` (`gray`) - Red channel.
+- `g` (`gray`) - Green channel.
+- `b` (`gray`) - Blue channel.
+- `a` (`gray`) - Alpha channel.
+
+**Parameters:** none
+
+**Example:** `{"id":"orm_split","type":"channel_split","params":{}}`
+
 ### `blend`
 
 Colour blend of two colour inputs with an optional grayscale mask. Modes: mix, add, multiply, screen, overlay, subtract, difference, min, max, darken, lighten, soft_light, hard_light. Gray inputs are promoted.
@@ -2713,7 +2754,7 @@ Remaining gaps after v2.3.0 (open, not stubs):
 
 - FBX import is not supported (no FBX importer exists); `mesh_ao` mesh mode accepts Wavefront OBJ only. Substance's built-in graph/asset library is not bundled; Glaze ships its own built-in material library and preset packs.
 - Pixel scripting is a small bounded scalar language; it has no vector/matrix types, texture file sampling or derivatives. `graph_iterate` runs bounded fixed-count subgraphs, not unbounded while graphs.
-- Substance's `.sbs`/`.sbsar` formats are proprietary and not supported; Glaze uses its documented `.glaze` v4 format.
+- Substance's `.sbs`/`.sbsar` formats are proprietary and not supported; Glaze uses its documented `.glaze` v5 format.
 
 ## Plugin-supplied nodes
 
@@ -2741,4 +2782,4 @@ Seamless checker-style tile height and mask. Composes the built-in tiles generat
 | `bevel` | float | 0.06 | 0.01..=0.25 | Bevel width from the mortar edge to the tile top. |
 | `variation` | float | 0.25 | 0..=0.8 | Per-tile height variation. |
 
-Generated from the active registry for Glaze v2.4.0.
+Generated from the active registry for Glaze v2.5.0.

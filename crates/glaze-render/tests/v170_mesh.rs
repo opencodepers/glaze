@@ -45,6 +45,7 @@ fn test_maps() -> MaterialMaps {
         metallic: Image::new_gray(n, n, 0.6),
         ao: Image::new_gray(n, n, 0.9),
         orm: Image::new_rgba(n, n, [0.9, 0.35, 0.6, 1.0]),
+        packed: None,
     }
 }
 

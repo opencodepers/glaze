@@ -300,16 +300,16 @@ glaze export examples/materials/engine_trim.glaze --out out/exr --format exr-flo
 
 ```
 glaze import [OPTIONS] <FILE>
-  --out <PROJECT>      Output .glaze starter project (required)
+  --out <PROJECT>      Output .glaze project (required)
   --name <NAME>        Override the imported material name
   --json               Print the parsed material description as JSON
 ```
 
-Reads a Glaze-written glTF (`.gltf`) or USD (`.usda`) material description back, prints/keeps its name, texture references and factors, and writes a valid `.glaze` starter project (neutral starter graph at 512 px, format v3) whose description records the imported material. Glaze has no image-texture node yet, so imported textures are not connected into the graph. The reader covers Glaze-generated material files; it is not a general glTF/USD importer. See [EXPORT.md](EXPORT.md).
+Reads a Glaze-written glTF (`.gltf`) or USD (`.usda`) material description back, prints/keeps its name, texture references and factors, and writes a valid `.glaze` project (format v5, 512 px) whose description records the imported material. Since v2.5.0 every recorded texture reference becomes an `image` node whose path is resolved against the description file folder (sRGB for base colour, linear for data maps); the image nodes feed the `material` node, ORM is unpacked through `channel_split` (R = AO, G = roughness, B = metallic), and missing required maps fall back to uniform constants, so an imported material evaluates instead of being an inert starter graph. The reader covers Glaze-generated material files; it is not a general glTF/USD importer. See [EXPORT.md](EXPORT.md).
 
 ```bash
-glaze import out/gltf/Engine_Trim.gltf --out out/engine_starter.glaze
-glaze import out/usd/Engine_Trim.usda --out out/engine_usd_starter.glaze --name "USD Starter" --json
+glaze import out/gltf/Engine_Trim.gltf --out out/engine_imported.glaze
+glaze import out/usd/Engine_Trim.usda --out out/engine_usd_imported.glaze --name "USD Imported" --json
 ```
 
 ## `glaze preview`
@@ -395,7 +395,7 @@ Lists the 26 built-in materials across seven families (metal, stone, wood, fabri
 glaze mcp
 ```
 
-Runs the MCP server on stdin/stdout (newline-delimited JSON-RPC 2.0) and loads the active plugin registry at startup. Diagnostics go to stderr only. The standalone binary `glaze-mcp` does the same. It exposes 42 tools, including plugin listing/validation, group creation/expansion/flatten, pack install/list/export/remove/apply/insert/material, library scan/search/get/create-project tools and the editor/export helpers. See [MCP.md](MCP.md).
+Runs the MCP server on stdin/stdout (newline-delimited JSON-RPC 2.0) and loads the active plugin registry at startup. Diagnostics go to stderr only. The standalone binary `glaze-mcp` does the same. It exposes 79 tools, including plugin listing/validation, group creation/expansion/flatten, pack install/list/export/remove/apply/insert/material, library scan/search/get/create-project tools and the editor/export helpers. See [MCP.md](MCP.md).
 
 ## `glaze mcp-docs`
 
@@ -403,7 +403,7 @@ Runs the MCP server on stdin/stdout (newline-delimited JSON-RPC 2.0) and loads t
 glaze mcp-docs [--output <FILE>]
 ```
 
-Prints the generated MCP reference (the content of `docs/MCP.md`, 58 tools).
+Prints the generated MCP reference (the content of `docs/MCP.md`, 79 tools).
 
 ## `glaze eval`
 
@@ -787,3 +787,37 @@ glaze queue cert --out DIR [--host NAME]
 - `glaze batch run` / `validate` accept bake fields on each job: `"bake": true`, `"bake_preset"`, `"bake_format"`; `out` is the output directory and the job reports target `bake`.
 - `glaze nodes --markdown` emits 120 nodes; `glaze mcp-docs` emits 75 tools. Editor views: `--view bake` (also `texture-bake`).
 - CI screenshot helper: `scripts/capture-shot.sh <out.png> <cmd...>`; tests in `scripts/test_capture_guard.sh`.
+
+## v2.5.0 commands
+
+### `glaze channel-pack <file> --out <png> [--size N] [--bit-depth 8|16] [--r SRC --g SRC --b SRC --a SRC] [--invert-r] [--invert-g] [--invert-b] [--invert-a] [--json]`
+
+Renders the project's custom packed RGBA map. Without channel flags it uses the
+saved `channel_pack` in the document (format v5); `--r/--g/--b/--a` override a
+source, `--invert-r` etc. invert a channel and `--bit-depth` overrides 8/16.
+Sources are canonical maps (`basecolor`, `height`, `normal`, `roughness`,
+`metallic`, `ao`, `orm`) or graph output references `node:port`; an empty source
+uses a constant (0 in R/G/B, 1 in A). Writes an 8-bit or 16-bit RGBA PNG and
+reports resolution, bit depth, byte size, FNV-1a and the resolved channels with
+`--json`.
+
+### `glaze bake-mesh <file> --mesh <obj> --out <dir> [--size 64..2048] [--padding 0..32] [--format png8|png16|exr-half] [--cage <low.obj>] [--cage-offset 0..10] [--normal opengl|directx] [--json]`
+
+Bakes `basecolor`, `normal`, `roughness`, `metalness` and `ao` into an existing
+Wavefront OBJ mesh UV layout by rasterising its UV triangles with padding and UV
+island dilation. Normal maps use per-face tangent frames; `--normal directx`
+flips green before baking. With `--cage`, the low-poly cage OBJ is rasterised and
+rays are cast inward from the cage offset by `--cage-offset` to the target mesh
+(simple high-to-low projection). Writes the five maps plus `mesh-bake.json` with
+real byte sizes, coverage (`coverage_percent`), covered and dilated pixels,
+triangles, cage hits/misses and measured `raster_ms`/`encode_ms`/`total_ms`. FBX
+is not supported.
+
+### Related v2.5.0 behaviour
+
+- The `image` node (PNG/TIFF 8/16-bit, EXR half/float; `color_space=srgb|linear`; `wrap=tile|clamp`) works in every evaluating command: `eval`, `render`, `export`, `bake`, `preview`, `preview3d`, batch, queue and MCP.
+- `glaze export` and other export paths automatically add the `packed` map when the project has an enabled channel pack.
+- `glaze import` wires recorded texture references into `image` nodes (ORM is unpacked through `channel_split`) so imported materials evaluate.
+- `glaze migrate` upgrades v1-v4 projects to format v5.
+- `glaze mcp-docs` emits 79 tools; `glaze nodes --markdown` emits 122 nodes.
+- Editor views: `--view image` (also `image-input`), `--view channel-pack` (also `channelpack`, `pack-map`) and `--view meshbake` (also `mesh-bake`, `bake-mesh`). `--view meshao` stays the v2.3.0 Mesh AO view.

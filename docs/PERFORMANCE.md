@@ -487,3 +487,17 @@ Per-map combined PNG+EXR bytes at 512 px (`game`): basecolor 1,607,633; normal 1
 `queue_auth_token_drain_2_workers` drains the 4-job example queue with 2 local socket workers, TLS, a shared secret, an auth token, 4 retry attempts with 25 ms base backoff, 16 px tiles, worker heartbeats and a 5000 ms stale-worker timeout, and stops its workers when the queue is empty. The queue is tiny and TLS plus auth adds handshake/check cost; the numbers are reported as measured.
 
 Committed in [`benchmarks/v240.json`](../benchmarks/v240.json).
+
+## v2.5.0: image input, channel pack and bake-to-mesh UVs (VM `nei3k2ikg0`, no hardware GPU)
+
+Measured with `scripts/bench_v250.sh` / `scripts/bench_v250.py` in a release build on VM `nei3k2ikg0` (AMD Ryzen 7 3800X 8-Core, 4 logical CPUs, kernel 7.0.0-38-generic, x86_64, no hardware GPU, llvmpipe software Vulkan). All numbers are wall-clock on this VM only; no hardware-GPU, other-machine or competitor claim is made. Every row runs in its own fresh helper process. 3 runs for 1024 px rows and 2 runs for 2048 px rows; `eval_ms`, `raster_ms` and `encode_ms` come from the tool output of the last run and are not medians.
+
+| Case | Median wall (ms) | Runs (ms) | Peak RSS (MB) | Result |
+| --- | ---: | --- | ---: | --- |
+| `image_eval_1024` | 287.392 | 512.533, 270.287, 287.392 | 246.0 | eval 260.6 ms, 6 nodes, CPU, full mode |
+| `image_eval_2048` | 1,204.985 | 1,218.056, 1,191.914 | 699.5 | eval 1,119.7 ms, streaming |
+| `channel_pack_render_1024` | 1,446.173 | 1,446.173, 1,319.425, 1,526.280 | 442.0 | 16-bit RGBA PNG, 4,327,642 bytes |
+| `bake_mesh_1024` | 1,873.882 | 1,682.151, 1,873.882, 2,046.373 | 570.4 | 5 maps, 43.45% coverage, 455,625 covered px, 23,720 dilated px, raster 636.9 ms, encode 119.1 ms, 1,111,917 bytes |
+| `bake_mesh_2048` | 10,471.025 | 11,142.403, 9,799.647 | 1,449.9 | 5 maps, 43.65% coverage, 1,830,609 covered px, 47,224 dilated px, raster 2,536.0 ms, encode 839.2 ms, 3,364,918 bytes |
+
+Notes: image rows evaluate `examples/materials/v250_image_input.glaze` whose two image nodes decode `examples/textures/v250_pattern.png` each pass; the channel pack row writes the saved 16-bit pack of `examples/materials/v250_channel_pack.glaze`; mesh rows evaluate `brick_wall.glaze` at the same resolution and rasterise the 128-triangle UV layout of `examples/meshes/v230_notched_block.obj` with 4 px padding. The first `image_eval_1024` run includes cold file cache. JSON is committed in `benchmarks/v250.json`.

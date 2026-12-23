@@ -1,0 +1,90 @@
+{
+  "format": "glaze",
+  "version": 5,
+  "name": "Node demo: channel_split",
+  "description": "Showcase project for the channel_split node: splits a 2D map (here ORM built from textures) into R, G, B and A grayscale outputs.",
+  "resolution": 512,
+  "seed": 11,
+  "nodes": [
+    {
+      "id": "base",
+      "type": "color_ramp",
+      "params": {
+        "stops": "0:#20242a;0.5:#8d98a8;1:#f2ead8",
+        "mode": "smooth"
+      }
+    },
+    {
+      "id": "height",
+      "type": "fbm",
+      "params": {
+        "scale": 5,
+        "octaves": 4,
+        "seed": 7
+      }
+    },
+    {
+      "id": "split",
+      "type": "channel_split",
+      "params": {}
+    },
+    {
+      "id": "rough",
+      "type": "uniform",
+      "params": {
+        "value": 0.55
+      }
+    },
+    {
+      "id": "mat",
+      "type": "material",
+      "params": {
+        "normal_strength": 4.0
+      }
+    }
+  ],
+  "connections": [
+    {
+      "from_node": "height",
+      "from_port": "out",
+      "to_node": "base",
+      "to_port": "in"
+    },
+    {
+      "from_node": "base",
+      "from_port": "out",
+      "to_node": "split",
+      "to_port": "in"
+    },
+    {
+      "from_node": "split",
+      "from_port": "r",
+      "to_node": "mat",
+      "to_port": "base_color"
+    },
+    {
+      "from_node": "height",
+      "from_port": "out",
+      "to_node": "mat",
+      "to_port": "height"
+    },
+    {
+      "from_node": "split",
+      "from_port": "g",
+      "to_node": "mat",
+      "to_port": "roughness"
+    },
+    {
+      "from_node": "split",
+      "from_port": "b",
+      "to_node": "mat",
+      "to_port": "metallic"
+    },
+    {
+      "from_node": "split",
+      "from_port": "a",
+      "to_node": "mat",
+      "to_port": "ao"
+    }
+  ]
+}

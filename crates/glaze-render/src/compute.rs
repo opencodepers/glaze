@@ -1607,6 +1607,7 @@ fn run_gpu(
         metallic: metallic.clone(),
         ao: ao.clone(),
         orm: orm.clone(),
+        packed: None,
     };
     let source = format!("material node '{material_id}'");
     let channels = CHANNEL_NAMES

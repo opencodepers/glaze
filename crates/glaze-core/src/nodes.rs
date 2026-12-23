@@ -376,6 +376,22 @@ const BLEND_MODES: &[&str] = &[
 
 const GENERATORS: &[NodeSpec] = &[
     NodeSpec {
+        id: "image",
+        category: NodeCategory::Generator,
+        doc: "Image input: loads a PNG, TIFF or EXR file from disk and samples it as a tileable colour or grayscale source. Reads 8-bit and 16-bit PNG and TIFF files (grayscale, RGB or RGBA) and half-float or float OpenEXR files. color_space=srgb (default) treats the stored RGB values as sRGB-encoded colour; color_space=linear treats them as linear light and converts them into the sRGB-encoded colour space Glaze colour nodes use. The gray output is always linear. wrap=tile (default) repeats the image seamlessly outside 0..1; wrap=clamp holds the edge pixels. Relative paths resolve from the current working directory. An empty path renders a neutral grey placeholder; a missing or unreadable file is an evaluation error (FBX is not an image format and is not supported).",
+        inputs: &[],
+        outputs: &[
+            output("color", DataType::Color, "Colour image (sRGB-encoded RGB, alpha preserved)."),
+            output("gray", DataType::Gray, "Linear grayscale version (Rec. 709 luma of the linear colour)."),
+            output("alpha", DataType::Gray, "Alpha channel; 1.0 for files without alpha."),
+        ],
+        params: &[
+            pt("path", "", "Path to a PNG, TIFF or EXR image file. Empty renders a neutral grey placeholder."),
+            pe("color_space", &["srgb", "linear"], "srgb", "How to interpret RGB values read from the file: srgb (default) or linear light."),
+            pe("wrap", &["tile", "clamp"], "tile", "Sampling outside 0..1: tile wraps seamlessly (default), clamp holds edge pixels."),
+        ],
+    },
+    NodeSpec {
         id: "uniform",
         category: NodeCategory::Generator,
         doc: "Fills the tile with one constant grayscale value. Useful for constant metallic, roughness floors and layer fills.",
@@ -1713,6 +1729,19 @@ const ADJUSTMENTS: &[NodeSpec] = &[
 
 const OPERATIONS: &[NodeSpec] = &[
     NodeSpec {
+        id: "channel_split",
+        category: NodeCategory::Operation,
+        doc: "Split a colour image into its R, G, B and A channels as four grayscale outputs. Useful for unpacking packed maps such as ORM (R = AO, G = roughness, B = metallic) into separate material inputs.",
+        inputs: &[input("in", DataType::Color, false, "Colour image to split.")],
+        outputs: &[
+            output("r", DataType::Gray, "Red channel."),
+            output("g", DataType::Gray, "Green channel."),
+            output("b", DataType::Gray, "Blue channel."),
+            output("a", DataType::Gray, "Alpha channel."),
+        ],
+        params: &[],
+    },
+    NodeSpec {
         id: "blend",
         category: NodeCategory::Operation,
         doc: "Colour blend of two colour inputs with an optional grayscale mask. Modes: mix, add, multiply, screen, overlay, subtract, difference, min, max, darken, lighten, soft_light, hard_light. Gray inputs are promoted.",
@@ -2652,6 +2681,8 @@ pub fn node_example(id: &str) -> Option<&'static str> {
             r##"{"id":"custom","type":"custom_function","params":{"expression":"clamp(x * 1.15 + 0.1 * sin(x * 12.566), 0, 1)"}}"##
         }
         "channel" => r##"{"id":"base_channel","type":"channel","params":{"channel":"basecolor"}}"##,
+        "image" => r##"{"id":"tex","type":"image","params":{"path":"textures/albedo.png","color_space":"srgb","wrap":"tile"}}"##,
+        "channel_split" => r##"{"id":"orm_split","type":"channel_split","params":{}}"##,
         "spline" => {
             r##"{"id":"stroke","type":"spline","params":{"points":"0.10,0.50;0.35,0.18;0.66,0.80;0.90,0.42","width":0.06,"softness":0.03,"samples":64}}"##
         }
@@ -2888,7 +2919,7 @@ pub fn node_reference_markdown(version: &str) -> String {
     out.push_str("Remaining gaps after v2.3.0 (open, not stubs):\n\n");
     out.push_str("- FBX import is not supported (no FBX importer exists); `mesh_ao` mesh mode accepts Wavefront OBJ only. Substance's built-in graph/asset library is not bundled; Glaze ships its own built-in material library and preset packs.\n");
     out.push_str("- Pixel scripting is a small bounded scalar language; it has no vector/matrix types, texture file sampling or derivatives. `graph_iterate` runs bounded fixed-count subgraphs, not unbounded while graphs.\n");
-    out.push_str("- Substance's `.sbs`/`.sbsar` formats are proprietary and not supported; Glaze uses its documented `.glaze` v4 format.\n");
+    out.push_str("- Substance's `.sbs`/`.sbsar` formats are proprietary and not supported; Glaze uses its documented `.glaze` v5 format.\n");
     out
 }
 
@@ -2976,7 +3007,9 @@ mod tests {
                 );
             }
         }
-        assert_eq!(specs.len(), 120, "node count");
+        assert_eq!(specs.len(), 122, "node count");
+        assert!(node_spec("image").is_some());
+        assert!(node_spec("channel_split").is_some());
     }
 
     #[test]

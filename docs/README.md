@@ -31,8 +31,8 @@ Start here, then follow the links. Every document is checked in CI for required 
 
 ## Reference
 
-- [Node reference](NODES.md) — generated full reference for all 120 built-in nodes, example plugin nodes and remaining Substance Designer gaps.
-- [MCP tool reference](MCP.md) — generated reference for the 64 MCP tools.
+- [Node reference](NODES.md) — generated full reference for all 122 built-in nodes, example plugin nodes and remaining Substance Designer gaps.
+- [MCP tool reference](MCP.md) — generated reference for the 79 MCP tools.
 - [Performance](PERFORMANCE.md) — evaluation model, measured timings, memory notes and limits.
 - [Benchmarks](BENCHMARKS.md) — public benchmark suite, committed baseline, CI regression gate and measured 4K target.
 - [Parity matrix](PARITY.md) — feature comparison against established tools from published documentation, plus a site-ready table.
@@ -56,4 +56,4 @@ Start here, then follow the links. Every document is checked in CI for required 
 | call Glaze from code or an AI client | [API.md](API.md), [MCP.md](MCP.md) |
 | check measured speed and limits | [BENCHMARKS.md](BENCHMARKS.md), [PERFORMANCE.md](PERFORMANCE.md) |
 
-v2.3.0 adds [releases/v2.3.0.md](releases/v2.3.0.md), the 120-node reference, the 74-tool MCP reference and the measured v2.3.0 benchmark in [BENCHMARKS.md](BENCHMARKS.md). v2.4.0 adds [releases/v2.4.0.md](releases/v2.4.0.md), the 75-tool MCP reference (nodes stay at 120), texture-set bake docs and the measured v2.4.0 benchmark in [BENCHMARKS.md](BENCHMARKS.md).
+v2.3.0 adds [releases/v2.3.0.md](releases/v2.3.0.md), the 120-node reference, the 74-tool MCP reference and the measured v2.3.0 benchmark in [BENCHMARKS.md](BENCHMARKS.md). v2.4.0 adds [releases/v2.4.0.md](releases/v2.4.0.md), the 75-tool MCP reference (nodes stay at 120), texture-set bake docs and the measured v2.4.0 benchmark in [BENCHMARKS.md](BENCHMARKS.md). v2.5.0 adds [releases/v2.5.0.md](releases/v2.5.0.md), the 122-node reference, the 79-tool MCP reference, format v5 channel pack docs, image input and bake-to-mesh UV docs and the measured v2.5.0 benchmark in [BENCHMARKS.md](BENCHMARKS.md).

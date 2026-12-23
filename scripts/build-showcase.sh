@@ -51,7 +51,7 @@ done
 
 # v2.2.0 and v2.3.0 example materials (iteration/scatter/scripting, 3D/volumetric/mesh AO,
 # Designer filters and OBJ mesh AO bake).
-for id in v220_scripted_cells v220_volumetric v230_filters v230_mesh_bake; do
+for id in v220_scripted_cells v220_volumetric v230_filters v230_mesh_bake v250_image_input v250_channel_pack; do
   project="examples/materials/${id}.glaze"
   out="examples/renders/${id}"
   echo "== ${id} (maps ${MAP_SIZE}px, lit preview ${PREVIEW_SIZE}px)"

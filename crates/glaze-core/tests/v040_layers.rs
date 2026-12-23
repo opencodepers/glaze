@@ -180,7 +180,7 @@ fn every_blend_mode_matches_its_defined_math() {
 
 #[test]
 fn format_v1_loads_without_layers_and_saves_as_current() {
-    assert_eq!(CURRENT_VERSION, 4);
+    assert_eq!(CURRENT_VERSION, 5);
     let mut v1 = Project::empty("old");
     v1.version = 1;
     v1.layers.clear();
@@ -331,7 +331,7 @@ fn new_post_nodes_exist_in_post_category_and_tile() {
         .filter(|s| s.category == NodeCategory::Post)
         .collect();
     assert_eq!(post.len(), 8);
-    assert_eq!(node_specs().len(), 120);
+    assert_eq!(node_specs().len(), 122);
     for id in [
         "post_levels",
         "box_blur",
@@ -523,7 +523,7 @@ fn new_presets_use_layers_post_nodes_validate_and_tile() {
     ] {
         let project = load_preset(id).unwrap_or_else(|| panic!("preset {id} missing"));
         assert!(!project.layers.is_empty(), "preset {id} must use layers");
-        assert_eq!(project.version, 4, "preset {id} uses format v4");
+        assert_eq!(project.version, CURRENT_VERSION, "preset {id} uses the current format");
         assert!(
             project.validate().is_empty(),
             "preset {id}: {:?}",

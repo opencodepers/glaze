@@ -59,6 +59,9 @@ pub struct MaterialMaps {
     pub ao: Image,
     /// Packed ORM: R = AO, G = roughness, B = metallic.
     pub orm: Image,
+    /// Custom packed map from the project's `channel_pack` when it is present and
+    /// enabled; `None` otherwise (v2.5.0).
+    pub packed: Option<Image>,
 }
 
 impl MaterialMaps {
@@ -517,6 +520,15 @@ fn evaluate_flat(
                 pinned_nodes.insert(mask.from_node.clone());
             }
         }
+        if let Some(pack) = &project.channel_pack {
+            if pack.enabled {
+                for entry in pack.channels() {
+                    if let Some((node_id, _)) = entry.source.trim().split_once(':') {
+                        pinned_nodes.insert(node_id.trim().to_string());
+                    }
+                }
+            }
+        }
     }
     while !ready.is_empty() {
         let wave: Vec<String> = ready.iter().cloned().collect();
@@ -700,6 +712,14 @@ fn evaluate_flat(
             }
         }
     }
+    if let Some(pack) = &project.channel_pack {
+        if pack.enabled {
+            let packed = crate::channel_pack::render_channel_pack(
+                pack, &outputs, &material, size, size,
+            )?;
+            material.packed = Some(packed);
+        }
+    }
     Ok(Evaluation {
         resolution: size,
         outputs,
@@ -733,6 +753,7 @@ fn resolve_material_node(
         metallic: get_output(material_id, "metallic")?,
         ao: get_output(material_id, "ao")?,
         orm: get_output(material_id, "packed_orm")?,
+        packed: None,
     })
 }
 
@@ -798,6 +819,7 @@ fn resolve_material(
             metallic,
             ao,
             orm,
+            packed: None,
         };
         let infos = CHANNEL_NAMES
             .iter()
@@ -934,6 +956,7 @@ fn resolve_material_markers(
             metallic,
             ao,
             orm,
+            packed: None,
         },
         infos,
     ))
@@ -1784,6 +1807,51 @@ fn eval_node<'a>(
     };
 
     let out: Image = match spec.id {
+        "image" => {
+            let path_text = p.text("path").trim();
+            if path_text.is_empty() {
+                return Ok(vec![
+                    Image::new_rgba(w, h, [0.5, 0.5, 0.5, 1.0]),
+                    Image::new_gray(w, h, 0.5),
+                    Image::new_gray(w, h, 1.0),
+                ]);
+            }
+            let loaded = crate::image_input::load_image_file(std::path::Path::new(path_text))
+                .map_err(|e| {
+                    GlazeError::evaluation(format!(
+                        "image node cannot load '{path_text}': {}",
+                        e.message
+                    ))
+                    .with_node(node_id)
+                    .with_param("path")
+                })?;
+            let color_space = crate::image_input::ImageColorSpace::parse(p.text("color_space"))
+                .unwrap_or(crate::image_input::ImageColorSpace::Srgb);
+            let wrap = crate::image_input::ImageWrap::parse(p.text("wrap"))
+                .unwrap_or(crate::image_input::ImageWrap::Tile);
+            let color = crate::image_input::evaluate_image_node(&loaded, w, h, color_space, wrap);
+            let gray = crate::image_input::linear_gray_from_rgba(&color);
+            let alpha = crate::image_input::alpha_from_rgba(&color);
+            return Ok(vec![color, gray, alpha]);
+        }
+        "channel_split" => {
+            let src = req("in")?;
+            let mut r = Image::new_gray(w, h, 0.0);
+            let mut g = Image::new_gray(w, h, 0.0);
+            let mut b = Image::new_gray(w, h, 0.0);
+            let mut a = Image::new_gray(w, h, 1.0);
+            for y in 0..h {
+                for x in 0..w {
+                    let px = src.pixel(x as isize, y as isize);
+                    let idx = y * w + x;
+                    r.gray_data_mut()[idx] = if src.color { px[0] } else { px[0] };
+                    g.gray_data_mut()[idx] = if src.color { px[1] } else { px[0] };
+                    b.gray_data_mut()[idx] = if src.color { px[2] } else { px[0] };
+                    a.gray_data_mut()[idx] = if src.color { px[3] } else { 1.0 };
+                }
+            }
+            return Ok(vec![r, g, b, a]);
+        }
         "uniform" => Image::new_gray(w, h, p.float("value")),
         "gradient" => {
             let (dx, dy) = lattice_direction(p.float("angle"), p.int("repeat") as i32);

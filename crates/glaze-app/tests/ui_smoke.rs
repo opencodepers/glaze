@@ -1050,3 +1050,99 @@ fn window_shows_v240_bake_and_queue_auth() {
         }
     }
 }
+
+#[test]
+fn window_shows_v250_image_pack_and_meshbake() {
+    if !have_display() {
+        return;
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let image_project = root.join("examples/materials/v250_image_input.glaze");
+    for theme in ["dark", "light"] {
+        // v2.5.0 image input panel (PNG/TIFF/EXR, colour space, wrap, preview).
+        let (shot, keep) = showcase_or_temp(&format!("image-{theme}"));
+        let stdout = run_automated(&[
+            "--open",
+            image_project.to_str().unwrap(),
+            "--view",
+            "image",
+            "--theme",
+            theme,
+            "--size",
+            "1440x900",
+            "--frames",
+            "20",
+            "--screenshot",
+            shot.to_str().unwrap(),
+        ]);
+        let fields = smoke_line(&stdout);
+        assert_eq!(fields.get("view").map(String::as_str), Some("image"));
+        assert_eq!(fields.get("valid").map(String::as_str), Some("true"));
+        assert_real_ui_screenshot(&shot, 1440, 900);
+        if !keep {
+            let _ = std::fs::remove_file(&shot);
+        }
+
+        // v2.5.0 channel pack panel with RGBA sources, invert and bit depth.
+        let (shot, keep) = showcase_or_temp(&format!("channel-pack-{theme}"));
+        let stdout = run_automated(&[
+            "--open",
+            root.join("examples/materials/v250_channel_pack.glaze")
+                .to_str()
+                .unwrap(),
+            "--view",
+            "channel-pack",
+            "--theme",
+            theme,
+            "--size",
+            "1440x900",
+            "--frames",
+            "20",
+            "--screenshot",
+            shot.to_str().unwrap(),
+        ]);
+        let fields = smoke_line(&stdout);
+        assert_eq!(fields.get("view").map(String::as_str), Some("channel-pack"));
+        assert_eq!(fields.get("valid").map(String::as_str), Some("true"));
+        assert_real_ui_screenshot(&shot, 1440, 900);
+        if !keep {
+            let _ = std::fs::remove_file(&shot);
+        }
+
+        // v2.5.0 bake-to-mesh-UVs panel with coverage report.
+        let (shot, keep) = showcase_or_temp(&format!("meshbake-{theme}"));
+        let stdout = run_automated(&[
+            "--preset",
+            "brick_wall",
+            "--view",
+            "meshbake",
+            "--theme",
+            theme,
+            "--size",
+            "1440x900",
+            "--frames",
+            "20",
+            "--screenshot",
+            shot.to_str().unwrap(),
+        ]);
+        let fields = smoke_line(&stdout);
+        assert_eq!(fields.get("view").map(String::as_str), Some("meshbake"));
+        assert_eq!(fields.get("valid").map(String::as_str), Some("true"));
+        assert_real_ui_screenshot(&shot, 1440, 900);
+        if !keep {
+            let _ = std::fs::remove_file(&shot);
+        }
+    }
+}
+
+#[test]
+fn app_view_parses_v250_views() {
+    assert_eq!(glaze_app::AppView::parse("image"), Some(glaze_app::AppView::ImageInput));
+    assert_eq!(glaze_app::AppView::parse("image-input"), Some(glaze_app::AppView::ImageInput));
+    assert_eq!(glaze_app::AppView::ImageInput.as_str(), "image");
+    assert_eq!(glaze_app::AppView::parse("channel-pack"), Some(glaze_app::AppView::ChannelPack));
+    assert_eq!(glaze_app::AppView::ChannelPack.as_str(), "channel-pack");
+    assert_eq!(glaze_app::AppView::parse("meshbake"), Some(glaze_app::AppView::MeshBake));
+    assert_eq!(glaze_app::AppView::parse("mesh-ao"), Some(glaze_app::AppView::MeshAo));
+    assert_eq!(glaze_app::AppView::MeshBake.as_str(), "meshbake");
+}

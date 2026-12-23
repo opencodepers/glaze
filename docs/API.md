@@ -296,3 +296,11 @@ See [releases/v1.9.0.md](releases/v1.9.0.md), [EVALUATION.md](EVALUATION.md) and
 - **Batch**: `BatchJob` fields `bake: Option<bool>`, `bake_preset: Option<String>`, `bake_format: Option<String>`, plus `BatchJob::is_bake()` and `BatchJob::bake_request()`.
 - **MCP**: new `glaze_bake_texture_set` tool (75 tools total); `glaze_queue_run` and `glaze_queue_drain` accept `auth_token`, `retry_attempts` and `retry_base_ms`.
 - **CI guard**: `scripts/capture-shot.sh <out.png> <cmd...>` (`CAPTURE_SHOT_ATTEMPTS`, `CAPTURE_SHOT_RETRY_DELAY`) and `scripts/test_capture_guard.sh`.
+
+## v2.5.0 API additions
+
+- **Image input:** `glaze_core::image_input::{load_image_file, evaluate_image_node, linear_gray_from_rgba, alpha_from_rgba, LoadedImage, ImageColorSpace, ImageWrap, MAX_IMAGE_EDGE}`; `LoadedImage` carries the raw RGBA `Image`, `width`, `height`, `format`, `bit_depth`, `sample_type`, `channels`, `has_alpha`. Built-in nodes `image` (`color`, `gray`, `alpha` outputs; `path`, `color_space`, `wrap` params) and `channel_split` (`in` input; `r`, `g`, `b`, `a` outputs).
+- **Channel pack:** `glaze_core::channel_pack::{ChannelPack, ChannelSource, ChannelPackResult, PackedChannelInfo, render_channel_pack, render_channel_pack_with_overrides, render_project_channel_pack, encode_channel_pack_png, describe_channels, quantize, CHANNEL_PACK_CHANNELS, CHANNEL_PACK_MAPS}`. `Project.channel_pack: Option<ChannelPack>` is serialized in format v5; `MaterialMaps.packed: Option<Image>` holds the rendered pack during evaluation and is exported as the `packed` map by `export_target`.
+- **Bake to mesh UVs:** `glaze_core::mesh_uv_bake::{bake_mesh_uv, bake_mesh_uv_with_paths, validate_mesh_bake_params, MeshUvBakeRequest, MeshUvBakeReport, MeshUvBakeOutput, MeshUvBakeFile, MESH_BAKE_MAPS, MESH_BAKE_SIZES}`. The module reuses `mesh_bake::{ImportedMesh, load_obj, parse_obj}` and `eval::MaterialMaps`.
+- **Import:** `glaze_core::interchange::import_material` now creates `image` nodes for recorded texture paths and a `channel_split` node for packed ORM, then wires the material inputs and saves format v5.
+- **MCP:** new tools `glaze_set_image_path`, `glaze_render_channel_pack`, `glaze_set_channel_pack` and `glaze_bake_mesh_uv` (79 tools total).

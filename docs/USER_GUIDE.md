@@ -16,7 +16,7 @@ From source: install a stable Rust toolchain, then `cargo build --release -p gla
 
 ## 2. Core concepts
 
-- **Project (`.glaze`)** — UTF-8 JSON at format version 4. Contains nodes, typed connections, an optional layer stack and optional saved groups. See [FORMAT.md](FORMAT.md).
+- **Project (`.glaze`)** — UTF-8 JSON at format version 5. Contains nodes, typed connections, an optional layer stack and optional saved groups. See [FORMAT.md](FORMAT.md).
 - **Node graph** — sources (generators, noise, gradients) feed masks, filters, blend and post nodes ending in `material` or `pbr_*` output markers. Ports are `gray` or `color`; gray may feed color, color may not feed gray.
 - **Layer stack** — each layer references its own `material` node and blends over the base material with a mode, opacity and optional mask.
 - **Groups** — reusable subgraphs with exposed ports and parameters. See [GROUPS.md](GROUPS.md).
@@ -116,7 +116,7 @@ Each job has a stable `id`; `--resume` reuses an `ok` job from `batch-report.jso
 glaze migrate examples/migrations/brick_wall_v1.glaze --out upgraded.glaze --json
 ```
 
-v1, v2 and v3 files load losslessly and upgrade to v4 on save. See [MIGRATION.md](MIGRATION.md) and the guarantee in [FORMAT.md](FORMAT.md).
+v1, v2, v3 and v4 files load losslessly and upgrade to v5 on save. See [MIGRATION.md](MIGRATION.md) and the guarantee in [FORMAT.md](FORMAT.md).
 
 ## 9. Performance and benchmarks
 
@@ -380,7 +380,7 @@ delete nodes, edit parameters, and create a group from selected nested nodes. Ex
 ports can be ticked or unticked, renamed, reordered with the up/down buttons
 (`chevron-up-16`/`chevron-down-16`) and hidden with `x-16`. **Dissolve** flattens every
 instance of the group into plain nodes and removes the definition in one undo step.
-Grouped projects save as `.glaze` format v4 and reopen without loss. CLI: `glaze groups
+Grouped projects save as `.glaze` format v5 and reopen without loss. CLI: `glaze groups
 rename|expose|unexpose|reorder|dissolve`; MCP: `glaze_edit_group`. See [GROUPS.md](GROUPS.md).
 
 ### Running the render queue
@@ -501,3 +501,10 @@ See [EXPORT.md](EXPORT.md), [BATCH.md](BATCH.md), [CLI.md](CLI.md), [NODES.md](N
 - **CI capture guard:** `scripts/capture-shot.sh out.png <command...>`; tests with `bash scripts/test_capture_guard.sh`.
 
 See [EXPORT.md](EXPORT.md), [BATCH.md](BATCH.md), [CLI.md](CLI.md), [API.md](API.md) and [releases/v2.4.0.md](releases/v2.4.0.md).
+
+## v2.5.0 quick guide
+
+- **Image input node.** Add the `image` node, set `path` to a PNG, TIFF or EXR file and pick `color_space` (`srgb` or `linear`) and `wrap` (`tile` or `clamp`). Its `color`, `gray` (linear luma) and `alpha` outputs work anywhere a node output is accepted. The editor `Image` view (`--view image`) shows the file preview, detected format/bit depth/channels and lets you edit and apply the parameters; MCP `glaze_set_image_path` sets or clears the path. `examples/materials/v250_image_input.glaze` is a ready example.
+- **Channel pack.** Open the `Channel Pack` view (`--view channel-pack`) to pick R/G/B/A sources (map names or `node:port`), invert channels and choose 8 or 16 bits, then Save to document. The pack is stored in `.glaze` format v5, renders live in the preview, exports automatically as the `packed` map and has CLI `glaze channel-pack` plus MCP `glaze_render_channel_pack`/`glaze_set_channel_pack`. `examples/materials/v250_channel_pack.glaze` shows a saved 16-bit pack.
+- **Bake to mesh UVs.** Open the `Bake to mesh UVs` view (`--view meshbake`), choose an OBJ mesh (and an optional low-poly cage OBJ and offset), size and padding, then Bake. The panel shows the basecolor atlas, coverage percentage, covered and dilated pixel counts, timing and the five output files. CLI: `glaze bake-mesh`; MCP: `glaze_bake_mesh_uv`. FBX is not supported.
+- **Import.** `glaze import <material.gltf|.usda> --out imported.glaze` now wires recorded texture paths into `image` nodes and unpacks ORM through `channel_split`, so the imported material validates and evaluates immediately.

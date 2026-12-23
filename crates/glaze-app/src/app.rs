@@ -81,6 +81,9 @@ pub enum AppView {
     Filters,
     MeshAo,
     Bake,
+    ImageInput,
+    ChannelPack,
+    MeshBake,
 }
 
 impl AppView {
@@ -110,8 +113,11 @@ impl AppView {
             "volume" | "volumetric" | "volume-preview" => Some(AppView::Volume),
             "iterate" | "iterator" | "iteration" => Some(AppView::Iterate),
             "filters" | "filter" | "designer-filters" => Some(AppView::Filters),
-            "meshao" | "mesh-ao" | "mesh_ao" | "meshbake" => Some(AppView::MeshAo),
+            "meshao" | "mesh-ao" | "mesh_ao" => Some(AppView::MeshAo),
             "bake" | "texture-bake" | "bakeset" => Some(AppView::Bake),
+            "image" | "image-input" | "image-node" => Some(AppView::ImageInput),
+            "channel-pack" | "channelpack" | "pack-map" | "packed-map" => Some(AppView::ChannelPack),
+            "meshbake" | "mesh-bake" | "bake-mesh" | "bake-mesh-uv" => Some(AppView::MeshBake),
             _ => None,
         }
     }
@@ -144,6 +150,9 @@ impl AppView {
             AppView::Filters => "filters",
             AppView::MeshAo => "meshao",
             AppView::Bake => "bake",
+            AppView::ImageInput => "image",
+            AppView::ChannelPack => "channel-pack",
+            AppView::MeshBake => "meshbake",
         }
     }
 }
@@ -546,6 +555,90 @@ impl Default for MeshAoPanelState {
     }
 }
 
+struct ImagePanelState {
+    node_id: String,
+    path: String,
+    color_space: String,
+    wrap: String,
+    meta: String,
+    preview: Option<egui::TextureHandle>,
+    error: Option<String>,
+}
+
+impl Default for ImagePanelState {
+    fn default() -> Self {
+        Self {
+            node_id: String::new(),
+            path: String::new(),
+            color_space: "srgb".to_string(),
+            wrap: "tile".to_string(),
+            meta: String::new(),
+            preview: None,
+            error: None,
+        }
+    }
+}
+
+struct ChannelPackPanelState {
+    pack: glaze_core::channel_pack::ChannelPack,
+    preview: Option<egui::TextureHandle>,
+    summary: String,
+    error: Option<String>,
+    saved_note: String,
+    dirty: bool,
+}
+
+impl Default for ChannelPackPanelState {
+    fn default() -> Self {
+        Self {
+            pack: glaze_core::channel_pack::ChannelPack::default(),
+            preview: None,
+            summary: String::new(),
+            error: None,
+            saved_note: String::new(),
+            dirty: false,
+        }
+    }
+}
+
+struct MeshBakePanelState {
+    mesh_path: String,
+    cage_path: String,
+    cage_offset: f32,
+    size: usize,
+    padding: u32,
+    auto: bool,
+    preview: Option<egui::TextureHandle>,
+    report: Option<glaze_core::mesh_uv_bake::MeshUvBakeReport>,
+    error: Option<String>,
+    out_dir: PathBuf,
+}
+
+impl Default for MeshBakePanelState {
+    fn default() -> Self {
+        Self {
+            mesh_path: "examples/meshes/v230_notched_block.obj".to_string(),
+            cage_path: String::new(),
+            cage_offset: 0.05,
+            size: 512,
+            padding: 4,
+            auto: false,
+            preview: None,
+            report: None,
+            error: None,
+            out_dir: std::env::temp_dir()
+                .join(format!("glaze-meshbake-panel-{}", std::process::id())),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum V250Panel {
+    Image,
+    ChannelPack,
+    MeshBake,
+}
+
 struct BakePanelState {
     preset: glaze_core::bake::BakePreset,
     format: glaze_core::bake::BakeFormat,
@@ -720,9 +813,13 @@ struct GlazeApp {
     show_filters_center: bool,
     show_meshao_center: bool,
     show_bake_center: bool,
+    v250_center: Option<V250Panel>,
     filters: FilterPanelState,
     meshao: MeshAoPanelState,
     bake: BakePanelState,
+    image_panel: ImagePanelState,
+    pack_panel: ChannelPackPanelState,
+    meshbake_panel: MeshBakePanelState,
     show_2d_maps: bool,
     maps_tiled: bool,
     curve_point_sel: Option<usize>,
@@ -965,6 +1062,10 @@ impl GlazeApp {
             show_filters_center: false,
             show_meshao_center: false,
             show_bake_center: false,
+            v250_center: None,
+            image_panel: ImagePanelState::default(),
+            pack_panel: ChannelPackPanelState::default(),
+            meshbake_panel: MeshBakePanelState::default(),
             filters: FilterPanelState::default(),
             meshao: MeshAoPanelState::default(),
             bake: BakePanelState::default(),
@@ -1597,6 +1698,69 @@ impl GlazeApp {
                 self.bake = BakePanelState::default();
                 self.run_bake(ctx);
                 self.status = "Bake: presets for 256/512/1024/2048 px, a real byte and time report, and PNG + tiled EXR output.".to_string();
+            }
+            AppView::ImageInput => {
+                if self.options.open.is_none() && self.options.preset.is_none() {
+                    if let Some(path) = example_material_path("v250_image_input.glaze") {
+                        self.open_path(&path);
+                    } else if let Some(path) = example_material_path("brick_wall.glaze") {
+                        self.open_path(&path);
+                    }
+                }
+                self.show_3d_center = false;
+                self.show_timeline = false;
+                self.show_curves_center = false;
+                self.show_script_center = false;
+                self.show_volume_panel = false;
+                self.show_filters_center = false;
+                self.show_meshao_center = false;
+                self.show_bake_center = false;
+                self.v250_center = Some(V250Panel::Image);
+                self.image_panel = ImagePanelState::default();
+                if let Some(id) = self
+                    .editor
+                    .project()
+                    .nodes
+                    .iter()
+                    .find(|n| n.node_type == "image")
+                    .map(|n| n.id.clone())
+                {
+                    let _ = self.editor.select(Some(&id));
+                }
+                self.load_image_panel(ctx);
+                self.status = "Image input: PNG, TIFF and EXR files with sRGB/linear colour space, 8/16-bit and half-float reads, and tileable wrap.".to_string();
+            }
+            AppView::ChannelPack => {
+                self.show_3d_center = false;
+                self.show_timeline = false;
+                self.show_curves_center = false;
+                self.show_script_center = false;
+                self.show_volume_panel = false;
+                self.show_filters_center = false;
+                self.show_meshao_center = false;
+                self.show_bake_center = false;
+                self.v250_center = Some(V250Panel::ChannelPack);
+                self.pack_panel = ChannelPackPanelState::default();
+                if let Some(pack) = self.editor.project().channel_pack.clone() {
+                    self.pack_panel.pack = pack;
+                }
+                self.run_pack_panel(ctx);
+                self.status = "Channel pack: pack up to four maps or graph outputs into R/G/B/A with per-channel invert and 8/16-bit output, saved in the document.".to_string();
+            }
+            AppView::MeshBake => {
+                self.show_3d_center = false;
+                self.show_timeline = false;
+                self.show_curves_center = false;
+                self.show_script_center = false;
+                self.show_volume_panel = false;
+                self.show_filters_center = false;
+                self.show_meshao_center = false;
+                self.show_bake_center = false;
+                self.v250_center = Some(V250Panel::MeshBake);
+                self.meshbake_panel = MeshBakePanelState::default();
+                self.run_meshbake_panel(ctx);
+                self.meshbake_panel.auto = true;
+                self.status = "Bake to mesh UVs: rasterise an OBJ UV layout with padding, island dilation and per-face tangent normals; optional low-poly cage; FBX is not supported.".to_string();
             }
             AppView::Channels => {
                 self.show_3d_center = false;
@@ -5023,6 +5187,7 @@ impl GlazeApp {
                 metallic: Image::new_gray(s, s, 0.0),
                 ao: ao.clone(),
                 orm: Image::new_rgba(s, s, [1.0, 0.55, 0.0, 1.0]),
+                packed: None,
             };
             self.meshao.ao_image = Some(ao);
             self.meshao.ao_texture = Some(ao_tex);
@@ -5229,6 +5394,801 @@ impl GlazeApp {
                 if let Some(err) = &self.meshao.view_error {
                     primer::caption(ui, format!("3D preview note: {err}"));
                 }
+            });
+        });
+    }
+
+    fn load_image_panel(&mut self, ctx: &egui::Context) {
+        let node = self
+            .editor
+            .project()
+            .nodes
+            .iter()
+            .find(|n| n.node_type == "image")
+            .cloned();
+        let Some(node) = node else {
+            self.image_panel.node_id.clear();
+            self.image_panel.preview = None;
+            self.image_panel.meta.clear();
+            self.image_panel.error = Some(
+                "No image node in this project. Add an `image` node from the palette or with the MCP tool glaze_add_node."
+                    .to_string(),
+            );
+            return;
+        };
+        self.image_panel.node_id = node.id.clone();
+        self.image_panel.path = node
+            .params
+            .get("path")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        self.image_panel.color_space = node
+            .params
+            .get("color_space")
+            .and_then(|v| v.as_str())
+            .unwrap_or("srgb")
+            .to_string();
+        self.image_panel.wrap = node
+            .params
+            .get("wrap")
+            .and_then(|v| v.as_str())
+            .unwrap_or("tile")
+            .to_string();
+        let _ = self.editor.select(Some(&node.id));
+        self.reload_image_panel(ctx);
+    }
+
+    fn reload_image_panel(&mut self, ctx: &egui::Context) {
+        let path = self.image_panel.path.trim().to_string();
+        if path.is_empty() {
+            self.image_panel.preview = None;
+            self.image_panel.meta =
+                "Empty path: the node renders a neutral grey placeholder.".to_string();
+            self.image_panel.error = None;
+            return;
+        }
+        match glaze_core::image_input::load_image_file(Path::new(&path)) {
+            Ok(loaded) => {
+                self.image_panel.meta = format!(
+                    "{}x{} - {} - {}-bit {} - {} channel(s){}",
+                    loaded.width,
+                    loaded.height,
+                    loaded.format,
+                    loaded.bit_depth,
+                    loaded.sample_type,
+                    loaded.channels,
+                    if loaded.has_alpha { " - alpha" } else { "" }
+                );
+                self.image_panel.preview = Some(Self::preview_texture_from_image(
+                    ctx,
+                    "v250-image-preview",
+                    &loaded.image,
+                ));
+                self.image_panel.error = None;
+            }
+            Err(e) => {
+                self.image_panel.preview = None;
+                self.image_panel.error = Some(e.one_line());
+            }
+        }
+    }
+
+    fn apply_image_panel(&mut self, ctx: &egui::Context) {
+        let id = self.image_panel.node_id.clone();
+        if id.is_empty() {
+            return;
+        }
+        let path = self.image_panel.path.trim().to_string();
+        let cs = self.image_panel.color_space.clone();
+        let wrap = self.image_panel.wrap.clone();
+        let res = self.editor.mutate_project(|p| {
+            if let Some(node) = p.nodes.iter_mut().find(|n| n.id == id) {
+                node.params.insert("path".to_string(), json!(path));
+                node.params.insert("color_space".to_string(), json!(cs));
+                node.params.insert("wrap".to_string(), json!(wrap));
+            }
+            p.validate_strict()
+        });
+        match res {
+            Ok(()) => {
+                self.status = format!("Image node '{id}' updated with path, colour space and wrap.");
+                self.file_error = None;
+                self.reload_image_panel(ctx);
+            }
+            Err(e) => {
+                self.image_panel.error = Some(e.one_line());
+                self.file_error = Some(Problem::from_error(e));
+            }
+        }
+    }
+
+    fn run_pack_panel(&mut self, ctx: &egui::Context) {
+        let project = self.editor.project().clone();
+        let pack = self.pack_panel.pack.clone();
+        let res = evaluate_auto(&project, Some(256)).and_then(|ev| {
+            glaze_core::channel_pack::render_channel_pack(
+                &pack,
+                &ev.outputs,
+                &ev.material,
+                ev.resolution,
+                ev.resolution,
+            )
+        });
+        match res {
+            Ok(img) => {
+                self.pack_panel.preview = Some(Self::preview_texture_from_image(
+                    ctx,
+                    "v250-pack-preview",
+                    &img,
+                ));
+                self.pack_panel.summary = format!(
+                    "{}x{} - {}-bit RGBA",
+                    img.width, img.height, pack.bit_depth
+                );
+                self.pack_panel.error = None;
+            }
+            Err(e) => {
+                self.pack_panel.preview = None;
+                self.pack_panel.error = Some(e.one_line());
+            }
+        }
+    }
+
+    fn save_pack_panel(&mut self, ctx: &egui::Context) {
+        let pack = self.pack_panel.pack.clone();
+        let res = self.editor.mutate_project(|p| {
+            p.channel_pack = Some(pack.clone());
+            p.validate_strict()
+        });
+        match res {
+            Ok(()) => {
+                self.pack_panel.saved_note =
+                    "Saved in the document (format v5); exports use the packed map.".to_string();
+                self.pack_panel.dirty = false;
+                self.status = "Channel pack saved in the project document.".to_string();
+                self.file_error = None;
+                self.run_pack_panel(ctx);
+            }
+            Err(e) => {
+                self.pack_panel.error = Some(e.one_line());
+                self.file_error = Some(Problem::from_error(e));
+            }
+        }
+    }
+
+    fn run_meshbake_panel(&mut self, ctx: &egui::Context) {
+        let request = glaze_core::mesh_uv_bake::MeshUvBakeRequest {
+            size: self.meshbake_panel.size,
+            padding: self.meshbake_panel.padding,
+            format: glaze_core::interchange::ImageFormat::Png8,
+            cage_offset: self.meshbake_panel.cage_offset,
+        };
+        let project = self.editor.project().clone();
+        let mesh_path = self.meshbake_panel.mesh_path.trim().to_string();
+        let cage_path = self.meshbake_panel.cage_path.trim().to_string();
+        let out_dir = self.meshbake_panel.out_dir.clone();
+        let result = (|| -> glaze_core::Result<glaze_core::mesh_uv_bake::MeshUvBakeOutput> {
+            request.validate()?;
+            let ev = evaluate_auto(&project, Some(request.size))?;
+            let mesh = glaze_core::mesh_bake::load_obj(Path::new(&mesh_path))?;
+            let cage = if cage_path.is_empty() {
+                None
+            } else {
+                Some(glaze_core::mesh_bake::load_obj(Path::new(&cage_path))?)
+            };
+            glaze_core::mesh_uv_bake::bake_mesh_uv_with_paths(
+                &ev.material,
+                &mesh,
+                &mesh_path,
+                cage.as_ref(),
+                if cage_path.is_empty() {
+                    None
+                } else {
+                    Some(cage_path.as_str())
+                },
+                &out_dir,
+                &request,
+            )
+        })();
+        match result {
+            Ok(out) => {
+                self.meshbake_panel.preview = Some(Self::preview_texture_from_image(
+                    ctx,
+                    "v250-meshbake-preview",
+                    &out.preview,
+                ));
+                self.meshbake_panel.report = Some(out.report);
+                self.meshbake_panel.error = None;
+            }
+            Err(e) => {
+                self.meshbake_panel.preview = None;
+                self.meshbake_panel.report = None;
+                self.meshbake_panel.error = Some(e.one_line());
+            }
+        }
+    }
+
+    fn image_center_ui(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        let p = primer::pal(ui);
+        let mut reload = false;
+        let mut apply = false;
+        ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+            primer::paint_icon(ui.painter(), rect, "file-media-16", p.fg_muted);
+            ui.add_space(2.0);
+            ui.label(
+                RichText::new("Image input")
+                    .font(primer::semibold_font(primer::TEXT_MD))
+                    .color(p.fg_default),
+            );
+            primer::badge(ui, "PNG - TIFF - EXR", p.fg_accent, p.bg_accent_muted);
+            primer::badge(ui, "8/16-bit - half-float", p.fg_success, p.bg_success_muted);
+            primer::badge(ui, "Tileable wrap", p.fg_muted, p.bg_neutral_muted);
+        });
+        ui.add_space(2.0);
+        primer::caption(
+            ui,
+            "Loads PNG, TIFF and EXR files from disk. color_space=srgb treats stored RGB as sRGB-encoded colour; linear converts linear light into the Glaze colour space. The gray output is always linear. wrap=tile repeats the image seamlessly.",
+        );
+        ui.add_space(6.0);
+        egui::Frame::none()
+            .fill(p.bg_default)
+            .stroke(egui::Stroke::new(1.0_f32, p.border_default))
+            .rounding(egui::Rounding::same(primer::RADIUS_MEDIUM))
+            .inner_margin(egui::Margin::same(8.0))
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    primer::caption(ui, "IMAGE NODE");
+                    primer::mono(
+                        ui,
+                        if self.image_panel.node_id.is_empty() {
+                            "none".to_string()
+                        } else {
+                            self.image_panel.node_id.clone()
+                        },
+                        p.fg_default,
+                    );
+                    primer::caption(ui, "COLOR SPACE");
+                    for cs in ["srgb", "linear"] {
+                        if primer::tab(ui, self.image_panel.color_space == cs, cs, "paintbrush-16")
+                            .clicked()
+                        {
+                            self.image_panel.color_space = cs.to_string();
+                            reload = true;
+                        }
+                    }
+                    primer::caption(ui, "WRAP");
+                    for wrap in ["tile", "clamp"] {
+                        if primer::tab(ui, self.image_panel.wrap == wrap, wrap, "image-16")
+                            .clicked()
+                        {
+                            self.image_panel.wrap = wrap.to_string();
+                            reload = true;
+                        }
+                    }
+                });
+                ui.horizontal_wrapped(|ui| {
+                    primer::caption(ui, "PATH");
+                    primer::text_edit(
+                        ui,
+                        &mut self.image_panel.path,
+                        "examples/textures/v250_pattern.png",
+                        430.0,
+                    );
+                    if primer::tab(ui, false, "Reload", "sync-16").clicked() {
+                        reload = true;
+                    }
+                    if primer::primary_button(ui, "Apply", Some("check-16")).clicked() {
+                        apply = true;
+                    }
+                });
+                if let Some(err) = &self.image_panel.error {
+                    ui.add_space(4.0);
+                    primer::notice(ui, primer::NoticeKind::Danger, err);
+                }
+            });
+        if reload {
+            self.reload_image_panel(ctx);
+        }
+        if apply {
+            self.apply_image_panel(ctx);
+        }
+        ui.add_space(8.0);
+        ui.horizontal_top(|ui| {
+            ui.vertical(|ui| {
+                ui.set_width(330.0);
+                let (rect, _) =
+                    ui.allocate_exact_size(egui::vec2(320.0, 320.0), egui::Sense::hover());
+                let rounding = egui::Rounding::same(6.0);
+                ui.painter().rect_filled(rect, rounding, p.canvas_bg);
+                if let Some(tex) = &self.image_panel.preview {
+                    let uv = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
+                    ui.painter()
+                        .image(tex.id(), rect.shrink(1.0), uv, egui::Color32::WHITE);
+                } else {
+                    let msg = if self.image_panel.error.is_some() {
+                        "Image not loaded"
+                    } else {
+                        "No image preview"
+                    };
+                    ui.painter().text(
+                        rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        msg,
+                        egui::FontId::proportional(11.0),
+                        p.fg_muted,
+                    );
+                }
+                ui.painter()
+                    .rect_stroke(rect, rounding, egui::Stroke::new(1.0_f32, p.border_muted));
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new("Source image preview")
+                        .font(primer::semibold_font(primer::TEXT_SM))
+                        .color(p.fg_default),
+                );
+                primer::caption(
+                    ui,
+                    if self.image_panel.meta.is_empty() {
+                        "Drop a path into the node parameter to read PNG, TIFF or EXR.".to_string()
+                    } else {
+                        self.image_panel.meta.clone()
+                    },
+                );
+            });
+            ui.add_space(12.0);
+            ui.vertical(|ui| {
+                ui.set_width(ui.available_width());
+                primer::card(ui).show(ui, |ui| {
+                    primer::subheading(ui, "Node outputs and parameters");
+                    primer::caption(
+                        ui,
+                        "Outputs: color (sRGB-encoded RGB with alpha), gray (linear luma) and alpha. Parameters: path, color_space (srgb|linear), wrap (tile|clamp). The node works in the editor, CLI evaluation and MCP (glaze_set_image_path).",
+                    );
+                    ui.add_space(4.0);
+                    let node_params: Vec<(String, String)> = if self.image_panel.node_id.is_empty()
+                    {
+                        Vec::new()
+                    } else {
+                        self.editor
+                            .project()
+                            .node(&self.image_panel.node_id)
+                            .map(|n| {
+                                n.params
+                                    .iter()
+                                    .map(|(k, v)| (k.clone(), v.to_string()))
+                                    .collect::<Vec<_>>()
+                            })
+                            .unwrap_or_default()
+                    };
+                    for (k, v) in node_params {
+                        ui.horizontal(|ui| {
+                            primer::mono(ui, k, p.fg_muted);
+                            primer::mono(ui, v, p.fg_default);
+                        });
+                    }
+                    ui.add_space(4.0);
+                    primer::caption(
+                        ui,
+                        "The image node reads 8-bit and 16-bit PNG and TIFF files (gray, RGB, RGBA) and half-float or float EXR files. Relative paths resolve from the current working directory.",
+                    );
+                });
+            });
+        });
+    }
+
+    fn pack_center_ui(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        let p = primer::pal(ui);
+        let mut rerun = false;
+        let mut save = false;
+        ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+            primer::paint_icon(ui.painter(), rect, "stack-16", p.fg_muted);
+            ui.add_space(2.0);
+            ui.label(
+                RichText::new("Channel pack")
+                    .font(primer::semibold_font(primer::TEXT_MD))
+                    .color(p.fg_default),
+            );
+            primer::badge(ui, "RGBA", p.fg_accent, p.bg_accent_muted);
+            primer::badge(
+                ui,
+                if self.pack_panel.pack.bit_depth == 16 {
+                    "16-bit"
+                } else {
+                    "8-bit"
+                },
+                p.fg_success,
+                p.bg_success_muted,
+            );
+            primer::badge(ui, "Saved in document", p.fg_muted, p.bg_neutral_muted);
+        });
+        ui.add_space(2.0);
+        primer::caption(
+            ui,
+            "Pack up to four sources into R, G, B and A. Sources are canonical maps (basecolor, height, normal, roughness, metallic, ao, orm) or graph outputs (node:port). Empty sources use constants (0 in R/G/B, 1 in A).",
+        );
+        ui.add_space(6.0);
+        egui::Frame::none()
+            .fill(p.bg_default)
+            .stroke(egui::Stroke::new(1.0_f32, p.border_default))
+            .rounding(egui::Rounding::same(primer::RADIUS_MEDIUM))
+            .inner_margin(egui::Margin::same(8.0))
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    primer::caption(ui, "BIT DEPTH");
+                    for depth in [8u8, 16u8] {
+                        if primer::tab(
+                            ui,
+                            self.pack_panel.pack.bit_depth == depth,
+                            &format!("{depth}-bit"),
+                            "image-16",
+                        )
+                        .clicked()
+                        {
+                            self.pack_panel.pack.bit_depth = depth;
+                            self.pack_panel.dirty = true;
+                            rerun = true;
+                        }
+                    }
+                    ui.add_space(8.0);
+                    if primer::primary_button(ui, "Save to document", Some("check-16")).clicked() {
+                        save = true;
+                    }
+                    if primer::tab(ui, false, "Render preview", "sync-16").clicked() {
+                        rerun = true;
+                    }
+                    if primer::checkbox(ui, &mut self.pack_panel.pack.enabled, "Enabled") {
+                        self.pack_panel.dirty = true;
+                        rerun = true;
+                    }
+                });
+                ui.add_space(4.0);
+                for (i, label) in ["R", "G", "B", "A"].iter().enumerate() {
+                    ui.horizontal(|ui| {
+                        primer::mono(ui, format!("{label}  "), p.fg_muted);
+                        let saved_now = self
+                            .editor
+                            .project()
+                            .channel_pack
+                            .as_ref()
+                            .map(|sp| sp.channel(i).clone())
+                            .unwrap_or_default();
+                        let cfg = self.pack_panel.pack.channel_mut(i);
+                        if primer::text_edit(
+                            ui,
+                            &mut cfg.source,
+                            "map name or node:port (empty = constant)",
+                            330.0,
+                        )
+                        .changed()
+                        {
+                            self.pack_panel.dirty = true;
+                        }
+                        if primer::checkbox(ui, &mut cfg.invert, "Invert") {
+                            self.pack_panel.dirty = true;
+                        }
+                        let saved = saved_now == *cfg;
+                        primer::badge(
+                            ui,
+                            if saved { "saved" } else { "draft" },
+                            if saved { p.fg_success } else { p.fg_muted },
+                            if saved {
+                                p.bg_success_muted
+                            } else {
+                                p.bg_neutral_muted
+                            },
+                        );
+                    });
+                }
+                if let Some(err) = &self.pack_panel.error {
+                    ui.add_space(4.0);
+                    primer::notice(ui, primer::NoticeKind::Danger, err);
+                }
+                if !self.pack_panel.saved_note.is_empty() {
+                    ui.add_space(4.0);
+                    primer::caption(ui, self.pack_panel.saved_note.clone());
+                }
+            });
+        if rerun {
+            self.run_pack_panel(ctx);
+        }
+        if save {
+            self.save_pack_panel(ctx);
+        }
+        ui.add_space(8.0);
+        ui.horizontal_top(|ui| {
+            ui.vertical(|ui| {
+                ui.set_width(320.0);
+                let (rect, _) =
+                    ui.allocate_exact_size(egui::vec2(310.0, 310.0), egui::Sense::hover());
+                let rounding = egui::Rounding::same(6.0);
+                ui.painter().rect_filled(rect, rounding, p.canvas_bg);
+                if let Some(tex) = &self.pack_panel.preview {
+                    let uv = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
+                    ui.painter()
+                        .image(tex.id(), rect.shrink(1.0), uv, egui::Color32::WHITE);
+                }
+                ui.painter()
+                    .rect_stroke(rect, rounding, egui::Stroke::new(1.0_f32, p.border_muted));
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new("Packed map preview")
+                        .font(primer::semibold_font(primer::TEXT_SM))
+                        .color(p.fg_default),
+                );
+                primer::caption(
+                    ui,
+                    if self.pack_panel.summary.is_empty() {
+                        "Packed RGBA preview at 256 px".to_string()
+                    } else {
+                        self.pack_panel.summary.clone()
+                    },
+                );
+            });
+            ui.add_space(12.0);
+            ui.vertical(|ui| {
+                ui.set_width(ui.available_width());
+                primer::card(ui).show(ui, |ui| {
+                    primer::subheading(ui, "Channels in this pack");
+                    for info in glaze_core::channel_pack::describe_channels(&self.pack_panel.pack) {
+                        ui.horizontal(|ui| {
+                            primer::mono(ui, format!("{}:", info.channel), p.fg_muted);
+                            primer::mono(
+                                ui,
+                                if info.source.is_empty() {
+                                    format!("constant {}", info.constant)
+                                } else {
+                                    info.source.clone()
+                                },
+                                p.fg_default,
+                            );
+                            if info.invert {
+                                primer::badge(ui, "inverted", p.fg_accent, p.bg_accent_muted);
+                            }
+                        });
+                    }
+                    ui.add_space(4.0);
+                    primer::caption(
+                        ui,
+                        "The pack is stored in the .glaze document (format v5) and renders during evaluation. Export targets write it as the packed map (T_<Name>_Packed.png in engine targets, packed.png in generic). CLI: glaze channel-pack; MCP: glaze_render_channel_pack / glaze_set_channel_pack.",
+                    );
+                });
+            });
+        });
+    }
+
+    fn meshbake_center_ui(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        let p = primer::pal(ui);
+        if !self.meshbake_panel.auto {
+            self.meshbake_panel.auto = true;
+            self.run_meshbake_panel(ctx);
+        }
+        let mut rerun = false;
+        ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+            primer::paint_icon(ui.painter(), rect, "package-16", p.fg_muted);
+            ui.add_space(2.0);
+            ui.label(
+                RichText::new("Bake to mesh UVs")
+                    .font(primer::semibold_font(primer::TEXT_MD))
+                    .color(p.fg_default),
+            );
+            primer::badge(ui, "5 PBR maps", p.fg_accent, p.bg_accent_muted);
+            primer::badge(ui, "UV raster + dilation", p.fg_success, p.bg_success_muted);
+            primer::badge(ui, "Per-face tangents", p.fg_muted, p.bg_neutral_muted);
+            if let Some(report) = &self.meshbake_panel.report {
+                primer::badge(
+                    ui,
+                    &format!("{:.1}% coverage", report.coverage_percent),
+                    p.fg_accent,
+                    p.bg_accent_muted,
+                );
+            }
+        });
+        ui.add_space(2.0);
+        primer::caption(
+            ui,
+            "Rasterises an OBJ mesh UV layout and bakes basecolor, normal, roughness, metalness and AO with padding and UV island dilation. An optional low-poly cage OBJ adds simple high-to-low projection with a ray offset. FBX is not supported (OBJ only).",
+        );
+        ui.add_space(6.0);
+        egui::Frame::none()
+            .fill(p.bg_default)
+            .stroke(egui::Stroke::new(1.0_f32, p.border_default))
+            .rounding(egui::Rounding::same(primer::RADIUS_MEDIUM))
+            .inner_margin(egui::Margin::same(8.0))
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    primer::caption(ui, "MESH");
+                    primer::text_edit(
+                        ui,
+                        &mut self.meshbake_panel.mesh_path,
+                        "mesh.obj",
+                        320.0,
+                    );
+                    primer::caption(ui, "CAGE (OPTIONAL)");
+                    primer::text_edit(ui, &mut self.meshbake_panel.cage_path, "low.obj", 220.0);
+                });
+                ui.horizontal_wrapped(|ui| {
+                    primer::caption(ui, "SIZE");
+                    ui.add(
+                        egui::DragValue::new(&mut self.meshbake_panel.size)
+                            .range(64..=2048)
+                            .speed(16),
+                    );
+                    primer::caption(ui, "PADDING");
+                    ui.add(
+                        egui::DragValue::new(&mut self.meshbake_panel.padding)
+                            .range(0..=32)
+                            .speed(1),
+                    );
+                    primer::caption(ui, "CAGE OFFSET");
+                    ui.add(
+                        egui::DragValue::new(&mut self.meshbake_panel.cage_offset)
+                            .range(0.0..=10.0)
+                            .speed(0.01)
+                            .fixed_decimals(3),
+                    );
+                    if primer::primary_button(ui, "Bake", Some("sync-16")).clicked() {
+                        rerun = true;
+                    }
+                });
+                if let Some(err) = &self.meshbake_panel.error {
+                    ui.add_space(4.0);
+                    primer::notice(ui, primer::NoticeKind::Danger, err);
+                }
+            });
+        if rerun {
+            self.meshbake_panel.auto = true;
+            self.run_meshbake_panel(ctx);
+        }
+        ui.add_space(8.0);
+        ui.horizontal_top(|ui| {
+            ui.vertical(|ui| {
+                ui.set_width(310.0);
+                let (rect, _) =
+                    ui.allocate_exact_size(egui::vec2(300.0, 300.0), egui::Sense::hover());
+                let rounding = egui::Rounding::same(6.0);
+                ui.painter().rect_filled(rect, rounding, p.canvas_bg);
+                if let Some(tex) = &self.meshbake_panel.preview {
+                    let uv = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
+                    ui.painter()
+                        .image(tex.id(), rect.shrink(1.0), uv, egui::Color32::WHITE);
+                } else {
+                    ui.painter().text(
+                        rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        "No atlas yet",
+                        egui::FontId::proportional(11.0),
+                        p.fg_muted,
+                    );
+                }
+                ui.painter()
+                    .rect_stroke(rect, rounding, egui::Stroke::new(1.0_f32, p.border_muted));
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new("Baked basecolor atlas")
+                        .font(primer::semibold_font(primer::TEXT_SM))
+                        .color(p.fg_default),
+                );
+                primer::caption(
+                    ui,
+                    self.meshbake_panel
+                        .report
+                        .as_ref()
+                        .map(|r| {
+                            format!(
+                                "{}x{} - {} triangles - padding {} px - layout {}",
+                                r.size, r.size, r.triangles, r.padding, r.layout
+                            )
+                        })
+                        .unwrap_or_else(|| {
+                            "Press Bake to rasterise the mesh UV layout.".to_string()
+                        }),
+                );
+            });
+            ui.add_space(12.0);
+            ui.vertical(|ui| {
+                ui.set_width(ui.available_width());
+                if let Some(report) = self.meshbake_panel.report.clone() {
+                    primer::card(ui).show(ui, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            primer::badge(
+                                ui,
+                                &format!("{:.2}% coverage", report.coverage_percent),
+                                p.fg_success,
+                                p.bg_success_muted,
+                            );
+                            primer::badge(
+                                ui,
+                                &format!("{} covered px", report.rasterised_pixels),
+                                p.fg_accent,
+                                p.bg_accent_muted,
+                            );
+                            primer::badge(
+                                ui,
+                                &format!("{} dilated px", report.dilated_pixels),
+                                p.fg_muted,
+                                p.bg_neutral_muted,
+                            );
+                            primer::badge(
+                                ui,
+                                &format!("{:.1} ms total", report.total_ms),
+                                p.fg_accent,
+                                p.bg_accent_muted,
+                            );
+                        });
+                        ui.add_space(3.0);
+                        primer::caption(
+                            ui,
+                            format!(
+                                "raster {:.1} ms - encode {:.1} ms - tangents: {} - output {} bytes",
+                                report.raster_ms,
+                                report.encode_ms,
+                                report.tangent_mode,
+                                report.output_bytes
+                            ),
+                        );
+                        if report.cage.is_some() {
+                            primer::caption(
+                                ui,
+                                format!(
+                                    "Cage projection: {} cage triangles, offset {}, {} hits, {} misses",
+                                    report.cage_triangles,
+                                    report.cage_offset,
+                                    report.cage_hits,
+                                    report.cage_misses
+                                ),
+                            );
+                        }
+                        ui.add_space(4.0);
+                        egui::Grid::new("v250-meshbake-files-grid")
+                            .num_columns(4)
+                            .striped(true)
+                            .spacing([12.0, 3.0])
+                            .show(ui, |ui| {
+                                for h in ["FILE", "MAP", "FORMAT", "BYTES"] {
+                                    ui.label(
+                                        RichText::new(h)
+                                            .font(primer::semibold_font(primer::TEXT_XS))
+                                            .color(p.fg_muted),
+                                    );
+                                }
+                                ui.end_row();
+                                for f in &report.files {
+                                    ui.label(
+                                        RichText::new(&f.file)
+                                            .small()
+                                            .monospace()
+                                            .color(p.fg_default),
+                                    );
+                                    ui.label(RichText::new(&f.map).small().color(p.fg_default));
+                                    ui.label(
+                                        RichText::new(format!("{} {}", f.format, f.channels))
+                                            .small()
+                                            .color(p.fg_muted),
+                                    );
+                                    ui.label(
+                                        RichText::new(format!("{} B", f.bytes))
+                                            .small()
+                                            .monospace()
+                                            .color(p.fg_default),
+                                    );
+                                    ui.end_row();
+                                }
+                            });
+                    });
+                } else {
+                    primer::card(ui).show(ui, |ui| {
+                        primer::muted(
+                            ui,
+                            "Set an OBJ mesh path and press Bake to write the five maps and mesh-bake.json with a measured coverage report.",
+                        );
+                    });
+                }
+                ui.add_space(6.0);
+                primer::caption(ui, format!("OUT {}", self.meshbake_panel.out_dir.display()));
             });
         });
     }
@@ -11588,7 +12548,8 @@ impl eframe::App for GlazeApp {
             self.options.view,
             AppView::Filters | AppView::MeshAo | AppView::Bake
         ) && (self.show_filters_center || self.show_meshao_center || self.show_bake_center))
-            || self.show_bake_center;
+            || self.show_bake_center
+            || self.v250_center.is_some();
         if !hide_right_panel {
             egui::SidePanel::right("inspector-panel")
                 .resizable(false)
@@ -11666,7 +12627,8 @@ impl eframe::App for GlazeApp {
                                     && !self.show_script_center
                                     && !self.show_filters_center
                                     && !self.show_meshao_center
-                                    && !self.show_bake_center,
+                                    && !self.show_bake_center
+                                    && self.v250_center.is_none(),
                                 "Graph",
                                 "workflow-16",
                             )
@@ -11680,6 +12642,7 @@ impl eframe::App for GlazeApp {
                                 self.show_filters_center = false;
                                 self.show_meshao_center = false;
                                 self.show_bake_center = false;
+                                self.v250_center = None;
                             }
                             if primer::tab(
                                 ui,
@@ -11697,6 +12660,7 @@ impl eframe::App for GlazeApp {
                                 self.show_filters_center = false;
                                 self.show_meshao_center = false;
                                 self.show_bake_center = false;
+                                self.v250_center = None;
                             }
                             if primer::tab(ui, self.show_script_center, "Script", "pencil-16")
                                 .clicked()
@@ -11709,6 +12673,7 @@ impl eframe::App for GlazeApp {
                                 self.show_filters_center = false;
                                 self.show_meshao_center = false;
                                 self.show_bake_center = false;
+                                self.v250_center = None;
                             }
                             if primer::tab(ui, self.show_timeline, "Timeline", "play-16").clicked()
                             {
@@ -11720,6 +12685,7 @@ impl eframe::App for GlazeApp {
                                 self.show_filters_center = false;
                                 self.show_meshao_center = false;
                                 self.show_bake_center = false;
+                                self.v250_center = None;
                                 let has_anim = self.editor.project().animation.is_some();
                                 if !has_anim {
                                     self.seed_demo_animation();
@@ -11737,6 +12703,7 @@ impl eframe::App for GlazeApp {
                                 self.show_filters_center = false;
                                 self.show_meshao_center = false;
                                 self.show_bake_center = false;
+                                self.v250_center = None;
                             }
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
@@ -11753,6 +12720,12 @@ impl eframe::App for GlazeApp {
                                         primer::caption(ui, "Imported mesh - baked AO");
                                     } else if self.show_bake_center {
                                         primer::caption(ui, "Texture bake - PNG + tiled EXR");
+                                    } else if self.v250_center == Some(V250Panel::Image) {
+                                        primer::caption(ui, "Image input - PNG, TIFF and EXR");
+                                    } else if self.v250_center == Some(V250Panel::ChannelPack) {
+                                        primer::caption(ui, "Channel pack - custom RGBA map");
+                                    } else if self.v250_center == Some(V250Panel::MeshBake) {
+                                        primer::caption(ui, "Bake to mesh UVs - coverage report");
                                     } else if self.show_3d_center {
                                         primer::caption(ui, "Displaced mesh - drag light");
                                     } else {
@@ -11786,6 +12759,17 @@ impl eframe::App for GlazeApp {
                         .inner_margin(egui::Margin::same(12.0))
                         .show(ui, |ui| {
                             self.bake_center_ui(ui, ctx);
+                        });
+                    return;
+                }
+                if let Some(which) = self.v250_center {
+                    egui::Frame::none()
+                        .fill(p.canvas_bg)
+                        .inner_margin(egui::Margin::same(12.0))
+                        .show(ui, |ui| match which {
+                            V250Panel::Image => self.image_center_ui(ui, ctx),
+                            V250Panel::ChannelPack => self.pack_center_ui(ui, ctx),
+                            V250Panel::MeshBake => self.meshbake_center_ui(ui, ctx),
                         });
                     return;
                 }

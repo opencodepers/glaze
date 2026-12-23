@@ -36,6 +36,7 @@ pub mod animation;
 pub mod bake;
 pub mod batch;
 pub mod builtin_library;
+pub mod channel_pack;
 pub mod color;
 pub mod error;
 pub mod eval;
@@ -44,9 +45,11 @@ pub mod graph;
 pub mod graphviz;
 pub mod groups;
 pub mod image;
+pub mod image_input;
 pub mod layers;
 pub mod library;
 pub mod mesh_bake;
+pub mod mesh_uv_bake;
 pub mod nodes;
 pub mod noise;
 pub mod packs;
@@ -69,6 +72,10 @@ pub use animation::{
 pub use bake::{
     bake_file, bake_file_names, bake_maps, bake_project, BakeFile, BakeFormat, BakeMapInfo,
     BakePreset, BakeReport, BakeRequest, BAKE_MAPS, BAKE_SIZES, EXR_TILE_SIZE,
+};
+pub use channel_pack::{
+    encode_channel_pack_png, render_channel_pack, render_project_channel_pack, ChannelPack,
+    ChannelPackResult, ChannelSource, PackedChannelInfo, CHANNEL_PACK_CHANNELS, CHANNEL_PACK_MAPS,
 };
 pub use error::{ErrorKind, GlazeError, Result};
 pub use eval::{evaluate, ChannelInfo, Evaluation, MaterialMaps, CHANNEL_NAMES, MAP_KEYS};

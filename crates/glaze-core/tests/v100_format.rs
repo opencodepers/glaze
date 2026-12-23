@@ -55,7 +55,7 @@ fn v1_fixture_migrates_losslessly_to_v3_and_renders_identically() {
     assert_eq!(project.version, CURRENT_VERSION);
     project.validate_strict().unwrap();
     let migrated_text = project_to_json(&project).unwrap();
-    assert!(migrated_text.contains("\"version\": 4"));
+    assert!(migrated_text.contains("\"version\": 5"));
     assert!(!migrated_text.contains("\"layers\""));
     let migrated = parse_project_str(&migrated_text).unwrap();
     let baseline = parse_project_str(&v3).unwrap();
@@ -85,7 +85,7 @@ fn v2_fixture_keeps_layers_and_migrates_losslessly_to_v3() {
     assert!(project.groups.is_empty(), "v2 fixture has no groups");
     project.validate_strict().unwrap();
     let migrated_text = project_to_json(&project).unwrap();
-    assert!(migrated_text.contains("\"version\": 4"));
+    assert!(migrated_text.contains("\"version\": 5"));
     assert!(!migrated_text.contains("\"groups\""));
     let migrated = parse_project_str(&migrated_text).unwrap();
     let baseline = parse_project_str(&v3).unwrap();
@@ -101,7 +101,7 @@ fn v2_fixture_keeps_layers_and_migrates_losslessly_to_v3() {
 }
 
 #[test]
-fn v3_fixture_migrates_to_v4_and_newer_versions_are_rejected() {
+fn v3_fixture_migrates_to_v5_and_newer_versions_are_rejected() {
     let v3 = fixture("brick_wall_v3.glaze");
     let (project, from) = migrate_project_str(&v3).unwrap();
     assert_eq!(from, 3);
@@ -109,9 +109,9 @@ fn v3_fixture_migrates_to_v4_and_newer_versions_are_rejected() {
     let canonical = project_to_json(&project).unwrap();
     let expected = v3
         .replace("\r\n", "\n")
-        .replace("\"version\": 3", "\"version\": 4");
+        .replace("\"version\": 3", "\"version\": 5");
     assert_eq!(canonical, expected, "v3 fixture lifts to v4 canonical form");
-    let future = v3.replace("\"version\": 3", "\"version\": 5");
+    let future = v3.replace("\"version\": 3", "\"version\": 6");
     let err = parse_project_str(&future).unwrap_err();
     assert!(err.message.contains("upgrade Glaze"), "{}", err.message);
 }
