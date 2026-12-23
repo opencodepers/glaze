@@ -25,3 +25,25 @@ jobs:
         with:
           name: test-log-${{ matrix.os }}
           path: test.log
+  ui:
+    name: Debug UI smoke
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Setup Xvfb
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb x11-xkb-utils libvulkan1 mesa-vulkan-drivers
+      - name: Run UI smoke with log
+        run: |
+          set -o pipefail
+          xvfb-run -a -s "-screen 0 1280x800x24" \
+            cargo test -p glaze-app --test ui_smoke --locked -- --nocapture --test-threads=1 2>&1 | tee ui.log
+      - name: Upload UI log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-log
+          path: ui.log
