@@ -236,7 +236,8 @@ jobs:
         run: |
           set -euo pipefail
           # x11-xkb-utils provides kbcomp, which Xvfb needs to compile the keymap.
-          xvfb-run -a -s "-screen 0 1280x800x24" \
+          # The virtual screen is 1600x1000 so 1440x900 windows fit without clamping.
+          xvfb-run -a -s "-screen 0 1600x1000x24" \
             cargo test -p glaze-app --test ui_smoke --locked -- --nocapture --test-threads=1
       - name: Capture editor screenshots with the app under Xvfb
         run: |
