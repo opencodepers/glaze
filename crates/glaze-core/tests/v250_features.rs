@@ -123,7 +123,9 @@ fn image_node_example_project_and_channel_split_work() {
 
 #[test]
 fn format_v4_migrates_losslessly_to_v5() {
-    let fixture = std::fs::read_to_string(root().join("examples/migrations/brick_wall_v3.glaze")).unwrap();
+    let fixture = std::fs::read_to_string(root().join("examples/migrations/brick_wall_v3.glaze"))
+        .unwrap()
+        .replace("\r\n", "\n");
     let v3 = fixture.replace("\"version\": 3", "\"version\": 4");
     let (project, from) = migrate_project_str(&v3).unwrap();
     assert_eq!(from, 4);
