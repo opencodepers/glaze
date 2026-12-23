@@ -359,7 +359,18 @@ fn absolute_paths_outside_project_folder_stay_absolute_and_are_lossless() {
     let path = dir.join("scene.glaze");
     save_project(&path, &project).unwrap();
     let text = std::fs::read_to_string(&path).unwrap();
-    assert!(text.contains(&abs), "outside path must stay absolute: {text}");
+    let saved: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let node = saved["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["id"] == "tex")
+        .unwrap();
+    assert_eq!(
+        node["params"]["path"].as_str(),
+        Some(abs.as_str()),
+        "outside path must stay absolute: {text}"
+    );
     let loaded = load_project(&path).unwrap();
     assert_same_maps(&project, &loaded, 64, "outside absolute path");
 }
@@ -372,7 +383,9 @@ fn migrate_rewrites_absolute_image_paths_losslessly() {
     let abs = png.to_str().unwrap().to_string();
     let project = image_project(&[("tex", &abs, "base_color", "color")]);
     let old_text = project_to_json(&project).unwrap();
-    assert!(old_text.contains(&abs) && old_text.contains("\"version\": 5"));
+    let old_json: serde_json::Value = serde_json::from_str(&old_text).unwrap();
+    assert_eq!(old_json["nodes"][0]["params"]["path"].as_str(), Some(abs.as_str()));
+    assert_eq!(old_json["version"], 5);
     // Migration in memory keeps the project valid and unchanged in output.
     let (migrated, from) = migrate_project_str(&old_text).unwrap();
     assert_eq!(from, 5);
