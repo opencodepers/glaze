@@ -95,8 +95,25 @@ fn auth_token_is_required_and_wrong_token_is_refused() {
     let queue_path = tiny_queue(&dir, 4);
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap().to_string();
+    // Start the coordinator with no workers connected: it waits for work, so
+    // the intruder is refused before any trusted worker can finish the queue.
+    let coordinator = QueueSecurity::default().with_auth_token(Some("correct-token".to_string()));
+    let state_path = dir.join("state.json");
+    let queue_path_coord = queue_path.clone();
+    let coordinator_thread = std::thread::spawn(move || {
+        queue_dist::run_queue_on_listener_with_security(
+            listener,
+            &queue_path_coord,
+            Some(&state_path),
+            false,
+            None,
+            None,
+            &coordinator,
+        )
+        .unwrap()
+    });
     let addr_bad = addr.clone();
-    let bad = std::thread::spawn(move || {
+    let bad_error = std::thread::spawn(move || {
         queue_dist::run_worker_with_options(
             &addr_bad,
             "intruder",
@@ -105,9 +122,14 @@ fn auth_token_is_required_and_wrong_token_is_refused() {
         )
         .unwrap_err()
         .one_line()
-    });
-    // Let the intruder connect first so coordinator shutdown cannot race it.
-    std::thread::sleep(Duration::from_millis(100));
+    })
+    .join()
+    .unwrap();
+    assert!(
+        bad_error.contains("invalid auth token"),
+        "wrong token error: {bad_error}"
+    );
+    // A trusted worker with the right token then finishes every job.
     let addr_good = addr.clone();
     let good = std::thread::spawn(move || {
         queue_dist::run_worker_with_options(
@@ -118,25 +140,10 @@ fn auth_token_is_required_and_wrong_token_is_refused() {
         )
         .unwrap()
     });
-    let coordinator = QueueSecurity::default().with_auth_token(Some("correct-token".to_string()));
-    let summary = queue_dist::run_queue_on_listener_with_security(
-        listener,
-        &queue_path,
-        Some(&dir.join("state.json")),
-        false,
-        None,
-        None,
-        &coordinator,
-    )
-    .unwrap();
+    let summary = coordinator_thread.join().unwrap();
     assert_eq!(summary.ok, 4, "{summary:?}");
     assert_eq!(summary.tiles_done, 16, "{summary:?}");
     assert_eq!(summary.workers, vec!["trusted".to_string()]);
-    let bad_error = bad.join().unwrap();
-    assert!(
-        bad_error.contains("invalid auth token"),
-        "wrong token error: {bad_error}"
-    );
     good.join().unwrap();
 }
 
