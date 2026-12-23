@@ -3,28 +3,21 @@ on: workflow_dispatch
 permissions:
   contents: read
 jobs:
-  ui:
-    name: Debug UI smoke
-    runs-on: ubuntu-latest
+  tests:
+    name: Debug tests windows
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Install Xvfb and software Vulkan
+      - name: Run tests with log
+        shell: bash
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xvfb xauth x11-xkb-utils xkb-data libx11-6 libx11-xcb1 libxcb1 libxkbcommon0 libxkbcommon-x11-0 libgl1 libegl1 libxcursor1 libxrandr2 libxi6 libxext6 libxfixes3 libxrender1 libwayland-client0 mesa-vulkan-drivers libvulkan1
-      - name: Build app
-        run: cargo build -p glaze-app -p glaze-cli --locked
-      - name: Run UI smoke twice with logs
-        run: |
-          export GLAZE_REQUIRE_DISPLAY=1
-          for i in 1 2; do
-            xvfb-run -a -s "-screen 0 1280x800x24" cargo test -p glaze-app --test ui_smoke --locked -- --nocapture --test-threads=1 > ui-$i.log 2>&1 || true
-          done
-      - name: Upload logs
+          set -o pipefail
+          cargo test --workspace --locked --no-fail-fast 2>&1 | tee test.log
+      - name: Upload log
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ui-logs
-          path: ui-*.log
+          name: test-log-windows
+          path: test.log
