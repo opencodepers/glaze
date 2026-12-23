@@ -350,9 +350,38 @@ impl ExportPreset {
 
     pub fn notes(self) -> &'static str {
         match self {
-            ExportPreset::Unity => "Unity preset: T_<Name>_BaseColor.png (sRGB RGB), T_<Name>_Normal.png (OpenGL, green up), T_<Name>_ORM.png (linear RGB: R=AO, G=roughness, B=metallic). Import BaseColor as sRGB, Normal as Normal Map, ORM as linear. For HDRP MaskMap, split or repack ORM by hand (HDRP wants R=metallic, G=AO, B=detail, A=smoothness).",
-            ExportPreset::Unreal => "Unreal preset: T_<Name>_BC.png (sRGB RGB), T_<Name>_N.png (DirectX, green down), T_<Name>_ORM.png (linear RGB: R=ambient occlusion, G=roughness, B=metallic). Import BC with sRGB on, N as Normal Map, ORM with sRGB off and channel packing R=Occlusion, G=Roughness, B=Metallic.",
-            ExportPreset::Gltf => "glTF 2.0 preset: <name>_baseColor.png (sRGB RGB), <name>_normal.png (OpenGL), <name>_orm.png (linear RGB: R=occlusion, G=roughness, B=metallic). The material uses these names in glTF's occlusionTexture/roughnessMetallic packing; no GLB mesh is generated.",
+            ExportPreset::Unity => "Unity URP/HDRP preset: T_<Name>_BaseColor.png (sRGB RGB), T_<Name>_Normal.png (OpenGL, green up), T_<Name>_MetallicSmoothness.png (linear RGBA: R=metallic, G=AO, B=detail 0.5, A=smoothness=1-roughness) and T_<Name>_AO.png (linear grayscale ambient occlusion). URP: import BaseColor as sRGB, Normal as Normal Map, MetallicSmoothness with R=metallic and A=smoothness (the whole RGBA texture works as a URP metallic map), and AO as a separate occlusion texture. HDRP: assign MetallicSmoothness directly as MaskMap (R=metallic, G=AO, B=detail, A=smoothness). No channel repacking is needed.",
+            ExportPreset::Unreal => "Unreal Engine preset: T_<Name>_BC.png (sRGB RGB), T_<Name>_N.png (DirectX normal, green down) and T_<Name>_ORM.png (linear RGB packed ORM: R=ambient occlusion, G=roughness, B=metallic). Import BC with sRGB on, N as Normal Map (DirectX), and ORM with sRGB off and channel packing R=Occlusion, G=Roughness, B=Metallic. No channel repacking is needed.",
+            ExportPreset::Gltf => "glTF 2.0 preset: <name>_baseColor.png (sRGB RGB), <name>_normal.png (OpenGL, green up) and <name>_orm.png (linear RGB: R=occlusion, G=roughness, B=metallic). Use <name>_orm.png as both occlusionTexture (R) and metallicRoughnessTexture (G=roughness, B=metallic) in a glTF 2.0 metallic-roughness material. No channel repacking is needed.",
+        }
+    }
+
+    /// Short machine-readable description of the channel packing written for this preset.
+    pub fn packing(self) -> &'static str {
+        match self {
+            ExportPreset::Unity => {
+                "BaseColor=sRGB RGB; Normal=OpenGL RGB; MetallicSmoothness=RGBA(R=metallic,G=AO,B=detail,A=smoothness); AO=linear gray"
+            }
+            ExportPreset::Unreal => {
+                "BC=sRGB RGB; N=DirectX RGB; ORM=linear RGB(R=AO,G=roughness,B=metallic)"
+            }
+            ExportPreset::Gltf => {
+                "baseColor=sRGB RGB; normal=OpenGL RGB; orm=linear RGB(R=occlusion,G=roughness,B=metallic); metallicRoughnessTexture=G=roughness,B=metallic; occlusionTexture=R"
+            }
+        }
+    }
+
+    /// True when this preset flips the green channel of the internal OpenGL normal map.
+    pub fn flips_green(self) -> bool {
+        self.normal_convention() == NormalConvention::DirectX
+    }
+
+    /// Engine family written by this preset.
+    pub fn engine(self) -> &'static str {
+        match self {
+            ExportPreset::Unity => "unity",
+            ExportPreset::Unreal => "unreal",
+            ExportPreset::Gltf => "gltf",
         }
     }
 }
@@ -367,16 +396,61 @@ pub struct PresetFile {
     pub size: usize,
 }
 
+/// Geometry written next to a preset's maps when a displaced OBJ mesh is included.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PresetMeshInfo {
+    pub obj: String,
+    pub mtl: String,
+    pub vertices: usize,
+    pub triangles: usize,
+    pub displaced: bool,
+    pub files: Vec<String>,
+}
+
 /// Result of writing an engine preset.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PresetReport {
     pub preset: String,
+    pub engine: String,
     pub material: String,
     pub resolution: usize,
     pub normal_convention: NormalConvention,
+    pub normal_flips_green: bool,
+    pub packing: String,
     pub files: Vec<PresetFile>,
     pub notes: String,
     pub memory_path: String,
+    /// Manifest file written in the export folder (`preset.json`).
+    #[serde(default = "default_preset_manifest")]
+    pub manifest: String,
+    /// Optional displaced OBJ mesh written next to the maps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mesh: Option<PresetMeshInfo>,
+}
+
+fn default_preset_manifest() -> String {
+    "preset.json".to_string()
+}
+
+/// Record a displaced OBJ mesh export in the preset manifest (`preset.json`).
+/// The mesh files must already be written in `out_dir`.
+pub fn attach_preset_mesh(
+    report: &mut PresetReport,
+    out_dir: &Path,
+    mesh: PresetMeshInfo,
+) -> Result<()> {
+    report.mesh = Some(mesh.clone());
+    report.notes = format!(
+        "{} Displaced mesh written next to the maps: {} (OBJ + MTL, {} vertices, {} triangles, displaced={}).",
+        report.notes, mesh.obj, mesh.vertices, mesh.triangles, mesh.displaced
+    );
+    let json = serde_json::to_string_pretty(report)
+        .map_err(|e| GlazeError::io(format!("cannot serialize preset report: {e}")))?;
+    write_bytes(
+        &out_dir.join(&report.manifest),
+        format!("{json}\n").as_bytes(),
+    )?;
+    Ok(())
 }
 
 fn preset_slug(name: &str) -> String {
@@ -403,7 +477,8 @@ pub fn preset_file_names(name: &str, preset: ExportPreset) -> Vec<String> {
         ExportPreset::Unity => vec![
             format!("T_{s}_BaseColor.png"),
             format!("T_{s}_Normal.png"),
-            format!("T_{s}_ORM.png"),
+            format!("T_{s}_MetallicSmoothness.png"),
+            format!("T_{s}_AO.png"),
         ],
         ExportPreset::Unreal => vec![
             format!("T_{s}_BC.png"),
@@ -420,6 +495,51 @@ pub fn preset_file_names(name: &str, preset: ExportPreset) -> Vec<String> {
     files
 }
 
+/// Encode an RGBA image as 8-bit PNG with a real alpha channel (all four
+/// channels preserved). Used for Unity's MetallicSmoothness mask map.
+fn encode_rgba_png(image: &Image) -> Result<Vec<u8>> {
+    let mut out = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut out, image.width as u32, image.height as u32);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let rgba = image.to_rgba();
+        let mut bytes = Vec::with_capacity(image.width * image.height * 4);
+        for px in rgba.rgba_data() {
+            bytes.extend_from_slice(&[to_u8(px[0]), to_u8(px[1]), to_u8(px[2]), to_u8(px[3])]);
+        }
+        let mut writer = encoder
+            .write_header()
+            .map_err(|e| GlazeError::io(format!("PNG header failed: {e}")))?;
+        writer
+            .write_image_data(&bytes)
+            .map_err(|e| GlazeError::io(format!("PNG encoding failed: {e}")))?;
+    }
+    Ok(out)
+}
+
+/// Build the Unity URP/HDRP metallic-smoothness map: R=metallic, G=AO,
+/// B=detail (0.5), A=smoothness (1 - roughness).
+fn unity_metallic_smoothness(maps: &MaterialMaps) -> Image {
+    let w = maps.height.width;
+    let h = maps.height.height;
+    let mut img = Image::new_rgba(w, h, [0.0, 0.0, 0.5, 1.0]);
+    let data = img.rgba_data_mut();
+    let mut i = 0usize;
+    for y in 0..h {
+        for x in 0..w {
+            let xi = x as isize;
+            let yi = y as isize;
+            let metallic = maps.metallic.pixel(xi, yi)[0].clamp(0.0, 1.0);
+            let ao = maps.ao.pixel(xi, yi)[0].clamp(0.0, 1.0);
+            let roughness = maps.roughness.pixel(xi, yi)[0].clamp(0.0, 1.0);
+            data[i] = [metallic, ao, 0.5, 1.0 - roughness];
+            i += 1;
+        }
+    }
+    img
+}
+
 /// Write base colour (sRGB), normal in the preset convention and packed ORM.
 pub fn export_preset(
     maps: &MaterialMaps,
@@ -433,56 +553,89 @@ pub fn export_preset(
     let normal_img = normal_for_convention(maps, preset.normal_convention());
     let base_bytes = encode_png(&maps.base_color, 8, true)?;
     let normal_bytes = encode_png(&normal_img, 8, false)?;
-    let orm_bytes = encode_png(&maps.orm, 8, false)?;
-    let (base_name, normal_name, orm_name) = match preset {
-        ExportPreset::Unity => (
-            format!("T_{s}_BaseColor.png"),
-            format!("T_{s}_Normal.png"),
-            format!("T_{s}_ORM.png"),
-        ),
-        ExportPreset::Unreal => (
-            format!("T_{s}_BC.png"),
-            format!("T_{s}_N.png"),
-            format!("T_{s}_ORM.png"),
-        ),
-        ExportPreset::Gltf => (
-            format!("{s}_baseColor.png"),
-            format!("{s}_normal.png"),
-            format!("{s}_orm.png"),
-        ),
-    };
-    write_bytes(&out_dir.join(&base_name), &base_bytes)?;
-    write_bytes(&out_dir.join(&normal_name), &normal_bytes)?;
-    write_bytes(&out_dir.join(&orm_name), &orm_bytes)?;
     let size = maps.height.width;
-    let files = vec![
-        PresetFile {
-            file: base_name.clone(),
-            role: "basecolor".to_string(),
-            channels: "rgb".to_string(),
-            color_space: "srgb".to_string(),
-            size,
-        },
-        PresetFile {
-            file: normal_name.clone(),
-            role: "normal".to_string(),
-            channels: "rgb".to_string(),
-            color_space: "linear".to_string(),
-            size,
-        },
-        PresetFile {
-            file: orm_name.clone(),
-            role: "orm".to_string(),
-            channels: "R=AO,G=roughness,B=metallic".to_string(),
-            color_space: "linear".to_string(),
-            size,
-        },
-    ];
+    let mut files = Vec::new();
+    let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
+    let (base_name, normal_name) = match preset {
+        ExportPreset::Unity => (format!("T_{s}_BaseColor.png"), format!("T_{s}_Normal.png")),
+        ExportPreset::Unreal => (format!("T_{s}_BC.png"), format!("T_{s}_N.png")),
+        ExportPreset::Gltf => (format!("{s}_baseColor.png"), format!("{s}_normal.png")),
+    };
+    entries.push((base_name.clone(), base_bytes));
+    files.push(PresetFile {
+        file: base_name,
+        role: "basecolor".to_string(),
+        channels: "rgb".to_string(),
+        color_space: "srgb".to_string(),
+        size,
+    });
+    entries.push((normal_name.clone(), normal_bytes));
+    files.push(PresetFile {
+        file: normal_name,
+        role: "normal".to_string(),
+        channels: "rgb".to_string(),
+        color_space: "linear".to_string(),
+        size,
+    });
+    match preset {
+        ExportPreset::Unity => {
+            let ms_name = format!("T_{s}_MetallicSmoothness.png");
+            let ms_bytes = encode_rgba_png(&unity_metallic_smoothness(maps))?;
+            entries.push((ms_name.clone(), ms_bytes));
+            files.push(PresetFile {
+                file: ms_name,
+                role: "metallic_smoothness".to_string(),
+                channels: "R=metallic,G=AO,B=detail,A=smoothness".to_string(),
+                color_space: "linear".to_string(),
+                size,
+            });
+            let ao_name = format!("T_{s}_AO.png");
+            let ao_bytes = encode_png(&maps.ao, 8, false)?;
+            entries.push((ao_name.clone(), ao_bytes));
+            files.push(PresetFile {
+                file: ao_name,
+                role: "ao".to_string(),
+                channels: "gray".to_string(),
+                color_space: "linear".to_string(),
+                size,
+            });
+        }
+        ExportPreset::Unreal => {
+            let orm_name = format!("T_{s}_ORM.png");
+            let orm_bytes = encode_png(&maps.orm, 8, false)?;
+            entries.push((orm_name.clone(), orm_bytes));
+            files.push(PresetFile {
+                file: orm_name,
+                role: "orm".to_string(),
+                channels: "R=AO,G=roughness,B=metallic".to_string(),
+                color_space: "linear".to_string(),
+                size,
+            });
+        }
+        ExportPreset::Gltf => {
+            let orm_name = format!("{s}_orm.png");
+            let orm_bytes = encode_png(&maps.orm, 8, false)?;
+            entries.push((orm_name.clone(), orm_bytes));
+            files.push(PresetFile {
+                file: orm_name,
+                role: "orm".to_string(),
+                channels: "R=occlusion,G=roughness,B=metallic".to_string(),
+                color_space: "linear".to_string(),
+                size,
+            });
+        }
+    }
+    for (file, bytes) in &entries {
+        write_bytes(&out_dir.join(file), bytes)?;
+    }
     let report = PresetReport {
         preset: preset.as_str().to_string(),
+        engine: preset.engine().to_string(),
         material: name.to_string(),
         resolution: size,
         normal_convention: preset.normal_convention(),
+        normal_flips_green: preset.flips_green(),
+        packing: preset.packing().to_string(),
         files,
         notes: preset.notes().to_string(),
         memory_path: if size >= 2048 {
@@ -490,6 +643,8 @@ pub fn export_preset(
         } else {
             "standard evaluation".to_string()
         },
+        manifest: default_preset_manifest(),
+        mesh: None,
     };
     let json = serde_json::to_string_pretty(&report)
         .map_err(|e| GlazeError::io(format!("cannot serialize preset report: {e}")))?;
@@ -715,29 +870,40 @@ mod tests {
     fn presets_write_expected_files_and_conventions() {
         let maps = test_maps(16);
         let dir = temp_dir("presets");
-        for (preset, expected) in [
-            (ExportPreset::Unity, "T_Hero_Rock_BaseColor.png"),
-            (ExportPreset::Unreal, "T_Hero_Rock_BC.png"),
-            (ExportPreset::Gltf, "Hero_Rock_baseColor.png"),
+        for (preset, expected, expected_files) in [
+            (ExportPreset::Unity, "T_Hero_Rock_BaseColor.png", 4),
+            (ExportPreset::Unreal, "T_Hero_Rock_BC.png", 3),
+            (ExportPreset::Gltf, "Hero_Rock_baseColor.png", 3),
         ] {
             let out = dir.join(preset.as_str());
             let report = export_preset(&maps, "Hero Rock", preset, &out).unwrap();
             assert_eq!(report.preset, preset.as_str());
             assert_eq!(report.resolution, 16);
-            assert_eq!(report.files.len(), 3);
+            assert_eq!(report.files.len(), expected_files);
             assert!(out.join(expected).exists(), "missing {expected}");
             assert!(out.join("preset.json").exists());
             let names = preset_file_names("Hero Rock", preset);
             assert_eq!(names[0], expected);
             assert!(report.memory_path.contains("standard"));
+            assert_eq!(report.normal_flips_green, preset.flips_green());
+            assert!(!report.packing.is_empty());
         }
         let unity = export_preset(&maps, "Hero Rock", ExportPreset::Unity, &dir.join("u")).unwrap();
         assert_eq!(unity.files[1].role, "normal");
-        assert_eq!(unity.files[2].channels, "R=AO,G=roughness,B=metallic");
+        assert_eq!(unity.files[2].role, "metallic_smoothness");
+        assert_eq!(
+            unity.files[2].channels,
+            "R=metallic,G=AO,B=detail,A=smoothness"
+        );
+        assert_eq!(unity.files[3].role, "ao");
         assert_eq!(
             map_png_size(&dir.join("u").join("T_Hero_Rock_Normal.png")),
             (16, 16)
         );
+        let unreal =
+            export_preset(&maps, "Hero Rock", ExportPreset::Unreal, &dir.join("e")).unwrap();
+        assert!(unreal.normal_flips_green);
+        assert_eq!(unreal.files[2].channels, "R=AO,G=roughness,B=metallic");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -32,6 +32,10 @@ fn default_format() -> String {
     "png8".to_string()
 }
 
+fn is_zero_i32(v: &i32) -> bool {
+    *v == 0
+}
+
 /// A queue file with its jobs. Unknown fields are rejected.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -68,6 +72,9 @@ pub struct QueueJob {
     /// Write the portable material description for glTF or USD targets.
     #[serde(default)]
     pub material: bool,
+    /// Scheduling priority from -100 to 100. Higher values run first; 0 is normal.
+    #[serde(default, skip_serializing_if = "is_zero_i32")]
+    pub priority: i32,
 }
 
 impl QueueJob {
@@ -137,6 +144,9 @@ pub struct QueueJobRecord {
     pub error: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub resumed: bool,
+    /// Job scheduling priority copied from the queue file.
+    #[serde(default, skip_serializing_if = "is_zero_i32")]
+    pub priority: i32,
 }
 
 impl QueueJobRecord {
@@ -159,6 +169,7 @@ impl QueueJobRecord {
             files: Vec::new(),
             error: None,
             resumed: false,
+            priority: job.priority,
         }
     }
 }
@@ -389,6 +400,12 @@ fn validate_queue_shape(queue: &QueueFile) -> Result<()> {
             return Err(GlazeError::validation(format!(
                 "job '{id}': size {} is outside the allowed range 64..=4096",
                 job.size
+            )));
+        }
+        if !(-100..=100).contains(&job.priority) {
+            return Err(GlazeError::validation(format!(
+                "job '{id}': priority {} is outside the allowed range -100..=100",
+                job.priority
             )));
         }
         if let Some(maps) = &job.maps {
@@ -716,6 +733,7 @@ pub fn run_queue_file(
             files: result.files,
             error: result.error,
             resumed: false,
+            priority: job.priority,
         };
         if let Some(cb) = &progress {
             cb(QueueProgress::Finished {
@@ -743,4 +761,16 @@ pub fn run_queue_file(
     );
     write_state(&state_file, &state)?;
     Ok(state_to_summary(state, &state_file))
+}
+
+/// Drain a queue file: finish every job that is not already done with intact
+/// outputs, write the state file, and stop. Equivalent to a resumed run of the
+/// whole queue. Distributed callers use `queue_dist::drain_queue_distributed_local`
+/// so connected workers receive `Shutdown` when the last job finishes.
+pub fn drain_queue_file(
+    queue_file: &Path,
+    state_override: Option<&Path>,
+    progress: Option<Arc<dyn Fn(QueueProgress) + Send + Sync>>,
+) -> Result<QueueRunSummary> {
+    run_queue_file(queue_file, state_override, true, None, progress)
 }

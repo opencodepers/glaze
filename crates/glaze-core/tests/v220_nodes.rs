@@ -81,7 +81,7 @@ fn solid_name(name: &str, img: &Image) {
 
 #[test]
 fn registry_lists_v220_nodes_and_closes_parity_rows() {
-    assert_eq!(node_count(), 116);
+    assert_eq!(node_count(), 120);
     let shape_ids = [
         "shape_ellipse",
         "shape_rectangle",
@@ -122,7 +122,7 @@ fn registry_lists_v220_nodes_and_closes_parity_rows() {
     let md = glaze_core::nodes::node_reference_markdown("2.2.0");
     assert!(md.contains("Closed in v2.2.0"), "parity text");
     assert!(md.contains("shape_heart"), "shape list in parity text");
-    assert!(md.contains("Remaining gaps after v2.2.0"));
+    assert!(md.contains("Remaining gaps after v2.3.0"));
     assert!(md.contains(".sbs"), ".sbs remains open");
 }
 

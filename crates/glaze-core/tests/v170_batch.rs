@@ -240,11 +240,17 @@ channels = ["basecolor", "roughness", "metallic", "normal", "height"]
     assert_eq!(unity.size, 64);
     assert!(dir.join("out/unity/T_Brick_Wall_BaseColor.png").is_file());
     assert!(dir.join("out/unity/T_Brick_Wall_Normal.png").is_file());
-    assert!(dir.join("out/unity/T_Brick_Wall_ORM.png").is_file());
+    assert!(dir
+        .join("out/unity/T_Brick_Wall_MetallicSmoothness.png")
+        .is_file());
+    assert!(dir.join("out/unity/T_Brick_Wall_AO.png").is_file());
     assert!(dir.join("out/unity/preset.json").is_file());
     let files: Vec<&str> = unity.files.iter().map(|f| f.name.as_str()).collect();
     assert!(files.contains(&"preset.json"), "{files:?}");
-    assert!(files.contains(&"T_Brick_Wall_ORM.png"), "{files:?}");
+    assert!(
+        files.contains(&"T_Brick_Wall_MetallicSmoothness.png"),
+        "{files:?}"
+    );
     let channels = &report.jobs[1];
     assert_eq!(channels.files.len(), 6, "{:?}", channels.files);
     let channel_names: Vec<&str> = channels.files.iter().map(|f| f.name.as_str()).collect();

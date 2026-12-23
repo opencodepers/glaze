@@ -1,6 +1,6 @@
 # Glaze MCP server
 
-The `glaze-mcp` binary (also available as `glaze mcp`) is a Model Context Protocol server over stdio. It implements protocol revision `2024-11-05` and exposes **64 tools**.
+The `glaze-mcp` binary (also available as `glaze mcp`) is a Model Context Protocol server over stdio. It implements protocol revision `2024-11-05` and exposes **74 tools**.
 
 ## Transport and startup
 
@@ -276,7 +276,13 @@ One-click engine preset export for unity, unreal or gltf. Writes base colour (sR
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
+| `density` | integer | no |  Default: 48. |
+| `displacement` | number | no |  Default: 0.08. |
+| `mesh` | boolean | no | Also export the displaced mesh as OBJ + MTL next to the maps and record it in preset.json. Default: true. |
+| `mesh_kind` | string | no |  Values: sphere, plane, cube. |
+| `midlevel` | number | no |  Default: 0.5. |
 | `name` | string | no | Material name used for file names (default: project name). |
+| `normal_convention` | string | no | Optional normal convention override for the OBJ textures (default: preset convention). Values: opengl, directx. |
 | `out_dir` | string | yes |  |
 | `path` | string (.glaze) | yes | Path to a .glaze project file. |
 | `preset` | string | yes |  Values: unity, unreal, gltf. |
@@ -741,6 +747,7 @@ Run a resumable render queue file headlessly. Each job names a document, out fol
 | `path` | string (.glaze) | yes | Queue file (.json). |
 | `resume` | boolean | no | Reuse ok jobs from the recorded state file when their outputs are intact. Default: false. |
 | `secret` | string | no | Optional shared secret required by workers when workers is set. |
+| `stale_timeout_ms` | integer | no | Optional stale-worker timeout in milliseconds (default: GLAZE_QUEUE_STALE_WORKER_TIMEOUT_MS or 5000). |
 | `state_path` | string | no | Optional state file path (default: <queue stem>.state.json next to the queue file). |
 | `tls_ca` | string | no | Optional CA/certificate PEM path local workers use to verify the coordinator (default: tls_cert). |
 | `tls_cert` | string | no | Optional TLS certificate PEM path for the local coordinator (requires tls_key). |
@@ -756,6 +763,118 @@ Show recorded job states of a render queue file without rendering anything. Retu
 |---|---|---|---|
 | `path` | string (.glaze) | yes | Queue file (.json). |
 | `state_path` | string | no | Optional state file path. |
+
+### `glaze_queue_drain`
+
+Drain a render queue: finish every remaining job (reusing intact ok jobs), write the state file, and stop workers when the queue is empty. Set workers to run local worker threads over loopback sockets; omitted runs sequentially. Returns the queue summary with stopped workers.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string (.glaze) | yes | Queue file (.json). |
+| `stale_timeout_ms` | integer | no | Optional stale-worker timeout in milliseconds (default: GLAZE_QUEUE_STALE_WORKER_TIMEOUT_MS or 5000). |
+| `state_path` | string | no | Optional state file path. |
+| `workers` | integer | no | Optional number of local workers; omitted runs sequentially. |
+
+### `glaze_filter_auto_levels`
+
+Auto Levels filter preview: stretches a gray input using low/high percentiles with strength and optional invert.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `out` | string | yes | Output PNG preview path. |
+| `output` | string | no | Output port to preview when the node has several outputs (default: first output). |
+| `params` | object | no | Node parameter overrides validated against the node spec. |
+| `size` | integer | no |  Default: 512. |
+
+### `glaze_filter_histogram_scan`
+
+Histogram Scan filter preview: ranks pixels by cumulative histogram and thresholds around a scan position with a contrast window.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `out` | string | yes | Output PNG preview path. |
+| `output` | string | no | Output port to preview when the node has several outputs (default: first output). |
+| `params` | object | no | Node parameter overrides validated against the node spec. |
+| `size` | integer | no |  Default: 512. |
+
+### `glaze_filter_distance`
+
+Distance and Angle filter preview: outputs the wrapped distance falloff (`out`) and/or nearest-edge direction angle (`angle`) from a thresholded gray input.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `out` | string | yes | Output PNG preview path. |
+| `output` | string | no | Output port to preview when the node has several outputs (default: first output). |
+| `params` | object | no | Node parameter overrides validated against the node spec. |
+| `size` | integer | no |  Default: 512. |
+
+### `glaze_filter_flood_fill`
+
+Flood Fill preview: grows seeded regions inside a colour tolerance on a generated colour source and returns the filled colour or mask preview.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `out` | string | yes | Output PNG preview path. |
+| `output` | string | no | Output port to preview when the node has several outputs (default: first output). |
+| `params` | object | no | Node parameter overrides validated against the node spec. |
+| `size` | integer | no |  Default: 512. |
+
+### `glaze_filter_flood_fill_random_grayscale`
+
+Flood Fill to Random Grayscale preview: fills every connected region of a thresholded mask with a deterministic random gray value.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `out` | string | yes | Output PNG preview path. |
+| `output` | string | no | Output port to preview when the node has several outputs (default: first output). |
+| `params` | object | no | Node parameter overrides validated against the node spec. |
+| `size` | integer | no |  Default: 512. |
+
+### `glaze_filter_warp`
+
+Warp filter preview: displaces a gray source by wrapped displacement maps and returns the warped result.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `out` | string | yes | Output PNG preview path. |
+| `output` | string | no | Output port to preview when the node has several outputs (default: first output). |
+| `params` | object | no | Node parameter overrides validated against the node spec. |
+| `size` | integer | no |  Default: 512. |
+
+### `glaze_filter_value_processor`
+
+Value Processor preview: applies separate editable curves to the R, G, B and A channels of an input and returns the processed colour.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `out` | string | yes | Output PNG preview path. |
+| `output` | string | no | Output port to preview when the node has several outputs (default: first output). |
+| `params` | object | no | Node parameter overrides validated against the node spec. |
+| `size` | integer | no |  Default: 512. |
+
+### `glaze_filter_splatter_circular`
+
+Splatter Circular preview: scatters deterministic shapes on concentric rings and returns the colour or mask preview.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `out` | string | yes | Output PNG preview path. |
+| `output` | string | no | Output port to preview when the node has several outputs (default: first output). |
+| `params` | object | no | Node parameter overrides validated against the node spec. |
+| `size` | integer | no |  Default: 512. |
+
+### `glaze_bake_mesh_ao`
+
+Bake real 3D mesh ambient occlusion from a Wavefront OBJ file with a BVH ray test. Writes a UV-space AO PNG and returns bake statistics; sample count, distance and bias are configurable. FBX is not supported.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `bias` | number | no |  Default: 0.001. |
+| `distance` | number | no |  Default: 0.5. |
+| `mesh` | string | yes | Path to a Wavefront OBJ mesh with UVs (planar fallback if none). |
+| `out` | string | yes | Output AO PNG path. |
+| `samples` | integer | no |  Default: 64. |
+| `size` | integer | no |  Default: 512. |
 
 ## Graph editing behaviour
 
@@ -800,4 +919,4 @@ Show recorded job states of a render queue file without rendering anything. Retu
 - A single server process handles one request at a time in arrival order.
 - Node reference for tool responses: see `docs/NODES.md` (generated from the same registry).
 
-<!-- Generated with `glaze mcp-docs` (116 node types, 64 tools). -->
+<!-- Generated with `glaze mcp-docs` (120 node types, 74 tools). -->

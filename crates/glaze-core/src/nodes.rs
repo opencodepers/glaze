@@ -723,6 +723,29 @@ const GENERATORS: &[NodeSpec] = &[
         ],
     },
     NodeSpec {
+        id: "splatter_circular",
+        category: NodeCategory::Generator,
+        doc: "Splatter circular: scatters coloured shapes in concentric rings around the tile centre, like a radial splatter pattern. Count, rings, radius, shape, size, jitter, softness, colours and variation control the layout. Shapes wrap across the tile edges, so the output tiles exactly. Outputs colour and a gray shape mask.",
+        inputs: &[],
+        outputs: &[
+            output("color", DataType::Color, "Circular splatter shapes on a dark background."),
+            output("mask", DataType::Gray, "Shape mask, 1 inside a shape."),
+        ],
+        params: &[
+            pi("count", 1, 256, 24, "Total number of shapes placed on the rings."),
+            pi("rings", 1, 8, 3, "Number of concentric rings."),
+            pf("radius", 0.05, 0.5, 0.42, "Outer radius of the rings in tile units."),
+            pe("shape", &["circle", "square", "diamond", "star"], "circle", "Shape placed at each ring point."),
+            pf("size", 0.005, 0.2, 0.035, "Shape radius in tile units."),
+            pf("jitter", 0.0, 1.0, 0.35, "Random angle, radius and size jitter per shape."),
+            pf("softness", 0.0, 0.5, 0.1, "Edge softness as a fraction of the shape radius."),
+            ParamSpec { name: "color_a", kind: ParamKind::Color { default: "#f0e2c0" }, doc: "First shape colour." },
+            ParamSpec { name: "color_b", kind: ParamKind::Color { default: "#8a6a44" }, doc: "Second shape colour." },
+            pf("variation", 0.0, 1.0, 0.4, "Per-shape colour blend and brightness variation."),
+            pi("seed", 0, 1_000_000, 1, "Seed for ring placement and colour."),
+        ],
+    },
+    NodeSpec {
         id: "splatter",
         category: NodeCategory::Generator,
         doc: "Organic paint or mud splatter: every periodic cell holds one stretched main blob and two small satellite drops that merge smoothly. Outputs colour and a gray splatter mask.",
@@ -1355,7 +1378,10 @@ const MASKS: &[NodeSpec] = &[
         category: NodeCategory::Mask,
         doc: "Distance mask: measures the wrapped distance from every pixel to the nearest threshold boundary and fades from 1 at the boundary to 0 at the chosen radius. Uses a periodic jump-flooding distance transform so it tiles exactly. Works as a blend weight or a height input for rounded bevel normals.",
         inputs: &[input("in", DataType::Gray, false, "Input mask or value.")],
-        outputs: &[output("out", DataType::Gray, "Distance falloff mask.")],
+        outputs: &[
+            output("out", DataType::Gray, "Distance falloff mask, 1 at the boundary and 0 at the radius."),
+            output("angle", DataType::Gray, "Direction to the nearest boundary encoded 0..1: atan2(vy, vx) / 2pi + 0.5."),
+        ],
         params: &[
             pf("threshold", 0.0, 1.0, 0.5, "Threshold that splits the input into inside and outside."),
             pf("radius", 0.01, 0.5, 0.1, "Falloff distance in tile units."),
@@ -1520,6 +1546,45 @@ const FILTERS: &[NodeSpec] = &[
             pi("samples", 2, 33, 9, "Number of taps along the slope."),
             pe("direction", &["slope", "horizontal", "vertical"], "slope", "Direction to smear along."),
             pf("strength", 0.0, 4.0, 1.0, "Multiplier for the measured slope before normalising."),
+        ],
+    },
+    NodeSpec {
+        id: "auto_levels",
+        category: NodeCategory::Filter,
+        doc: "Auto levels: stretches the input histogram so the chosen low and high percentiles map to 0 and 1, like an automatic levels adjustment. Low and high percentiles ignore outliers, strength blends between the original and normalised result, and invert flips the output. Deterministic and tile-safe.",
+        inputs: &[input("in", DataType::Gray, false, "Input grayscale value.")],
+        outputs: &[output("out", DataType::Gray, "Auto-levelled value, clamped to 0..1.")],
+        params: &[
+            pf("low_percentile", 0.0, 50.0, 2.0, "Histogram percentile mapped to black (0)."),
+            pf("high_percentile", 50.0, 100.0, 98.0, "Histogram percentile mapped to white (1)."),
+            pf("strength", 0.0, 1.0, 1.0, "Blend between the input (0) and the auto-levelled result (1)."),
+            pb("invert", false, "Invert the result."),
+        ],
+    },
+    NodeSpec {
+        id: "flood_fill_random_grayscale",
+        category: NodeCategory::Filter,
+        doc: "Flood fill to random grayscale: finds connected regions of pixels above the threshold, wraps at the tile edges, and fills each region with one deterministic random gray value between min and max. Pixels below the threshold stay black.",
+        inputs: &[input("in", DataType::Gray, false, "Input mask or grayscale image.")],
+        outputs: &[output("out", DataType::Gray, "Random grayscale value per connected region.")],
+        params: &[
+            pf("threshold", 0.0, 1.0, 0.5, "Pixels at or above this value belong to a region."),
+            pi("seed", 0, 1_000_000, 1, "Seed for the per-region random gray values."),
+            pf("min", 0.0, 1.0, 0.2, "Lowest gray value assigned to a region."),
+            pf("max", 0.0, 1.0, 1.0, "Highest gray value assigned to a region."),
+        ],
+    },
+    NodeSpec {
+        id: "value_processor",
+        category: NodeCategory::Filter,
+        doc: "Value processor: maps the red, green, blue and alpha channels of a colour input through separate editable curves. Each curve is a list of x,y control points in 0..1 separated by semicolons and maps one input channel value to one output channel value. Grayscale inputs are promoted to colour before processing. Outputs a colour image.",
+        inputs: &[input("in", DataType::Color, false, "Source colour; grayscale inputs are promoted to colour.")],
+        outputs: &[output("out", DataType::Color, "Colour with each channel processed by its curve.")],
+        params: &[
+            pt("curve_r", "0,0;0.25,0.25;0.5,0.5;0.75,0.75;1,1", "Red channel curve as x,y control points in 0..1 separated by semicolons."),
+            pt("curve_g", "0,0;0.25,0.25;0.5,0.5;0.75,0.75;1,1", "Green channel curve as x,y control points in 0..1 separated by semicolons."),
+            pt("curve_b", "0,0;0.25,0.25;0.5,0.5;0.75,0.75;1,1", "Blue channel curve as x,y control points in 0..1 separated by semicolons."),
+            pt("curve_a", "0,0;0.25,0.25;0.5,0.5;0.75,0.75;1,1", "Alpha channel curve as x,y control points in 0..1 separated by semicolons."),
         ],
     },
     NodeSpec {
@@ -2072,15 +2137,19 @@ const PBR: &[NodeSpec] = &[
     NodeSpec {
         id: "mesh_ao",
         category: NodeCategory::Pbr,
-        doc: "Mesh ambient occlusion: builds a tile-wrapped height-field mesh from the height input and bakes horizon-based ambient occlusion by marching samples along several directions on the mesh surface. Higher curvature and crevices darken, open areas stay bright. Bakes from the height-field mesh; imported arbitrary 3D mesh files are not supported.",
-        inputs: &[input("height", DataType::Gray, false, "Height field used as mesh displacement.")],
-        outputs: &[output("out", DataType::Gray, "Baked ambient occlusion, 1 = open, darker = occluded.")],
+        doc: "Mesh ambient occlusion: in mesh mode imports a Wavefront OBJ file, builds a bounding volume hierarchy over its triangles and bakes ambient occlusion with deterministic hemisphere ray tests on the real 3D mesh, rasterised into a UV-space AO map. Sample count, distance and bias are configurable. In height_field mode (the fast path) builds a tile-wrapped height-field mesh from the height input and bakes horizon ambient occlusion. Crevices darken and open areas stay bright. Relative mesh paths resolve from the current working directory; FBX is not supported (OBJ only).",
+        inputs: &[input("height", DataType::Gray, true, "Height field used as mesh displacement in height_field mode; optional and ignored in mesh mode, where the OBJ supplies the geometry.")],
+        outputs: &[output("out", DataType::Gray, "Baked ambient occlusion in UV space, 1 = open, darker = occluded.")],
         params: &[
-            pf("radius", 1.0, 64.0, 12.0, "Horizon search radius in pixels at 512 px."),
-            pf("strength", 0.1, 4.0, 1.0, "Darkening strength."),
-            pf("depth", 0.1, 8.0, 1.5, "Mesh height scale relative to the search radius."),
-            pi("samples", 4, 32, 12, "Number of horizon march directions."),
-            pi("steps", 2, 16, 8, "Samples along each march direction."),
+            pe("mode", &["height_field", "mesh"], "height_field", "Bake source: height_field is the fast tile-wrapped height-field horizon path; mesh imports an OBJ and ray-traces its real 3D geometry with a BVH."),
+            pt("mesh_path", "", "Path to a Wavefront OBJ file (used when mode = mesh). Relative paths resolve from the current working directory."),
+            pf("radius", 1.0, 64.0, 12.0, "Horizon search radius in pixels at 512 px (height_field mode)."),
+            pf("strength", 0.1, 4.0, 1.0, "Darkening strength (height_field mode)."),
+            pf("depth", 0.1, 8.0, 1.5, "Mesh height scale relative to the search radius (height_field mode)."),
+            pi("samples", 4, 256, 12, "Horizon march directions (height_field mode, clamped to 32) or hemisphere ray samples per vertex (mesh mode, 4..=256)."),
+            pi("steps", 2, 16, 8, "Samples along each march direction (height_field mode)."),
+            pf("distance", 0.01, 100.0, 0.5, "Maximum ray distance in mesh units (mesh mode)."),
+            pf("bias", 0.0, 1.0, 0.001, "Ray start offset in mesh units to avoid self-occlusion (mesh mode)."),
         ],
     },
 ];
@@ -2679,7 +2748,19 @@ pub fn node_example(id: &str) -> Option<&'static str> {
             r##"{"id":"fog","type":"volume_fog","params":{"scale":3,"threshold":0.45,"absorption":2.5,"depth":0.6,"steps":32}}"##
         }
         "mesh_ao" => {
-            r##"{"id":"mesh_ao","type":"mesh_ao","params":{"radius":12,"strength":1.0,"depth":1.5,"samples":12,"steps":8}}"##
+            r##"{"id":"mesh_ao","type":"mesh_ao","params":{"mode":"height_field","radius":12,"strength":1.0,"depth":1.5,"samples":12,"steps":8,"distance":0.5,"bias":0.001}}"##
+        }
+        "auto_levels" => {
+            r##"{"id":"auto","type":"auto_levels","params":{"low_percentile":2,"high_percentile":98,"strength":1.0,"invert":false}}"##
+        }
+        "flood_fill_random_grayscale" => {
+            r##"{"id":"regions","type":"flood_fill_random_grayscale","params":{"threshold":0.5,"seed":1,"min":0.2,"max":1.0}}"##
+        }
+        "value_processor" => {
+            r##"{"id":"values","type":"value_processor","params":{"curve_r":"0,0;0.5,0.5;1,1","curve_g":"0,0;0.5,0.5;1,1","curve_b":"0,0;0.5,0.5;1,1","curve_a":"0,0;1,1"}}"##
+        }
+        "splatter_circular" => {
+            r##"{"id":"rings","type":"splatter_circular","params":{"count":24,"rings":3,"radius":0.42,"shape":"circle","size":0.035,"jitter":0.35,"seed":1}}"##
         }
         "pixel_script" => {
             r##"{"id":"script","type":"pixel_script","params":{"script":"return clamp(in_a * 0.7 + 0.2 * sin(u * tau) + 0.1, 0, 1);"}}"##
@@ -2803,8 +2884,9 @@ pub fn node_reference_markdown(version: &str) -> String {
     out.push_str("Closed in v1.8.0: `curve_gradient`, `shape_path` and `spline_warp` cover curve-driven gradients, shape placement along a path and spline warps, with an editable curve editor in the editor; `tile_sampler` repeats and offsets patterns inside the graph.\n\n");
     out.push_str("Closed in v2.1.0: `bezier_curve` covers cubic Bezier strokes with explicit p0-p3 control handles; `curve_spline` covers up to eight control-point curve strokes; `path_gradient` covers path-driven gradients; `path_scatter` covers shape scatter along a path. These close the curve and path gaps.\n\n");
     out.push_str("Closed in v2.2.0: `graph_iterate` runs an embedded subgraph N times with feedback through `graph_input`; `scatter_shape` scatters shapes over the filled area of an input mask or shape. The remaining basic shape primitives are delivered as `shape_ellipse`, `shape_rectangle`, `shape_triangle`, `shape_trapezoid`, `shape_parallelogram`, `shape_rhombus`, `shape_star`, `shape_pie`, `shape_teardrop`, `shape_cross`, `shape_petal` and `shape_heart`, all in the Generator tab. `mesh_ao` bakes horizon ambient occlusion on a tile-wrapped height-field mesh. `pixel_script` runs a documented per-pixel script language with variables, `let`, `if`/`else`, `while`, `return`, math functions and wrapped neighbour sampling, with errors attached to the node. 3D/volumetric generators `volume_noise`, `volume_sphere` and `volume_fog` are authored in the graph and preview in the 3D viewport.\n\n");
-    out.push_str("Remaining gaps after v2.2.0 (open, not stubs):\n\n");
-    out.push_str("- Ambient occlusion from imported arbitrary 3D mesh files and mesh-aware baking of external meshes; `mesh_ao` bakes the height-field mesh derived from graph height maps. Substance's built-in graph/asset library is not bundled; Glaze ships its own built-in material library and preset packs.\n");
+    out.push_str("Closed in v2.3.0: `mesh_ao` now imports real Wavefront OBJ meshes and bakes ambient occlusion with a BVH ray test, with sample count, distance and bias controls, and the height-field path stays as the fast mode. `auto_levels`, `flood_fill_random_grayscale`, `value_processor` (curve-driven multi-channel), `splatter_circular` join `histogram_scan`, `distance` (now with distance and angle outputs), `flood_fill` and `warp` to close the requested filter gaps. Engine export presets write real Unreal ORM, Unity URP/HDRP metallic-smoothness and glTF metallic-roughness maps with manifests and optional displaced OBJ. Queue jobs have priority, workers send heartbeats with a stale-worker timeout, and `glaze queue drain` finishes the queue and stops workers.\n\n");
+    out.push_str("Remaining gaps after v2.3.0 (open, not stubs):\n\n");
+    out.push_str("- FBX import is not supported (no FBX importer exists); `mesh_ao` mesh mode accepts Wavefront OBJ only. Substance's built-in graph/asset library is not bundled; Glaze ships its own built-in material library and preset packs.\n");
     out.push_str("- Pixel scripting is a small bounded scalar language; it has no vector/matrix types, texture file sampling or derivatives. `graph_iterate` runs bounded fixed-count subgraphs, not unbounded while graphs.\n");
     out.push_str("- Substance's `.sbs`/`.sbsar` formats are proprietary and not supported; Glaze uses its documented `.glaze` v4 format.\n");
     out
@@ -2880,6 +2962,10 @@ mod tests {
                 "curve_spline",
                 "path_gradient",
                 "path_scatter",
+                "auto_levels",
+                "flood_fill_random_grayscale",
+                "value_processor",
+                "splatter_circular",
             ]
             .contains(&s.id)
             {
@@ -2890,7 +2976,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(specs.len(), 116, "node count");
+        assert_eq!(specs.len(), 120, "node count");
     }
 
     #[test]
@@ -2981,6 +3067,10 @@ mod tests {
             "normal_to_height",
             "thickness",
             "bent_normals",
+            "auto_levels",
+            "flood_fill_random_grayscale",
+            "value_processor",
+            "splatter_circular",
         ] {
             assert!(node_spec(id).is_some(), "missing node type {id}");
         }

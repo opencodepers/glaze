@@ -86,6 +86,7 @@ fn run_automated(args: &[&str]) -> String {
 fn run_automated_env(args: &[&str], envs: &[(&str, String)]) -> String {
     let mut command = Command::new(app_bin());
     command.args(args);
+    command.current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
     for (key, value) in envs {
         command.env(key, value);
     }
@@ -847,4 +848,145 @@ fn window_shows_v220_pixel_script_error_in_panel_and_node() {
         let _ = std::fs::remove_file(&shot);
     }
     let _ = std::fs::remove_dir_all(&work);
+}
+
+fn showcase_or_temp(name: &str) -> (PathBuf, bool) {
+    if std::env::var_os("GLAZE_WRITE_SHOWCASE").is_some() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/screenshots");
+        std::fs::create_dir_all(&dir).unwrap();
+        (dir.join(format!("{name}.png")), true)
+    } else {
+        (temp_out(name), false)
+    }
+}
+
+#[test]
+fn window_shows_v230_filters_mesh_ao_export_presets_and_queue_hardening() {
+    if !have_display() {
+        return;
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let filters_example = root.join("examples/materials/v230_filters.glaze");
+    let mesh_example = root.join("examples/materials/v230_mesh_bake.glaze");
+    let queue_file = root.join("examples/queue/jobs.json");
+    for theme in ["dark", "light"] {
+        // Designer filters panel.
+        let (shot, keep) = showcase_or_temp(&format!("filters-{theme}"));
+        let mut args: Vec<String> = Vec::new();
+        if filters_example.is_file() {
+            args.push("--open".into());
+            args.push(filters_example.to_string_lossy().to_string());
+        } else {
+            args.push("--preset".into());
+            args.push("brick_wall".into());
+        }
+        for extra in [
+            "--view",
+            "filters",
+            "--theme",
+            theme,
+            "--size",
+            "1440x900",
+            "--frames",
+            "30",
+            "--screenshot",
+            shot.to_str().unwrap(),
+        ] {
+            args.push(extra.to_string());
+        }
+        let refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+        let stdout = run_automated(&refs);
+        let fields = smoke_line(&stdout);
+        assert_eq!(fields.get("view").map(String::as_str), Some("filters"));
+        assert_eq!(fields.get("theme").map(String::as_str), Some(theme));
+        assert_eq!(fields.get("valid").map(String::as_str), Some("true"));
+        assert_real_ui_screenshot(&shot, 1440, 900);
+        if !keep {
+            let _ = std::fs::remove_file(&shot);
+        }
+
+        // Mesh AO bake panel with the imported OBJ and baked AO in the 3D viewport.
+        let (shot, keep) = showcase_or_temp(&format!("meshao-{theme}"));
+        let mut args: Vec<String> = Vec::new();
+        if mesh_example.is_file() {
+            args.push("--open".into());
+            args.push(mesh_example.to_string_lossy().to_string());
+        } else {
+            args.push("--preset".into());
+            args.push("brick_wall".into());
+        }
+        for extra in [
+            "--view",
+            "meshao",
+            "--theme",
+            theme,
+            "--size",
+            "1440x900",
+            "--frames",
+            "30",
+            "--screenshot",
+            shot.to_str().unwrap(),
+        ] {
+            args.push(extra.to_string());
+        }
+        let refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+        let stdout = run_automated(&refs);
+        let fields = smoke_line(&stdout);
+        assert_eq!(fields.get("view").map(String::as_str), Some("meshao"));
+        assert_eq!(fields.get("valid").map(String::as_str), Some("true"));
+        assert_real_ui_screenshot(&shot, 1440, 900);
+        if !keep {
+            let _ = std::fs::remove_file(&shot);
+        }
+
+        // Export panel with v2.3.0 engine preset outputs, packing, flip and mesh toggle.
+        let (shot, keep) = showcase_or_temp(&format!("export-presets-{theme}"));
+        let stdout = run_automated(&[
+            "--preset",
+            "brick_wall",
+            "--view",
+            "export",
+            "--theme",
+            theme,
+            "--size",
+            "1440x900",
+            "--frames",
+            "20",
+            "--screenshot",
+            shot.to_str().unwrap(),
+        ]);
+        let fields = smoke_line(&stdout);
+        assert_eq!(fields.get("view").map(String::as_str), Some("export"));
+        assert_eq!(fields.get("valid").map(String::as_str), Some("true"));
+        assert_real_ui_screenshot(&shot, 1440, 900);
+        if !keep {
+            let _ = std::fs::remove_file(&shot);
+        }
+
+        // Queue panel with priority, heartbeat/stale timeout, drain and encryption note.
+        let (shot, keep) = showcase_or_temp(&format!("queue-hardening-{theme}"));
+        let stdout = run_automated(&[
+            "--preset",
+            "brick_wall",
+            "--view",
+            "queue",
+            "--queue-file",
+            queue_file.to_str().unwrap(),
+            "--theme",
+            theme,
+            "--size",
+            "1440x900",
+            "--frames",
+            "20",
+            "--screenshot",
+            shot.to_str().unwrap(),
+        ]);
+        let fields = smoke_line(&stdout);
+        assert_eq!(fields.get("view").map(String::as_str), Some("queue"));
+        assert_eq!(fields.get("valid").map(String::as_str), Some("true"));
+        assert_real_ui_screenshot(&shot, 1440, 900);
+        if !keep {
+            let _ = std::fs::remove_file(&shot);
+        }
+    }
 }

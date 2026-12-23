@@ -1,0 +1,108 @@
+{
+  "format": "glaze",
+  "version": 1,
+  "name": "Node demo: auto_levels",
+  "description": "Showcase project for the auto_levels node.",
+  "resolution": 512,
+  "seed": 11,
+  "nodes": [
+    {
+      "id": "node",
+      "type": "auto_levels",
+      "params": {
+        "low_percentile": 5.0,
+        "high_percentile": 95.0,
+        "strength": 1.0,
+        "invert": false
+      }
+    },
+    {
+      "id": "rough",
+      "type": "uniform",
+      "params": {
+        "value": 0.55
+      }
+    },
+    {
+      "id": "metal",
+      "type": "uniform",
+      "params": {
+        "value": 0.0
+      }
+    },
+    {
+      "id": "ao_flat",
+      "type": "uniform",
+      "params": {
+        "value": 1.0
+      }
+    },
+    {
+      "id": "material",
+      "type": "material",
+      "params": {
+        "normal_strength": 5.0
+      }
+    },
+    {
+      "id": "ramp",
+      "type": "color_ramp",
+      "params": {
+        "stops": "0:#1a1c22;0.5:#8d98a8;1:#f2ead8",
+        "mode": "smooth"
+      }
+    },
+    {
+      "id": "src",
+      "type": "value_noise",
+      "params": {
+        "scale": 4,
+        "contrast": 1.0
+      }
+    }
+  ],
+  "connections": [
+    {
+      "from_node": "rough",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "roughness"
+    },
+    {
+      "from_node": "metal",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "metallic"
+    },
+    {
+      "from_node": "ao_flat",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "ao"
+    },
+    {
+      "from_node": "node",
+      "from_port": "out",
+      "to_node": "ramp",
+      "to_port": "in"
+    },
+    {
+      "from_node": "ramp",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "base_color"
+    },
+    {
+      "from_node": "node",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "height"
+    },
+    {
+      "from_node": "src",
+      "from_port": "out",
+      "to_node": "node",
+      "to_port": "in"
+    }
+  ]
+}

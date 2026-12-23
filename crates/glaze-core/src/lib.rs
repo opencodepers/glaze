@@ -45,6 +45,7 @@ pub mod groups;
 pub mod image;
 pub mod layers;
 pub mod library;
+pub mod mesh_bake;
 pub mod nodes;
 pub mod noise;
 pub mod packs;
@@ -76,6 +77,10 @@ pub use graph::{
 };
 pub use groups::{create_group, expand_groups, ungroup, Group, GroupParam, GroupPort};
 pub use image::Image;
+pub use mesh_bake::{
+    bake_mesh_ao, bake_mesh_ao_with_stats, compute_vertex_ao, load_obj, parse_obj,
+    validate_ao_params, ImportedMesh, MeshAoStats,
+};
 pub use plugins::{
     active_registry, expand_plugins, validate_plugin_file, PluginRegistry, PluginSpec,
 };

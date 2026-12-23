@@ -1,6 +1,17 @@
 # Glaze progress
 
-Status of the v2.2.0 line. Everything listed as shipped is covered by tests in the workspace suite and, where a GPU is needed, exercised on the GitHub Actions Ubuntu runner with Mesa llvmpipe (software Vulkan). `glaze_core::VERSION` and the workspace version are `2.2.0`.
+Status of the v2.3.0 line. Everything listed as shipped is covered by tests in the workspace suite and, where a GPU is needed, exercised on the GitHub Actions Ubuntu runner with Mesa llvmpipe (software Vulkan). `glaze_core::VERSION` and the workspace version are `2.3.0`.
+
+## Shipped in v2.3.0
+
+| Area | Status | Where |
+| --- | --- | --- |
+| Mesh AO for imported OBJ with BVH rays, samples/distance/bias, viewport display, height-field fast mode | Shipped in v2.3.0 | `crates/glaze-core/src/mesh_bake.rs`, `crates/glaze-render/src/imported.rs`, `v230_mesh_bake.rs`, `v230_imported.rs`, `v230_nodes.rs` |
+| Designer filters: `auto_levels`, `histogram_scan`, `distance` (out + angle), `flood_fill`, `flood_fill_random_grayscale`, `warp`, `value_processor`, `splatter_circular` with previews, docs and MCP tools (120 nodes, 74 tools) | Shipped in v2.3.0 | `crates/glaze-core/src/{nodes,eval}.rs`, `v230_nodes.rs`, `docs/NODES.md`, `docs/MCP.md`, Filters panel |
+| Unreal ORM, Unity URP/HDRP metallic-smoothness and glTF metallic-roughness presets with manifests, green flips and displaced OBJ mesh | Shipped in v2.3.0 | `crates/glaze-core/src/export.rs`, `v230_export.rs`, CLI `preset`, MCP `glaze_export_preset` |
+| Queue priority, worker heartbeat/stale timeout and `glaze queue drain`; unencrypted-at-rest note kept | Shipped in v2.3.0 | `crates/glaze-core/src/{queue,queue_dist}.rs`, `v230_queue_hardening.rs`, CLI/MCP/UI |
+| UI: Filters and Mesh AO panels, Export presets and Queue hardening panels, screenshots in both themes | Shipped in v2.3.0 | `crates/glaze-app/src/app.rs`, `export.rs`, `tests/ui_smoke.rs`, `assets/screenshots/` |
+| Docs, regenerated references, benchmark `benchmarks/v230.json`, annotated tag and GitHub Release | Shipped in v2.3.0 | this repo; see [releases/v2.3.0.md](releases/v2.3.0.md) |
 
 ## Shipped in v2.2.0
 

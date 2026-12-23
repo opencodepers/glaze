@@ -123,7 +123,7 @@ fn stdio_server_speaks_jsonrpc_and_runs_tools() {
     assert!(init["result"]["capabilities"]["tools"].is_object());
 
     let tools = by_id(2)["result"]["tools"].as_array().unwrap().clone();
-    assert_eq!(tools.len(), 64, "MCP tool count");
+    assert_eq!(tools.len(), 74, "MCP tool count");
     let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
     for required in [
         "glaze_list_nodes",
@@ -173,7 +173,7 @@ fn stdio_server_speaks_jsonrpc_and_runs_tools() {
     }
 
     let nodes = tool_result_text(by_id(3));
-    assert_eq!(nodes["nodes"].as_array().unwrap().len(), 116);
+    assert_eq!(nodes["nodes"].as_array().unwrap().len(), 120);
 
     assert_ne!(by_id(4)["result"]["isError"], true);
     let validation = tool_result_text(by_id(5));
@@ -731,7 +731,7 @@ fn mcp_v200_pack_group_and_queue_tools_work_end_to_end() {
     };
 
     let tools = by_id(2)["result"]["tools"].as_array().unwrap().clone();
-    assert_eq!(tools.len(), 64, "MCP tool count");
+    assert_eq!(tools.len(), 74, "MCP tool count");
     let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
     for required in [
         "glaze_enable_pack",

@@ -482,3 +482,13 @@ A wrong or missing secret is refused before any task is sent (`invalid shared se
 - `pixel_script` has no arrays, pointers, file/network access or vector types and is bounded by the limits above.
 - Queue encryption covers only the TLS transport. State/output files are not encrypted at rest; plain mode is unencrypted including the shared secret; no cert rotation/revocation or client certificates; no priority or heartbeat reconnection.
 - No hardware GPU was available; all v2.2.0 measured numbers come from VM `p025s2ywg0` (AMD Ryzen 7 3800X 8-Core, 4 logical CPUs, llvmpipe on CPU). See [BENCHMARKS.md](BENCHMARKS.md).
+
+## 22. Mesh AO, Designer filters, engine presets and queue hardening (v2.3.0)
+
+- **Mesh AO panel (`--view meshao`).** Enter a Wavefront OBJ path (example: `examples/meshes/v230_notched_block.obj`), choose samples (4..256), distance and bias, press **Bake AO**, then inspect the AO map, vertex/triangle/occlusion statistics and the imported mesh rendered with the baked AO in the 3D viewport. The height-field path stays the fast mode (`mesh_ao` `mode=height_field`, the default); `mode=mesh` uses `mesh_path`. FBX is not supported.
+- **Filters panel (`--view filters`).** Pick any of `auto_levels`, `histogram_scan`, `distance` (switch between the `out` distance and `angle` outputs), `flood_fill`, `flood_fill_random_grayscale`, `warp`, `value_processor` or `splatter_circular`; the panel renders a live preview and exposes its parameters.
+- **Export presets.** The Export dialog lists the Unreal ORM, Unity metallic-smoothness and glTF metallic-roughness output files, the green-channel flip note, `preset.json`, and a toggle for exporting the displaced OBJ mesh next to the maps. `glaze preset` does the same from the CLI.
+- **Queue panel.** Shows job priority, the stale-worker heartbeat timeout (default 5000 ms), how many workers were stopped and a **Drain** action that finishes the remaining jobs and stops workers. Queue files, state and job inputs/outputs at rest are not encrypted.
+- **Examples:** `examples/materials/v230_filters.glaze`, `examples/materials/v230_mesh_bake.glaze`, `examples/nodes/auto_levels.glaze` (and the other new nodes), `examples/renders/v230_*.png`.
+
+See [EXPORT.md](EXPORT.md), [BATCH.md](BATCH.md), [CLI.md](CLI.md), [NODES.md](NODES.md), [MCP.md](MCP.md) and [releases/v2.3.0.md](releases/v2.3.0.md).

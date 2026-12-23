@@ -1,0 +1,273 @@
+{
+  "format": "glaze",
+  "version": 4,
+  "name": "V2.3 Designer Filters",
+  "description": "v2.3.0 example: Auto Levels, Histogram Scan, Distance (distance and angle outputs), Flood Fill, Flood Fill to Random Grayscale, Warp, Value Processor and Splatter Circular in one material.",
+  "resolution": 512,
+  "seed": 11,
+  "nodes": [
+    {
+      "id": "shapes",
+      "type": "shape",
+      "params": {
+        "shape": "circle",
+        "repeat_x": 4,
+        "repeat_y": 4,
+        "size": 0.7,
+        "softness": 0.06
+      }
+    },
+    {
+      "id": "regions",
+      "type": "flood_fill_random_grayscale",
+      "params": {
+        "threshold": 0.5,
+        "seed": 7,
+        "min": 0.2,
+        "max": 1.0
+      }
+    },
+    {
+      "id": "auto",
+      "type": "auto_levels",
+      "params": {
+        "low_percentile": 5.0,
+        "high_percentile": 95.0,
+        "strength": 1.0,
+        "invert": false
+      }
+    },
+    {
+      "id": "scan",
+      "type": "histogram_scan",
+      "params": {
+        "position": 0.5,
+        "contrast": 0.3,
+        "invert": false
+      }
+    },
+    {
+      "id": "dist",
+      "type": "distance",
+      "params": {
+        "threshold": 0.5,
+        "radius": 0.1,
+        "mode": "inside"
+      }
+    },
+    {
+      "id": "tiles_src",
+      "type": "tiles",
+      "params": {
+        "rows": 4,
+        "cols": 4,
+        "gap": 0.03,
+        "bevel": 0.08,
+        "variation": 0.2
+      }
+    },
+    {
+      "id": "wave_src",
+      "type": "wave",
+      "params": {}
+    },
+    {
+      "id": "perlin_src",
+      "type": "perlin",
+      "params": {
+        "scale": 3,
+        "contrast": 1.0
+      }
+    },
+    {
+      "id": "warp",
+      "type": "warp",
+      "params": {
+        "amount": 0.08
+      }
+    },
+    {
+      "id": "color_src",
+      "type": "tile_generator",
+      "params": {}
+    },
+    {
+      "id": "flood",
+      "type": "flood_fill",
+      "params": {
+        "seeds": "0.2,0.2;0.8,0.3;0.3,0.8;0.75,0.75",
+        "tolerance": 0.12,
+        "color": "#b8503a",
+        "opacity": 0.85
+      }
+    },
+    {
+      "id": "values",
+      "type": "value_processor",
+      "params": {
+        "curve_r": "0,0;0.35,0.15;0.7,0.85;1,1",
+        "curve_g": "0,0;0.5,0.55;1,1",
+        "curve_b": "0,0.1;0.5,0.3;1,0.75",
+        "curve_a": "0,0;1,1"
+      }
+    },
+    {
+      "id": "splatter",
+      "type": "splatter_circular",
+      "params": {
+        "count": 24,
+        "rings": 3,
+        "radius": 0.42,
+        "shape": "circle",
+        "size": 0.035,
+        "jitter": 0.35,
+        "softness": 0.1,
+        "color_a": "#f0e2c0",
+        "color_b": "#8a6a44",
+        "variation": 0.4,
+        "seed": 1
+      }
+    },
+    {
+      "id": "mix",
+      "type": "blend_gray",
+      "params": {
+        "mode": "mix",
+        "opacity": 0.9
+      }
+    },
+    {
+      "id": "height",
+      "type": "blend_gray",
+      "params": {
+        "mode": "screen",
+        "opacity": 0.85
+      }
+    },
+    {
+      "id": "rough",
+      "type": "uniform",
+      "params": {
+        "value": 0.55
+      }
+    },
+    {
+      "id": "metal",
+      "type": "uniform",
+      "params": {
+        "value": 0.0
+      }
+    },
+    {
+      "id": "material",
+      "type": "material",
+      "params": {
+        "normal_strength": 5.0
+      }
+    }
+  ],
+  "connections": [
+    {
+      "from_node": "shapes",
+      "from_port": "out",
+      "to_node": "regions",
+      "to_port": "in"
+    },
+    {
+      "from_node": "regions",
+      "from_port": "out",
+      "to_node": "auto",
+      "to_port": "in"
+    },
+    {
+      "from_node": "auto",
+      "from_port": "out",
+      "to_node": "scan",
+      "to_port": "in"
+    },
+    {
+      "from_node": "scan",
+      "from_port": "out",
+      "to_node": "dist",
+      "to_port": "in"
+    },
+    {
+      "from_node": "wave_src",
+      "from_port": "out",
+      "to_node": "warp",
+      "to_port": "image"
+    },
+    {
+      "from_node": "perlin_src",
+      "from_port": "out",
+      "to_node": "warp",
+      "to_port": "warp_x"
+    },
+    {
+      "from_node": "warp",
+      "from_port": "out",
+      "to_node": "mix",
+      "to_port": "a"
+    },
+    {
+      "from_node": "dist",
+      "from_port": "out",
+      "to_node": "mix",
+      "to_port": "b"
+    },
+    {
+      "from_node": "mix",
+      "from_port": "out",
+      "to_node": "height",
+      "to_port": "a"
+    },
+    {
+      "from_node": "splatter",
+      "from_port": "mask",
+      "to_node": "height",
+      "to_port": "b"
+    },
+    {
+      "from_node": "color_src",
+      "from_port": "color",
+      "to_node": "flood",
+      "to_port": "in"
+    },
+    {
+      "from_node": "flood",
+      "from_port": "color",
+      "to_node": "values",
+      "to_port": "in"
+    },
+    {
+      "from_node": "values",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "base_color"
+    },
+    {
+      "from_node": "height",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "height"
+    },
+    {
+      "from_node": "dist",
+      "from_port": "angle",
+      "to_node": "material",
+      "to_port": "roughness"
+    },
+    {
+      "from_node": "metal",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "metallic"
+    },
+    {
+      "from_node": "tiles_src",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "ao"
+    }
+  ]
+}

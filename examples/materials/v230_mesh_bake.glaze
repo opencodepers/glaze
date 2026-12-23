@@ -1,0 +1,124 @@
+{
+  "format": "glaze",
+  "version": 4,
+  "name": "V2.3 Mesh Bake Notched Block",
+  "description": "v2.3.0 example: real 3D mesh ambient occlusion baked from examples/meshes/v230_notched_block.obj with a BVH ray test and wired into the material, with the height-field AO fast path alongside it.",
+  "resolution": 512,
+  "seed": 11,
+  "nodes": [
+    {
+      "id": "ao_mesh",
+      "type": "mesh_ao",
+      "params": {
+        "mode": "mesh",
+        "mesh_path": "examples/meshes/v230_notched_block.obj",
+        "samples": 64,
+        "distance": 0.5,
+        "bias": 0.001,
+        "radius": 12.0,
+        "strength": 1.0,
+        "depth": 1.5,
+        "steps": 8
+      }
+    },
+    {
+      "id": "height",
+      "type": "tiles",
+      "params": {
+        "rows": 4,
+        "cols": 4,
+        "gap": 0.03,
+        "bevel": 0.08,
+        "variation": 0.2,
+        "seed": 6
+      }
+    },
+    {
+      "id": "ao_fast",
+      "type": "mesh_ao",
+      "params": {
+        "mode": "height_field",
+        "radius": 12.0,
+        "strength": 1.2,
+        "depth": 1.6,
+        "samples": 12,
+        "steps": 8,
+        "distance": 0.5,
+        "bias": 0.001
+      }
+    },
+    {
+      "id": "ramp",
+      "type": "color_ramp",
+      "params": {
+        "stops": "0:#22211f;0.45:#8d7c66;1:#efe2cc",
+        "mode": "smooth"
+      }
+    },
+    {
+      "id": "rough",
+      "type": "uniform",
+      "params": {
+        "value": 0.55
+      }
+    },
+    {
+      "id": "metal",
+      "type": "uniform",
+      "params": {
+        "value": 0.0
+      }
+    },
+    {
+      "id": "material",
+      "type": "material",
+      "params": {
+        "normal_strength": 5.0
+      }
+    }
+  ],
+  "connections": [
+    {
+      "from_node": "height",
+      "from_port": "out",
+      "to_node": "ao_fast",
+      "to_port": "height"
+    },
+    {
+      "from_node": "height",
+      "from_port": "out",
+      "to_node": "ramp",
+      "to_port": "in"
+    },
+    {
+      "from_node": "ramp",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "base_color"
+    },
+    {
+      "from_node": "height",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "height"
+    },
+    {
+      "from_node": "ao_mesh",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "ao"
+    },
+    {
+      "from_node": "rough",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "roughness"
+    },
+    {
+      "from_node": "metal",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "metallic"
+    }
+  ]
+}

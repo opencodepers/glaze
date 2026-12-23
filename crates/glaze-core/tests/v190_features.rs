@@ -40,7 +40,7 @@ fn flatten_baked_material_node_is_registered() {
     assert!(spec.inputs.is_empty());
     assert!(glaze_core::nodes::is_material_node_type("baked_material"));
     assert!(glaze_core::nodes::node_example("baked_material").is_some());
-    assert_eq!(glaze_core::node_count(), 116);
+    assert_eq!(glaze_core::node_count(), 120);
 }
 
 #[test]

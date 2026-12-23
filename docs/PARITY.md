@@ -61,7 +61,7 @@ Compact HTML-ready table for the website (copy as-is; the same statuses as above
 <table>
   <thead><tr><th>Feature</th><th>Glaze</th><th>Blender</th><th>Substance 3D Designer</th><th>Material Maker</th><th>ArmorPaint</th></tr></thead>
   <tbody>
-    <tr><td>Node-graph procedural materials</td><td>Yes (82 nodes)</td><td>Documented</td><td>Documented</td><td>Documented</td><td>Unknown</td></tr>
+    <tr><td>Node-graph procedural materials</td><td>Yes (120 nodes)</td><td>Documented</td><td>Documented</td><td>Documented</td><td>Unknown</td></tr>
     <tr><td>Multi-channel graphs (base colour, roughness, metallic, height, normal)</td><td>Yes</td><td>Unknown</td><td>Documented</td><td>Unknown</td><td>Unknown</td></tr>
     <tr><td>Real 3D mesh preview (wgpu PBR, draggable light)</td><td>Yes (llvmpipe only; no hardware GPU verified)</td><td>Documented</td><td>Documented</td><td>Unknown</td><td>Unknown</td></tr>
     <tr><td>PBR map export</td><td>Yes (7 maps, 8/16-bit, EXR/TIFF)</td><td>Documented</td><td>Documented</td><td>Documented</td><td>Unknown</td></tr>
@@ -74,7 +74,7 @@ Compact HTML-ready table for the website (copy as-is; the same statuses as above
     <tr><td>Batch: parallel workers, resume, logs, progress</td><td>Yes</td><td>Documented (batch rendering)</td><td>Unknown</td><td>Unknown</td><td>Unknown</td></tr>
     <tr><td>Desktop editor</td><td>Yes (Xvfb/llvmpipe only; macOS/Windows built, not launched)</td><td>Documented</td><td>Documented</td><td>Documented</td><td>Documented</td></tr>
     <tr><td>CLI</td><td>Yes</td><td>Documented</td><td>Unknown</td><td>Unknown</td><td>Unknown</td></tr>
-    <tr><td>MCP server</td><td>Yes (46 tools)</td><td>Unknown</td><td>Unknown</td><td>Unknown</td><td>Unknown</td></tr>
+    <tr><td>MCP server</td><td>Yes (74 tools)</td><td>Unknown</td><td>Unknown</td><td>Unknown</td><td>Unknown</td></tr>
     <tr><td>Headless CPU map evaluation</td><td>Yes</td><td>Documented</td><td>Unknown</td><td>Unknown</td><td>Unknown</td></tr>
     <tr><td>Multi-threaded inside-job evaluation</td><td>Yes (independent graph nodes; serial chains stay serial)</td><td>Unknown</td><td>Unknown</td><td>Unknown</td><td>Unknown</td></tr>
     <tr><td>GPU compute material evaluation</td><td>Not shipped (after v1.1.0)</td><td>Unknown</td><td>Unknown</td><td>Unknown</td><td>Unknown</td></tr>
@@ -83,3 +83,7 @@ Compact HTML-ready table for the website (copy as-is; the same statuses as above
 ```
 
 `Unknown` means not verified in the official documentation reviewed, not absent. No comparison of speed, quality or price is made. See [ROADMAP.md](ROADMAP.md) for shipped and after-v1.1.0 status.
+
+## v2.3.0 status
+
+Mesh ambient occlusion now covers real imported Wavefront OBJ meshes through a BVH ray test with sample count, distance and bias settings, with the height-field path kept as the fast mode; FBX is not imported. The Designer filter gap list for this release is closed: Auto Levels (`auto_levels`), Histogram Scan, Distance with distance and angle outputs, Flood Fill, Flood Fill to Random Grayscale, Warp, Value Processor and Splatter Circular all ship with previews, docs and MCP tools (120 built-in nodes). Unreal, Unity URP/HDRP and glTF presets write real engine layouts, green-channel flips where needed, manifests and displaced OBJ meshes. The render queue has job priority, worker heartbeats with stale-worker timeout and drain. Still not covered: `.sbs`/`.sbsar` import, a built-in Substance library, FBX import, hardware-GPU verified rendering and queue encryption at rest.

@@ -2218,6 +2218,40 @@ fn eval_node<'a>(
             }
             out
         }
+        "auto_levels" => {
+            let img = req("in")?;
+            let data = img.gray_data();
+            let n = w * h;
+            let bins = 4096usize;
+            let mut hist = vec![0u32; bins];
+            for &v in data {
+                let b = ((clamp01(v) * (bins - 1) as f32).round() as usize).min(bins - 1);
+                hist[b] += 1;
+            }
+            let percentile_value = |pct: f32| -> f32 {
+                let target = (pct.clamp(0.0, 100.0) / 100.0) * n as f32;
+                let mut acc = 0u32;
+                for (b, &count) in hist.iter().enumerate() {
+                    acc += count;
+                    if acc as f32 >= target {
+                        return b as f32 / (bins - 1) as f32;
+                    }
+                }
+                1.0
+            };
+            let low = percentile_value(p.float("low_percentile"));
+            let high = percentile_value(p.float("high_percentile")).max(low + 1e-4);
+            let strength = p.float("strength").clamp(0.0, 1.0);
+            let inv = p.bool("invert");
+            let mut out = Image::new_gray(w, h, 0.0);
+            for i in 0..n {
+                let x = clamp01(data[i]);
+                let normalized = clamp01((x - low) / (high - low));
+                let v = clamp01(x + (normalized - x) * strength);
+                out.gray_data_mut()[i] = if inv { 1.0 - v } else { v };
+            }
+            out
+        }
         "levels" => {
             let img = req("in")?;
             let in_low = p.float("in_low");
@@ -2293,6 +2327,25 @@ fn eval_node<'a>(
                 };
                 sample_curve(&curve, pos)
             })
+        }
+        "value_processor" => {
+            let img = req("in")?;
+            let cr = p.curve("curve_r");
+            let cg = p.curve("curve_g");
+            let cb = p.curve("curve_b");
+            let ca = p.curve("curve_a");
+            let src = img.to_rgba();
+            let mut out = Image::new_rgba(w, h, [0.0, 0.0, 0.0, 1.0]);
+            for i in 0..w * h {
+                let px = src.rgba_data()[i];
+                out.rgba_data_mut()[i] = [
+                    clamp01(sample_curve(&cr, clamp01(px[0]))),
+                    clamp01(sample_curve(&cg, clamp01(px[1]))),
+                    clamp01(sample_curve(&cb, clamp01(px[2]))),
+                    clamp01(sample_curve(&ca, clamp01(px[3]))),
+                ];
+            }
+            out
         }
         "curve" => {
             let img = req("in")?;
@@ -2680,6 +2733,45 @@ fn eval_node<'a>(
             }
             return Ok(vec![img]);
         }
+        "flood_fill_random_grayscale" => {
+            let img = req("in")?;
+            let data = img.gray_data();
+            let n = w * h;
+            let threshold = p.float("threshold");
+            let min = p.float("min").min(p.float("max"));
+            let max = p.float("min").max(p.float("max"));
+            let s0 = seed(p.int("seed"));
+            let mut out = Image::new_gray(w, h, 0.0);
+            let mut visited = vec![false; n];
+            let mut comp = 0i32;
+            for start in 0..n {
+                if visited[start] || data[start] < threshold {
+                    continue;
+                }
+                let value = min + (max - min) * hash01(comp, 13, 4096, s0);
+                let mut stack = vec![start];
+                visited[start] = true;
+                while let Some(i) = stack.pop() {
+                    out.gray_data_mut()[i] = value;
+                    let x = i % w;
+                    let y = i / w;
+                    let neighbors = [
+                        (x + w - 1) % w + y * w,
+                        (x + 1) % w + y * w,
+                        x + ((y + h - 1) % h) * w,
+                        x + ((y + 1) % h) * w,
+                    ];
+                    for nb in neighbors {
+                        if !visited[nb] && data[nb] >= threshold {
+                            visited[nb] = true;
+                            stack.push(nb);
+                        }
+                    }
+                }
+                comp += 1;
+            }
+            return Ok(vec![out]);
+        }
         "flood_fill" | "flood_fill_random" => {
             let src = req("in")?.to_rgba();
             let sw = src.width;
@@ -2935,6 +3027,101 @@ fn eval_node<'a>(
                     let mut c = [0.0f32; 3];
                     for k in 0..3 {
                         let tile = clamp01((ca[k] + (cb[k] - ca[k]) * r4) * bright);
+                        c[k] = clamp01(bg[k] + (tile - bg[k]) * m);
+                    }
+                    ccol.rgba_data_mut()[idx] = [c[0], c[1], c[2], 1.0];
+                    idx += 1;
+                }
+            }
+            return Ok(vec![ccol, cmask]);
+        }
+        "splatter_circular" => {
+            let count = p.int("count").max(1) as usize;
+            let rings = p.int("rings").max(1) as f32;
+            let radius = p.float("radius");
+            let shape = p.text("shape").to_string();
+            let size = p.float("size");
+            let jitter = p.float("jitter");
+            let softness = p.float("softness");
+            let ca = p.color("color_a");
+            let cb = p.color("color_b");
+            let variation = p.float("variation");
+            let s0 = seed(p.int("seed"));
+            let mut pts: Vec<(f32, f32, f32, f32, f32)> = Vec::with_capacity(count);
+            let ring_count = p.int("rings").max(1) as usize;
+            for i in 0..count {
+                let ring = i % ring_count;
+                let slot = i / ring_count;
+                let slots = (count - ring).div_ceil(ring_count).max(1);
+                let base_ang = TAU * slot as f32 / slots as f32;
+                let j_ang = (hash01(i as i32, 1, 4096, s0) - 0.5) * jitter * (TAU / slots as f32);
+                let ang = base_ang + j_ang;
+                let base_rad = radius * (ring as f32 + 1.0) / rings;
+                let j_rad = (hash01(i as i32, 2, 4096, s0) - 0.5) * jitter * (radius / rings) * 0.8;
+                let rr = (base_rad + j_rad).clamp(0.005, 0.49);
+                let x = (0.5 + rr * ang.cos()).rem_euclid(1.0);
+                let y = (0.5 + rr * ang.sin()).rem_euclid(1.0);
+                let sz =
+                    size * (1.0 + jitter * (hash01(i as i32, 3, 4096, s0) - 0.5) * 0.8).max(0.05);
+                let rot = hash01(i as i32, 4, 4096, s0) * TAU;
+                let t = hash01(i as i32, 5, 4096, s0);
+                pts.push((x, y, sz, rot, t));
+            }
+            let bg = [
+                (ca[0] + cb[0]) * 0.1,
+                (ca[1] + cb[1]) * 0.1,
+                (ca[2] + cb[2]) * 0.1,
+            ];
+            let mut cmask = Image::new_gray(w, h, 0.0);
+            let mut ccol = Image::new_rgba(w, h, [bg[0], bg[1], bg[2], 1.0]);
+            let pixel = 1.0 / w.max(h) as f32;
+            let mut idx = 0usize;
+            for y in 0..h {
+                let v = (y as f32 + 0.5) / h as f32;
+                for x in 0..w {
+                    let u = (x as f32 + 0.5) / w as f32;
+                    let mut best_d = f32::MAX;
+                    let mut best_t = 0.0f32;
+                    for &(px, py, sz, rot, t) in &pts {
+                        let mut dx = u - px;
+                        let mut dy = v - py;
+                        dx -= dx.round();
+                        dy -= dy.round();
+                        let reach = sz * 1.8 + softness * sz + pixel;
+                        if dx.abs() > reach || dy.abs() > reach {
+                            continue;
+                        }
+                        let (sa, cang) = rot.sin_cos();
+                        let lx = dx * cang - dy * sa;
+                        let ly = dx * sa + dy * cang;
+                        let metric = match shape.as_str() {
+                            "square" => lx.abs().max(ly.abs()),
+                            "diamond" => lx.abs() + ly.abs(),
+                            "star" => {
+                                let rr = lx.hypot(ly);
+                                let a = ly.atan2(lx);
+                                rr / (0.55 + 0.45 * (5.0 * a).cos().abs())
+                            }
+                            _ => lx.hypot(ly),
+                        };
+                        let d = metric / sz - 1.0;
+                        let sd = d * sz;
+                        if sd < best_d {
+                            best_d = sd;
+                            best_t = t;
+                        }
+                    }
+                    let soft = (softness * size).max(pixel * 0.75);
+                    let m = if best_d == f32::MAX {
+                        0.0
+                    } else {
+                        sdf_mask(best_d, soft)
+                    };
+                    cmask.gray_data_mut()[idx] = m;
+                    let bright = 1.0 + variation * (best_t - 0.5);
+                    let mut c = [0.0f32; 3];
+                    for k in 0..3 {
+                        let tile = clamp01((ca[k] + (cb[k] - ca[k]) * best_t) * bright);
                         c[k] = clamp01(bg[k] + (tile - bg[k]) * m);
                     }
                     ccol.rgba_data_mut()[idx] = [c[0], c[1], c[2], 1.0];
@@ -3459,6 +3646,8 @@ fn eval_node<'a>(
                 inside[i] = data[i] >= threshold;
             }
             let mut dist = vec![f32::INFINITY; w * h];
+            let mut vx = vec![0.0f32; w * h];
+            let mut vy = vec![0.0f32; w * h];
             for y in 0..h {
                 for x in 0..w {
                     let i = y * w + x;
@@ -3476,9 +3665,14 @@ fn eval_node<'a>(
             while k >= 1 {
                 let kk = k as f32;
                 let mut next = dist.clone();
+                let mut next_vx = vx.clone();
+                let mut next_vy = vy.clone();
                 for y in 0..h {
                     for x in 0..w {
-                        let mut best = dist[y * w + x];
+                        let i = y * w + x;
+                        let mut best = dist[i];
+                        let mut best_vx = vx[i];
+                        let mut best_vy = vy[i];
                         for dy in -1..=1isize {
                             for dx in -1..=1isize {
                                 if dx == 0 && dy == 0 {
@@ -3486,22 +3680,32 @@ fn eval_node<'a>(
                                 }
                                 let nx = (x as isize + dx * k).rem_euclid(w as isize) as usize;
                                 let ny = (y as isize + dy * k).rem_euclid(h as isize) as usize;
-                                let d0 = dist[ny * w + nx];
+                                let j = ny * w + nx;
+                                let d0 = dist[j];
                                 if d0.is_finite() {
-                                    let cand = d0 + ((dx * dx + dy * dy) as f32).sqrt() * kk / 2.0;
+                                    let offx = dx as f32 * kk;
+                                    let offy = dy as f32 * kk;
+                                    let cand = d0 + (offx * offx + offy * offy).sqrt() / 2.0;
                                     if cand < best {
                                         best = cand;
+                                        best_vx = vx[j] + offx;
+                                        best_vy = vy[j] + offy;
                                     }
                                 }
                             }
                         }
-                        next[y * w + x] = best;
+                        next[i] = best;
+                        next_vx[i] = best_vx;
+                        next_vy[i] = best_vy;
                     }
                 }
                 dist = next;
+                vx = next_vx;
+                vy = next_vy;
                 k /= 2;
             }
             let mut out = Image::new_gray(w, h, 0.0);
+            let mut angle_img = Image::new_gray(w, h, 0.5);
             for i in 0..w * h {
                 let g = 1.0 - (dist[i] / (radius * w as f32)).clamp(0.0, 1.0);
                 let keep = match mode.as_str() {
@@ -3510,8 +3714,14 @@ fn eval_node<'a>(
                     _ => true,
                 };
                 out.gray_data_mut()[i] = if keep { g } else { 0.0 };
+                let ang = if dist[i].is_finite() && (vx[i] != 0.0 || vy[i] != 0.0) {
+                    (vy[i].atan2(vx[i]) / TAU + 0.5).clamp(0.0, 1.0)
+                } else {
+                    0.5
+                };
+                angle_img.gray_data_mut()[i] = ang;
             }
-            out
+            return Ok(vec![out, angle_img]);
         }
         "slope" => {
             let img = req("in")?;
@@ -4023,7 +4233,51 @@ fn eval_node<'a>(
             return Ok(vec![out]);
         }
         "mesh_ao" => {
-            let height = req("height")?;
+            let mode = p.text("mode").to_string();
+            if mode == "mesh" {
+                let path = p.text("mesh_path").trim();
+                if path.is_empty() {
+                    return Err(GlazeError::evaluation(
+                        "mesh_ao in mesh mode needs a Wavefront OBJ path in parameter 'mesh_path'",
+                    )
+                    .with_node(node_id)
+                    .with_param("mesh_path"));
+                }
+                let mesh = crate::mesh_bake::load_obj(std::path::Path::new(path)).map_err(|e| {
+                    GlazeError::evaluation(format!(
+                        "mesh_ao cannot load OBJ '{path}': {}",
+                        e.message
+                    ))
+                    .with_node(node_id)
+                    .with_param("mesh_path")
+                })?;
+                let samples = p.int("samples").clamp(4, 256) as u32;
+                let distance = p.float("distance");
+                let bias = p.float("bias");
+                let size = w.clamp(32, 2048);
+                let ao = crate::mesh_bake::bake_mesh_ao(&mesh, samples, distance, bias, size)
+                    .map_err(|e| {
+                        GlazeError::evaluation(format!("mesh_ao bake failed: {}", e.message))
+                            .with_node(node_id)
+                            .with_param("mesh_path")
+                    })?;
+                if size == w && size == h {
+                    return Ok(vec![ao]);
+                }
+                let mut out = Image::new_gray(w, h, 1.0);
+                for y in 0..h {
+                    for x in 0..w {
+                        let sx = (x * size / w.max(1)).min(size - 1);
+                        let sy = (y * size / h.max(1)).min(size - 1);
+                        out.gray_data_mut()[y * w + x] = ao.gray_data()[sy * size + sx];
+                    }
+                }
+                return Ok(vec![out]);
+            }
+            let Some(height) = input("height") else {
+                // No height input: a flat surface is fully open.
+                return Ok(vec![gray(&|_, _| 1.0)]);
+            };
             let ao = eval_mesh_ao(height, p, scale);
             return Ok(vec![ao]);
         }

@@ -1,0 +1,91 @@
+{
+  "format": "glaze",
+  "version": 1,
+  "name": "Node demo: value_processor",
+  "description": "Showcase project for the value_processor node: per-channel curves remap a colour source.",
+  "resolution": 512,
+  "seed": 11,
+  "nodes": [
+    {
+      "id": "node",
+      "type": "value_processor",
+      "params": {
+        "curve_r": "0,0;0.35,0.15;0.7,0.85;1,1",
+        "curve_g": "0,0;0.5,0.55;1,1",
+        "curve_b": "0,0.1;0.5,0.3;1,0.75",
+        "curve_a": "0,0;1,1"
+      }
+    },
+    {
+      "id": "src",
+      "type": "tile_generator",
+      "params": {}
+    },
+    {
+      "id": "rough",
+      "type": "uniform",
+      "params": {
+        "value": 0.55
+      }
+    },
+    {
+      "id": "metal",
+      "type": "uniform",
+      "params": {
+        "value": 0.0
+      }
+    },
+    {
+      "id": "ao_flat",
+      "type": "uniform",
+      "params": {
+        "value": 1.0
+      }
+    },
+    {
+      "id": "material",
+      "type": "material",
+      "params": {
+        "normal_strength": 5.0
+      }
+    }
+  ],
+  "connections": [
+    {
+      "from_node": "src",
+      "from_port": "color",
+      "to_node": "node",
+      "to_port": "in"
+    },
+    {
+      "from_node": "node",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "base_color"
+    },
+    {
+      "from_node": "src",
+      "from_port": "mask",
+      "to_node": "material",
+      "to_port": "height"
+    },
+    {
+      "from_node": "rough",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "roughness"
+    },
+    {
+      "from_node": "metal",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "metallic"
+    },
+    {
+      "from_node": "ao_flat",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "ao"
+    }
+  ]
+}

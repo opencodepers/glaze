@@ -168,6 +168,26 @@ These items remain open and are not half-built:
 - [ ] Bundle a licensed web font if Cudic wants exact Mona Sans glyphs on every OS instead of the Primer system font stack.
 - [x] Larger graph-editor gaps: flattening a layer stack into a single material and nested group editing (layers remain a live stack; groups expand at evaluation). **Nested group enter/leave and flatten shipped in v1.4.0; flattening a layer stack into one material is still open.**
 
+## v2.3.0 - {V230_TITLE}
+
+Shipped. This release.
+
+- [x] **Mesh AO for real 3D meshes.** OBJ importer and BVH ray-traced ambient occlusion (`mesh_bake::{parse_obj, load_obj, bake_mesh_ao, bake_mesh_ao_with_stats}`) with sample count (4..256), distance and bias. `mesh_ao` gains `mode=mesh` with `mesh_path`, `distance` and `bias`; `mode=height_field` remains the default fast mode. CLI `glaze mesh-ao`, MCP `glaze_bake_mesh_ao`, imported mesh AO display in the 3D viewport and the Mesh AO editor panel. FBX is not imported (no FBX importer exists).
+- [x] **Designer filter nodes.** `auto_levels`, `histogram_scan`, `distance` (distance + angle outputs), `flood_fill`, `flood_fill_random_grayscale`, `warp`, `value_processor` (curve-driven multi-channel), `splatter_circular`. Built-in count is 120 (56 generators). Live previews in the Filters editor panel, docs and one MCP tool per filter.
+- [x] **Engine export presets and displaced mesh.** Unreal packed ORM with DirectX normal, Unity URP/HDRP metallic-smoothness packing with OpenGL normal, glTF metallic-roughness; each writes the right maps, flips green where needed, writes `preset.json` and exports the displaced OBJ + MTL mesh next to the maps (skippable with `--no-mesh`).
+- [x] **Queue hardening.** Job priority (-100..100), worker heartbeats with stale-worker timeout (`GLAZE_QUEUE_STALE_WORKER_TIMEOUT_MS`, default 5000 ms), and `glaze queue drain` (MCP `glaze_queue_drain`) that finishes the queue and stops workers. Honest limit remains: queue files, state and job inputs/outputs at rest are not encrypted; plain-TCP mode including the shared secret is unencrypted.
+- [x] **UI quality.** Filters and Mesh AO panels plus extended Export presets and Queue panels in Primer light/dark, Octicon SVGs only, no typed glyphs or emoji, key content above the fold at 1440x900; screenshots `filters-*`, `meshao-*`, `export-presets-*`, `queue-hardening-*` in both themes.
+- [x] **Benchmarks.** `scripts/bench_v230.sh` / `scripts/bench_v230.py` ran 3 times per case on VM `goooxv2034`; measured numbers are in [BENCHMARKS.md](BENCHMARKS.md) and `benchmarks/v230.json`.
+- [x] **Release bar.** Version 2.3.0 everywhere, release notes, CHANGELOG, README, regenerated NODES (120 nodes) and MCP (74 tools), refreshed examples and showcase renders, annotated tag `v2.3.0`, GitHub Release with CHANGELOG body and nine checksum-verified assets, CI/Showcase/Release green.
+
+### v2.3.0 known limits
+
+- FBX import is not supported; `.sbs`/`.sbsar` import is not supported and there is no built-in Substance library.
+- No hardware GPU was available; lit previews, imported mesh viewport renders and editor screenshots ran with Mesa llvmpipe software Vulkan. No hardware-GPU timing is claimed.
+- macOS and Windows builds are CI-built and unsigned; the Linux `.deb` is metadata-checked, not installed here.
+- Queue files, state and rendered job inputs/outputs at rest are not encrypted; plain TCP including the shared secret is unencrypted; no certificate rotation/revocation, TLS client certificates or worker authorization beyond the optional shared secret.
+- The pixel-script language keeps its v2.2 limits (4096 characters, nesting 48, 512 statements, 256 loop iterations per pixel).
+
 ## v2.2.0 - Graph iteration, complete shapes, pixel scripting, mesh AO, volumes and queue security
 
 Shipped. This release.

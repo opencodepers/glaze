@@ -31,7 +31,7 @@ Start here, then follow the links. Every document is checked in CI for required 
 
 ## Reference
 
-- [Node reference](NODES.md) — generated full reference for all 116 built-in nodes, example plugin nodes and remaining Substance Designer gaps.
+- [Node reference](NODES.md) — generated full reference for all 120 built-in nodes, example plugin nodes and remaining Substance Designer gaps.
 - [MCP tool reference](MCP.md) — generated reference for the 64 MCP tools.
 - [Performance](PERFORMANCE.md) — evaluation model, measured timings, memory notes and limits.
 - [Benchmarks](BENCHMARKS.md) — public benchmark suite, committed baseline, CI regression gate and measured 4K target.
@@ -55,3 +55,5 @@ Start here, then follow the links. Every document is checked in CI for required 
 | upgrade an old `.glaze` file | [MIGRATION.md](MIGRATION.md) |
 | call Glaze from code or an AI client | [API.md](API.md), [MCP.md](MCP.md) |
 | check measured speed and limits | [BENCHMARKS.md](BENCHMARKS.md), [PERFORMANCE.md](PERFORMANCE.md) |
+
+v2.3.0 adds [releases/v2.3.0.md](releases/v2.3.0.md), the 120-node reference, the 74-tool MCP reference and the measured v2.3.0 benchmark in [BENCHMARKS.md](BENCHMARKS.md).

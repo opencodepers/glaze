@@ -1,8 +1,8 @@
 # Glaze node reference
 
-Generated from the `glaze-core` node registry for Glaze v2.2.0. Do not edit by hand; run `scripts/gen-nodes-doc.sh`.
+Generated from the `glaze-core` node registry for Glaze v2.3.0. Do not edit by hand; run `scripts/gen-nodes-doc.sh`.
 
-The library has **116 node types** in eight categories. Port types are `gray` (single channel linear data) and `color` (RGB). A `gray` output can connect to a `color` input (it is promoted by replication); a `color` output cannot connect to a `gray` input.
+The library has **120 node types** in eight categories. Port types are `gray` (single channel linear data) and `color` (RGB). A `gray` output can connect to a `color` input (it is promoted by replication); a `color` output cannot connect to a `gray` input.
 
 All generators tile on the unit square. Pixel-sized parameters (blur radii, AO radius) are specified at 512 px and scaled to the render resolution.
 
@@ -510,6 +510,35 @@ Scatters coloured dots along a family of wrapped wavy splines. Each spline is a 
 | `seed` | int | 1 | 0..=1000000 | Seed for spline phase and dots. |
 
 **Example:** `{"id":"drops","type":"scatter_splines","params":{"lines":3,"amplitude":0.14,"spacing":0.14,"density":0.75}}`
+
+### `splatter_circular`
+
+Splatter circular: scatters coloured shapes in concentric rings around the tile centre, like a radial splatter pattern. Count, rings, radius, shape, size, jitter, softness, colours and variation control the layout. Shapes wrap across the tile edges, so the output tiles exactly. Outputs colour and a gray shape mask.
+
+**Inputs:** none
+
+**Outputs:**
+
+- `color` (`color`) - Circular splatter shapes on a dark background.
+- `mask` (`gray`) - Shape mask, 1 inside a shape.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `count` | int | 24 | 1..=256 | Total number of shapes placed on the rings. |
+| `rings` | int | 3 | 1..=8 | Number of concentric rings. |
+| `radius` | float | 0.42 | 0.05..=0.5 | Outer radius of the rings in tile units. |
+| `shape` | enum | circle | circle, square, diamond, star | Shape placed at each ring point. |
+| `size` | float | 0.035 | 0.005..=0.2 | Shape radius in tile units. |
+| `jitter` | float | 0.35 | 0..=1 | Random angle, radius and size jitter per shape. |
+| `softness` | float | 0.1 | 0..=0.5 | Edge softness as a fraction of the shape radius. |
+| `color_a` | color | #f0e2c0 | #rrggbb | First shape colour. |
+| `color_b` | color | #8a6a44 | #rrggbb | Second shape colour. |
+| `variation` | float | 0.4 | 0..=1 | Per-shape colour blend and brightness variation. |
+| `seed` | int | 1 | 0..=1000000 | Seed for ring placement and colour. |
+
+**Example:** `{"id":"rings","type":"splatter_circular","params":{"count":24,"rings":3,"radius":0.42,"shape":"circle","size":0.035,"jitter":0.35,"seed":1}}`
 
 ### `splatter`
 
@@ -1383,7 +1412,8 @@ Distance mask: measures the wrapped distance from every pixel to the nearest thr
 
 **Outputs:**
 
-- `out` (`gray`) - Distance falloff mask.
+- `out` (`gray`) - Distance falloff mask, 1 at the boundary and 0 at the radius.
+- `angle` (`gray`) - Direction to the nearest boundary encoded 0..1: atan2(vy, vx) / 2pi + 0.5.
 
 **Parameters:**
 
@@ -1667,6 +1697,75 @@ Slope blur: smears pixels along the wrapped slope of the input height, so soft t
 | `strength` | float | 1 | 0..=4 | Multiplier for the measured slope before normalising. |
 
 **Example:** `{"id":"slope_soft","type":"slope_blur","params":{"radius":8,"samples":9,"direction":"slope","strength":1.0}}`
+
+### `auto_levels`
+
+Auto levels: stretches the input histogram so the chosen low and high percentiles map to 0 and 1, like an automatic levels adjustment. Low and high percentiles ignore outliers, strength blends between the original and normalised result, and invert flips the output. Deterministic and tile-safe.
+
+**Inputs:**
+
+- `in` (`gray`) - Input grayscale value.
+
+**Outputs:**
+
+- `out` (`gray`) - Auto-levelled value, clamped to 0..1.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `low_percentile` | float | 2 | 0..=50 | Histogram percentile mapped to black (0). |
+| `high_percentile` | float | 98 | 50..=100 | Histogram percentile mapped to white (1). |
+| `strength` | float | 1 | 0..=1 | Blend between the input (0) and the auto-levelled result (1). |
+| `invert` | bool | false | true or false | Invert the result. |
+
+**Example:** `{"id":"auto","type":"auto_levels","params":{"low_percentile":2,"high_percentile":98,"strength":1.0,"invert":false}}`
+
+### `flood_fill_random_grayscale`
+
+Flood fill to random grayscale: finds connected regions of pixels above the threshold, wraps at the tile edges, and fills each region with one deterministic random gray value between min and max. Pixels below the threshold stay black.
+
+**Inputs:**
+
+- `in` (`gray`) - Input mask or grayscale image.
+
+**Outputs:**
+
+- `out` (`gray`) - Random grayscale value per connected region.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `threshold` | float | 0.5 | 0..=1 | Pixels at or above this value belong to a region. |
+| `seed` | int | 1 | 0..=1000000 | Seed for the per-region random gray values. |
+| `min` | float | 0.2 | 0..=1 | Lowest gray value assigned to a region. |
+| `max` | float | 1 | 0..=1 | Highest gray value assigned to a region. |
+
+**Example:** `{"id":"regions","type":"flood_fill_random_grayscale","params":{"threshold":0.5,"seed":1,"min":0.2,"max":1.0}}`
+
+### `value_processor`
+
+Value processor: maps the red, green, blue and alpha channels of a colour input through separate editable curves. Each curve is a list of x,y control points in 0..1 separated by semicolons and maps one input channel value to one output channel value. Grayscale inputs are promoted to colour before processing. Outputs a colour image.
+
+**Inputs:**
+
+- `in` (`color`) - Source colour; grayscale inputs are promoted to colour.
+
+**Outputs:**
+
+- `out` (`color`) - Colour with each channel processed by its curve.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `curve_r` | text | `0,0;0.25,0.25;0.5,0.5;0.75,0.75;1,1` | text | Red channel curve as x,y control points in 0..1 separated by semicolons. |
+| `curve_g` | text | `0,0;0.25,0.25;0.5,0.5;0.75,0.75;1,1` | text | Green channel curve as x,y control points in 0..1 separated by semicolons. |
+| `curve_b` | text | `0,0;0.25,0.25;0.5,0.5;0.75,0.75;1,1` | text | Blue channel curve as x,y control points in 0..1 separated by semicolons. |
+| `curve_a` | text | `0,0;0.25,0.25;0.5,0.5;0.75,0.75;1,1` | text | Alpha channel curve as x,y control points in 0..1 separated by semicolons. |
+
+**Example:** `{"id":"values","type":"value_processor","params":{"curve_r":"0,0;0.5,0.5;1,1","curve_g":"0,0;0.5,0.5;1,1","curve_b":"0,0;0.5,0.5;1,1","curve_a":"0,0;1,1"}}`
 
 ### `non_uniform_blur`
 
@@ -2568,27 +2667,31 @@ Flattened material. Carries a complete layer stack that was baked into one node 
 
 ### `mesh_ao`
 
-Mesh ambient occlusion: builds a tile-wrapped height-field mesh from the height input and bakes horizon-based ambient occlusion by marching samples along several directions on the mesh surface. Higher curvature and crevices darken, open areas stay bright. Bakes from the height-field mesh; imported arbitrary 3D mesh files are not supported.
+Mesh ambient occlusion: in mesh mode imports a Wavefront OBJ file, builds a bounding volume hierarchy over its triangles and bakes ambient occlusion with deterministic hemisphere ray tests on the real 3D mesh, rasterised into a UV-space AO map. Sample count, distance and bias are configurable. In height_field mode (the fast path) builds a tile-wrapped height-field mesh from the height input and bakes horizon ambient occlusion. Crevices darken and open areas stay bright. Relative mesh paths resolve from the current working directory; FBX is not supported (OBJ only).
 
 **Inputs:**
 
-- `height` (`gray`) - Height field used as mesh displacement.
+- `height` (`gray`, optional) - Height field used as mesh displacement in height_field mode; optional and ignored in mesh mode, where the OBJ supplies the geometry.
 
 **Outputs:**
 
-- `out` (`gray`) - Baked ambient occlusion, 1 = open, darker = occluded.
+- `out` (`gray`) - Baked ambient occlusion in UV space, 1 = open, darker = occluded.
 
 **Parameters:**
 
 | Name | Type | Default | Range / values | Description |
 |---|---|---|---|---|
-| `radius` | float | 12 | 1..=64 | Horizon search radius in pixels at 512 px. |
-| `strength` | float | 1 | 0.1..=4 | Darkening strength. |
-| `depth` | float | 1.5 | 0.1..=8 | Mesh height scale relative to the search radius. |
-| `samples` | int | 12 | 4..=32 | Number of horizon march directions. |
-| `steps` | int | 8 | 2..=16 | Samples along each march direction. |
+| `mode` | enum | height_field | height_field, mesh | Bake source: height_field is the fast tile-wrapped height-field horizon path; mesh imports an OBJ and ray-traces its real 3D geometry with a BVH. |
+| `mesh_path` | text | `` | text | Path to a Wavefront OBJ file (used when mode = mesh). Relative paths resolve from the current working directory. |
+| `radius` | float | 12 | 1..=64 | Horizon search radius in pixels at 512 px (height_field mode). |
+| `strength` | float | 1 | 0.1..=4 | Darkening strength (height_field mode). |
+| `depth` | float | 1.5 | 0.1..=8 | Mesh height scale relative to the search radius (height_field mode). |
+| `samples` | int | 12 | 4..=256 | Horizon march directions (height_field mode, clamped to 32) or hemisphere ray samples per vertex (mesh mode, 4..=256). |
+| `steps` | int | 8 | 2..=16 | Samples along each march direction (height_field mode). |
+| `distance` | float | 0.5 | 0.01..=100 | Maximum ray distance in mesh units (mesh mode). |
+| `bias` | float | 0.001 | 0..=1 | Ray start offset in mesh units to avoid self-occlusion (mesh mode). |
 
-**Example:** `{"id":"mesh_ao","type":"mesh_ao","params":{"radius":12,"strength":1.0,"depth":1.5,"samples":12,"steps":8}}`
+**Example:** `{"id":"mesh_ao","type":"mesh_ao","params":{"mode":"height_field","radius":12,"strength":1.0,"depth":1.5,"samples":12,"steps":8,"distance":0.5,"bias":0.001}}`
 
 ## Substance Designer parity and remaining gaps
 
@@ -2604,9 +2707,11 @@ Closed in v2.1.0: `bezier_curve` covers cubic Bezier strokes with explicit p0-p3
 
 Closed in v2.2.0: `graph_iterate` runs an embedded subgraph N times with feedback through `graph_input`; `scatter_shape` scatters shapes over the filled area of an input mask or shape. The remaining basic shape primitives are delivered as `shape_ellipse`, `shape_rectangle`, `shape_triangle`, `shape_trapezoid`, `shape_parallelogram`, `shape_rhombus`, `shape_star`, `shape_pie`, `shape_teardrop`, `shape_cross`, `shape_petal` and `shape_heart`, all in the Generator tab. `mesh_ao` bakes horizon ambient occlusion on a tile-wrapped height-field mesh. `pixel_script` runs a documented per-pixel script language with variables, `let`, `if`/`else`, `while`, `return`, math functions and wrapped neighbour sampling, with errors attached to the node. 3D/volumetric generators `volume_noise`, `volume_sphere` and `volume_fog` are authored in the graph and preview in the 3D viewport.
 
-Remaining gaps after v2.2.0 (open, not stubs):
+Closed in v2.3.0: `mesh_ao` now imports real Wavefront OBJ meshes and bakes ambient occlusion with a BVH ray test, with sample count, distance and bias controls, and the height-field path stays as the fast mode. `auto_levels`, `flood_fill_random_grayscale`, `value_processor` (curve-driven multi-channel), `splatter_circular` join `histogram_scan`, `distance` (now with distance and angle outputs), `flood_fill` and `warp` to close the requested filter gaps. Engine export presets write real Unreal ORM, Unity URP/HDRP metallic-smoothness and glTF metallic-roughness maps with manifests and optional displaced OBJ. Queue jobs have priority, workers send heartbeats with a stale-worker timeout, and `glaze queue drain` finishes the queue and stops workers.
 
-- Ambient occlusion from imported arbitrary 3D mesh files and mesh-aware baking of external meshes; `mesh_ao` bakes the height-field mesh derived from graph height maps. Substance's built-in graph/asset library is not bundled; Glaze ships its own built-in material library and preset packs.
+Remaining gaps after v2.3.0 (open, not stubs):
+
+- FBX import is not supported (no FBX importer exists); `mesh_ao` mesh mode accepts Wavefront OBJ only. Substance's built-in graph/asset library is not bundled; Glaze ships its own built-in material library and preset packs.
 - Pixel scripting is a small bounded scalar language; it has no vector/matrix types, texture file sampling or derivatives. `graph_iterate` runs bounded fixed-count subgraphs, not unbounded while graphs.
 - Substance's `.sbs`/`.sbsar` formats are proprietary and not supported; Glaze uses its documented `.glaze` v4 format.
 
@@ -2636,4 +2741,4 @@ Seamless checker-style tile height and mask. Composes the built-in tiles generat
 | `bevel` | float | 0.06 | 0.01..=0.25 | Bevel width from the mortar edge to the tile top. |
 | `variation` | float | 0.25 | 0..=0.8 | Per-tile height variation. |
 
-Generated from the active registry for Glaze v2.2.0.
+Generated from the active registry for Glaze v2.3.0.

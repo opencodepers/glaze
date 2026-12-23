@@ -24,7 +24,9 @@ use glaze_core::batch::{
 };
 use glaze_core::builtin_library;
 use glaze_core::color::{parse_hex, sample_curve, to_hex};
-use glaze_core::eval::{evaluate_auto, EvalDevice, EvalStats, IncrementalEvaluator};
+use glaze_core::eval::{
+    evaluate, evaluate_auto, EvalDevice, EvalStats, IncrementalEvaluator, MaterialMaps,
+};
 use glaze_core::export::{normal_for_convention, NormalConvention};
 use glaze_core::graph::{load_project, save_project, Node, PortRef, Project};
 use glaze_core::groups::{self, GROUP_NODE_TYPE};
@@ -76,6 +78,8 @@ pub enum AppView {
     Script,
     Volume,
     Iterate,
+    Filters,
+    MeshAo,
 }
 
 impl AppView {
@@ -104,6 +108,8 @@ impl AppView {
             "script" | "scripting" | "script-editor" => Some(AppView::Script),
             "volume" | "volumetric" | "volume-preview" => Some(AppView::Volume),
             "iterate" | "iterator" | "iteration" => Some(AppView::Iterate),
+            "filters" | "filter" | "designer-filters" => Some(AppView::Filters),
+            "meshao" | "mesh-ao" | "mesh_ao" | "meshbake" => Some(AppView::MeshAo),
             _ => None,
         }
     }
@@ -133,6 +139,8 @@ impl AppView {
             AppView::Script => "script",
             AppView::Volume => "volume",
             AppView::Iterate => "iterate",
+            AppView::Filters => "filters",
+            AppView::MeshAo => "meshao",
         }
     }
 }
@@ -424,6 +432,117 @@ enum BatchWorkerMsg {
     Done(Result<BatchReport, String>),
 }
 
+const FILTER_NODE_TYPES: [(&str, &str, &str); 8] = [
+    (
+        "auto_levels",
+        "Auto Levels",
+        "Percentile stretch with strength and invert.",
+    ),
+    (
+        "histogram_scan",
+        "Histogram Scan",
+        "Percentile rank threshold with a contrast window.",
+    ),
+    (
+        "distance",
+        "Distance + Angle",
+        "Wrapped distance falloff and boundary angle outputs.",
+    ),
+    (
+        "flood_fill",
+        "Flood Fill",
+        "Seeded colour regions inside a colour tolerance.",
+    ),
+    (
+        "flood_fill_random_grayscale",
+        "Flood Fill Random Gray",
+        "Connected regions filled with random gray.",
+    ),
+    (
+        "warp",
+        "Warp",
+        "Wrapped displacement from one or two map fields.",
+    ),
+    (
+        "value_processor",
+        "Value Processor",
+        "Separate curve per R, G, B and A channel.",
+    ),
+    (
+        "splatter_circular",
+        "Splatter Circular",
+        "Shapes scattered on concentric rings.",
+    ),
+];
+
+struct FilterPreview {
+    key: String,
+    texture: egui::TextureHandle,
+    min: f32,
+    max: f32,
+    mean: f32,
+}
+
+struct FilterPanelState {
+    selected: String,
+    output: String,
+    params: BTreeMap<String, BTreeMap<String, Json>>,
+    thumbs: BTreeMap<String, FilterPreview>,
+    thumb_errors: BTreeMap<String, String>,
+    big: Option<FilterPreview>,
+    big_error: Option<String>,
+}
+
+impl Default for FilterPanelState {
+    fn default() -> Self {
+        Self {
+            selected: "distance".to_string(),
+            output: "out".to_string(),
+            params: BTreeMap::new(),
+            thumbs: BTreeMap::new(),
+            thumb_errors: BTreeMap::new(),
+            big: None,
+            big_error: None,
+        }
+    }
+}
+
+struct MeshAoPanelState {
+    obj_path: String,
+    samples: u32,
+    distance: f32,
+    bias: f32,
+    size: usize,
+    auto_baked: bool,
+    ao_image: Option<Image>,
+    ao_texture: Option<egui::TextureHandle>,
+    view_texture: Option<egui::TextureHandle>,
+    stats: Option<glaze_core::mesh_bake::MeshAoStats>,
+    error: Option<String>,
+    view_error: Option<String>,
+    bake_ms: f64,
+}
+
+impl Default for MeshAoPanelState {
+    fn default() -> Self {
+        Self {
+            obj_path: "examples/meshes/v230_notched_block.obj".to_string(),
+            samples: 64,
+            distance: 0.5,
+            bias: 0.001,
+            size: 256,
+            auto_baked: false,
+            ao_image: None,
+            ao_texture: None,
+            view_texture: None,
+            stats: None,
+            error: None,
+            view_error: None,
+            bake_ms: 0.0,
+        }
+    }
+}
+
 enum QueueWorkerMsg {
     Progress(glaze_core::queue::QueueProgress),
     Done(Result<glaze_core::queue::QueueRunSummary, String>),
@@ -435,6 +554,7 @@ struct QueuePanelState {
     statuses: Vec<String>,
     resume: bool,
     workers: usize,
+    stale_timeout_ms: u64,
     worker_ids: Vec<String>,
     tiles_done: usize,
     tiles_total: usize,
@@ -457,6 +577,10 @@ fn load_queue_panel_state(queue_file: PathBuf) -> QueuePanelState {
         statuses: Vec::new(),
         resume: false,
         workers: 2,
+        stale_timeout_ms: std::env::var("GLAZE_QUEUE_STALE_WORKER_TIMEOUT_MS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(5000),
         worker_ids: Vec::new(),
         tiles_done: 0,
         tiles_total: 0,
@@ -549,6 +673,10 @@ struct GlazeApp {
     show_curves_center: bool,
     show_script_center: bool,
     show_volume_panel: bool,
+    show_filters_center: bool,
+    show_meshao_center: bool,
+    filters: FilterPanelState,
+    meshao: MeshAoPanelState,
     show_2d_maps: bool,
     maps_tiled: bool,
     curve_point_sel: Option<usize>,
@@ -788,6 +916,10 @@ impl GlazeApp {
             show_curves_center: false,
             show_script_center: false,
             show_volume_panel: false,
+            show_filters_center: false,
+            show_meshao_center: false,
+            filters: FilterPanelState::default(),
+            meshao: MeshAoPanelState::default(),
             show_2d_maps: true,
             maps_tiled: false,
             curve_point_sel: None,
@@ -1368,6 +1500,42 @@ impl GlazeApp {
                     let _ = self.editor.select(Some(&id));
                 }
                 self.status = "Iterate: graph_iterate runs the embedded subgraph N times and feeds the previous result back through graph_input.".to_string();
+            }
+            AppView::Filters => {
+                if self.options.open.is_none() && self.options.preset.is_none() {
+                    if let Some(path) = example_material_path("v230_filters.glaze") {
+                        self.open_path(&path);
+                    } else if let Some(path) = example_material_path("brick_wall.glaze") {
+                        self.open_path(&path);
+                    }
+                }
+                self.show_3d_center = false;
+                self.show_timeline = false;
+                self.show_curves_center = false;
+                self.show_script_center = false;
+                self.show_volume_panel = false;
+                self.show_filters_center = true;
+                self.show_meshao_center = false;
+                self.filters = FilterPanelState::default();
+                self.status = "Filters: eight Designer filter nodes with live previews; select a card to edit parameters and switch outputs such as distance and angle.".to_string();
+            }
+            AppView::MeshAo => {
+                if self.options.open.is_none() && self.options.preset.is_none() {
+                    if let Some(path) = example_material_path("v230_mesh_bake.glaze") {
+                        self.open_path(&path);
+                    } else if let Some(path) = example_material_path("brick_wall.glaze") {
+                        self.open_path(&path);
+                    }
+                }
+                self.show_3d_center = false;
+                self.show_timeline = false;
+                self.show_curves_center = false;
+                self.show_script_center = false;
+                self.show_volume_panel = false;
+                self.show_filters_center = false;
+                self.show_meshao_center = true;
+                self.meshao = MeshAoPanelState::default();
+                self.status = "Mesh AO: bake real OBJ mesh ambient occlusion with BVH rays and view it on the imported mesh; height-field mode stays the fast path.".to_string();
             }
             AppView::Channels => {
                 self.show_3d_center = false;
@@ -4156,6 +4324,854 @@ impl GlazeApp {
     }
 
     // ---- UI: 2D exported map set ---------------------------------------------
+    fn filter_preview_eval(
+        ctx: &egui::Context,
+        node_type: &str,
+        output: &str,
+        overrides: &BTreeMap<String, Json>,
+        size: usize,
+        key: &str,
+        name: &str,
+    ) -> Result<FilterPreview, String> {
+        let spec = node_spec(node_type).ok_or_else(|| format!("unknown node '{node_type}'"))?;
+        let mut project = Project::empty(format!("Filter preview: {node_type}"));
+        project.resolution = size as u32;
+        project.add_node(Node::new("base", "uniform").with_param("value", 0.6));
+        project.add_node(Node::new("rough", "uniform").with_param("value", 0.5));
+        project.add_node(Node::new("metal", "uniform").with_param("value", 0.0));
+        project.add_node(Node::new("ao", "uniform").with_param("value", 1.0));
+        project.add_node(Node::new("mat", "material"));
+        project.connect("rough", "out", "mat", "roughness");
+        project.connect("metal", "out", "mat", "metallic");
+        project.connect("ao", "out", "mat", "ao");
+        let mut node = Node::new("filter", node_type);
+        for (k, v) in overrides {
+            node.params.insert(k.clone(), v.clone());
+        }
+        let source = match node_type {
+            "splatter_circular" => None,
+            "flood_fill" | "value_processor" => Some(("tile_generator", "color", "in")),
+            "warp" => Some(("value_noise", "out", "image")),
+            _ => Some(("value_noise", "out", "in")),
+        };
+        if let Some((src_type, src_port, dst_port)) = source {
+            project.add_node(Node::new("src", src_type));
+            project.add_node(node);
+            project.connect("src", src_port, "filter", dst_port);
+            if node_type == "warp" {
+                project.add_node(Node::new("src2", "perlin"));
+                project.connect("src2", "out", "filter", "warp_x");
+            }
+        } else {
+            project.add_node(node);
+        }
+        let output_type = spec
+            .outputs
+            .iter()
+            .find(|o| o.name == output)
+            .map(|o| o.ty)
+            .ok_or_else(|| format!("node '{node_type}' has no output '{output}'"))?;
+        if output_type == glaze_core::nodes::DataType::Color {
+            project.connect("base", "out", "mat", "height");
+            project.connect("filter", output, "mat", "base_color");
+        } else {
+            project.connect("base", "out", "mat", "base_color");
+            project.connect("filter", output, "mat", "height");
+        }
+        let ev = evaluate(&project, Some(size)).map_err(|e| e.one_line())?;
+        let img = ev
+            .outputs
+            .get(&("filter".to_string(), output.to_string()))
+            .cloned()
+            .ok_or_else(|| format!("filter '{node_type}' produced no '{output}' output"))?;
+        let eps = 1.0f32 / 255.0;
+        let (min, max, mean) = if img.color {
+            let data = img.to_rgba();
+            let px = data.rgba_data();
+            let mut mn = f32::INFINITY;
+            let mut mx = f32::NEG_INFINITY;
+            let mut sum = 0.0f32;
+            for p in px {
+                let v = (p[0] + p[1] + p[2]) / 3.0;
+                mn = mn.min(v);
+                mx = mx.max(v);
+                sum += v;
+            }
+            let n = px.len().max(1) as f32;
+            (mn, mx, sum / n)
+        } else {
+            let mut mn = f32::INFINITY;
+            let mut mx = f32::NEG_INFINITY;
+            let mut sum = 0.0f32;
+            let mut count = 0usize;
+            for y in 0..img.height {
+                for x in 0..img.width {
+                    let v = img.pixel(x as isize, y as isize)[0];
+                    mn = mn.min(v);
+                    mx = mx.max(v);
+                    sum += v;
+                    count += 1;
+                }
+            }
+            (mn, mx, sum / count.max(1) as f32)
+        };
+        // Quantise stats so digits do not flicker while dragging.
+        let q = |v: f32| (v / eps).round() * eps;
+        let texture = Self::preview_texture_from_image(ctx, name, &img);
+        Ok(FilterPreview {
+            key: key.to_string(),
+            texture,
+            min: q(min),
+            max: q(max),
+            mean: q(mean),
+        })
+    }
+
+    fn filter_param_control(ui: &mut Ui, spec: &ParamSpec, current: Option<&Json>) -> Option<Json> {
+        let p = primer::pal(ui);
+        let name = spec.name;
+        match &spec.kind {
+            ParamKind::Float { min, max, default } => {
+                let mut value = current
+                    .and_then(|v| v.as_f64())
+                    .map(|v| v as f32)
+                    .unwrap_or(*default);
+                let before = value;
+                if ui
+                    .add(
+                        egui::DragValue::new(&mut value)
+                            .range(*min..=*max)
+                            .speed(((*max - *min) / 200.0).max(0.001))
+                            .fixed_decimals(3),
+                    )
+                    .on_hover_text(spec.doc)
+                    .changed()
+                {
+                    if value != before {
+                        return Some(json!(value));
+                    }
+                }
+                None
+            }
+            ParamKind::Int { min, max, default } => {
+                let mut value = current.and_then(|v| v.as_i64()).unwrap_or(*default);
+                let before = value;
+                if ui
+                    .add(
+                        egui::DragValue::new(&mut value)
+                            .range(*min..=*max)
+                            .speed(1.0),
+                    )
+                    .on_hover_text(spec.doc)
+                    .changed()
+                {
+                    if value != before {
+                        return Some(json!(value));
+                    }
+                }
+                None
+            }
+            ParamKind::Bool { default } => {
+                let mut value = current.and_then(|v| v.as_bool()).unwrap_or(*default);
+                let before = value;
+                if primer::checkbox(ui, &mut value, "On") {
+                    if value != before {
+                        return Some(json!(value));
+                    }
+                }
+                None
+            }
+            ParamKind::Color { default } => {
+                let mut text = current
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(default)
+                    .to_string();
+                let before = text.clone();
+                if primer::text_edit(ui, &mut text, name, 120.0).changed() && text != before {
+                    return Some(json!(text));
+                }
+                None
+            }
+            ParamKind::Enum { variants, default } => {
+                let mut value = current
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(default)
+                    .to_string();
+                let before = value.clone();
+                egui::ComboBox::from_id_salt(format!("filter-enum-{name}"))
+                    .selected_text(value.clone())
+                    .width(130.0)
+                    .show_ui(ui, |ui| {
+                        for v in *variants {
+                            ui.selectable_value(&mut value, v.to_string(), *v);
+                        }
+                    });
+                let _ = p;
+                if value != before {
+                    return Some(json!(value));
+                }
+                None
+            }
+            ParamKind::Text { default } => {
+                let mut text = current
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(default)
+                    .to_string();
+                let before = text.clone();
+                if primer::text_edit(ui, &mut text, name, 210.0).changed() && text != before {
+                    return Some(json!(text));
+                }
+                None
+            }
+        }
+    }
+
+    fn filters_center_ui(&mut self, ui: &mut Ui) {
+        let p = primer::pal(ui);
+        let ctx = ui.ctx().clone();
+        ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+            primer::paint_icon(ui.painter(), rect, "sliders-16", p.fg_muted);
+            ui.add_space(2.0);
+            ui.label(
+                RichText::new("Designer filters")
+                    .font(primer::semibold_font(primer::TEXT_MD))
+                    .color(p.fg_default),
+            );
+            primer::badge(ui, "8 filters", p.fg_accent, p.bg_accent_muted);
+            primer::badge(ui, "Live preview", p.fg_success, p.bg_success_muted);
+            primer::badge(
+                ui,
+                &format!("Selected: {}", self.filters.selected),
+                p.fg_muted,
+                p.bg_neutral_muted,
+            );
+        });
+        ui.add_space(2.0);
+        primer::caption(
+            ui,
+            "Every card evaluates a source into the filter live. Select a card to edit its parameters and inspect outputs such as distance and angle.",
+        );
+        ui.add_space(8.0);
+        let mut clicked: Option<(&str, &str)> = None;
+        ui.horizontal_top(|ui| {
+            ui.vertical(|ui| {
+                ui.set_width(566.0);
+                let card_w = 276.0f32;
+                let img_h = 82.0f32;
+                egui::Grid::new("v230-filters-grid")
+                    .num_columns(2)
+                    .spacing([8.0, 6.0])
+                    .show(ui, |ui| {
+                        for (i, (node_type, label, _blurb)) in FILTER_NODE_TYPES.iter().enumerate()
+                        {
+                            let node_spec_val = node_spec(node_type);
+                            let first_out = node_spec_val
+                                .and_then(|s| s.outputs.first())
+                                .map(|o| o.name)
+                                .unwrap_or("out");
+                            let overrides = self
+                                .filters
+                                .params
+                                .get(*node_type)
+                                .cloned()
+                                .unwrap_or_default();
+                            let key = format!(
+                                "{}|{}|192|{}",
+                                node_type,
+                                first_out,
+                                serde_json::to_string(&overrides).unwrap_or_default()
+                            );
+                            let stale = self
+                                .filters
+                                .thumbs
+                                .get(*node_type)
+                                .map(|p| p.key != key)
+                                .unwrap_or(true);
+                            if stale {
+                                let name = format!("v230-filter-thumb-{node_type}");
+                                match Self::filter_preview_eval(
+                                    &ctx, node_type, first_out, &overrides, 192, &key, &name,
+                                ) {
+                                    Ok(preview) => {
+                                        self.filters.thumbs.insert(node_type.to_string(), preview);
+                                        self.filters.thumb_errors.remove(*node_type);
+                                    }
+                                    Err(e) => {
+                                        self.filters.thumb_errors.insert(node_type.to_string(), e);
+                                    }
+                                }
+                            }
+                            let selected = self.filters.selected == *node_type;
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(card_w, 102.0),
+                                egui::Layout::top_down(egui::Align::Min),
+                                |ui| {
+                                    egui::Frame::none()
+                                        .fill(if selected {
+                                            p.bg_accent_muted
+                                        } else {
+                                            p.bg_default
+                                        })
+                                        .stroke(egui::Stroke::new(
+                                            1.0_f32,
+                                            if selected {
+                                                p.border_accent_muted
+                                            } else {
+                                                p.border_default
+                                            },
+                                        ))
+                                        .rounding(egui::Rounding::same(primer::RADIUS_MEDIUM))
+                                        .inner_margin(egui::Margin::same(6.0))
+                                        .show(ui, |ui| {
+                                            ui.set_min_width(card_w - 12.0);
+                                            ui.set_max_width(card_w - 12.0);
+                                            ui.horizontal(|ui| {
+                                                let (rect, resp) = ui.allocate_exact_size(
+                                                    egui::vec2(img_h, img_h),
+                                                    egui::Sense::click(),
+                                                );
+                                                let rounding = egui::Rounding::same(5.0);
+                                                ui.painter().rect_filled(
+                                                    rect,
+                                                    rounding,
+                                                    p.canvas_bg,
+                                                );
+                                                if let Some(preview) =
+                                                    self.filters.thumbs.get(*node_type)
+                                                {
+                                                    let uv = egui::Rect::from_min_max(
+                                                        egui::Pos2::ZERO,
+                                                        egui::pos2(1.0, 1.0),
+                                                    );
+                                                    ui.painter().image(
+                                                        preview.texture.id(),
+                                                        rect.shrink(1.0),
+                                                        uv,
+                                                        egui::Color32::WHITE,
+                                                    );
+                                                } else if let Some(err) =
+                                                    self.filters.thumb_errors.get(*node_type)
+                                                {
+                                                    ui.painter().text(
+                                                        rect.center(),
+                                                        egui::Align2::CENTER_CENTER,
+                                                        "Preview error",
+                                                        egui::FontId::proportional(10.0),
+                                                        p.fg_danger,
+                                                    );
+                                                    let _ = err;
+                                                } else {
+                                                    ui.painter().text(
+                                                        rect.center(),
+                                                        egui::Align2::CENTER_CENTER,
+                                                        "Rendering...",
+                                                        egui::FontId::proportional(10.0),
+                                                        p.fg_muted,
+                                                    );
+                                                }
+                                                ui.painter().rect_stroke(
+                                                    rect,
+                                                    rounding,
+                                                    egui::Stroke::new(1.0_f32, p.border_muted),
+                                                );
+                                                if resp.clicked() {
+                                                    clicked = Some((node_type, first_out));
+                                                }
+                                                ui.add_space(6.0);
+                                                ui.vertical(|ui| {
+                                                    ui.set_width(card_w - 106.0);
+                                                    ui.label(
+                                                        RichText::new(*label)
+                                                            .font(primer::semibold_font(
+                                                                primer::TEXT_SM,
+                                                            ))
+                                                            .color(p.fg_default),
+                                                    );
+                                                    if let Some(preview) =
+                                                        self.filters.thumbs.get(*node_type)
+                                                    {
+                                                        primer::caption(
+                                                            ui,
+                                                            format!(
+                                                                "{:.2}..{:.2}  mean {:.2}",
+                                                                preview.min,
+                                                                preview.max,
+                                                                preview.mean
+                                                            ),
+                                                        );
+                                                    } else {
+                                                        primer::caption(ui, "preview pending");
+                                                    }
+                                                    primer::mono(ui, *node_type, p.fg_muted);
+                                                });
+                                            });
+                                        });
+                                },
+                            );
+                            if i % 2 == 1 {
+                                ui.end_row();
+                            }
+                        }
+                    });
+            });
+            ui.add_space(10.0);
+            ui.vertical(|ui| {
+                ui.set_width(ui.available_width());
+                if let Some((node_type, first_out)) = clicked {
+                    self.filters.selected = node_type.to_string();
+                    self.filters.output = first_out.to_string();
+                    self.filters.big = None;
+                    self.filters.big_error = None;
+                }
+                let selected = self.filters.selected.clone();
+                let Some(selected_spec) = node_spec(&selected) else {
+                    return;
+                };
+                let title = FILTER_NODE_TYPES
+                    .iter()
+                    .find(|(id, _, _)| *id == selected)
+                    .map(|(_, label, _)| *label)
+                    .unwrap_or(selected.as_str());
+                let overrides = self
+                    .filters
+                    .params
+                    .get(&selected)
+                    .cloned()
+                    .unwrap_or_default();
+                let output = if selected_spec
+                    .outputs
+                    .iter()
+                    .any(|o| o.name == self.filters.output)
+                {
+                    self.filters.output.clone()
+                } else {
+                    selected_spec
+                        .outputs
+                        .first()
+                        .map(|o| o.name)
+                        .unwrap_or("out")
+                        .to_string()
+                };
+                self.filters.output = output.clone();
+                let key = format!(
+                    "{}|{}|320|{}",
+                    selected,
+                    output,
+                    serde_json::to_string(&overrides).unwrap_or_default()
+                );
+                let stale = self
+                    .filters
+                    .big
+                    .as_ref()
+                    .map(|p| p.key != key)
+                    .unwrap_or(true);
+                if stale {
+                    let name = format!("v230-filter-big-{selected}-{output}");
+                    match Self::filter_preview_eval(
+                        &ctx, &selected, &output, &overrides, 320, &key, &name,
+                    ) {
+                        Ok(preview) => {
+                            self.filters.big = Some(preview);
+                            self.filters.big_error = None;
+                        }
+                        Err(e) => self.filters.big_error = Some(e),
+                    }
+                }
+                egui::Frame::none()
+                    .fill(p.bg_default)
+                    .stroke(egui::Stroke::new(1.0_f32, p.border_default))
+                    .rounding(egui::Rounding::same(primer::RADIUS_MEDIUM))
+                    .inner_margin(egui::Margin::same(8.0))
+                    .show(ui, |ui| {
+                        ui.horizontal_top(|ui| {
+                            let (rect, _) = ui.allocate_exact_size(
+                                egui::vec2(210.0, 210.0),
+                                egui::Sense::hover(),
+                            );
+                            let rounding = egui::Rounding::same(6.0);
+                            ui.painter().rect_filled(rect, rounding, p.canvas_bg);
+                            if let Some(preview) = &self.filters.big {
+                                let uv = egui::Rect::from_min_max(
+                                    egui::Pos2::ZERO,
+                                    egui::pos2(1.0, 1.0),
+                                );
+                                ui.painter().image(
+                                    preview.texture.id(),
+                                    rect.shrink(1.0),
+                                    uv,
+                                    egui::Color32::WHITE,
+                                );
+                            } else if self.filters.big_error.is_some() {
+                                ui.painter().text(
+                                    rect.center(),
+                                    egui::Align2::CENTER_CENTER,
+                                    "Preview error",
+                                    egui::FontId::proportional(12.0),
+                                    p.fg_danger,
+                                );
+                            }
+                            ui.painter().rect_stroke(
+                                rect,
+                                rounding,
+                                egui::Stroke::new(1.0_f32, p.border_muted),
+                            );
+                            ui.add_space(8.0);
+                            let detail_w = (ui.available_width() - 4.0).max(220.0);
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(detail_w, 210.0),
+                                egui::Layout::top_down(egui::Align::Min),
+                                |ui| {
+                                    ui.set_max_width(detail_w);
+                                    ui.horizontal(|ui| {
+                                        ui.label(
+                                            RichText::new(title)
+                                                .font(primer::semibold_font(primer::TEXT_MD))
+                                                .color(p.fg_default),
+                                        );
+                                        primer::mono(ui, selected.clone(), p.fg_muted);
+                                    });
+                                    if let Some(preview) = &self.filters.big {
+                                        primer::badge(
+                                            ui,
+                                            &format!(
+                                                "{:.2}..{:.2}  mean {:.2}",
+                                                preview.min, preview.max, preview.mean
+                                            ),
+                                            p.fg_muted,
+                                            p.bg_neutral_muted,
+                                        );
+                                    }
+                                    ui.add_space(2.0);
+                                    ui.label(
+                                        RichText::new(selected_spec.doc).small().color(p.fg_muted),
+                                    );
+                                    ui.add_space(2.0);
+                                    ui.horizontal_wrapped(|ui| {
+                                        primer::caption(ui, "OUTPUT");
+                                        for out in selected_spec.outputs {
+                                            let active = out.name == output;
+                                            if primer::tab(ui, active, out.name, "table-16")
+                                                .on_hover_text(out.doc)
+                                                .clicked()
+                                                && !active
+                                            {
+                                                self.filters.output = out.name.to_string();
+                                                self.filters.big = None;
+                                            }
+                                        }
+                                    });
+                                    ui.add_space(2.0);
+                                    egui::ScrollArea::vertical()
+                                        .id_salt("v230-filter-params-scroll")
+                                        .max_height(140.0)
+                                        .auto_shrink([false, true])
+                                        .show(ui, |ui| {
+                                            egui::Grid::new("v230-filter-params-grid")
+                                                .num_columns(4)
+                                                .spacing([8.0, 3.0])
+                                                .show(ui, |ui| {
+                                                    let mut changes: Vec<(String, Json)> =
+                                                        Vec::new();
+                                                    for pair in selected_spec.params.chunks(2) {
+                                                        for param in pair {
+                                                            ui.label(
+                                                                RichText::new(param.name)
+                                                                    .small()
+                                                                    .color(p.fg_muted),
+                                                            );
+                                                            if let Some(v) =
+                                                                Self::filter_param_control(
+                                                                    ui,
+                                                                    param,
+                                                                    overrides.get(param.name),
+                                                                )
+                                                            {
+                                                                changes.push((
+                                                                    param.name.to_string(),
+                                                                    v,
+                                                                ));
+                                                            }
+                                                        }
+                                                        if pair.len() == 1 {
+                                                            ui.label("");
+                                                            ui.label("");
+                                                        }
+                                                        ui.end_row();
+                                                    }
+                                                    if !changes.is_empty() {
+                                                        let entry = self
+                                                            .filters
+                                                            .params
+                                                            .entry(selected.clone())
+                                                            .or_default();
+                                                        for (k, v) in changes {
+                                                            entry.insert(k, v);
+                                                        }
+                                                        self.filters.big = None;
+                                                    }
+                                                });
+                                        });
+                                    if let Some(err) = &self.filters.big_error {
+                                        primer::caption(ui, format!("Preview error: {err}"));
+                                    }
+                                },
+                            );
+                        });
+                    });
+                primer::caption(
+                    ui,
+                    format!(
+                        "Selected {} · thumbnail 192 px · full preview 320 px · {} parameter(s)",
+                        selected,
+                        selected_spec.params.len()
+                    ),
+                );
+            });
+        });
+    }
+
+    fn run_mesh_bake(&mut self, ctx: &egui::Context) {
+        let started = std::time::Instant::now();
+        let mut path = PathBuf::from(self.meshao.obj_path.trim());
+        if !path.exists() {
+            let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../..")
+                .join(&path);
+            if repo.exists() {
+                path = repo;
+            }
+        }
+        let result: Result<(), String> = (|| {
+            let mesh = glaze_core::mesh_bake::load_obj(&path).map_err(|e| e.one_line())?;
+            let (ao, stats) = glaze_core::mesh_bake::bake_mesh_ao_with_stats(
+                &mesh,
+                self.meshao.samples.clamp(4, 256),
+                self.meshao.distance.max(0.001),
+                self.meshao.bias.max(0.0),
+                self.meshao.size.clamp(32, 1024),
+            )
+            .map_err(|e| e.one_line())?;
+            let ao_tex = Self::preview_texture_from_image(ctx, "v230-mesh-ao-map", &ao);
+            let s = ao.width.max(64);
+            let maps = MaterialMaps {
+                base_color: Image::new_rgba(s, s, [0.72, 0.72, 0.72, 1.0]),
+                height: Image::new_gray(s, s, 0.5),
+                normal: Image::new_rgba(s, s, [0.5, 0.5, 1.0, 1.0]),
+                roughness: Image::new_gray(s, s, 0.55),
+                metallic: Image::new_gray(s, s, 0.0),
+                ao: ao.clone(),
+                orm: Image::new_rgba(s, s, [1.0, 0.55, 0.0, 1.0]),
+            };
+            self.meshao.ao_image = Some(ao);
+            self.meshao.ao_texture = Some(ao_tex);
+            self.meshao.stats = Some(stats);
+            self.meshao.error = None;
+            match glaze_render::render_imported_mesh_preview(
+                &maps,
+                &mesh,
+                NormalConvention::OpenGl,
+                420,
+                420,
+            ) {
+                Ok(preview) => {
+                    let tex = Self::preview_texture_from_image(
+                        ctx,
+                        "v230-mesh-ao-viewport",
+                        &preview.image,
+                    );
+                    self.meshao.view_texture = Some(tex);
+                    self.meshao.view_error = None;
+                }
+                Err(e) => {
+                    self.meshao.view_texture = None;
+                    self.meshao.view_error = Some(e.one_line());
+                }
+            }
+            Ok(())
+        })();
+        self.meshao.bake_ms = started.elapsed().as_secs_f64() * 1000.0;
+        if let Err(e) = result {
+            self.meshao.error = Some(e);
+            self.meshao.stats = None;
+            self.meshao.ao_texture = None;
+            self.meshao.view_texture = None;
+        }
+    }
+
+    fn meshao_center_ui(&mut self, ui: &mut Ui) {
+        let p = primer::pal(ui);
+        let ctx = ui.ctx().clone();
+        if !self.meshao.auto_baked {
+            self.meshao.auto_baked = true;
+            self.run_mesh_bake(&ctx);
+        }
+        ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+            primer::paint_icon(ui.painter(), rect, "stack-16", p.fg_muted);
+            ui.add_space(2.0);
+            ui.label(
+                RichText::new("Mesh AO bake")
+                    .font(primer::semibold_font(primer::TEXT_MD))
+                    .color(p.fg_default),
+            );
+            primer::badge(ui, "OBJ + BVH rays", p.fg_accent, p.bg_accent_muted);
+            primer::badge(ui, "Height-field fast mode", p.fg_muted, p.bg_neutral_muted);
+            if let Some(stats) = &self.meshao.stats {
+                primer::badge(
+                    ui,
+                    &format!("{} verts / {} tris", stats.vertices, stats.triangles),
+                    p.fg_success,
+                    p.bg_success_muted,
+                );
+            }
+        });
+        ui.add_space(2.0);
+        primer::caption(
+            ui,
+            "Bakes real 3D mesh ambient occlusion into UV space with a BVH ray test. The mesh_ao node keeps mode=height_field as the default fast path; FBX is not supported (OBJ only).",
+        );
+        ui.add_space(6.0);
+        egui::Frame::none()
+            .fill(p.bg_default)
+            .stroke(egui::Stroke::new(1.0_f32, p.border_default))
+            .rounding(egui::Rounding::same(primer::RADIUS_MEDIUM))
+            .inner_margin(egui::Margin::same(8.0))
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    primer::caption(ui, "OBJ MESH");
+                    primer::text_edit(ui, &mut self.meshao.obj_path, "mesh.obj", 330.0)
+                        .on_hover_text(
+                        "Wavefront OBJ path with UVs; resolved relative to the working directory",
+                    );
+                    primer::caption(ui, "SAMPLES");
+                    ui.add(
+                        egui::DragValue::new(&mut self.meshao.samples)
+                            .range(4..=256)
+                            .speed(1),
+                    );
+                    primer::caption(ui, "DISTANCE");
+                    ui.add(
+                        egui::DragValue::new(&mut self.meshao.distance)
+                            .range(0.01..=100.0)
+                            .speed(0.01)
+                            .fixed_decimals(3),
+                    );
+                    primer::caption(ui, "BIAS");
+                    ui.add(
+                        egui::DragValue::new(&mut self.meshao.bias)
+                            .range(0.0..=1.0)
+                            .speed(0.001)
+                            .fixed_decimals(4),
+                    );
+                    if primer::primary_button(ui, "Bake", Some("sync-16")).clicked() {
+                        self.run_mesh_bake(&ctx);
+                    }
+                });
+                if let Some(err) = &self.meshao.error {
+                    ui.add_space(4.0);
+                    primer::notice(ui, primer::NoticeKind::Danger, err);
+                }
+            });
+        ui.add_space(8.0);
+        let stats = self.meshao.stats.clone();
+        let bake_ms = self.meshao.bake_ms;
+        ui.horizontal_top(|ui| {
+            ui.vertical(|ui| {
+                ui.set_width(310.0);
+                let (rect, _) = ui.allocate_exact_size(egui::vec2(300.0, 300.0), egui::Sense::hover());
+                let rounding = egui::Rounding::same(6.0);
+                ui.painter().rect_filled(rect, rounding, p.canvas_bg);
+                if let Some(tex) = &self.meshao.ao_texture {
+                    let uv = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
+                    ui.painter().image(tex.id(), rect.shrink(1.0), uv, egui::Color32::WHITE);
+                } else if let Some(err) = &self.meshao.error {
+                    ui.painter().text(
+                        rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        format!("Bake failed: {err}"),
+                        egui::FontId::proportional(11.0),
+                        p.fg_danger,
+                    );
+                }
+                ui.painter()
+                    .rect_stroke(rect, rounding, egui::Stroke::new(1.0_f32, p.border_muted));
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new("Baked AO map (UV space)")
+                        .font(primer::semibold_font(primer::TEXT_SM))
+                        .color(p.fg_default),
+                );
+                if let Some(stats) = &stats {
+                    primer::mono(
+                        ui,
+                        format!(
+                            "{} px · {} samples · distance {} · bias {}",
+                            stats.size, stats.samples, stats.distance, stats.bias
+                        ),
+                        p.fg_muted,
+                    );
+                    primer::caption(
+                        ui,
+                        format!(
+                            "Vertex AO min {:.3} · mean {:.3} · max {:.3} · {} occluded · {:.0} ms",
+                            stats.min_vertex_ao,
+                            stats.mean_vertex_ao,
+                            stats.max_vertex_ao,
+                            stats.occluded_vertices,
+                            bake_ms
+                        ),
+                    );
+                } else {
+                    primer::muted(ui, "Press Bake to evaluate the OBJ mesh.");
+                }
+            });
+            ui.add_space(12.0);
+            ui.vertical(|ui| {
+                ui.set_width(ui.available_width());
+                let side = 300.0f32.max((ui.available_width() - 8.0).min(420.0));
+                let (rect, _) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::hover());
+                let rounding = egui::Rounding::same(6.0);
+                ui.painter().rect_filled(rect, rounding, p.canvas_bg);
+                if let Some(tex) = &self.meshao.view_texture {
+                    let uv = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
+                    ui.painter().image(tex.id(), rect.shrink(1.0), uv, egui::Color32::WHITE);
+                } else if let Some(err) = &self.meshao.view_error {
+                    ui.painter().text(
+                        rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        format!("3D preview unavailable:\n{err}"),
+                        egui::FontId::proportional(11.0),
+                        p.fg_muted,
+                    );
+                } else {
+                    ui.painter().text(
+                        rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        "3D preview pending",
+                        egui::FontId::proportional(11.0),
+                        p.fg_muted,
+                    );
+                }
+                ui.painter()
+                    .rect_stroke(rect, rounding, egui::Stroke::new(1.0_f32, p.border_muted));
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new("Imported mesh in the 3D viewport")
+                        .font(primer::semibold_font(primer::TEXT_SM))
+                        .color(p.fg_default),
+                );
+                primer::caption(
+                    ui,
+                    "The OBJ is shaded with the baked AO map (wgpu offscreen pass, OpenGL normals). Use mode=mesh on the mesh_ao node to drive material maps from a bake.",
+                );
+                if let Some(err) = &self.meshao.view_error {
+                    primer::caption(ui, format!("3D preview note: {err}"));
+                }
+            });
+        });
+    }
+
     fn export_maps_panel_ui(&mut self, ui: &mut Ui) {
         let p = primer::pal(ui);
         ui.horizontal(|ui| {
@@ -9348,11 +10364,19 @@ impl GlazeApp {
     }
 
     fn start_queue_run(&mut self, ctx: &egui::Context) {
+        self.start_queue_run_mode(ctx, false);
+    }
+
+    fn start_queue_run_mode(&mut self, ctx: &egui::Context, drain: bool) {
         if self.queue.running {
             return;
         }
+        std::env::set_var(
+            "GLAZE_QUEUE_STALE_WORKER_TIMEOUT_MS",
+            self.queue.stale_timeout_ms.max(100).to_string(),
+        );
         let path = self.queue.queue_file.clone();
-        let resume = self.queue.resume;
+        let resume = drain || self.queue.resume;
         let workers = self.queue.workers.clamp(1, 8);
         let (tx, rx) = mpsc::channel::<QueueWorkerMsg>();
         let cancel = Arc::new(AtomicBool::new(false));
@@ -9368,7 +10392,11 @@ impl GlazeApp {
         self.queue.tiles_done = 0;
         self.queue.tiles_total = 0;
         self.queue.requeues = 0;
-        self.queue.message = format!("Running render queue with {workers} socket worker(s)...");
+        self.queue.message = if drain {
+            format!("Draining render queue with {workers} socket worker(s); workers stop when the queue is empty...")
+        } else {
+            format!("Running render queue with {workers} socket worker(s)...")
+        };
         for s in &mut self.queue.statuses {
             *s = "pending".to_string();
         }
@@ -9381,14 +10409,24 @@ impl GlazeApp {
                 repaint_progress.request_repaint();
             });
         std::thread::spawn(move || {
-            let result = glaze_core::queue_dist::run_queue_distributed_local(
-                &path,
-                None,
-                resume,
-                Some(cancel),
-                Some(progress),
-                workers,
-            )
+            let result = if drain {
+                glaze_core::queue_dist::drain_queue_distributed_local(
+                    &path,
+                    None,
+                    Some(progress),
+                    workers,
+                    &glaze_core::queue_dist::QueueSecurity::default(),
+                )
+            } else {
+                glaze_core::queue_dist::run_queue_distributed_local(
+                    &path,
+                    None,
+                    resume,
+                    Some(cancel),
+                    Some(progress),
+                    workers,
+                )
+            }
             .map_err(|e| e.one_line());
             let _ = tx.send(QueueWorkerMsg::Done(result));
             repaint.request_repaint();
@@ -9410,6 +10448,7 @@ impl GlazeApp {
             Load,
             Start,
             Stop,
+            Drain,
         }
         let mut act: Option<Act> = None;
         ui.horizontal(|ui| {
@@ -9424,6 +10463,12 @@ impl GlazeApp {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if primer::tiny_icon_button(ui, "x-16", "Close Render queue").clicked() {
                     self.show_queue_panel = false;
+                }
+                if primer::primary_button_enabled(ui, !self.queue.running, "Drain", Some("check-circle-16"))
+                    .on_hover_text("Finish every remaining job with resume, then stop the workers when the queue is empty")
+                    .clicked()
+                {
+                    act = Some(Act::Drain);
                 }
                 if primer::primary_button_enabled(ui, !self.queue.running, "Start", Some("play-16"))
                     .clicked()
@@ -9466,6 +10511,36 @@ impl GlazeApp {
             ui.add_enabled(
                 !self.queue.running,
                 egui::DragValue::new(&mut self.queue.workers).range(1..=8),
+            );
+            ui.label(RichText::new("Stale timeout ms").small().color(p.fg_muted));
+            ui.add_enabled(
+                !self.queue.running,
+                egui::DragValue::new(&mut self.queue.stale_timeout_ms)
+                    .range(100..=600_000)
+                    .speed(100),
+            )
+            .on_hover_text("Worker heartbeat timeout (GLAZE_QUEUE_STALE_WORKER_TIMEOUT_MS, default 5000 ms). A worker with no heartbeat is marked stale and its tiles are requeued.");
+        });
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            primer::badge(ui, "Priority -100..100", p.fg_accent, p.bg_accent_muted);
+            primer::badge(ui, "Heartbeat 1 s", p.fg_muted, p.bg_neutral_muted);
+            primer::badge(
+                ui,
+                &format!(
+                    "Stopped workers: {}",
+                    self.queue
+                        .summary
+                        .as_ref()
+                        .map(|s| s.workers.len())
+                        .unwrap_or(0)
+                ),
+                p.fg_muted,
+                p.bg_neutral_muted,
+            );
+            primer::caption(
+                ui,
+                format!("Stale timeout {} ms", self.queue.stale_timeout_ms),
             );
         });
         ui.add_space(4.0);
@@ -9535,15 +10610,15 @@ impl GlazeApp {
             .show(ui, |ui| {
                 egui::ScrollArea::vertical()
                     .id_salt("queue-jobs-scroll")
-                    .max_height(96.0)
+                    .max_height(184.0)
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
                         egui::Grid::new("queue-jobs-grid")
-                            .num_columns(5)
+                            .num_columns(6)
                             .striped(true)
                             .spacing([14.0, 6.0])
                             .show(ui, |ui| {
-                                for h in ["ID", "Document", "Size", "Target", "Status"] {
+                                for h in ["ID", "Document", "Size", "Target", "Prio", "Status"] {
                                     ui.label(
                                         RichText::new(h)
                                             .font(primer::semibold_font(primer::TEXT_XS))
@@ -9583,6 +10658,22 @@ impl GlazeApp {
                                         RichText::new(format!("{} · {}", job.target, job.format))
                                             .small()
                                             .color(p.fg_muted),
+                                    );
+                                    ui.label(
+                                        RichText::new(if job.priority > 0 {
+                                            format!("+{}", job.priority)
+                                        } else {
+                                            job.priority.to_string()
+                                        })
+                                        .small()
+                                        .monospace()
+                                        .color(
+                                            if job.priority != 0 {
+                                                p.fg_accent
+                                            } else {
+                                                p.fg_muted
+                                            },
+                                        ),
                                     );
                                     let (fg, bg) = match status.as_str() {
                                         "ok" => (p.fg_success, p.bg_success_muted),
@@ -9663,9 +10754,15 @@ impl GlazeApp {
             primer::muted(ui, "No run yet. Press Start to run the queue headlessly.");
         }
         ui.add_space(6.0);
+        primer::notice(
+            ui,
+            primer::NoticeKind::Info,
+            "Not encrypted at rest: queue files, state files, job inputs and rendered outputs are stored as plain files on disk. Secrets and TLS protect network traffic only.",
+        );
+        ui.add_space(4.0);
         primer::caption(
             ui,
-            "CLI: glaze queue run <file> [--resume] [--progress] [--workers N]  ·  glaze queue worker --coordinator ADDR  ·  MCP: glaze_queue_run, glaze_queue_status",
+            "CLI: glaze queue run|drain <file> [--workers N] [--stale-timeout-ms MS]  ·  glaze queue worker --coordinator ADDR  ·  MCP: glaze_queue_run, glaze_queue_drain, glaze_queue_status",
         );
         match act {
             Some(Act::Load) => {
@@ -9676,6 +10773,7 @@ impl GlazeApp {
                 }
             }
             Some(Act::Start) => self.start_queue_run(ui.ctx()),
+            Some(Act::Drain) => self.start_queue_run_mode(ui.ctx(), true),
             Some(Act::Stop) => self.stop_queue_run(),
             None => {}
         }
@@ -10047,51 +11145,56 @@ impl eframe::App for GlazeApp {
                 }
             });
 
-        egui::SidePanel::right("inspector-panel")
-            .resizable(false)
-            .exact_width(336.0)
-            .frame(
-                egui::Frame::none()
-                    .fill(p.bg_default)
-                    .inner_margin(egui::Margin::symmetric(12.0, 10.0)),
-            )
-            .show(ctx, |ui| {
-                let selected_type = self
-                    .editor
-                    .selected()
-                    .and_then(|id| self.editor.project().node(id))
-                    .map(|node| node.node_type.clone());
-                let shape_curve_selected = selected_type.as_deref() == Some("shape_curve");
-                let channel_selected = selected_type.as_deref() == Some("channel");
-                let node_first = shape_curve_selected
-                    || channel_selected
-                    || self.show_volume_panel
-                    || self.options.view == AppView::Iterate;
-                let skip_channels = self.show_volume_panel || self.options.view == AppView::Iterate;
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        if !skip_channels {
-                            self.channels_panel_ui(ui);
-                            ui.add_space(8.0);
-                            primer::thin_rule(ui);
-                            ui.add_space(8.0);
-                        }
-                        if node_first {
-                            self.inspector_ui(ui);
-                            ui.add_space(8.0);
-                            primer::thin_rule(ui);
-                            ui.add_space(8.0);
-                            self.preview_ui(ui);
-                        } else {
-                            self.preview_ui(ui);
-                            ui.add_space(8.0);
-                            primer::thin_rule(ui);
-                            ui.add_space(8.0);
-                            self.inspector_ui(ui);
-                        }
-                    });
-            });
+        let hide_right_panel = matches!(self.options.view, AppView::Filters | AppView::MeshAo)
+            && (self.show_filters_center || self.show_meshao_center);
+        if !hide_right_panel {
+            egui::SidePanel::right("inspector-panel")
+                .resizable(false)
+                .exact_width(336.0)
+                .frame(
+                    egui::Frame::none()
+                        .fill(p.bg_default)
+                        .inner_margin(egui::Margin::symmetric(12.0, 10.0)),
+                )
+                .show(ctx, |ui| {
+                    let selected_type = self
+                        .editor
+                        .selected()
+                        .and_then(|id| self.editor.project().node(id))
+                        .map(|node| node.node_type.clone());
+                    let shape_curve_selected = selected_type.as_deref() == Some("shape_curve");
+                    let channel_selected = selected_type.as_deref() == Some("channel");
+                    let node_first = shape_curve_selected
+                        || channel_selected
+                        || self.show_volume_panel
+                        || self.options.view == AppView::Iterate;
+                    let skip_channels =
+                        self.show_volume_panel || self.options.view == AppView::Iterate;
+                    egui::ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            if !skip_channels {
+                                self.channels_panel_ui(ui);
+                                ui.add_space(8.0);
+                                primer::thin_rule(ui);
+                                ui.add_space(8.0);
+                            }
+                            if node_first {
+                                self.inspector_ui(ui);
+                                ui.add_space(8.0);
+                                primer::thin_rule(ui);
+                                ui.add_space(8.0);
+                                self.preview_ui(ui);
+                            } else {
+                                self.preview_ui(ui);
+                                ui.add_space(8.0);
+                                primer::thin_rule(ui);
+                                ui.add_space(8.0);
+                                self.inspector_ui(ui);
+                            }
+                        });
+                });
+        }
 
         let group_stack = self.editor.group_view_stack().to_vec();
         let group_names: Vec<String> = group_stack
@@ -10118,7 +11221,9 @@ impl eframe::App for GlazeApp {
                                 ui,
                                 !self.show_3d_center
                                     && !self.show_curves_center
-                                    && !self.show_script_center,
+                                    && !self.show_script_center
+                                    && !self.show_filters_center
+                                    && !self.show_meshao_center,
                                 "Graph",
                                 "workflow-16",
                             )
@@ -10129,6 +11234,8 @@ impl eframe::App for GlazeApp {
                                 self.show_curves_center = false;
                                 self.show_script_center = false;
                                 self.show_volume_panel = false;
+                                self.show_filters_center = false;
+                                self.show_meshao_center = false;
                             }
                             if primer::tab(
                                 ui,
@@ -10143,6 +11250,8 @@ impl eframe::App for GlazeApp {
                                 self.show_curves_center = false;
                                 self.show_script_center = false;
                                 self.show_volume_panel = false;
+                                self.show_filters_center = false;
+                                self.show_meshao_center = false;
                             }
                             if primer::tab(ui, self.show_script_center, "Script", "pencil-16")
                                 .clicked()
@@ -10152,6 +11261,8 @@ impl eframe::App for GlazeApp {
                                 self.show_curves_center = false;
                                 self.show_script_center = true;
                                 self.show_volume_panel = false;
+                                self.show_filters_center = false;
+                                self.show_meshao_center = false;
                             }
                             if primer::tab(ui, self.show_timeline, "Timeline", "play-16").clicked()
                             {
@@ -10160,6 +11271,8 @@ impl eframe::App for GlazeApp {
                                 self.show_curves_center = false;
                                 self.show_script_center = false;
                                 self.show_volume_panel = false;
+                                self.show_filters_center = false;
+                                self.show_meshao_center = false;
                                 let has_anim = self.editor.project().animation.is_some();
                                 if !has_anim {
                                     self.seed_demo_animation();
@@ -10174,6 +11287,8 @@ impl eframe::App for GlazeApp {
                                 self.show_curves_center = true;
                                 self.show_script_center = false;
                                 self.show_volume_panel = false;
+                                self.show_filters_center = false;
+                                self.show_meshao_center = false;
                             }
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
@@ -10184,6 +11299,10 @@ impl eframe::App for GlazeApp {
                                         primer::caption(ui, "Drag curve points - live preview");
                                     } else if self.show_script_center {
                                         primer::caption(ui, "Scripting - live preview");
+                                    } else if self.show_filters_center {
+                                        primer::caption(ui, "Designer filters - live preview");
+                                    } else if self.show_meshao_center {
+                                        primer::caption(ui, "Imported mesh - baked AO");
                                     } else if self.show_3d_center {
                                         primer::caption(ui, "Displaced mesh - drag light");
                                     } else {
@@ -10193,6 +11312,24 @@ impl eframe::App for GlazeApp {
                             );
                         });
                     });
+                if self.show_filters_center {
+                    egui::Frame::none()
+                        .fill(p.canvas_bg)
+                        .inner_margin(egui::Margin::same(12.0))
+                        .show(ui, |ui| {
+                            self.filters_center_ui(ui);
+                        });
+                    return;
+                }
+                if self.show_meshao_center {
+                    egui::Frame::none()
+                        .fill(p.canvas_bg)
+                        .inner_margin(egui::Margin::same(12.0))
+                        .show(ui, |ui| {
+                            self.meshao_center_ui(ui);
+                        });
+                    return;
+                }
                 if self.show_script_center {
                     egui::Frame::none()
                         .fill(p.canvas_bg)
@@ -10355,10 +11492,10 @@ impl eframe::App for GlazeApp {
             egui::Window::new("Render queue")
                 .title_bar(false)
                 .frame(primer::dialog_frame(ctx))
-                .default_pos(egui::pos2(500.0, 112.0))
-                .default_size(egui::vec2(640.0, 560.0))
-                .min_width(520.0)
-                .max_height(700.0)
+                .default_pos(egui::pos2(470.0, 104.0))
+                .default_size(egui::vec2(720.0, 742.0))
+                .min_width(560.0)
+                .max_height(790.0)
                 .vscroll(true)
                 .resizable(true)
                 .show(ctx, |ui| {
@@ -10694,6 +11831,11 @@ mod tests {
         assert_eq!(AppView::parse("shape"), Some(AppView::Shape));
         assert_eq!(AppView::parse("curves"), Some(AppView::Curves));
         assert_eq!(AppView::parse("presets"), Some(AppView::Presets));
+        assert_eq!(AppView::parse("filters"), Some(AppView::Filters));
+        assert_eq!(AppView::parse("meshao"), Some(AppView::MeshAo));
+        assert_eq!(AppView::parse("mesh-ao"), Some(AppView::MeshAo));
+        assert_eq!(AppView::Filters.as_str(), "filters");
+        assert_eq!(AppView::MeshAo.as_str(), "meshao");
         assert_eq!(AppView::parse("nope"), None);
     }
 

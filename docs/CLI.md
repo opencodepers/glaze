@@ -770,3 +770,12 @@ glaze queue cert --out DIR [--host NAME]
 ### Editor views (v2.2.0)
 
 `glaze-app --view script` opens the **Scripting** panel for a `pixel_script` node (script editor, API reference, valid/error state and linked errors). `--view volume` opens the **Volume** panel with the volumetric and mesh AO node list and the 3D viewport preview of `examples/materials/v220_volumetric.glaze`. `--view iterate` opens `examples/materials/v220_scripted_cells.glaze`, selects `graph_iterate` and shows the embedded subgraph text editor in the inspector. All three use Primer tokens in light and dark, Octicon SVGs only, and fit their key content above the fold at 1440x900.
+
+## v2.3.0 commands
+
+- `glaze mesh-ao <mesh.obj> --out <ao.png> [--samples 64] [--distance 0.5] [--bias 0.001] [--size 512] [--json]` — parse a Wavefront OBJ, build a BVH, trace hemisphere rays per vertex and write a UV-space AO PNG plus bake statistics. FBX is not supported.
+- `glaze preset <file.glaze> --preset unity|unreal|gltf --out DIR [--size N] [--name NAME] [--mesh sphere|plane|cube] [--displacement 0.08] [--density 48] [--no-mesh] [--json]` — now writes engine-specific naming and packing, a `preset.json` manifest and, unless `--no-mesh` is passed, the displaced `<Name>.obj` + `<Name>.mtl` next to the maps.
+- `glaze queue run <jobs.json> [--stale-timeout-ms MS]` — jobs now accept `priority` (-100..100, default 0), scheduled highest first; workers send heartbeats and stale workers are requeued after the timeout (`GLAZE_QUEUE_STALE_WORKER_TIMEOUT_MS`, default 5000 ms).
+- `glaze queue drain <jobs.json> [--state FILE] [--workers N] [--stale-timeout-ms MS] [--json]` — finish all remaining jobs, reuse intact ok jobs, write state and stop workers when empty.
+- `glaze queue status` prints a job's priority when it is not 0.
+- `glaze nodes --markdown` now emits 120 nodes; `glaze mcp-docs` emits 74 tools.

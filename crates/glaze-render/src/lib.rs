@@ -21,12 +21,14 @@ use glaze_core::image::Image;
 use std::sync::mpsc;
 
 pub mod compute;
+pub mod imported;
 pub mod mesh;
 pub mod p3d;
 pub use compute::{
     evaluate_project, gpu_unsupported_reason, shader_source, DeviceEvaluation, EvaluationBackend,
     GPU_MAX_RESOLUTION, GPU_NODE_TYPES,
 };
+pub use imported::{render_imported_mesh_preview, write_imported_mesh_preview_png};
 pub use mesh::{
     build_displaced_mesh, export_mesh_gltf, export_mesh_obj, MeshData, MeshExportReport,
 };

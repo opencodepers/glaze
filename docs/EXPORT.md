@@ -377,3 +377,15 @@ resolution; it is a preview, not an extra export.
 graph branch and apply it to another project from the editor **Presets** panel or
 `glaze reuse`. They are separate from export presets (`glaze preset`, Unity/Unreal/glTF
 layouts) and from preset packs. See [REUSE.md](REUSE.md).
+
+## v2.3.0 engine presets and displaced mesh
+
+`glaze preset` and MCP `glaze_export_preset` write real per-engine layouts and `preset.json` (fields `engine`, `normal_flips_green`, `packing`, `files`, optional `mesh`):
+
+| Preset | Maps | Normal convention | Packing |
+| --- | --- | --- | --- |
+| Unreal | `T_<Name>_BC.png` (sRGB), `T_<Name>_N.png`, `T_<Name>_ORM.png` | DirectX, green flipped | ORM: R=AO, G=roughness, B=metallic |
+| Unity | `T_<Name>_BaseColor.png` (sRGB), `T_<Name>_Normal.png`, `T_<Name>_MetallicSmoothness.png` (RGBA), `T_<Name>_AO.png` | OpenGL | MetallicSmoothness: R=metallic, G=AO, B=detail 0.5, A=1-roughness (URP R/A and HDRP MaskMap) |
+| glTF | `<name>_baseColor.png` (sRGB), `<name>_normal.png`, `<name>_orm.png` | OpenGL | ORM: R=occlusion, G=roughness, B=metallic |
+
+By default each preset also exports the displaced mesh as OBJ + MTL next to the maps through `export_mesh_obj` and records it in `preset.json` via `attach_preset_mesh` (`--no-mesh` or MCP `mesh=false` skips it; `--mesh sphere|plane|cube`, `--displacement`, `--density` control the mesh). The editor Export dialog shows the file list, green-flip note, manifest and displaced-mesh toggle. Presets still do not create engine material assets or shaders; Unreal/Unity/glTF outputs are file layouts and manifest fields validated by tests and parsers, not opened inside the engines here.

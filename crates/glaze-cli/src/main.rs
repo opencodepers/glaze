@@ -107,6 +107,8 @@ enum Command {
     Preview3d(Preview3dArgs),
     /// Export a displaced 3D mesh (OBJ + MTL or glTF 2.0) with its PBR material and textures
     Mesh(MeshArgs),
+    /// Bake real 3D mesh ambient occlusion from a Wavefront OBJ with a BVH ray test
+    MeshAo(MeshAoArgs),
     /// Render a keyframed timeline animation to a PNG sequence, MP4 and looping GIF, or play frames in 3D
     Animate(AnimateArgs),
     /// Check that all PBR maps tile seamlessly across their edges
@@ -825,6 +827,26 @@ enum QueueCommand {
         /// TLS server name checked against the coordinator certificate
         #[arg(long)]
         tls_server_name: Option<String>,
+        /// Stale-worker heartbeat timeout in milliseconds (default: GLAZE_QUEUE_STALE_WORKER_TIMEOUT_MS or 5000)
+        #[arg(long)]
+        stale_timeout_ms: Option<u64>,
+    },
+    /// Finish the remaining jobs in a queue and stop workers when the queue is empty
+    Drain {
+        /// Queue file (.json)
+        file: PathBuf,
+        /// State file path (default: <queue stem>.state.json next to the queue file)
+        #[arg(long)]
+        state: Option<PathBuf>,
+        /// Run local worker threads over loopback sockets (omitted runs sequentially)
+        #[arg(long)]
+        workers: Option<usize>,
+        /// Stale-worker heartbeat timeout in milliseconds
+        #[arg(long)]
+        stale_timeout_ms: Option<u64>,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
     },
     /// Join a distributed queue coordinator as a worker over a TCP socket
     Worker {
@@ -1121,6 +1143,42 @@ struct PresetArgs {
     /// Material name used for file names (default: project name)
     #[arg(long)]
     name: Option<String>,
+    /// Skip writing the displaced mesh OBJ next to the maps
+    #[arg(long)]
+    no_mesh: bool,
+    /// Mesh for the displaced OBJ: sphere, plane or cube
+    #[arg(long, default_value = "sphere")]
+    mesh: String,
+    /// Displacement strength of the exported OBJ mesh
+    #[arg(long, default_value_t = 0.08)]
+    displacement: f32,
+    /// Mesh density (segments per side) of the exported OBJ
+    #[arg(long, default_value_t = 48)]
+    density: u32,
+    /// Print JSON
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Args)]
+struct MeshAoArgs {
+    /// Wavefront OBJ mesh with UVs
+    mesh: PathBuf,
+    /// Output AO PNG path
+    #[arg(long)]
+    out: PathBuf,
+    /// Hemisphere ray samples per vertex (4..=256)
+    #[arg(long, default_value_t = 64)]
+    samples: u32,
+    /// Maximum ray distance in mesh units
+    #[arg(long, default_value_t = 0.5)]
+    distance: f32,
+    /// Ray start bias in mesh units
+    #[arg(long, default_value_t = 0.001)]
+    bias: f32,
+    /// Output AO map size in pixels (32..=2048)
+    #[arg(long, default_value_t = 512)]
+    size: usize,
     /// Print JSON
     #[arg(long)]
     json: bool,
@@ -1309,6 +1367,7 @@ fn run(command: Command) -> Result<i32> {
         Command::Reuse(args) => cmd_reuse(args),
         Command::Preview3d(args) => cmd_preview3d(args),
         Command::Mesh(args) => cmd_mesh(args),
+        Command::MeshAo(args) => cmd_mesh_ao(args),
         Command::Animate(args) => cmd_animate(args),
         Command::TileCheck(args) => cmd_tile_check(args),
         Command::Library(args) => cmd_library(args),
@@ -3932,7 +3991,15 @@ fn cmd_queue(args: QueueArgs) -> Result<i32> {
             tls_key,
             tls_ca,
             tls_server_name,
+            stale_timeout_ms,
         } => {
+            let prev_stale = if let Some(ms) = stale_timeout_ms {
+                let prev = std::env::var("GLAZE_QUEUE_STALE_WORKER_TIMEOUT_MS").ok();
+                std::env::set_var("GLAZE_QUEUE_STALE_WORKER_TIMEOUT_MS", ms.to_string());
+                Some(prev)
+            } else {
+                None
+            };
             let secret = secret.or_else(|| std::env::var("GLAZE_QUEUE_SECRET").ok());
             let tls_server_name =
                 tls_server_name.or_else(|| std::env::var("GLAZE_QUEUE_TLS_SERVER_NAME").ok());
@@ -4067,6 +4134,12 @@ fn cmd_queue(args: QueueArgs) -> Result<i32> {
                     result?
                 }
             };
+            if let Some(prev) = prev_stale {
+                match prev {
+                    Some(v) => std::env::set_var("GLAZE_QUEUE_STALE_WORKER_TIMEOUT_MS", v),
+                    None => std::env::remove_var("GLAZE_QUEUE_STALE_WORKER_TIMEOUT_MS"),
+                }
+            }
             if json {
                 println!("{}", serde_json::to_string_pretty(&summary).unwrap());
                 return Ok(summary.exit_code());
@@ -4117,6 +4190,65 @@ fn cmd_queue(args: QueueArgs) -> Result<i32> {
                 );
             }
             println!("State: {}", summary.state_file);
+            Ok(summary.exit_code())
+        }
+        QueueCommand::Drain {
+            file,
+            state,
+            workers,
+            stale_timeout_ms,
+            json,
+        } => {
+            let prev_stale = if let Some(ms) = stale_timeout_ms {
+                let prev = std::env::var("GLAZE_QUEUE_STALE_WORKER_TIMEOUT_MS").ok();
+                std::env::set_var("GLAZE_QUEUE_STALE_WORKER_TIMEOUT_MS", ms.to_string());
+                Some(prev)
+            } else {
+                None
+            };
+            let result = match workers {
+                Some(n) => glaze_core::queue_dist::drain_queue_distributed_local(
+                    &file,
+                    state.as_deref(),
+                    None,
+                    n,
+                    &glaze_core::queue_dist::QueueSecurity::default(),
+                ),
+                None => glaze_core::queue::drain_queue_file(&file, state.as_deref(), None),
+            };
+            if let Some(prev) = prev_stale {
+                match prev {
+                    Some(v) => std::env::set_var("GLAZE_QUEUE_STALE_WORKER_TIMEOUT_MS", v),
+                    None => std::env::remove_var("GLAZE_QUEUE_STALE_WORKER_TIMEOUT_MS"),
+                }
+            }
+            let summary = result?;
+            if json {
+                let mut value = serde_json::to_value(&summary).unwrap_or(serde_json::Value::Null);
+                if let Some(obj) = value.as_object_mut() {
+                    obj.insert("drained".to_string(), serde_json::json!(true));
+                    obj.insert(
+                        "exit_code".to_string(),
+                        serde_json::json!(summary.exit_code()),
+                    );
+                    obj.insert(
+                        "workers_stopped".to_string(),
+                        serde_json::json!(summary.workers.len()),
+                    );
+                }
+                println!("{}", serde_json::to_string_pretty(&value).unwrap());
+                return Ok(summary.exit_code());
+            }
+            println!(
+                "Queue drained: {} ok, {} failed, {} cancelled, {} pending, {} total; {} worker(s) stopped; state {}.",
+                summary.ok,
+                summary.failed,
+                summary.cancelled,
+                summary.pending,
+                summary.total_jobs,
+                summary.workers.len(),
+                summary.state_file
+            );
             Ok(summary.exit_code())
         }
         QueueCommand::Worker {
@@ -4181,8 +4313,18 @@ fn cmd_queue(args: QueueArgs) -> Result<i32> {
             );
             for job in &status.jobs {
                 println!(
-                    "  [{}] {}: {} {} at {} px -> {}",
-                    job.status, job.id, job.target, job.format, job.size, job.out
+                    "  [{}] {}: {} {} at {} px{} -> {}",
+                    job.status,
+                    job.id,
+                    job.target,
+                    job.format,
+                    job.size,
+                    if job.priority != 0 {
+                        format!(" priority {}", job.priority)
+                    } else {
+                        String::new()
+                    },
+                    job.out
                 );
             }
             Ok(0)
@@ -5135,7 +5277,40 @@ fn cmd_preset(args: PresetArgs) -> Result<i32> {
     let t_eval = t0.elapsed();
     let name = args.name.clone().unwrap_or_else(|| project.name.clone());
     let t1 = Instant::now();
-    let report = export::export_preset(&ev.material, &name, preset, &args.out)?;
+    let mut report = export::export_preset(&ev.material, &name, preset, &args.out)?;
+    if !args.no_mesh {
+        let mesh_kind = PreviewMesh::parse(&args.mesh).ok_or_else(|| {
+            GlazeError::usage(format!(
+                "unknown mesh '{}': use sphere, plane or cube",
+                args.mesh
+            ))
+        })?;
+        let settings = Preview3dSettings {
+            mesh: mesh_kind,
+            environment: PreviewEnvironment::Studio,
+            light_yaw: -35.0,
+            light_pitch: 40.0,
+            displacement_strength: args.displacement,
+            displacement_midlevel: 0.5,
+            mesh_density: args.density,
+        };
+        let mesh_report = export_mesh_obj(
+            &ev.material,
+            preset.normal_convention(),
+            settings,
+            &args.out,
+            &name,
+        )?;
+        let info = export::PresetMeshInfo {
+            obj: mesh_report.files.first().cloned().unwrap_or_default(),
+            mtl: mesh_report.files.get(1).cloned().unwrap_or_default(),
+            vertices: mesh_report.vertices,
+            triangles: mesh_report.triangles,
+            displaced: mesh_report.displaced,
+            files: mesh_report.files,
+        };
+        export::attach_preset_mesh(&mut report, &args.out, info)?;
+    }
     let t_export = t1.elapsed();
     if args.json {
         let out = serde_json::json!({
@@ -5166,7 +5341,60 @@ fn cmd_preset(args: PresetArgs) -> Result<i32> {
         );
     }
     println!("  preset.json");
+    if let Some(mesh) = &report.mesh {
+        println!(
+            "  {} (+ {}, {} vertices, {} triangles)",
+            mesh.obj, mesh.mtl, mesh.vertices, mesh.triangles
+        );
+    }
     println!("  {}", report.notes);
+    Ok(0)
+}
+
+fn cmd_mesh_ao(args: MeshAoArgs) -> Result<i32> {
+    let t0 = Instant::now();
+    let mesh = glaze_core::mesh_bake::load_obj(&args.mesh)?;
+    let (image, stats) = glaze_core::mesh_bake::bake_mesh_ao_with_stats(
+        &mesh,
+        args.samples,
+        args.distance,
+        args.bias,
+        args.size,
+    )?;
+    let bytes = export::encode_png(&image, 8, false)?;
+    export::write_bytes(&args.out, &bytes)?;
+    let elapsed = t0.elapsed().as_secs_f64();
+    if args.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "mesh": args.mesh.display().to_string(),
+                "out": args.out.display().to_string(),
+                "seconds": elapsed,
+                "bytes": bytes.len(),
+                "stats": stats
+            }))
+            .unwrap()
+        );
+        return Ok(0);
+    }
+    println!(
+        "Baked mesh AO for '{}' -> {} in {:.3}s ({} vertices, {} triangles, {} samples, distance {}, bias {}, {}x{}).",
+        args.mesh.display(),
+        args.out.display(),
+        elapsed,
+        stats.vertices,
+        stats.triangles,
+        stats.samples,
+        stats.distance,
+        stats.bias,
+        stats.size,
+        stats.size
+    );
+    println!(
+        "  vertex AO: min {:.3}, mean {:.3}, max {:.3}; {} occluded vertices",
+        stats.min_vertex_ao, stats.mean_vertex_ao, stats.max_vertex_ao, stats.occluded_vertices
+    );
     Ok(0)
 }
 

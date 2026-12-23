@@ -1,0 +1,102 @@
+{
+  "format": "glaze",
+  "version": 1,
+  "name": "Node demo: mesh_ao",
+  "description": "Showcase project for the mesh_ao node: real 3D OBJ ambient occlusion with a BVH ray test, wired into the material AO input.",
+  "resolution": 512,
+  "seed": 11,
+  "nodes": [
+    {
+      "id": "node",
+      "type": "mesh_ao",
+      "params": {
+        "mode": "mesh",
+        "mesh_path": "examples/meshes/v230_notched_block.obj",
+        "samples": 64,
+        "distance": 0.5,
+        "bias": 0.001,
+        "radius": 12.0,
+        "strength": 1.0,
+        "depth": 1.5,
+        "steps": 8
+      }
+    },
+    {
+      "id": "rough",
+      "type": "uniform",
+      "params": {
+        "value": 0.55
+      }
+    },
+    {
+      "id": "metal",
+      "type": "uniform",
+      "params": {
+        "value": 0.0
+      }
+    },
+    {
+      "id": "height",
+      "type": "tiles",
+      "params": {
+        "rows": 4,
+        "cols": 4,
+        "gap": 0.03,
+        "bevel": 0.08
+      }
+    },
+    {
+      "id": "ramp",
+      "type": "color_ramp",
+      "params": {
+        "stops": "0:#1a1c22;0.5:#8d98a8;1:#f2ead8",
+        "mode": "smooth"
+      }
+    },
+    {
+      "id": "material",
+      "type": "material",
+      "params": {
+        "normal_strength": 5.0
+      }
+    }
+  ],
+  "connections": [
+    {
+      "from_node": "height",
+      "from_port": "out",
+      "to_node": "ramp",
+      "to_port": "in"
+    },
+    {
+      "from_node": "ramp",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "base_color"
+    },
+    {
+      "from_node": "height",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "height"
+    },
+    {
+      "from_node": "node",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "ao"
+    },
+    {
+      "from_node": "rough",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "roughness"
+    },
+    {
+      "from_node": "metal",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "metallic"
+    }
+  ]
+}

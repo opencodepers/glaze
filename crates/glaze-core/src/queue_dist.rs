@@ -104,6 +104,8 @@ enum WorkerMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         secret: Option<String>,
     },
+    /// Periodic liveness signal sent while the worker is idle or rendering a tile.
+    Heartbeat { worker_id: String },
     Result {
         task_id: u64,
         job_index: usize,
@@ -436,6 +438,8 @@ pub fn run_worker_stream(
     worker_id: &str,
     drop_after_tasks: Option<usize>,
 ) -> Result<()> {
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(100)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
     run_worker_transport(Transport::plain(stream), worker_id, drop_after_tasks, None)
 }
 
@@ -451,10 +455,18 @@ fn run_worker_transport(
             secret: secret.map(str::to_string),
         })
         .map_err(|e| GlazeError::io(format!("cannot register worker: {e}")))?;
-    let welcome: CoordMsg = transport
-        .read()
-        .map_err(|e| GlazeError::io(format!("cannot read welcome: {e}")))?
-        .ok_or_else(|| GlazeError::io("coordinator closed the socket before welcome"))?;
+    let welcome: CoordMsg = loop {
+        match transport.read() {
+            Ok(Some(m)) => break m,
+            Ok(None) => {
+                return Err(GlazeError::io(
+                    "coordinator closed the socket before welcome",
+                ))
+            }
+            Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => continue,
+            Err(e) => return Err(GlazeError::io(format!("cannot read welcome: {e}"))),
+        }
+    };
     match welcome {
         CoordMsg::Welcome { .. } => {}
         CoordMsg::Refused { reason } => {
@@ -469,16 +481,37 @@ fn run_worker_transport(
     // Cache the last evaluated job so all four tiles of one job share one
     // evaluation in this worker.
     let mut cached: Option<(String, u32, Evaluation)> = None;
+    let heartbeat_every = Duration::from_millis(150);
+    let mut last_heartbeat = Instant::now();
+    let send_heartbeat = |transport: &mut Transport| -> bool {
+        transport
+            .send(&WorkerMsg::Heartbeat {
+                worker_id: worker_id.to_string(),
+            })
+            .is_ok()
+    };
     loop {
-        let msg: CoordMsg = match transport.read() {
-            Ok(Some(m)) => m,
-            Ok(None) => return Ok(()),
-            Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => continue,
-            Err(e) => {
-                return Err(GlazeError::io(format!(
-                    "worker '{}' lost coordinator: {e}",
-                    worker_id
-                )))
+        // Wait for the next command. Send heartbeats while idle so the
+        // coordinator can distinguish a slow worker from a dead one.
+        let msg: CoordMsg = loop {
+            match transport.read() {
+                Ok(Some(m)) => break m,
+                Ok(None) => return Ok(()),
+                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                    if last_heartbeat.elapsed() >= heartbeat_every {
+                        if !send_heartbeat(&mut transport) {
+                            return Ok(());
+                        }
+                        last_heartbeat = Instant::now();
+                    }
+                    continue;
+                }
+                Err(e) => {
+                    return Err(GlazeError::io(format!(
+                        "worker '{}' lost coordinator: {e}",
+                        worker_id
+                    )))
+                }
             }
         };
         match msg {
@@ -496,26 +529,53 @@ fn run_worker_transport(
                     // Simulate a crashed worker: close the socket without a result.
                     return Ok(());
                 }
-                let size = task.size as usize;
-                let result = (|| -> Result<BTreeMap<String, String>> {
-                    let hit = cached.as_ref().is_some_and(|(json, sz, _)| {
-                        json == &task.document_json && *sz == task.size
-                    });
-                    if !hit {
-                        let project = parse_project_str(&task.document_json).map_err(|e| {
-                            GlazeError::validation(format!(
-                                "worker '{}': invalid project for job '{}': {}",
-                                worker_id,
-                                task.job_id,
-                                e.one_line()
-                            ))
-                        })?;
-                        let evaluation = evaluate_auto_with_threads(&project, Some(size), 1)?;
-                        cached = Some((task.document_json.clone(), task.size, evaluation));
+                // Evaluate in a helper thread so this loop keeps sending heartbeats
+                // during long tile renders.
+                let worker_label = worker_id.to_string();
+                let mut moved_cache = cached.take();
+                let handle = std::thread::spawn(move || {
+                    let size = task.size as usize;
+                    let result = (|| -> Result<BTreeMap<String, String>> {
+                        let hit = moved_cache.as_ref().is_some_and(|(json, sz, _)| {
+                            json == &task.document_json && *sz == task.size
+                        });
+                        if !hit {
+                            let project = parse_project_str(&task.document_json).map_err(|e| {
+                                GlazeError::validation(format!(
+                                    "worker '{}': invalid project for job '{}': {}",
+                                    worker_label,
+                                    task.job_id,
+                                    e.one_line()
+                                ))
+                            })?;
+                            let evaluation = evaluate_auto_with_threads(&project, Some(size), 1)?;
+                            moved_cache = Some((task.document_json.clone(), task.size, evaluation));
+                        }
+                        let evaluation = &moved_cache.as_ref().expect("cached evaluation").2;
+                        Ok(tile_maps(evaluation, size, task.tile_index as usize))
+                    })();
+                    ((task, result), moved_cache)
+                });
+                while !handle.is_finished() {
+                    if last_heartbeat.elapsed() >= heartbeat_every {
+                        if !send_heartbeat(&mut transport) {
+                            let _ = handle.join();
+                            return Ok(());
+                        }
+                        last_heartbeat = Instant::now();
                     }
-                    let evaluation = &cached.as_ref().expect("cached evaluation").2;
-                    Ok(tile_maps(evaluation, size, task.tile_index as usize))
-                })();
+                    std::thread::sleep(Duration::from_millis(15));
+                }
+                let ((task, result), new_cache) = match handle.join() {
+                    Ok(v) => v,
+                    Err(_) => {
+                        return Err(GlazeError::render(format!(
+                            "worker '{}' tile thread panicked",
+                            worker_id
+                        )))
+                    }
+                };
+                cached = new_cache;
                 let response = match result {
                     Ok(maps) => WorkerMsg::Result {
                         task_id: task.task_id,
@@ -537,6 +597,7 @@ fn run_worker_transport(
                 if transport.send(&response).is_err() {
                     return Ok(());
                 }
+                last_heartbeat = Instant::now();
             }
         }
     }
@@ -580,6 +641,8 @@ fn connect_worker_transport(coordinator: &str, security: &QueueSecurity) -> Resu
         ))
     })?;
     let Some(ca_path) = &security.tls_ca else {
+        let _ = stream.set_read_timeout(Some(Duration::from_millis(100)));
+        let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
         return Ok(Transport::plain(stream));
     };
     let name = coordinator_server_name(coordinator, security.tls_server_name.as_deref());
@@ -598,6 +661,8 @@ fn connect_worker_transport(coordinator: &str, security: &QueueSecurity) -> Resu
             )));
         }
     }
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(100)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
     Ok(Transport::new(Box::new(rustls::StreamOwned::new(
         conn, stream,
     ))))
@@ -657,6 +722,7 @@ enum WorkerState {
 
 struct CoordState {
     pending: BTreeMap<usize, VecDeque<u8>>,
+    priorities: Vec<i32>,
     worker_task: HashMap<String, WorkerState>,
     preferred_job: HashMap<String, usize>,
     workers: BTreeMap<String, WorkerInfo>,
@@ -686,19 +752,23 @@ impl CoordState {
     }
 
     fn take_next_task(&mut self, worker_id: &str) -> Option<(usize, u8)> {
-        // Job affinity: keep serving the same job's remaining tiles first.
-        let preferred = self.preferred_job.get(worker_id).copied();
-        let mut chosen: Option<usize> = None;
-        if let Some(job) = preferred {
-            if self.pending.get(&job).is_some_and(|q| !q.is_empty()) {
-                chosen = Some(job);
-            }
-        }
+        // Highest-priority job with pending tiles wins. Within one priority level,
+        // keep job affinity first, then prefer jobs no other alive worker claims.
+        let top_priority = self
+            .pending
+            .iter()
+            .filter(|(_, q)| !q.is_empty())
+            .map(|(&job, _)| self.priorities.get(job).copied().unwrap_or(0))
+            .max()?;
+        let preferred = self.preferred_job.get(worker_id).copied().filter(|&job| {
+            self.priorities.get(job).copied().unwrap_or(0) == top_priority
+                && self.pending.get(&job).is_some_and(|q| !q.is_empty())
+        });
+        let mut chosen: Option<usize> = preferred;
         if chosen.is_none() {
-            // Choose a job with pending tiles that no other alive worker prefers.
             let mut best: Option<(usize, usize)> = None;
             for (&job, q) in self.pending.iter() {
-                if q.is_empty() {
+                if q.is_empty() || self.priorities.get(job).copied().unwrap_or(0) != top_priority {
                     continue;
                 }
                 let claimed = self.preferred_job.iter().any(|(w, &j)| {
@@ -759,7 +829,12 @@ fn worker_handler(
     secret: Option<Arc<String>>,
 ) {
     let _ = stream.set_nonblocking(false);
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(100)));
+    let stale_timeout = std::env::var("GLAZE_QUEUE_STALE_WORKER_TIMEOUT_MS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .map(Duration::from_millis)
+        .unwrap_or_else(|| Duration::from_millis(5000));
     let mut transport = match tls {
         Some(config) => {
             let mut conn = match rustls::ServerConnection::new(config) {
@@ -767,11 +842,13 @@ fn worker_handler(
                 Err(_) => return,
             };
             let mut stream = stream;
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
             while conn.is_handshaking() {
                 if conn.complete_io(&mut stream).is_err() {
                     return;
                 }
             }
+            let _ = stream.set_read_timeout(Some(Duration::from_millis(100)));
             Transport::new(Box::new(rustls::StreamOwned::new(conn, stream)))
         }
         None => Transport::plain(stream),
@@ -824,6 +901,7 @@ fn worker_handler(
             worker_id: worker_id.clone(),
         });
     }
+    let mut last_seen = Instant::now();
     loop {
         let next = {
             let mut st = shared.state.lock().unwrap();
@@ -896,19 +974,39 @@ fn worker_handler(
                 worker_id: worker_id.clone(),
             });
         }
-        let response: WorkerMsg = match transport.read() {
-            Ok(Some(m)) => m,
-            Ok(None) => {
-                let mut st = shared.state.lock().unwrap();
-                st.requeue_worker(&worker_id);
-                shared.cv.notify_all();
-                return;
-            }
-            Err(_e) => {
-                let mut st = shared.state.lock().unwrap();
-                st.requeue_worker(&worker_id);
-                shared.cv.notify_all();
-                return;
+        let response: WorkerMsg = loop {
+            match transport.read() {
+                Ok(Some(WorkerMsg::Heartbeat { .. })) => {
+                    last_seen = Instant::now();
+                    continue;
+                }
+                Ok(Some(m)) => {
+                    last_seen = Instant::now();
+                    break m;
+                }
+                Ok(None) => {
+                    let mut st = shared.state.lock().unwrap();
+                    st.requeue_worker(&worker_id);
+                    shared.cv.notify_all();
+                    return;
+                }
+                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                    if last_seen.elapsed() >= stale_timeout {
+                        // Worker stopped sending heartbeats: return its tile and free
+                        // the slot for a healthy worker.
+                        let mut st = shared.state.lock().unwrap();
+                        st.requeue_worker(&worker_id);
+                        shared.cv.notify_all();
+                        return;
+                    }
+                    continue;
+                }
+                Err(_e) => {
+                    let mut st = shared.state.lock().unwrap();
+                    st.requeue_worker(&worker_id);
+                    shared.cv.notify_all();
+                    return;
+                }
             }
         };
         match response {
@@ -955,7 +1053,7 @@ fn worker_handler(
                     });
                 }
             }
-            WorkerMsg::Hello { .. } => {}
+            WorkerMsg::Hello { .. } | WorkerMsg::Heartbeat { .. } => {}
         }
     }
 }
@@ -1116,6 +1214,7 @@ fn export_tiles(
         files,
         error: None,
         resumed: false,
+        priority: job.priority,
     }
 }
 
@@ -1146,6 +1245,7 @@ fn failed_record(job: &QueueJob, id: &str, error: String) -> QueueJobRecord {
         files: Vec::new(),
         error: Some(error),
         resumed: false,
+        priority: job.priority,
     }
 }
 
@@ -1214,6 +1314,7 @@ pub fn run_queue_on_listener_with_security(
     let mut records: Vec<Option<QueueJobRecord>> = (0..total).map(|_| None).collect();
     let mut job_ids: Vec<String> = Vec::with_capacity(total);
     let mut job_docs: Vec<String> = Vec::with_capacity(total);
+    let job_priorities: Vec<i32> = queue.jobs.iter().map(|j| j.priority).collect();
     let mut pending: BTreeMap<usize, VecDeque<u8>> = BTreeMap::new();
     let mut payload_map: HashMap<(usize, u8), (String, String, u32)> = HashMap::new();
     let mut total_export_ms = 0u64;
@@ -1271,6 +1372,7 @@ pub fn run_queue_on_listener_with_security(
     let shared = Arc::new(Shared {
         state: Mutex::new(CoordState {
             pending,
+            priorities: job_priorities,
             worker_task: HashMap::new(),
             preferred_job: HashMap::new(),
             workers: BTreeMap::new(),
@@ -1609,4 +1711,25 @@ pub fn run_queue_distributed_local_with_security(
         let _ = t.join();
     }
     Ok(summary)
+}
+
+/// Drain a queue with a local distributed pool: finish every unfinished job
+/// (reusing intact ok outputs), then send `Shutdown` to all workers and join
+/// them. Returns the queue summary; `summary.workers` lists the stopped workers.
+pub fn drain_queue_distributed_local(
+    queue_file: &Path,
+    state_override: Option<&Path>,
+    progress: Option<Arc<dyn Fn(QueueProgress) + Send + Sync>>,
+    workers: usize,
+    security: &QueueSecurity,
+) -> Result<QueueRunSummary> {
+    run_queue_distributed_local_with_security(
+        queue_file,
+        state_override,
+        true,
+        None,
+        progress,
+        workers,
+        security,
+    )
 }

@@ -40,7 +40,7 @@ pub const PROTOCOL_VERSION: &str = "2024-11-05";
 /// Server name reported in `initialize`.
 pub const SERVER_NAME: &str = "glaze";
 /// Number of tools exposed through `tools/list`.
-pub const TOOL_COUNT: usize = 64;
+pub const TOOL_COUNT: usize = 74;
 
 /// Run the stdio JSON-RPC loop until stdin closes.
 pub fn serve_stdio() -> std::io::Result<()> {
@@ -409,7 +409,13 @@ pub fn tool_definitions() -> Vec<Json> {
             "out_dir": {"type": "string"},
             "preset": {"type": "string", "enum": ["unity", "unreal", "gltf"]},
             "size": {"type": "integer", "enum": [1024, 2048, 4096], "description": "Output resolution (default: project resolution)."},
-            "name": {"type": "string", "description": "Material name used for file names (default: project name)."}
+            "name": {"type": "string", "description": "Material name used for file names (default: project name)."},
+            "mesh": {"type": "boolean", "default": true, "description": "Also export the displaced mesh as OBJ + MTL next to the maps and record it in preset.json."},
+            "mesh_kind": {"type": "string", "enum": ["sphere", "plane", "cube"], "default": "sphere"},
+            "displacement": {"type": "number", "minimum": 0, "maximum": 2, "default": 0.08},
+            "midlevel": {"type": "number", "minimum": 0, "maximum": 1, "default": 0.5},
+            "density": {"type": "integer", "minimum": 8, "maximum": 160, "default": 48},
+            "normal_convention": {"type": "string", "enum": ["opengl", "directx"], "description": "Optional normal convention override for the OBJ textures (default: preset convention)."}
         }), &["path", "out_dir", "preset"]),
     );
     add(
@@ -832,7 +838,8 @@ pub fn tool_definitions() -> Vec<Json> {
             "tls_cert": {"type": "string", "description": "Optional TLS certificate PEM path for the local coordinator (requires tls_key)."},
             "tls_key": {"type": "string", "description": "Optional TLS private key PEM path for the local coordinator (requires tls_cert)."},
             "tls_ca": {"type": "string", "description": "Optional CA/certificate PEM path local workers use to verify the coordinator (default: tls_cert)."},
-            "tls_server_name": {"type": "string", "description": "Optional TLS server name checked against the coordinator certificate."}
+            "tls_server_name": {"type": "string", "description": "Optional TLS server name checked against the coordinator certificate."},
+            "stale_timeout_ms": {"type": "integer", "minimum": 100, "maximum": 600000, "description": "Optional stale-worker timeout in milliseconds (default: GLAZE_QUEUE_STALE_WORKER_TIMEOUT_MS or 5000)."}
         }), &["path"]),
     );
     add(
@@ -842,6 +849,49 @@ pub fn tool_definitions() -> Vec<Json> {
             "path": {"type": "string", "description": "Queue file (.json)."},
             "state_path": {"type": "string", "description": "Optional state file path."}
         }), &["path"]),
+    );
+    add(
+        "glaze_queue_drain",
+        "Drain a render queue: finish every remaining job (reusing intact ok jobs), write the state file, and stop workers when the queue is empty. Set workers to run local worker threads over loopback sockets; omitted runs sequentially. Returns the queue summary with stopped workers.",
+        schema(json!({
+            "path": {"type": "string", "description": "Queue file (.json)."},
+            "state_path": {"type": "string", "description": "Optional state file path."},
+            "workers": {"type": "integer", "minimum": 1, "maximum": 16, "description": "Optional number of local workers; omitted runs sequentially."},
+            "stale_timeout_ms": {"type": "integer", "minimum": 100, "maximum": 600000, "description": "Optional stale-worker timeout in milliseconds (default: GLAZE_QUEUE_STALE_WORKER_TIMEOUT_MS or 5000)."}
+        }), &["path"]),
+    );
+    for (name, _node_type, description) in [
+        ("glaze_filter_auto_levels", "auto_levels", "Auto Levels filter preview: stretches a gray input using low/high percentiles with strength and optional invert."),
+        ("glaze_filter_histogram_scan", "histogram_scan", "Histogram Scan filter preview: ranks pixels by cumulative histogram and thresholds around a scan position with a contrast window."),
+        ("glaze_filter_distance", "distance", "Distance and Angle filter preview: outputs the wrapped distance falloff (`out`) and/or nearest-edge direction angle (`angle`) from a thresholded gray input."),
+        ("glaze_filter_flood_fill", "flood_fill", "Flood Fill preview: grows seeded regions inside a colour tolerance on a generated colour source and returns the filled colour or mask preview."),
+        ("glaze_filter_flood_fill_random_grayscale", "flood_fill_random_grayscale", "Flood Fill to Random Grayscale preview: fills every connected region of a thresholded mask with a deterministic random gray value."),
+        ("glaze_filter_warp", "warp", "Warp filter preview: displaces a gray source by wrapped displacement maps and returns the warped result."),
+        ("glaze_filter_value_processor", "value_processor", "Value Processor preview: applies separate editable curves to the R, G, B and A channels of an input and returns the processed colour."),
+        ("glaze_filter_splatter_circular", "splatter_circular", "Splatter Circular preview: scatters deterministic shapes on concentric rings and returns the colour or mask preview."),
+    ] {
+        add(
+            name,
+            description,
+            schema(json!({
+                "out": {"type": "string", "description": "Output PNG preview path."},
+                "size": {"type": "integer", "minimum": 64, "maximum": 1024, "default": 512},
+                "output": {"type": "string", "description": "Output port to preview when the node has several outputs (default: first output)."},
+                "params": {"type": "object", "description": "Node parameter overrides validated against the node spec."}
+            }), &["out"]),
+        );
+    }
+    add(
+        "glaze_bake_mesh_ao",
+        "Bake real 3D mesh ambient occlusion from a Wavefront OBJ file with a BVH ray test. Writes a UV-space AO PNG and returns bake statistics; sample count, distance and bias are configurable. FBX is not supported.",
+        schema(json!({
+            "mesh": {"type": "string", "description": "Path to a Wavefront OBJ mesh with UVs (planar fallback if none)."},
+            "out": {"type": "string", "description": "Output AO PNG path."},
+            "samples": {"type": "integer", "minimum": 4, "maximum": 256, "default": 64},
+            "distance": {"type": "number", "minimum": 0.01, "maximum": 100, "default": 0.5},
+            "bias": {"type": "number", "minimum": 0, "maximum": 1, "default": 0.001},
+            "size": {"type": "integer", "minimum": 32, "maximum": 2048, "default": 512}
+        }), &["mesh", "out"]),
     );
     out
 }
@@ -1028,6 +1078,141 @@ fn plugin_node_json_mcp(p: &glaze_core::plugins::PluginNode) -> Json {
     })
 }
 
+/// Build a small self-contained source -> filter graph, evaluate it and write a PNG preview.
+fn filter_preview(args: &Json, node_type: &str) -> Result<Json> {
+    use glaze_core::eval::evaluate;
+    let out = PathBuf::from(arg_str(args, "out")?);
+    let size = args
+        .get("size")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(512)
+        .clamp(64, 1024) as usize;
+    let mut project = Project::empty(format!("Filter preview: {node_type}"));
+    project.resolution = size as u32;
+    project.add_node(Node::new("base", "uniform").with_param("value", 0.6));
+    project.add_node(Node::new("rough", "uniform").with_param("value", 0.5));
+    project.add_node(Node::new("metal", "uniform").with_param("value", 0.0));
+    project.add_node(Node::new("ao", "uniform").with_param("value", 1.0));
+    project.add_node(Node::new("mat", "material"));
+    project.connect("base", "out", "mat", "base_color");
+    project.connect("base", "out", "mat", "height");
+    project.connect("rough", "out", "mat", "roughness");
+    project.connect("metal", "out", "mat", "metallic");
+    project.connect("ao", "out", "mat", "ao");
+    let mut node = Node::new("filter", node_type);
+    if let Some(params) = args.get("params") {
+        let Some(map) = params.as_object() else {
+            return Err(GlazeError::usage("argument 'params' must be an object"));
+        };
+        for (k, v) in map {
+            node.params.insert(k.clone(), v.clone());
+        }
+    }
+    let spec = node_spec(node_type)
+        .ok_or_else(|| GlazeError::validation(format!("unknown filter node '{node_type}'")))?;
+    match node_type {
+        "splatter_circular" => {
+            project.add_node(node.clone());
+        }
+        "flood_fill" => {
+            project.add_node(Node::new("src", "tile_generator"));
+            project.add_node(node.clone());
+            project.connect("src", "color", "filter", "in");
+        }
+        "warp" => {
+            project.add_node(Node::new("src", "value_noise"));
+            project.add_node(Node::new("src2", "perlin"));
+            project.add_node(node.clone());
+            project.connect("src", "out", "filter", "image");
+            project.connect("src2", "out", "filter", "warp_x");
+        }
+        _ => {
+            project.add_node(Node::new("src", "value_noise"));
+            project.add_node(node.clone());
+            let port = spec.inputs.first().map(|i| i.name).unwrap_or("in");
+            project.connect("src", "out", "filter", port);
+        }
+    }
+    let output_port = match opt_str(args, "output") {
+        Some(p) => {
+            if spec.outputs.iter().all(|o| o.name != p) {
+                return Err(GlazeError::usage(format!(
+                    "node '{node_type}' has no output port '{p}'; outputs: {}",
+                    spec.outputs
+                        .iter()
+                        .map(|o| o.name)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )));
+            }
+            p.to_string()
+        }
+        None => spec
+            .outputs
+            .first()
+            .map(|o| o.name)
+            .unwrap_or("out")
+            .to_string(),
+    };
+    let ty = spec
+        .outputs
+        .iter()
+        .find(|o| o.name == output_port)
+        .map(|o| o.ty);
+    if ty == Some(glaze_core::nodes::DataType::Color) {
+        project.connect("filter", &output_port, "mat", "base_color");
+    } else {
+        project.connect("filter", &output_port, "mat", "height");
+    }
+    let ev = evaluate(&project, Some(size))?;
+    let image = ev
+        .outputs
+        .get(&("filter".to_string(), output_port.clone()))
+        .ok_or_else(|| {
+            GlazeError::evaluation(format!(
+                "filter '{node_type}' produced no '{output_port}' output"
+            ))
+        })?;
+    let color = image.color;
+    let bytes = export::encode_png(image, 8, color)?;
+    export::write_bytes(&out, &bytes)?;
+    let (min, max, mean) = if color {
+        let mut mn = f32::INFINITY;
+        let mut mx = f32::NEG_INFINITY;
+        let mut sum = 0.0f32;
+        for px in image.rgba_data() {
+            let v = (px[0] + px[1] + px[2]) / 3.0;
+            mn = mn.min(v);
+            mx = mx.max(v);
+            sum += v;
+        }
+        let n = image.rgba_data().len().max(1) as f32;
+        (mn, mx, sum / n)
+    } else {
+        let data = image.gray_data();
+        let mut mn = f32::INFINITY;
+        let mut mx = f32::NEG_INFINITY;
+        let mut sum = 0.0f32;
+        for &v in data {
+            mn = mn.min(v);
+            mx = mx.max(v);
+            sum += v;
+        }
+        (mn, mx, sum / data.len().max(1) as f32)
+    };
+    Ok(json!({
+        "out": out.display().to_string(),
+        "node_type": node_type,
+        "output": output_port,
+        "outputs": spec.outputs.iter().map(|o| o.name).collect::<Vec<_>>(),
+        "size": size,
+        "color": color,
+        "min": min,
+        "max": max,
+        "mean": mean,
+        "bytes": bytes.len()
+    }))
+}
 /// Execute one tool by name with JSON arguments. Errors become `isError: true` results
 /// in the JSON-RPC layer.
 pub fn call_tool(name: &str, args: &Json) -> Result<Json> {
@@ -1718,7 +1903,14 @@ pub fn call_tool(name: &str, args: &Json) -> Result<Json> {
                 tls_ca: opt_str(args, "tls_ca").map(PathBuf::from),
                 tls_server_name: opt_str(args, "tls_server_name").map(str::to_string),
             };
-            let summary = match opt_u64(args, "workers")? {
+            let prev_stale = if let Some(ms) = opt_u64(args, "stale_timeout_ms")? {
+                let prev = std::env::var("GLAZE_QUEUE_STALE_WORKER_TIMEOUT_MS").ok();
+                std::env::set_var("GLAZE_QUEUE_STALE_WORKER_TIMEOUT_MS", ms.to_string());
+                Some(prev)
+            } else {
+                None
+            };
+            let run_result = match opt_u64(args, "workers")? {
                 Some(n) => glaze_core::queue_dist::run_queue_distributed_local_with_security(
                     &path,
                     state.as_deref(),
@@ -1727,16 +1919,98 @@ pub fn call_tool(name: &str, args: &Json) -> Result<Json> {
                     None,
                     n as usize,
                     &security,
-                )?,
+                ),
                 None => {
-                    glaze_core::queue::run_queue_file(&path, state.as_deref(), resume, None, None)?
+                    glaze_core::queue::run_queue_file(&path, state.as_deref(), resume, None, None)
                 }
             };
+            if let Some(prev) = prev_stale {
+                match prev {
+                    Some(v) => std::env::set_var("GLAZE_QUEUE_STALE_WORKER_TIMEOUT_MS", v),
+                    None => std::env::remove_var("GLAZE_QUEUE_STALE_WORKER_TIMEOUT_MS"),
+                }
+            }
+            let summary = run_result?;
             let mut value = serde_json::to_value(&summary).unwrap_or(Json::Null);
             if let Some(obj) = value.as_object_mut() {
                 obj.insert("exit_code".to_string(), json!(summary.exit_code()));
             }
             Ok(value)
+        }
+        "glaze_queue_drain" => {
+            let path = PathBuf::from(arg_str(args, "path")?);
+            let state = opt_str(args, "state_path").map(PathBuf::from);
+            let prev_stale = if let Some(ms) = opt_u64(args, "stale_timeout_ms")? {
+                let prev = std::env::var("GLAZE_QUEUE_STALE_WORKER_TIMEOUT_MS").ok();
+                std::env::set_var("GLAZE_QUEUE_STALE_WORKER_TIMEOUT_MS", ms.to_string());
+                Some(prev)
+            } else {
+                None
+            };
+            let run_result = match opt_u64(args, "workers")? {
+                Some(n) => glaze_core::queue_dist::drain_queue_distributed_local(
+                    &path,
+                    state.as_deref(),
+                    None,
+                    n as usize,
+                    &glaze_core::queue_dist::QueueSecurity::default(),
+                ),
+                None => glaze_core::queue::drain_queue_file(&path, state.as_deref(), None),
+            };
+            if let Some(prev) = prev_stale {
+                match prev {
+                    Some(v) => std::env::set_var("GLAZE_QUEUE_STALE_WORKER_TIMEOUT_MS", v),
+                    None => std::env::remove_var("GLAZE_QUEUE_STALE_WORKER_TIMEOUT_MS"),
+                }
+            }
+            let summary = run_result?;
+            let mut value = serde_json::to_value(&summary).unwrap_or(Json::Null);
+            if let Some(obj) = value.as_object_mut() {
+                obj.insert("exit_code".to_string(), json!(summary.exit_code()));
+                obj.insert("drained".to_string(), json!(true));
+                obj.insert("workers_stopped".to_string(), json!(summary.workers.len()));
+            }
+            Ok(value)
+        }
+        "glaze_bake_mesh_ao" => {
+            let mesh_path = PathBuf::from(arg_str(args, "mesh")?);
+            let out = PathBuf::from(arg_str(args, "out")?);
+            let mesh = glaze_core::mesh_bake::load_obj(&mesh_path)?;
+            let samples = args.get("samples").and_then(|v| v.as_u64()).unwrap_or(64) as u32;
+            let distance = args.get("distance").and_then(|v| v.as_f64()).unwrap_or(0.5) as f32;
+            let bias = args.get("bias").and_then(|v| v.as_f64()).unwrap_or(0.001) as f32;
+            let size = args.get("size").and_then(|v| v.as_u64()).unwrap_or(512) as usize;
+            let (image, stats) = glaze_core::mesh_bake::bake_mesh_ao_with_stats(
+                &mesh, samples, distance, bias, size,
+            )?;
+            let bytes = export::encode_png(&image, 8, false)?;
+            export::write_bytes(&out, &bytes)?;
+            Ok(json!({
+                "mesh": mesh_path.display().to_string(),
+                "out": out.display().to_string(),
+                "stats": stats,
+                "bytes": bytes.len()
+            }))
+        }
+        "glaze_filter_auto_levels"
+        | "glaze_filter_histogram_scan"
+        | "glaze_filter_distance"
+        | "glaze_filter_flood_fill"
+        | "glaze_filter_flood_fill_random_grayscale"
+        | "glaze_filter_warp"
+        | "glaze_filter_value_processor"
+        | "glaze_filter_splatter_circular" => {
+            let node_type = match name {
+                "glaze_filter_auto_levels" => "auto_levels",
+                "glaze_filter_histogram_scan" => "histogram_scan",
+                "glaze_filter_distance" => "distance",
+                "glaze_filter_flood_fill" => "flood_fill",
+                "glaze_filter_flood_fill_random_grayscale" => "flood_fill_random_grayscale",
+                "glaze_filter_warp" => "warp",
+                "glaze_filter_value_processor" => "value_processor",
+                _ => "splatter_circular",
+            };
+            filter_preview(args, node_type)
         }
         "glaze_queue_status" => {
             let path = PathBuf::from(arg_str(args, "path")?);
@@ -2330,7 +2604,44 @@ pub fn call_tool(name: &str, args: &Json) -> Result<Json> {
             let name = opt_str(args, "name")
                 .map(|s| s.to_string())
                 .unwrap_or_else(|| project.name.clone());
-            let report = export::export_preset(&maps, &name, preset, &out_dir)?;
+            let mut report = export::export_preset(&maps, &name, preset, &out_dir)?;
+            if opt_bool(args, "mesh", true)? {
+                let mesh_kind = opt_str(args, "mesh_kind").unwrap_or("sphere");
+                let mesh = PreviewMesh::parse(mesh_kind).ok_or_else(|| {
+                    GlazeError::usage(format!(
+                        "unknown mesh '{mesh_kind}': use sphere, plane or cube"
+                    ))
+                })?;
+                let settings = Preview3dSettings {
+                    mesh,
+                    environment: PreviewEnvironment::Studio,
+                    light_yaw: -35.0,
+                    light_pitch: 40.0,
+                    displacement_strength: args
+                        .get("displacement")
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(0.08) as f32,
+                    displacement_midlevel: args
+                        .get("midlevel")
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(0.5) as f32,
+                    mesh_density: args.get("density").and_then(|v| v.as_u64()).unwrap_or(48) as u32,
+                };
+                let conv = match opt_str(args, "normal_convention") {
+                    Some(text) => NormalConvention::parse(text)?,
+                    None => preset.normal_convention(),
+                };
+                let mesh_report = export_mesh_obj(&maps, conv, settings, &out_dir, &name)?;
+                let info = export::PresetMeshInfo {
+                    obj: mesh_report.files.first().cloned().unwrap_or_default(),
+                    mtl: mesh_report.files.get(1).cloned().unwrap_or_default(),
+                    vertices: mesh_report.vertices,
+                    triangles: mesh_report.triangles,
+                    displaced: mesh_report.displaced,
+                    files: mesh_report.files,
+                };
+                export::attach_preset_mesh(&mut report, &out_dir, info)?;
+            }
             Ok(json!({
                 "path": path.display().to_string(),
                 "out_dir": out_dir.display().to_string(),

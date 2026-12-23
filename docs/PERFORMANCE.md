@@ -451,3 +451,21 @@ Measured 2026-12-22 with `scripts/bench_v220.sh` (release build, 3 runs per case
 | `render_volumetric` | `v220_volumetric.glaze`, 256 px CPU, all 7 maps, no preview | 331.183 | 371.067, 330.903, 331.183 | 30.3 | 9 files, 406,300 B |
 
 Notes and limits: all numbers are wall-clock on this VM only; no hardware-GPU, other-machine or competitor claims are made. Workers evaluate the material and return tile pixels, so a small 4-job queue is slower with 1 worker and with TLS+secret than sequential; resume is fast because it reuses finished state. The two render rows are separate 256 px materials and are not a speed comparison. The TLS+secret row uses a generated self-signed certificate and the secret is redacted in the committed JSON. No hardware GPU was available.
+
+## v2.3.0: mesh AO, filters, engine presets and queue hardening (VM `goooxv2034`, software Vulkan, no hardware GPU)
+
+Measured with `scripts/bench_v230.sh` / `scripts/bench_v230.py` in a release build, 3 runs per case, on VM `goooxv2034` (AMD Ryzen 7 3800X 8-Core, 4 logical CPUs, kernel 7.0.0-38-generic, x86_64, no hardware GPU, llvmpipe software Vulkan). All numbers are wall-clock on this VM only; no hardware-GPU or other-machine claim is made, and no speedup over any other tool is claimed.
+
+| Case | Median wall (ms) | Runs (ms) | Peak RSS (MB) | Result |
+| --- | ---: | --- | ---: | --- |
+| `mesh_ao_bake_64` | 115.341 | 167.892, 105.555, 115.341 | 19.0 | 105 vertices, 128 triangles, 64 rays, 47,695 B |
+| `mesh_ao_bake_256` | 108.042 | 98.430, 108.042, 128.573 | 19.0 | 105 vertices, 128 triangles, 256 rays, 47,643 B |
+| `render_v230_filters` | 85.995 | 107.161, 85.995, 79.484 | 36.4 | 7 maps + previews, 9 files, 391,851 B |
+| `render_v230_mesh_bake` | 150.505 | 150.317, 158.843, 150.505 | 29.4 | 9 files, 311,903 B |
+| `preset_unreal_mesh_256` | 177.196 | 171.243, 191.182, 177.196 | 22.8 | 3 maps + OBJ/MTL, 9 files, 1,034,421 B |
+| `preset_unity_mesh_256` | 177.375 | 177.375, 162.504, 196.393 | 22.7 | 4 maps + OBJ/MTL, 10 files, 1,058,546 B |
+| `preset_gltf_mesh_256` | 198.553 | 188.103, 199.061, 198.553 | 22.4 | 3 maps + OBJ/MTL, 9 files, 1,034,826 B |
+| `queue_priority_sequential` | 90.116 | 81.384, 90.116, 97.428 | 19.0 | 4 ok |
+| `queue_drain_2_workers` | 247.269 | 236.667, 266.753, 247.269 | 28.8 | 4 ok, 2 workers stopped, 16/16 tiles |
+
+The 64-ray and 256-ray mesh AO rows are within run-to-run noise on this small 105-vertex/128-triangle mesh and are not a speed comparison; the first 64-ray run includes cold file cache. Render rows use 256 px CPU evaluation, all seven maps, no lit preview. Preset rows include `preset.json` and the displaced OBJ + MTL mesh (4,753 vertices, 9,216 triangles). The drain row uses worker heartbeats, a 5000 ms stale-worker timeout and stops its workers at the end. JSON is committed in `benchmarks/v230.json`.

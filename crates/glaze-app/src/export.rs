@@ -14,6 +14,8 @@ use glaze_core::export::{self, ChannelExportReport, ExportPreset, NormalConventi
 use glaze_core::graph::Project;
 use glaze_core::interchange::{self, ColorSpaceMode, ExportRequest, ExportTarget, ImageFormat};
 use glaze_core::MAP_KEYS;
+use glaze_render::mesh::export_mesh_obj;
+use glaze_render::{Preview3dSettings, PreviewEnvironment, PreviewMesh};
 use std::path::PathBuf;
 
 /// Editor export options. Defaults follow the interchange export defaults for engine use.
@@ -253,6 +255,17 @@ pub fn run_preset_export(
     preset: ExportPreset,
     size: u32,
 ) -> Result<PresetReport> {
+    run_preset_export_with_mesh(project, out_dir, preset, size, false)
+}
+
+/// Engine preset export with an optional displaced OBJ mesh and manifest update.
+pub fn run_preset_export_with_mesh(
+    project: &Project,
+    out_dir: &std::path::Path,
+    preset: ExportPreset,
+    size: u32,
+    with_mesh: bool,
+) -> Result<PresetReport> {
     if !(64..=4096).contains(&size) {
         return Err(GlazeError::usage(format!(
             "size {size} is outside the allowed range 64..=4096"
@@ -260,12 +273,36 @@ pub fn run_preset_export(
     }
     project.validate_strict()?;
     let ev = evaluate_auto(project, Some(size as usize))?;
-    export::export_preset(
-        &ev.material,
-        &project.name,
-        preset,
-        &out_dir.join(preset.as_str()),
-    )
+    let dir = out_dir.join(preset.as_str());
+    let mut report = export::export_preset(&ev.material, &project.name, preset, &dir)?;
+    if with_mesh {
+        let settings = Preview3dSettings {
+            mesh: PreviewMesh::Sphere,
+            environment: PreviewEnvironment::Studio,
+            light_yaw: -35.0,
+            light_pitch: 40.0,
+            displacement_strength: 0.08,
+            displacement_midlevel: 0.5,
+            mesh_density: 48,
+        };
+        let mesh_report = export_mesh_obj(
+            &ev.material,
+            preset.normal_convention(),
+            settings,
+            &dir,
+            &project.name,
+        )?;
+        let info = export::PresetMeshInfo {
+            obj: mesh_report.files.first().cloned().unwrap_or_default(),
+            mtl: mesh_report.files.get(1).cloned().unwrap_or_default(),
+            vertices: mesh_report.vertices,
+            triangles: mesh_report.triangles,
+            displaced: mesh_report.displaced,
+            files: mesh_report.files,
+        };
+        export::attach_preset_mesh(&mut report, &dir, info)?;
+    }
+    Ok(report)
 }
 
 /// Channel set export from the panel: writes into `<out_dir>/channels/` either as
@@ -305,6 +342,8 @@ pub struct ExportDialog {
     pub channel_packed: bool,
     /// Result message of the last one-click preset or channel-set export.
     pub quick_result: Option<std::result::Result<String, String>>,
+    /// Include the displaced OBJ mesh next to preset maps (v2.3.0).
+    pub preset_mesh: bool,
     initialized_for: Option<String>,
 }
 
@@ -317,6 +356,7 @@ impl Default for ExportDialog {
             out_dir_text: String::new(),
             channel_packed: false,
             quick_result: None,
+            preset_mesh: true,
             initialized_for: None,
         }
     }
@@ -354,11 +394,11 @@ impl ExportDialog {
             .resizable(false)
             .title_bar(false)
             .frame(primer::dialog_frame(ctx))
-            .default_width(520.0)
+            .default_width(940.0)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
                 let p = primer::pal(ui);
-                ui.set_width(500.0);
+                ui.set_width(916.0);
                 ui.horizontal(|ui| {
                     let (rect, _) =
                         ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
@@ -375,16 +415,30 @@ impl ExportDialog {
                         }
                     });
                 });
-                primer::caption(ui, format!("Project: {}", project.name));
-                ui.add_space(8.0);
-                primer::subheading(ui, "Engine presets (one click)");
                 primer::caption(
                     ui,
                     format!(
-                        "Writes base colour, normal and packed ORM to {}/<preset>/",
-                        self.settings.out_dir.display()
+                        "Project: {} · v2.3.0 engine presets, interchange maps, material description and previews",
+                        project.name
                     ),
                 );
+                ui.add_space(6.0);
+                ui.horizontal_top(|ui| {
+                    ui.vertical(|ui| {
+                        ui.set_width(430.0);
+                primer::subheading(ui, "Engine presets (v2.3.0)");
+                ui.horizontal_wrapped(|ui| {
+                    primer::caption(ui, "Engine-correct maps, green-channel flip and preset.json manifest in");
+                    primer::mono(ui, self.settings.out_dir.display().to_string(), p.fg_muted);
+                    primer::caption(ui, "/<preset>/");
+                });
+                ui.horizontal(|ui| {
+                    primer::checkbox(ui, &mut self.preset_mesh, "Include displaced OBJ mesh");
+                    primer::caption(
+                        ui,
+                        "Writes <Name>.obj + <Name>.mtl next to the maps and records it in preset.json.",
+                    );
+                });
                 ui.add_space(4.0);
                 for (preset, label) in [
                     (ExportPreset::Unity, "Unity"),
@@ -404,18 +458,20 @@ impl ExportDialog {
                                 ))
                                 .clicked()
                             {
-                                let result = run_preset_export(
+                                let result = run_preset_export_with_mesh(
                                     project,
                                     &self.settings.out_dir,
                                     preset,
                                     size,
+                                    self.preset_mesh,
                                 )
                                 .map(|r| {
                                     format!(
-                                        "{} preset at {} px: {} file(s) in {}/{} ({})",
+                                        "{} preset at {} px: {} file(s){} in {}/{} ({})",
                                         r.preset,
                                         r.resolution,
-                                        r.files.len(),
+                                        r.files.len() + if r.mesh.is_some() { 2 } else { 0 },
+                                        if r.mesh.is_some() { " + OBJ/MTL mesh" } else { "" },
                                         self.settings.out_dir.display(),
                                         preset.as_str(),
                                         r.memory_path
@@ -426,11 +482,32 @@ impl ExportDialog {
                             }
                         }
                         ui.label(
-                            RichText::new(preset.normal_convention().as_str())
+                            RichText::new(format!(
+                                "{} · green flip {}",
+                                preset.normal_convention().as_str(),
+                                if preset.flips_green() { "yes" } else { "no" }
+                            ))
                                 .small()
                                 .color(p.fg_muted),
                         );
                     });
+                    let mut names = export::preset_file_names(&project.name, preset);
+                    if self.preset_mesh {
+                        let mesh_slug = slug(&project.name);
+                        names.push(format!("{mesh_slug}.obj"));
+                        names.push(format!("{mesh_slug}.mtl"));
+                    }
+                    ui.label(
+                        RichText::new(format!(
+                            "{}: {} · packing: {}",
+                            label,
+                            names.join(" · "),
+                            preset.packing()
+                        ))
+                        .small()
+                        .monospace()
+                        .color(p.fg_muted),
+                    );
                 }
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
@@ -470,8 +547,12 @@ impl ExportDialog {
                     }
                 }
                 ui.add_space(8.0);
+                    });
+                    ui.add_space(12.0);
+                    ui.vertical(|ui| {
+                        ui.set_width(474.0);
                 primer::thin_rule(ui);
-                ui.add_space(8.0);
+                ui.add_space(3.0);
                 egui::Grid::new("export-grid")
                     .num_columns(2)
                     .spacing([12.0, 8.0])
@@ -706,6 +787,8 @@ impl ExportDialog {
                         }
                     }
                 }
+                    });
+                });
             });
         if !open {
             self.show = false;
@@ -788,7 +871,18 @@ mod tests {
             .join("T_App_Quick_BaseColor.png")
             .is_file());
         assert!(dir.join("unity").join("T_App_Quick_Normal.png").is_file());
-        assert!(dir.join("unity").join("T_App_Quick_ORM.png").is_file());
+        assert!(dir
+            .join("unity")
+            .join("T_App_Quick_MetallicSmoothness.png")
+            .is_file());
+        assert!(dir.join("unity").join("T_App_Quick_AO.png").is_file());
+        let with_mesh =
+            run_preset_export_with_mesh(&project, &dir, ExportPreset::Unreal, 64, true).unwrap();
+        assert!(with_mesh.mesh.is_some());
+        assert!(dir.join("unreal").join("App_Quick.obj").is_file());
+        assert!(dir.join("unreal").join("App_Quick.mtl").is_file());
+        let manifest = std::fs::read_to_string(dir.join("unreal").join("preset.json")).unwrap();
+        assert!(manifest.contains("\"mesh\""));
         let unreal = run_preset_export(&project, &dir, ExportPreset::Unreal, 64).unwrap();
         assert_eq!(unreal.normal_convention, NormalConvention::DirectX);
         assert!(dir.join("unreal").join("T_App_Quick_N.png").is_file());

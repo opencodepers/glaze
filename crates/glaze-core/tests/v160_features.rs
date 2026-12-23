@@ -265,7 +265,8 @@ fn engine_presets_write_base_normal_orm_with_engine_conventions() {
     for name in [
         "T_Engine_Trim_BaseColor.png",
         "T_Engine_Trim_Normal.png",
-        "T_Engine_Trim_ORM.png",
+        "T_Engine_Trim_MetallicSmoothness.png",
+        "T_Engine_Trim_AO.png",
     ] {
         assert!(
             dir.join("unity").join(name).is_file(),
@@ -292,12 +293,17 @@ fn engine_presets_write_base_normal_orm_with_engine_conventions() {
     assert_eq!(unity.normal_convention, NormalConvention::OpenGl);
     assert_eq!(unreal.normal_convention, NormalConvention::DirectX);
     assert_eq!(gltf.normal_convention, NormalConvention::OpenGl);
-    assert_eq!(unity.files.len(), 3);
-    assert_eq!(unity.files[2].channels, "R=AO,G=roughness,B=metallic");
+    assert_eq!(unity.files.len(), 4);
+    assert_eq!(unity.files[2].role, "metallic_smoothness");
+    assert_eq!(
+        unity.files[2].channels,
+        "R=metallic,G=AO,B=detail,A=smoothness"
+    );
     assert_eq!(unity.files[0].color_space, "srgb");
     assert_eq!(unity.files[1].color_space, "linear");
     assert!(dir.join("unity").join("preset.json").is_file());
     assert!(unity.notes.contains("Unity"));
+    assert!(unity.notes.contains("MetallicSmoothness"));
 
     // DirectX normal is the OpenGL normal with green inverted; glTF matches Unity.
     let gl_normal = normal_for_convention(&ev.material, NormalConvention::OpenGl);

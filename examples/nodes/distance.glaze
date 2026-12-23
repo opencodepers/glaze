@@ -2,7 +2,7 @@
   "format": "glaze",
   "version": 1,
   "name": "Node demo: distance",
-  "description": "Showcase project for the distance node.",
+  "description": "Showcase project for the distance node with both distance falloff and direction angle outputs.",
   "resolution": 512,
   "seed": 11,
   "nodes": [
@@ -13,6 +13,14 @@
         "threshold": 0.5,
         "radius": 0.1,
         "mode": "inside"
+      }
+    },
+    {
+      "id": "angle_tint",
+      "type": "color_ramp",
+      "params": {
+        "stops": "0:#24324a;0.25:#3d7ea6;0.5:#7fb38a;0.75:#d9a15b;1:#b8503a",
+        "mode": "smooth"
       }
     },
     {
@@ -49,14 +57,6 @@
       "params": {
         "size": 0.7
       }
-    },
-    {
-      "id": "ramp",
-      "type": "color_ramp",
-      "params": {
-        "stops": "0:#1a1c22;0.5:#8d98a8;1:#f2ead8",
-        "mode": "smooth"
-      }
     }
   ],
   "connections": [
@@ -68,12 +68,12 @@
     },
     {
       "from_node": "node",
-      "from_port": "out",
-      "to_node": "ramp",
+      "from_port": "angle",
+      "to_node": "angle_tint",
       "to_port": "in"
     },
     {
-      "from_node": "ramp",
+      "from_node": "angle_tint",
       "from_port": "out",
       "to_node": "material",
       "to_port": "base_color"
