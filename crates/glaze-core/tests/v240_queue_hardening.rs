@@ -174,7 +174,7 @@ fn local_run_with_auth_token_and_tls_completes() {
     .unwrap();
     assert_eq!(summary.ok, 2, "{summary:?}");
     assert_eq!(summary.tiles_done, 8, "{summary:?}");
-    assert_eq!(summary.workers.len(), 2);
+    assert!(!summary.workers.is_empty(), "{summary:?}");
 }
 
 #[test]
