@@ -101,7 +101,7 @@ jobs:
           V="${{ needs.meta.outputs.version }}"
           NAME="glaze-v${V}-${{ matrix.target }}"
           STAGE="dist/${NAME}"
-          mkdir -p "$STAGE/docs" "$STAGE/examples/materials" "$STAGE/examples/nodes" "$STAGE/examples/presets" "$STAGE/examples/library" "$STAGE/examples/batch" "$STAGE/examples/migrations" "$STAGE/plugins" "$STAGE/packs"
+          mkdir -p "$STAGE/docs" "$STAGE/examples/materials" "$STAGE/examples/nodes" "$STAGE/examples/presets" "$STAGE/examples/library" "$STAGE/examples/batch" "$STAGE/examples/migrations" "$STAGE/examples/textures" "$STAGE/examples/meshes" "$STAGE/plugins" "$STAGE/packs"
           if [ "${{ runner.os }}" = "Windows" ]; then
             cp target/release/glaze.exe "$STAGE/"
             cp target/release/glaze-mcp.exe "$STAGE/"
@@ -114,6 +114,8 @@ jobs:
             cp examples/library/*.glaze examples/library/README.md "$STAGE/examples/library/"
             cp examples/batch/jobs.json examples/batch/jobs.toml "$STAGE/examples/batch/"
             cp examples/migrations/*.glaze "$STAGE/examples/migrations/"
+            cp examples/textures/* "$STAGE/examples/textures/"
+            cp examples/meshes/* "$STAGE/examples/meshes/"
             cp plugins/*.json "$STAGE/plugins/"
             cp -r packs/material-library "$STAGE/packs/material-library"
             7z a -tzip "dist/${NAME}.zip" "./${STAGE}" > /dev/null
@@ -129,6 +131,8 @@ jobs:
             cp examples/library/*.glaze examples/library/README.md "$STAGE/examples/library/"
             cp examples/batch/jobs.json examples/batch/jobs.toml "$STAGE/examples/batch/"
             cp examples/migrations/*.glaze "$STAGE/examples/migrations/"
+            cp examples/textures/* "$STAGE/examples/textures/"
+            cp examples/meshes/* "$STAGE/examples/meshes/"
             cp plugins/*.json "$STAGE/plugins/"
             cp -r packs/material-library "$STAGE/packs/material-library"
             if [ "${{ runner.os }}" = "Linux" ]; then
@@ -241,6 +245,9 @@ jobs:
           test -f "../smoke/glaze-v${V}-linux-x86_64/examples/materials/curve_paths.glaze"
           test -f "../smoke/glaze-v${V}-linux-x86_64/examples/presets/curve_paths_material.glazepreset"
           test -f "../smoke/glaze-v${V}-linux-x86_64/examples/nodes/tile_sampler.glaze"
+          test -f "../smoke/glaze-v${V}-linux-x86_64/examples/textures/v250_pattern.png"
+          test -f "../smoke/glaze-v${V}-linux-x86_64/examples/meshes/v230_notched_block.obj"
+          test -f "../smoke/glaze-v${V}-linux-x86_64/examples/materials/v250_channel_pack.glaze"
           test -f "../smoke/glaze-v${V}-linux-x86_64/glaze_${V}_amd64.deb"
           "../smoke/glaze-v${V}-linux-x86_64/glaze" --version
           "../smoke/glaze-v${V}-linux-x86_64/glaze-app" --version
