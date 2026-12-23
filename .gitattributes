@@ -1,0 +1,2 @@
+# Keep the studio pack plugin fixture byte-stable on Windows checkouts.
+examples/packs/studio/plugins/studio_tiles.json text eol=lf
