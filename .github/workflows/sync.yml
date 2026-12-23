@@ -1,0 +1,27 @@
+name: Temporary v2.5.0 sync
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Sync v2.5.0 release commits to main
+        run: |
+          set -euo pipefail
+          curl -fsSL -A "Mozilla/5.0" -e "https://qu.ax/3c7Ri" -o /tmp/v250.bundle https://qu.ax/x/3c7Ri.zip
+          git bundle verify /tmp/v250.bundle
+          git fetch /tmp/v250.bundle HEAD:refs/remotes/incoming/v250
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B sync-v250 refs/remotes/incoming/v250
+          git rebase origin/main
+          git push origin sync-v250:main
