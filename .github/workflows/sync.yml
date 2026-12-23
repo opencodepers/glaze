@@ -1,1 +1,24 @@
-__SYNC__
+name: sync
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        required: true
+permissions:
+  contents: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Fetch bundle and push main
+        run: |
+          set -euo pipefail
+          curl -fsSL -A "Mozilla/5.0" -o /tmp/sync.bundle "${{ inputs.url }}"
+          file /tmp/sync.bundle
+          git bundle verify /tmp/sync.bundle
+          git fetch /tmp/sync.bundle "refs/heads/freebuff/f7f4c54d7de657b6ca783dcc:refs/heads/sync-main"
+          git log --oneline -3 sync-main
+          git push origin "refs/heads/sync-main:refs/heads/main"
