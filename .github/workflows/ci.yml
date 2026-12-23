@@ -103,6 +103,8 @@ jobs:
           diff -u docs/MCP.md /tmp/MCP.md
       - name: Check docs set, links, tutorials and API coverage
         run: bash scripts/check-docs.sh
+      - name: Test the screenshot capture guard
+        run: bash scripts/test_capture_guard.sh
       - name: Check roadmap, changelog and workflow set
         run: |
           set -euo pipefail
@@ -230,42 +232,55 @@ jobs:
           set -euo pipefail
           mkdir -p ci-out/editor
           xvfb-run -a -s "-screen 0 1280x800x24" \
+            bash scripts/capture-shot.sh ci-out/editor/editor-open.png \
             ./target/debug/glaze-app --preset brick_wall --view open \
             --size 1280x800 --screenshot ci-out/editor/editor-open.png
           xvfb-run -a -s "-screen 0 1280x800x24" \
+            bash scripts/capture-shot.sh ci-out/editor/editor-light.png \
             ./target/debug/glaze-app --preset brick_wall --view open --theme light \
             --size 1280x800 --screenshot ci-out/editor/editor-light.png
           xvfb-run -a -s "-screen 0 1280x800x24" \
+            bash scripts/capture-shot.sh ci-out/editor/editor-dark.png \
             ./target/debug/glaze-app --preset brick_wall --view open --theme dark \
             --size 1280x800 --screenshot ci-out/editor/editor-dark.png
           xvfb-run -a -s "-screen 0 1280x800x24" \
+            bash scripts/capture-shot.sh ci-out/editor/editor-node-edit.png \
             ./target/debug/glaze-app --preset brick_wall --view edit \
             --size 1280x800 --screenshot ci-out/editor/editor-node-edit.png
           xvfb-run -a -s "-screen 0 1280x800x24" \
+            bash scripts/capture-shot.sh ci-out/editor/editor-export.png \
             ./target/debug/glaze-app --preset brick_wall --view export \
             --size 1280x800 --screenshot ci-out/editor/editor-export.png
           xvfb-run -a -s "-screen 0 1280x800x24" \
+            bash scripts/capture-shot.sh ci-out/editor/editor-export-panel.png \
             ./target/debug/glaze-app --preset engine_trim --view export \
             --size 1280x800 --screenshot ci-out/editor/editor-export-panel.png
           xvfb-run -a -s "-screen 0 1280x800x24" \
+            bash scripts/capture-shot.sh ci-out/editor/editor-errors.png \
             ./target/debug/glaze-app --preset starter --view errors \
             --size 1280x800 --screenshot ci-out/editor/editor-errors.png
           xvfb-run -a -s "-screen 0 1280x800x24" \
+            bash scripts/capture-shot.sh ci-out/editor/editor-masks.png \
             ./target/debug/glaze-app --preset worn_pavement --view open \
             --size 1280x800 --screenshot ci-out/editor/editor-masks.png
           xvfb-run -a -s "-screen 0 1280x800x24" \
+            bash scripts/capture-shot.sh ci-out/editor/editor-scatter.png \
             ./target/debug/glaze-app --preset terrazzo_tiles --view open \
             --size 1280x800 --screenshot ci-out/editor/editor-scatter.png
           xvfb-run -a -s "-screen 0 1280x800x24" \
+            bash scripts/capture-shot.sh ci-out/editor/editor-layers.png \
             ./target/debug/glaze-app --preset painted_metal --view layers \
             --size 1280x800 --screenshot ci-out/editor/editor-layers.png
           xvfb-run -a -s "-screen 0 1280x800x24" \
+            bash scripts/capture-shot.sh ci-out/editor/editor-post.png \
             ./target/debug/glaze-app --preset painted_metal --view post \
             --size 1280x800 --screenshot ci-out/editor/editor-post.png
           xvfb-run -a -s "-screen 0 1280x800x24" \
+            bash scripts/capture-shot.sh ci-out/editor/editor-groups.png \
             ./target/debug/glaze-app --preset terrain_material --view groups \
             --size 1280x800 --screenshot ci-out/editor/editor-groups.png
           xvfb-run -a -s "-screen 0 1280x800x24" \
+            bash scripts/capture-shot.sh ci-out/editor/editor-plugins.png \
             ./target/debug/glaze-app --preset terrain_material --view plugins \
             --size 1280x800 --screenshot ci-out/editor/editor-plugins.png
           ./target/debug/glaze batch run examples/batch/jobs.json --jobs 2 > /dev/null
@@ -275,12 +290,15 @@ jobs:
           ./target/debug/glaze library scan examples/library --library "$GLAZE_LIBRARY_DIR" > /dev/null
           ./target/debug/glaze library thumbnails --library "$GLAZE_LIBRARY_DIR" --size 128 > /dev/null
           xvfb-run -a -s "-screen 0 1280x800x24" \
+            bash scripts/capture-shot.sh ci-out/editor/editor-library.png \
             ./target/debug/glaze-app --preset brick_wall --view library \
             --size 1280x800 --screenshot ci-out/editor/editor-library.png
           xvfb-run -a -s "-screen 0 1280x800x24" \
+            bash scripts/capture-shot.sh ci-out/editor/editor-batch.png \
             ./target/debug/glaze-app --preset brick_wall --view batch \
             --size 1280x800 --screenshot ci-out/editor/editor-batch.png
           xvfb-run -a -s "-screen 0 1280x800x24" \
+            bash scripts/capture-shot.sh ci-out/editor/editor-packs.png \
             ./target/debug/glaze-app --preset brick_wall --view packs \
             --size 1280x800 --screenshot ci-out/editor/editor-packs.png
           test -s ci-out/editor/editor-open.png
@@ -303,33 +321,41 @@ jobs:
           mkdir -p "$GLAZE_REUSE_DIR"
           for f in examples/presets/*.glazepreset; do ./target/debug/glaze reuse import "$f" > /dev/null; done
           xvfb-run -a -s "-screen 0 1280x800x24" \
+            bash scripts/capture-shot.sh ci-out/editor/editor-curves.png \
             ./target/debug/glaze-app --open examples/materials/curve_paths.glaze --view curves \
             --size 1280x800 --screenshot ci-out/editor/editor-curves.png
           xvfb-run -a -s "-screen 0 1280x800x24" \
+            bash scripts/capture-shot.sh ci-out/editor/editor-map-set.png \
             ./target/debug/glaze-app --open examples/materials/curve_paths.glaze --view preview3d \
             --size 1280x800 --screenshot ci-out/editor/editor-map-set.png
           xvfb-run -a -s "-screen 0 1280x800x24" \
+            bash scripts/capture-shot.sh ci-out/editor/editor-presets.png \
             ./target/debug/glaze-app --open examples/materials/curve_paths.glaze --view presets \
             --size 1280x800 --screenshot ci-out/editor/editor-presets.png
           test -s ci-out/editor/editor-curves.png
           test -s ci-out/editor/editor-map-set.png
           test -s ci-out/editor/editor-presets.png
           xvfb-run -a -s "-screen 0 1280x800x24" \
+            bash scripts/capture-shot.sh ci-out/editor/editor-curves-light.png \
             ./target/debug/glaze-app --open examples/materials/curve_paths.glaze --view curves --theme light \
             --size 1280x800 --screenshot ci-out/editor/editor-curves-light.png
           xvfb-run -a -s "-screen 0 1280x800x24" \
+            bash scripts/capture-shot.sh ci-out/editor/editor-map-set-light.png \
             ./target/debug/glaze-app --open examples/materials/curve_paths.glaze --view preview3d --theme light \
             --size 1280x800 --screenshot ci-out/editor/editor-map-set-light.png
           xvfb-run -a -s "-screen 0 1280x800x24" \
+            bash scripts/capture-shot.sh ci-out/editor/editor-presets-light.png \
             ./target/debug/glaze-app --open examples/materials/curve_paths.glaze --view presets --theme light \
             --size 1280x800 --screenshot ci-out/editor/editor-presets-light.png
           test -s ci-out/editor/editor-curves-light.png
           test -s ci-out/editor/editor-map-set-light.png
           test -s ci-out/editor/editor-presets-light.png
           xvfb-run -a -s "-screen 0 1280x800x24" \
+            bash scripts/capture-shot.sh ci-out/editor/editor-settings-evaluation.png \
             ./target/debug/glaze-app --preset marble --view settings \
             --size 1280x800 --screenshot ci-out/editor/editor-settings-evaluation.png
           xvfb-run -a -s "-screen 0 1280x800x24" \
+            bash scripts/capture-shot.sh ci-out/editor/editor-layers-flatten.png \
             ./target/debug/glaze-app --preset painted_metal --view layers \
             --size 1280x800 --screenshot ci-out/editor/editor-layers-flatten.png
           test -s ci-out/editor/editor-settings-evaluation.png

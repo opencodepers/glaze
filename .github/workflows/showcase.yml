@@ -18,6 +18,9 @@ on:
       - "scripts/bench_v190.sh"
       - "scripts/bench_v210.sh"
       - "scripts/bench_v220.sh"
+      - "scripts/bench_v240.sh"
+      - "scripts/bench_v240.py"
+      - "scripts/capture-shot.sh"
       - ".github/workflows/showcase.yml"
   workflow_dispatch:
 
@@ -167,6 +170,23 @@ jobs:
             SHOT22 "iterate-${theme}" --open examples/materials/v220_scripted_cells.glaze --view iterate --theme "${theme}"
           done
           ls -l assets/screenshots
+      - name: Capture v2.4.0 Primer dark and light screenshots (bake panel, queue auth)
+        run: |
+          set -euo pipefail
+          mkdir -p assets/screenshots
+          SHOT24() {
+            name="$1"; shift
+            xvfb-run -a -s "-screen 0 1440x900x24" \
+              bash scripts/capture-shot.sh "assets/screenshots/${name}.png" \
+              ./target/release/glaze-app "$@" \
+                --size 1440x900 --screenshot "assets/screenshots/${name}.png"
+            test -s "assets/screenshots/${name}.png"
+          }
+          for theme in dark light; do
+            SHOT24 "bake-${theme}" --preset brick_wall --view bake --theme "${theme}"
+            SHOT24 "queue-auth-${theme}" --preset brick_wall --view queue --theme "${theme}"
+          done
+          ls -l assets/screenshots
       - name: Render the animation example to PNG, MP4 and looping GIF
         run: |
           set -euo pipefail
@@ -194,7 +214,7 @@ jobs:
           for f in examples/renders/library/brick_sample.png examples/renders/library/painted_metal_sample.png examples/renders/library/wood_sample.png examples/renders/library/terrain_sample.png; do
             test -s "$f"
           done
-          for name in timeline-dark timeline-light material-library-dark material-library-light displaced-preview-dark displaced-preview-light curve-editor-dark curve-editor-light map-set-preview-dark map-set-preview-light presets-dark presets-light settings-evaluation-dark settings-evaluation-light layers-flatten-dark layers-flatten-light packs-plugins-dark packs-plugins-light queue-dark queue-light groups-nested-dark groups-nested-light packs-verify-dark packs-verify-light queue-workers-dark queue-workers-light script-dark script-light volume-dark volume-light iterate-dark iterate-light; do
+          for name in timeline-dark timeline-light material-library-dark material-library-light displaced-preview-dark displaced-preview-light curve-editor-dark curve-editor-light map-set-preview-dark map-set-preview-light presets-dark presets-light settings-evaluation-dark settings-evaluation-light layers-flatten-dark layers-flatten-light packs-plugins-dark packs-plugins-light queue-dark queue-light groups-nested-dark groups-nested-light packs-verify-dark packs-verify-light queue-workers-dark queue-workers-light script-dark script-light volume-dark volume-light iterate-dark iterate-light bake-dark bake-light queue-auth-dark queue-auth-light; do
             test -s "assets/screenshots/${name}.png"
           done
       - name: Upload showcase artifact
