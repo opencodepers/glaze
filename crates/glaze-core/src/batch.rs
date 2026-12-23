@@ -81,6 +81,16 @@ pub struct BatchJob {
     /// Write the portable material description (glTF JSON or USD usda).
     #[serde(default)]
     pub material: bool,
+    /// v2.4.0 bake job: bake a texture set (basecolor, normal, roughness,
+    /// metalness, ao as PNG and tiled EXR) instead of an export target.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bake: Option<bool>,
+    /// Bake preset: draft (256), game (512), hero (1024) or film (2048).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bake_preset: Option<String>,
+    /// Bake file format: png, exr or both.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bake_format: Option<String>,
 }
 
 impl BatchJob {
@@ -105,16 +115,54 @@ impl BatchJob {
         self.resolution.unwrap_or(self.size)
     }
 
-    /// Effective export target for reports: the preset name for preset jobs.
+    /// True when this job bakes a texture set (v2.4.0 batch fields
+    /// `bake`, `bake_preset`, `bake_format`).
+    pub fn is_bake(&self) -> bool {
+        self.bake == Some(true)
+            || self
+                .bake_preset
+                .as_ref()
+                .is_some_and(|p| !p.trim().is_empty())
+            || self
+                .bake_format
+                .as_ref()
+                .is_some_and(|p| !p.trim().is_empty())
+    }
+
+    /// Resolve the bake request for a bake job, using `bake_preset`,
+    /// `bake_format` and the job size (`size` or `resolution`).
+    pub fn bake_request(&self) -> Result<crate::bake::BakeRequest> {
+        let size = self.effective_size();
+        let size_opt = if size == 0 { None } else { Some(size as usize) };
+        crate::bake::BakeRequest::resolve(
+            self.bake_preset.as_deref(),
+            size_opt,
+            self.bake_format.as_deref(),
+            None,
+        )
+    }
+
+    /// Effective export target for reports: `bake` for bake jobs, the preset
+    /// name for preset jobs, otherwise the target field.
     pub fn effective_target(&self) -> String {
+        if self.is_bake() {
+            return "bake".to_string();
+        }
         match &self.preset {
             Some(preset) if !preset.trim().is_empty() => preset.clone(),
             _ => self.target.clone(),
         }
     }
 
-    /// Effective image format for reports: preset jobs write 8-bit PNG.
+    /// Effective image format for reports: bake formats for bake jobs, 8-bit
+    /// PNG for preset jobs, otherwise the format field.
     pub fn effective_format(&self) -> String {
+        if self.is_bake() {
+            return match &self.bake_format {
+                Some(f) if !f.trim().is_empty() => f.trim().to_ascii_lowercase(),
+                _ => "png+exr".to_string(),
+            };
+        }
         match &self.preset {
             Some(preset) if !preset.trim().is_empty() => "png8".to_string(),
             _ => self.format.clone(),
@@ -778,6 +826,25 @@ fn validate_model(model: &BatchJobFile, base: &Path) -> BatchValidation {
         }
 
         // preset / target / format
+        let is_bake = job.is_bake();
+        if is_bake {
+            if job.is_preset() {
+                issue(
+                    "preset",
+                    "engine preset jobs cannot also bake; use bake_preset for bake jobs".to_string(),
+                );
+            }
+            if let Err(e) = job.bake_request() {
+                let field = if job.bake_preset.as_ref().is_some_and(|p| !p.trim().is_empty()) {
+                    "bake_preset"
+                } else if job.bake_format.as_ref().is_some_and(|p| !p.trim().is_empty()) {
+                    "bake_format"
+                } else {
+                    "size"
+                };
+                issue(field, e.one_line());
+            }
+        } else {
         let preset = job
             .preset
             .as_deref()
@@ -811,6 +878,7 @@ fn validate_model(model: &BatchJobFile, base: &Path) -> BatchValidation {
                 );
             }
         }
+        }
 
         // size / resolution alias
         if job.size != 0 {
@@ -827,7 +895,16 @@ fn validate_model(model: &BatchJobFile, base: &Path) -> BatchValidation {
             }
         }
         let size = job.effective_size();
-        if !(MIN_RESOLUTION..=MAX_RESOLUTION).contains(&size) {
+        if is_bake {
+            if size != 0 && !crate::bake::BAKE_SIZES.contains(&(size as usize)) {
+                issue(
+                    "size",
+                    format!(
+                        "bake size {size} is not supported: use 256, 512, 1024 or 2048 (or set bake_preset)"
+                    ),
+                );
+            }
+        } else if !(MIN_RESOLUTION..=MAX_RESOLUTION).contains(&size) {
             issue(
                 "size",
                 format!(
@@ -849,7 +926,9 @@ fn validate_model(model: &BatchJobFile, base: &Path) -> BatchValidation {
         } else {
             "maps"
         };
-        if preset.is_some() {
+        if is_bake {
+            // Bake jobs always write the five standard bake maps.
+        } else if job.preset.as_deref().is_some_and(|p| !p.trim().is_empty()) {
             for source in [job.maps.as_ref(), job.channels.as_ref()]
                 .into_iter()
                 .flatten()
@@ -1026,6 +1105,38 @@ pub(crate) fn execute_job(
             );
         }
     };
+    let out_dir = resolve_path(base, &job.out);
+    if job.is_bake() {
+        let request = match job.bake_request() {
+            Ok(request) => request,
+            Err(e) => {
+                return failed_result(
+                    job,
+                    id.to_string(),
+                    started.elapsed().as_millis() as u64,
+                    0,
+                    e.one_line(),
+                );
+            }
+        };
+        let export_started = Instant::now();
+        let report = match crate::bake::bake_project(&project, &out_dir, &request) {
+            Ok(report) => report,
+            Err(e) => {
+                return failed_result(
+                    job,
+                    id.to_string(),
+                    started.elapsed().as_millis() as u64,
+                    export_started.elapsed().as_millis() as u64,
+                    e.one_line(),
+                );
+            }
+        };
+        let export_ms = export_started.elapsed().as_millis() as u64;
+        let mut names: BTreeSet<String> = report.files.iter().map(|f| f.file.clone()).collect();
+        names.insert("bake.json".to_string());
+        return collect_result_files(job, id, started, export_started, export_ms, &out_dir, names);
+    }
     let evaluation = match crate::eval::evaluate_auto_with_threads(
         &project,
         Some(size as usize),
@@ -1042,7 +1153,6 @@ pub(crate) fn execute_job(
             );
         }
     };
-    let out_dir = resolve_path(base, &job.out);
     if let Some(preset_text) = job
         .preset
         .as_deref()
@@ -1489,6 +1599,9 @@ mod tests {
             channels: None,
             preset: None,
             material: false,
+            bake: None,
+            bake_preset: None,
+            bake_format: None,
         };
         assert_eq!(job.effective_id(0), "job_1");
         assert_eq!(job.effective_id(4), "job_5");

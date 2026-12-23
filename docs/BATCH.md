@@ -439,3 +439,27 @@ Tests: `crates/glaze-core/tests/v220_queue_security.rs` (wrong secret refused, T
 - **Heartbeats and stale workers.** Workers send periodic heartbeats. If no heartbeat arrives within `GLAZE_QUEUE_STALE_WORKER_TIMEOUT_MS` (default 5000 ms; CLI/MCP `--stale-timeout-ms`), the coordinator treats the worker as stale, requeues its tiles and records a requeue. Finished workers stop when the queue is empty.
 - **Drain.** `glaze queue drain <jobs.json> [--state FILE] [--workers N] [--stale-timeout-ms MS] [--json]` (MCP `glaze_queue_drain`) finishes every remaining job, reuses intact ok jobs, writes the state file and stops workers when the queue is empty. The JSON summary includes `drained`, `exit_code` and `workers_stopped`.
 - **Encryption limits stay honest.** Queue files and state and rendered job inputs/outputs at rest are not encrypted. Plain TCP (no `--tls-cert`) sends everything including the shared secret unencrypted. There is no certificate rotation/revocation, no TLS client certificates and no worker authorization beyond the optional shared secret.
+
+## v2.4.0: bake jobs
+
+Batch manifests accept three optional fields per job to bake a texture set instead of an export preset:
+
+- `"bake": true` marks a bake job. Setting `bake_preset` or `bake_format` also marks the job as a bake job.
+- `"bake_preset"`: `draft` (256), `game` (512), `hero` (1024) or `film` (2048). `size` / `resolution` can also set the bake size directly; the valid sizes are 256, 512, 1024 and 2048 (default 512).
+- `"bake_format"`: `png`, `exr` or `both` (default `both`; `png+exr` is also accepted).
+- `out` is the output directory. The job writes `basecolor`, `normal`, `roughness`, `metalness` and `ao` as PNG and/or EXR plus `bake.json`, and reports target `bake` in `batch-report.json`.
+- A job cannot set both a v2.3 export `preset` and `bake_preset`; validation rejects that conflict, unsupported sizes and unsupported formats.
+
+```json
+{"id": "enamel_bake", "project": "examples/materials/enamel_paint.glaze", "out": "out/enamel_bake", "bake": true, "bake_preset": "game", "bake_format": "both"}
+```
+
+Tests: `crates/glaze-cli/tests/v240_bake.rs`.
+
+## v2.4.0: queue auth token, retry/backoff and resume
+
+- `--auth-token` (or `GLAZE_QUEUE_AUTH_TOKEN`) adds a token checked with a constant-time compare before any task is sent. A wrong or missing token gets `Refused` with reason `invalid auth token`. Combine it with `--secret` and TLS for remote workers.
+- `--retry-attempts` (default 5) and `--retry-base-ms` (default 100) control worker reconnect retries. The delay doubles per attempt up to a 2000 ms cap; a clean `Shutdown` does not reconnect. A coordinator restarted on the same state file resumes the queue and reuses intact ok jobs.
+- MCP `glaze_queue_run` and `glaze_queue_drain` accept `auth_token`, `retry_attempts` and `retry_base_ms`. The editor Queue panel has the matching shared secret, auth token, retry and backoff fields.
+- **Limits:** queue files, state and job inputs/outputs at rest are not encrypted; plain TCP sends the shared secret and auth token unencrypted; there is no certificate rotation/revocation or TLS client certificates.
+- Tests: `crates/glaze-core/tests/v240_queue_hardening.rs` (auth token, backoff/cap, reconnect after socket loss, retry until the coordinator starts, resume after restart, local TLS + auth token), `crates/glaze-cli/tests/v240_bake.rs`, `crates/glaze-mcp/tests/v240_bake.rs`.

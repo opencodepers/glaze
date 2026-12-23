@@ -469,3 +469,21 @@ Measured with `scripts/bench_v230.sh` / `scripts/bench_v230.py` in a release bui
 | `queue_drain_2_workers` | 247.269 | 236.667, 266.753, 247.269 | 28.8 | 4 ok, 2 workers stopped, 16/16 tiles |
 
 The 64-ray and 256-ray mesh AO rows are within run-to-run noise on this small 105-vertex/128-triangle mesh and are not a speed comparison; the first 64-ray run includes cold file cache. Render rows use 256 px CPU evaluation, all seven maps, no lit preview. Preset rows include `preset.json` and the displaced OBJ + MTL mesh (4,753 vertices, 9,216 triangles). The drain row uses worker heartbeats, a 5000 ms stale-worker timeout and stops its workers at the end. JSON is committed in `benchmarks/v230.json`.
+
+## v2.4.0: texture-set bake and queue auth token/TLS (VM `nei3k2ikg0`, no hardware GPU)
+
+Measured with `scripts/bench_v240.sh` / `scripts/bench_v240.py` in a release build, on VM `nei3k2ikg0` (AMD Ryzen 7 3800X 8-Core, 4 logical CPUs, kernel 7.0.0-38-generic, x86_64, no hardware GPU, llvmpipe software Vulkan). All numbers are wall-clock on this VM only; no hardware-GPU or other-machine claim is made. Every row runs in its own fresh helper process so peak RSS is per row. Bakes use `examples/materials/enamel_paint.glaze` and write five lossless PNGs + five half-float EXR files (64x64 tile blocks, RLE `FAST_LOSSLESS`) + `bake.json` at `--format both`. `eval_ms` and `encode_ms` come from the bake report of the last run and are not medians; `median_wall_ms` includes process start, graph load, evaluation, encoding and disk writes. Runs: 5 for 256 and 512 px, 3 for 1024 px and 2 for 2048 px (2048 px runs about 6.7 s each).
+
+| Case | Runs | Wall ms (runs) | Median wall ms | Peak RSS MB | eval / encode ms | Map bytes (files) | Manifest B |
+| --- | ---: | --- | ---: | ---: | --- | ---: | ---: |
+| `bake_256_draft` | 5 | 93.983, 84.616, 96.647, 112.676, 45.764 | 93.983 | 21.9 | 25.7 / 15.5 | 1,016,660 (10) | 4,445 |
+| `bake_512_game` | 5 | 244.038, 280.914, 248.370, 258.701, 214.252 | 248.370 | 57.7 | 136.7 / 65.9 | 3,595,379 (10) | 4,446 |
+| `bake_1024_hero` | 3 | 1214.117, 1240.179, 1382.629 | 1,240.179 | 198.6 | 742.6 / 565.3 | 12,429,821 (10) | 4,470 |
+| `bake_2048_film` | 2 | 6860.358, 6588.677 | 6,724.517 | 653.2 | 5208.6 / 1300.2 | 42,808,024 (10) | 4,482 |
+| `queue_auth_token_drain_2_workers` | 3 | 348.505, 558.065, 366.491 | 366.491 | 32.7 | n/a | 314,195 (4 jobs ok, 2 workers stopped, 16/16 tiles) | n/a |
+
+Per-map combined PNG+EXR bytes at 512 px (`game`): basecolor 1,607,633; normal 1,569,560; roughness 13,719; metalness 12,823; AO 391,644. At 2048 px (`film`): basecolor 18,719,082; normal 19,901,011; roughness 191,703; metalness 186,583; AO 3,809,645. At 256 px (`draft`): basecolor 469,496; normal 410,599; roughness 4,215; metalness 3,799; AO 128,551.
+
+`queue_auth_token_drain_2_workers` drains the 4-job example queue with 2 local socket workers, TLS, a shared secret, an auth token, 4 retry attempts with 25 ms base backoff, 16 px tiles, worker heartbeats and a 5000 ms stale-worker timeout, and stops its workers when the queue is empty. The queue is tiny and TLS plus auth adds handshake/check cost; the numbers are reported as measured.
+
+Committed in [`benchmarks/v240.json`](../benchmarks/v240.json).

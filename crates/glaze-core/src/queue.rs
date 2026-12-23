@@ -113,6 +113,9 @@ impl QueueJob {
             channels: None,
             preset: None,
             material: self.material,
+            bake: None,
+            bake_preset: None,
+            bake_format: None,
         };
         if job.format.trim().is_empty() {
             job.format = default_format();

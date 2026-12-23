@@ -1,6 +1,6 @@
 # Glaze roadmap
 
-Glaze is built milestone by milestone. Each heading has the form `## vX.Y.Z - Title`; the release workflow reads the title for the matching `vX.Y.Z` tag. v1.0.0 reached parity with the big material tools; v1.1.0, v1.2.0, v1.3.0, v1.4.0, v1.5.0, v1.6.0, v1.7.0, v1.8.0 and v1.9.0 continue the 1.x follow-up line; v2.0.0 starts the 2.x line with packs, nested group editing and a render queue; v2.1.0 adds distributed worker rendering, closes the curve/path node gaps and verifies packs before install; v2.2.0 adds graph iteration and scatter-over-shape, the complete basic shape library, height-field mesh AO, pixel scripting, 3D/volumetric nodes and queue shared-secret plus optional TLS security.
+Glaze is built milestone by milestone. Each heading has the form `## vX.Y.Z - Title`; the release workflow reads the title for the matching `vX.Y.Z` tag. v1.0.0 reached parity with the big material tools; v1.1.0, v1.2.0, v1.3.0, v1.4.0, v1.5.0, v1.6.0, v1.7.0, v1.8.0 and v1.9.0 continue the 1.x follow-up line; v2.0.0 starts the 2.x line with packs, nested group editing and a render queue; v2.1.0 adds distributed worker rendering, closes the curve/path node gaps and verifies packs before install; v2.2.0 adds graph iteration and scatter-over-shape, the complete basic shape library, height-field mesh AO, pixel scripting, 3D/volumetric nodes and queue shared-secret plus optional TLS security; v2.3.0 adds real 3D mesh AO, the remaining Designer filter nodes, engine presets with displaced meshes and queue priority/heartbeat/drain; v2.4.0 adds texture-set baking (PNG + tiled EXR), queue auth tokens with retry/backoff and resume, and a tested CI screenshot capture guard.
 
 ## v0.1.0 - Graph core, PBR maps and CLI/MCP
 
@@ -168,9 +168,29 @@ These items remain open and are not half-built:
 - [ ] Bundle a licensed web font if Cudic wants exact Mona Sans glyphs on every OS instead of the Primer system font stack.
 - [x] Larger graph-editor gaps: flattening a layer stack into a single material and nested group editing (layers remain a live stack; groups expand at evaluation). **Nested group enter/leave and flatten shipped in v1.4.0; flattening a layer stack into one material is still open.**
 
-## v2.3.0 - Mesh AO, Designer filters, engine presets and queue hardening
+## v2.4.0 - Texture-set bake, queue auth tokens and CI capture guard
 
 Shipped. This release.
+
+- [x] **Texture-set bake from the material graph.** New `glaze_core::bake` module (`bake_project`, `bake_file`, `BakeRequest`, `BakeReport`, `BakePreset`, `BakeFormat`, `BAKE_MAPS`, `BAKE_SIZES`, `EXR_TILE_SIZE`) bakes `basecolor`, `normal`, `roughness`, `metalness` and `ao` at 256, 512, 1024 and 2048 px as lossless 8-bit PNG and 64x64 tiled half-float EXR (RLE `FAST_LOSSLESS`) with a `bake.json` manifest of real byte sizes, FNV-1a hashes and measured `eval_ms`/`encode_ms`/`total_ms`. Presets Draft 256, Game 512, Hero 1024, Film 2048; formats PNG, EXR, Both; OpenGL/DirectX normals. CLI `glaze bake`, MCP `glaze_bake_texture_set` (75 tools), and batch fields `bake`, `bake_preset`, `bake_format`.
+- [x] **Remote queue hardening.** Auth token (`QueueSecurity.auth_token`, constant-time compare, refusal reason `invalid auth token`), retry with exponential backoff (`retry_attempts` default 5, `retry_base_ms` default 100, capped at 2000 ms), worker reconnect after socket loss, resume after a coordinator restart on the same state file, CLI flags/env vars on `queue run`/`drain`/`worker`, MCP arguments, and unit tests for each in `crates/glaze-core/tests/v240_queue_hardening.rs`. TLS and shared secret from v2.2.0 stay; queue data at rest and plain-TCP traffic stay unencrypted.
+- [x] **CI screenshot SIGSEGV guard.** `scripts/capture-shot.sh` retries captures after a signal or invalid/empty output, validates the PNG signature and caps attempts; `scripts/test_capture_guard.sh` tests retry, cap, invalid output and first-try success. All 24 `.github/workflows/ci.yml` captures and the v2.4.0 showcase captures use the guard; the docs job runs the guard test. No further runner pin was added; the intermittent crash is in the Xvfb/llvmpipe startup or teardown, not the PNG writer.
+- [x] **Full-quality editor UI.** Bake panel with presets, preview, per-map byte table and time report; Queue panel with shared secret, auth token, retry and backoff fields and badges. Primer light/dark tokens, Octicon SVGs only, no typed glyphs or emoji; screenshots `bake-{dark,light}.png` and `queue-auth-{dark,light}.png` at 1440x900.
+- [x] **Benchmarks.** `scripts/bench_v240.sh` / `scripts/bench_v240.py` measured real bakes at 256/512/1024/2048 px and a TLS+secret+auth-token queue drain on VM `nei3k2ikg0`; numbers are in [BENCHMARKS.md](BENCHMARKS.md), [PERFORMANCE.md](PERFORMANCE.md) and `benchmarks/v240.json`.
+- [x] **Release bar.** Version 2.4.0, release notes, CHANGELOG, README, regenerated MCP reference (75 tools; NODES stays 120), annotated tag `v2.4.0`, GitHub Release with nine checksum-verified assets, CI/Showcase/Release green.
+
+### v2.4.0 known limits
+
+- Bake writes the five standard PBR maps from the evaluated material; there is no cage, high-to-low projection, bake-to-mesh UV unwrap or FBX import, and `.sbs`/`.sbsar` import stays unsupported.
+- Queue files, state and rendered job inputs/outputs at rest are not encrypted. Plain TCP (no TLS) sends the shared secret and auth token unencrypted. There is no certificate rotation/revocation, no TLS client certificates and no role-based authorization beyond the shared secret and auth token.
+- No hardware GPU was available; lit previews, 3D viewport renders and editor screenshots ran with Mesa llvmpipe software Vulkan, and all measured bake timings are CPU timings on the VM named in the benchmark. No hardware-GPU timing is claimed.
+- macOS and Windows builds are CI-built and unsigned. Real desktop file dialogs, native window behaviour on macOS/Windows and the macOS/Windows archives on real machines were not run here.
+- The CI capture guard makes screenshot steps reliable and tested, but it does not remove the underlying intermittent Xvfb/llvmpipe crash; a SIGSEGV that persists for all attempts still fails the step with its exit code.
+- The pixel-script limits from v2.2.0 stay (4096 characters, nesting 48, 512 statements, 256 loop iterations per pixel).
+
+## v2.3.0 - Mesh AO, Designer filters, engine presets and queue hardening
+
+Shipped.
 
 - [x] **Mesh AO for real 3D meshes.** OBJ importer and BVH ray-traced ambient occlusion (`mesh_bake::{parse_obj, load_obj, bake_mesh_ao, bake_mesh_ao_with_stats}`) with sample count (4..256), distance and bias. `mesh_ao` gains `mode=mesh` with `mesh_path`, `distance` and `bias`; `mode=height_field` remains the default fast mode. CLI `glaze mesh-ao`, MCP `glaze_bake_mesh_ao`, imported mesh AO display in the 3D viewport and the Mesh AO editor panel. FBX is not imported (no FBX importer exists).
 - [x] **Designer filter nodes.** `auto_levels`, `histogram_scan`, `distance` (distance + angle outputs), `flood_fill`, `flood_fill_random_grayscale`, `warp`, `value_processor` (curve-driven multi-channel), `splatter_circular`. Built-in count is 120 (56 generators). Live previews in the Filters editor panel, docs and one MCP tool per filter.

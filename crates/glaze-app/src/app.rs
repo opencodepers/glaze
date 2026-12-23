@@ -80,6 +80,7 @@ pub enum AppView {
     Iterate,
     Filters,
     MeshAo,
+    Bake,
 }
 
 impl AppView {
@@ -110,6 +111,7 @@ impl AppView {
             "iterate" | "iterator" | "iteration" => Some(AppView::Iterate),
             "filters" | "filter" | "designer-filters" => Some(AppView::Filters),
             "meshao" | "mesh-ao" | "mesh_ao" | "meshbake" => Some(AppView::MeshAo),
+            "bake" | "texture-bake" | "bakeset" => Some(AppView::Bake),
             _ => None,
         }
     }
@@ -141,6 +143,7 @@ impl AppView {
             AppView::Iterate => "iterate",
             AppView::Filters => "filters",
             AppView::MeshAo => "meshao",
+            AppView::Bake => "bake",
         }
     }
 }
@@ -543,6 +546,33 @@ impl Default for MeshAoPanelState {
     }
 }
 
+struct BakePanelState {
+    preset: glaze_core::bake::BakePreset,
+    format: glaze_core::bake::BakeFormat,
+    normal: NormalConvention,
+    out_dir: PathBuf,
+    report: Option<glaze_core::bake::BakeReport>,
+    preview: Option<egui::TextureHandle>,
+    error: Option<String>,
+    auto_baked: bool,
+}
+
+impl Default for BakePanelState {
+    fn default() -> Self {
+        Self {
+            preset: glaze_core::bake::BakePreset::Draft,
+            format: glaze_core::bake::BakeFormat::Both,
+            normal: NormalConvention::OpenGl,
+            out_dir: std::env::temp_dir()
+                .join(format!("glaze-bake-panel-{}", std::process::id())),
+            report: None,
+            preview: None,
+            error: None,
+            auto_baked: false,
+        }
+    }
+}
+
 enum QueueWorkerMsg {
     Progress(glaze_core::queue::QueueProgress),
     Done(Result<glaze_core::queue::QueueRunSummary, String>),
@@ -555,6 +585,10 @@ struct QueuePanelState {
     resume: bool,
     workers: usize,
     stale_timeout_ms: u64,
+    secret: String,
+    auth_token: String,
+    retry_attempts: u32,
+    retry_base_ms: u64,
     worker_ids: Vec<String>,
     tiles_done: usize,
     tiles_total: usize,
@@ -581,6 +615,16 @@ fn load_queue_panel_state(queue_file: PathBuf) -> QueuePanelState {
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(5000),
+        secret: std::env::var("GLAZE_QUEUE_SECRET").unwrap_or_default(),
+        auth_token: std::env::var("GLAZE_QUEUE_AUTH_TOKEN").unwrap_or_default(),
+        retry_attempts: std::env::var("GLAZE_QUEUE_RETRY_ATTEMPTS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(5),
+        retry_base_ms: std::env::var("GLAZE_QUEUE_RETRY_BASE_MS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(100),
         worker_ids: Vec::new(),
         tiles_done: 0,
         tiles_total: 0,
@@ -675,8 +719,10 @@ struct GlazeApp {
     show_volume_panel: bool,
     show_filters_center: bool,
     show_meshao_center: bool,
+    show_bake_center: bool,
     filters: FilterPanelState,
     meshao: MeshAoPanelState,
+    bake: BakePanelState,
     show_2d_maps: bool,
     maps_tiled: bool,
     curve_point_sel: Option<usize>,
@@ -918,8 +964,10 @@ impl GlazeApp {
             show_volume_panel: false,
             show_filters_center: false,
             show_meshao_center: false,
+            show_bake_center: false,
             filters: FilterPanelState::default(),
             meshao: MeshAoPanelState::default(),
+            bake: BakePanelState::default(),
             show_2d_maps: true,
             maps_tiled: false,
             curve_point_sel: None,
@@ -1009,7 +1057,7 @@ impl GlazeApp {
         };
         app.recent = workspace::load_recent(&app.state_dir);
         app.recovery = workspace::recovery_info(&app.state_dir);
-        app.setup_initial_state();
+        app.setup_initial_state(&cc.egui_ctx);
         if app.recovery.is_some() && !app.options.automated() {
             app.show_history_panel = true;
             app.status =
@@ -1019,7 +1067,7 @@ impl GlazeApp {
         app
     }
 
-    fn setup_initial_state(&mut self) {
+    fn setup_initial_state(&mut self, ctx: &egui::Context) {
         // 1. Pick the starting project.
         if let Some(path) = self.options.open.clone() {
             self.open_path(&path);
@@ -1536,6 +1584,19 @@ impl GlazeApp {
                 self.show_meshao_center = true;
                 self.meshao = MeshAoPanelState::default();
                 self.status = "Mesh AO: bake real OBJ mesh ambient occlusion with BVH rays and view it on the imported mesh; height-field mode stays the fast path.".to_string();
+            }
+            AppView::Bake => {
+                self.show_3d_center = false;
+                self.show_timeline = false;
+                self.show_curves_center = false;
+                self.show_script_center = false;
+                self.show_volume_panel = false;
+                self.show_filters_center = false;
+                self.show_meshao_center = false;
+                self.show_bake_center = true;
+                self.bake = BakePanelState::default();
+                self.run_bake(ctx);
+                self.status = "Bake: presets for 256/512/1024/2048 px, a real byte and time report, and PNG + tiled EXR output.".to_string();
             }
             AppView::Channels => {
                 self.show_3d_center = false;
@@ -5170,6 +5231,306 @@ impl GlazeApp {
                 }
             });
         });
+    }
+
+    fn run_bake(&mut self, ctx: &egui::Context) {
+        let request = glaze_core::bake::BakeRequest {
+            size: self.bake.preset.size(),
+            format: self.bake.format,
+            normal_convention: self.bake.normal,
+            preset: Some(self.bake.preset.as_str().to_string()),
+        };
+        let project = self.editor.project().clone();
+        let result = glaze_core::bake::bake_project(&project, &self.bake.out_dir, &request);
+        match result {
+            Ok(report) => {
+                let base_path = self.bake.out_dir.join("basecolor.png");
+                self.bake.preview = decode_png_for_texture(&base_path).map(|img| {
+                    ctx.load_texture("v240-bake-basecolor", img, egui::TextureOptions::LINEAR)
+                });
+                self.bake.report = Some(report);
+                self.bake.error = None;
+            }
+            Err(e) => {
+                self.bake.report = None;
+                self.bake.error = Some(e.one_line());
+            }
+        }
+    }
+
+    fn bake_center_ui(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        let p = primer::pal(ui);
+        if !self.bake.auto_baked {
+            self.bake.auto_baked = true;
+            if self.bake.report.is_none() {
+                self.run_bake(ctx);
+            }
+        }
+        let mut rerun = false;
+        ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+            primer::paint_icon(ui.painter(), rect, "package-16", p.fg_muted);
+            ui.add_space(2.0);
+            ui.label(
+                RichText::new("Texture bake")
+                    .font(primer::semibold_font(primer::TEXT_MD))
+                    .color(p.fg_default),
+            );
+            primer::badge(ui, "5 maps", p.fg_accent, p.bg_accent_muted);
+            primer::badge(ui, "PNG + tiled EXR", p.fg_success, p.bg_success_muted);
+            primer::badge(ui, "Lossless", p.fg_muted, p.bg_neutral_muted);
+            if let Some(report) = &self.bake.report {
+                primer::badge(
+                    ui,
+                    &format!("{}x{}", report.resolution, report.resolution),
+                    p.fg_accent,
+                    p.bg_accent_muted,
+                );
+            }
+        });
+        ui.add_space(2.0);
+        primer::caption(
+            ui,
+            "Bakes basecolor, normal, roughness, metalness and AO from the material graph at 256, 512, 1024 or 2048 px. PNG is 8-bit lossless; EXR is half-float tiled OpenEXR (64x64 blocks, RLE lossless).",
+        );
+        ui.add_space(6.0);
+        egui::Frame::none()
+            .fill(p.bg_default)
+            .stroke(egui::Stroke::new(1.0_f32, p.border_default))
+            .rounding(egui::Rounding::same(primer::RADIUS_MEDIUM))
+            .inner_margin(egui::Margin::same(8.0))
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    primer::caption(ui, "PRESET");
+                    for preset in glaze_core::bake::BakePreset::ALL {
+                        if primer::tab(
+                            ui,
+                            self.bake.preset == preset,
+                            preset.label(),
+                            "package-16",
+                        )
+                        .clicked()
+                        {
+                            self.bake.preset = preset;
+                            rerun = true;
+                        }
+                    }
+                    ui.add_space(8.0);
+                    primer::caption(ui, "FORMAT");
+                    for (format, label) in [
+                        (glaze_core::bake::BakeFormat::Png, "PNG"),
+                        (glaze_core::bake::BakeFormat::Exr, "EXR"),
+                        (glaze_core::bake::BakeFormat::Both, "Both"),
+                    ] {
+                        if primer::tab(ui, self.bake.format == format, label, "image-16").clicked()
+                        {
+                            self.bake.format = format;
+                        }
+                    }
+                    ui.add_space(8.0);
+                    primer::caption(ui, "NORMAL");
+                    for (normal, label) in [
+                        (NormalConvention::OpenGl, "OpenGL"),
+                        (NormalConvention::DirectX, "DirectX"),
+                    ] {
+                        if primer::tab(ui, self.bake.normal == normal, label, "sliders-16")
+                            .clicked()
+                        {
+                            self.bake.normal = normal;
+                        }
+                    }
+                    if primer::primary_button(ui, "Bake", Some("sync-16")).clicked() {
+                        rerun = true;
+                    }
+                });
+                primer::caption(ui, format!("OUT {}", self.bake.out_dir.display()));
+                if let Some(err) = &self.bake.error {
+                    ui.add_space(4.0);
+                    primer::notice(ui, primer::NoticeKind::Danger, err);
+                }
+            });
+        if rerun {
+            self.run_bake(ctx);
+        }
+        ui.add_space(8.0);
+        if let Some(report) = self.bake.report.clone() {
+            ui.horizontal_top(|ui| {
+                ui.vertical(|ui| {
+                    ui.set_width(190.0);
+                    let (rect, _) = ui.allocate_exact_size(egui::vec2(180.0, 180.0), egui::Sense::hover());
+                    let rounding = egui::Rounding::same(6.0);
+                    ui.painter().rect_filled(rect, rounding, p.canvas_bg);
+                    if let Some(tex) = &self.bake.preview {
+                        let uv = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
+                        ui.painter().image(tex.id(), rect.shrink(1.0), uv, egui::Color32::WHITE);
+                    }
+                    ui.painter().rect_stroke(
+                        rect,
+                        rounding,
+                        egui::Stroke::new(1.0_f32, p.border_muted),
+                    );
+                    ui.add_space(2.0);
+                    primer::caption(ui, "basecolor.png preview");
+                });
+                ui.add_space(10.0);
+                ui.vertical(|ui| {
+                    ui.set_width(ui.available_width());
+                    primer::card(ui).show(ui, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            primer::badge(
+                                ui,
+                                &format!("{} files + bake.json", report.files.len()),
+                                p.fg_accent,
+                                p.bg_accent_muted,
+                            );
+                            primer::badge(
+                                ui,
+                                &format!("{} bytes total", report.output_bytes),
+                                p.fg_success,
+                                p.bg_success_muted,
+                            );
+                            primer::badge(
+                                ui,
+                                &format!("total {:.1} ms", report.total_ms),
+                                p.fg_accent,
+                                p.bg_accent_muted,
+                            );
+                            primer::badge(
+                                ui,
+                                &format!("eval {:.1} ms", report.eval_ms),
+                                p.fg_muted,
+                                p.bg_neutral_muted,
+                            );
+                            primer::badge(
+                                ui,
+                                &format!("encode {:.1} ms", report.encode_ms),
+                                p.fg_muted,
+                                p.bg_neutral_muted,
+                            );
+                        });
+                        ui.add_space(4.0);
+                        ui.label(
+                            RichText::new(format!(
+                                "{} · {}x{} · preset {} · format {} · normal {}",
+                                report.material,
+                                report.resolution,
+                                report.resolution,
+                                report.preset.as_deref().unwrap_or("custom"),
+                                report.image_format,
+                                report.normal_convention.as_str()
+                            ))
+                            .font(primer::semibold_font(primer::TEXT_SM))
+                            .color(p.fg_default),
+                        );
+                        primer::caption(
+                            ui,
+                            format!(
+                                "Maps: {} · EXR tiled {}x{} half-float · measured on this machine",
+                                report.maps.join(", "),
+                                report.exr_tile_size,
+                                report.exr_tile_size
+                            ),
+                        );
+                    });
+                });
+            });
+            ui.add_space(6.0);
+            primer::subheading(ui, "Files and byte sizes");
+            ui.add_space(2.0);
+            egui::Frame::none()
+                .fill(p.bg_default)
+                .stroke(egui::Stroke::new(1.0_f32, p.border_default))
+                .rounding(egui::Rounding::same(primer::RADIUS_MEDIUM))
+                .inner_margin(egui::Margin::same(6.0))
+                .show(ui, |ui| {
+                    egui::ScrollArea::vertical()
+                        .id_salt("bake-files-scroll")
+                        .max_height(240.0)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            egui::Grid::new("bake-files-grid")
+                                .num_columns(7)
+                                .striped(true)
+                                .spacing([12.0, 4.0])
+                                .show(ui, |ui| {
+                                    for h in [
+                                        "FILE", "MAP", "FORMAT", "CHANNELS", "COLOR", "SIZE", "BYTES",
+                                    ] {
+                                        ui.label(
+                                            RichText::new(h)
+                                                .font(primer::semibold_font(primer::TEXT_XS))
+                                                .color(p.fg_muted),
+                                        );
+                                    }
+                                    ui.end_row();
+                                    for f in &report.files {
+                                        ui.label(
+                                            RichText::new(&f.file)
+                                                .small()
+                                                .monospace()
+                                                .color(p.fg_default),
+                                        );
+                                        ui.label(
+                                            RichText::new(&f.map).small().color(p.fg_default),
+                                        );
+                                        ui.label(
+                                            RichText::new(&f.format).small().color(p.fg_muted),
+                                        );
+                                        ui.label(
+                                            RichText::new(&f.channels).small().color(p.fg_muted),
+                                        );
+                                        ui.label(
+                                            RichText::new(&f.color_space)
+                                                .small()
+                                                .color(p.fg_muted),
+                                        );
+                                        ui.label(
+                                            RichText::new(format!("{}x{}", f.width, f.height))
+                                                .small()
+                                                .color(p.fg_muted),
+                                        );
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "{} B{}",
+                                                f.bytes,
+                                                if f.tiled { " · tiled" } else { "" }
+                                            ))
+                                            .small()
+                                            .monospace()
+                                            .color(p.fg_default),
+                                        );
+                                        ui.end_row();
+                                    }
+                                    ui.label(
+                                        RichText::new("bake.json")
+                                            .small()
+                                            .monospace()
+                                            .color(p.fg_muted),
+                                    );
+                                    ui.label(RichText::new("manifest").small().color(p.fg_muted));
+                                    ui.label(RichText::new("json").small().color(p.fg_muted));
+                                    ui.label(RichText::new("-").small().color(p.fg_muted));
+                                    ui.label(RichText::new("-").small().color(p.fg_muted));
+                                    ui.label(RichText::new("-").small().color(p.fg_muted));
+                                    ui.label(
+                                        RichText::new(format!("{} B", report.manifest_bytes))
+                                            .small()
+                                            .monospace()
+                                            .color(p.fg_muted),
+                                    );
+                                    ui.end_row();
+                                });
+                        });
+                });
+            ui.add_space(4.0);
+            primer::caption(
+                ui,
+                "CLI: glaze bake <file> --out DIR [--preset draft|game|hero|film] [--format png|exr|both]  ·  Batch: bake=true, bake_preset, bake_format  ·  MCP: glaze_bake_texture_set",
+            );
+        } else {
+            primer::muted(ui, "Press Bake to write the texture set and measure bytes and time.");
+        }
+        let _ = ctx;
     }
 
     fn export_maps_panel_ui(&mut self, ui: &mut Ui) {
@@ -10378,6 +10739,23 @@ impl GlazeApp {
         let path = self.queue.queue_file.clone();
         let resume = drain || self.queue.resume;
         let workers = self.queue.workers.clamp(1, 8);
+        let secret = if self.queue.secret.trim().is_empty() {
+            None
+        } else {
+            Some(self.queue.secret.trim().to_string())
+        };
+        let auth_token = if self.queue.auth_token.trim().is_empty() {
+            None
+        } else {
+            Some(self.queue.auth_token.trim().to_string())
+        };
+        let security = glaze_core::queue_dist::QueueSecurity {
+            secret,
+            auth_token,
+            retry_attempts: self.queue.retry_attempts.clamp(1, 100),
+            retry_base_ms: self.queue.retry_base_ms.clamp(1, 60_000),
+            ..glaze_core::queue_dist::QueueSecurity::default()
+        };
         let (tx, rx) = mpsc::channel::<QueueWorkerMsg>();
         let cancel = Arc::new(AtomicBool::new(false));
         self.queue.cancel = Some(cancel.clone());
@@ -10415,16 +10793,17 @@ impl GlazeApp {
                     None,
                     Some(progress),
                     workers,
-                    &glaze_core::queue_dist::QueueSecurity::default(),
+                    &security,
                 )
             } else {
-                glaze_core::queue_dist::run_queue_distributed_local(
+                glaze_core::queue_dist::run_queue_distributed_local_with_security(
                     &path,
                     None,
                     resume,
                     Some(cancel),
                     Some(progress),
                     workers,
+                    &security,
                 )
             }
             .map_err(|e| e.one_line());
@@ -10523,8 +10902,68 @@ impl GlazeApp {
         });
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("Shared secret").small().color(p.fg_muted));
+            primer::text_edit_enabled(
+                ui,
+                !self.queue.running,
+                &mut self.queue.secret,
+                "optional shared secret",
+                150.0,
+            );
+            ui.label(RichText::new("Auth token").small().color(p.fg_muted));
+            primer::text_edit_enabled(
+                ui,
+                !self.queue.running,
+                &mut self.queue.auth_token,
+                "optional auth token",
+                170.0,
+            );
+            ui.label(RichText::new("Retry").small().color(p.fg_muted));
+            ui.add_enabled(
+                !self.queue.running,
+                egui::DragValue::new(&mut self.queue.retry_attempts).range(1..=100),
+            )
+            .on_hover_text("Worker reconnect attempts with exponential backoff (GLAZE_QUEUE_RETRY_ATTEMPTS, default 5).");
+            ui.label(RichText::new("Backoff ms").small().color(p.fg_muted));
+            ui.add_enabled(
+                !self.queue.running,
+                egui::DragValue::new(&mut self.queue.retry_base_ms)
+                    .range(1..=60_000)
+                    .speed(10),
+            )
+            .on_hover_text("Base delay in milliseconds for exponential reconnect backoff (GLAZE_QUEUE_RETRY_BASE_MS, default 100).");
+        });
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
             primer::badge(ui, "Priority -100..100", p.fg_accent, p.bg_accent_muted);
             primer::badge(ui, "Heartbeat 1 s", p.fg_muted, p.bg_neutral_muted);
+            primer::badge(
+                ui,
+                if self.queue.auth_token.trim().is_empty() {
+                    "Auth token off"
+                } else {
+                    "Auth token on"
+                },
+                if self.queue.auth_token.trim().is_empty() {
+                    p.fg_muted
+                } else {
+                    p.fg_success
+                },
+                if self.queue.auth_token.trim().is_empty() {
+                    p.bg_neutral_muted
+                } else {
+                    p.bg_success_muted
+                },
+            );
+            primer::badge(
+                ui,
+                &format!(
+                    "Retry {} x {} ms backoff",
+                    self.queue.retry_attempts, self.queue.retry_base_ms
+                ),
+                p.fg_muted,
+                p.bg_neutral_muted,
+            );
             primer::badge(
                 ui,
                 &format!(
@@ -11145,8 +11584,11 @@ impl eframe::App for GlazeApp {
                 }
             });
 
-        let hide_right_panel = matches!(self.options.view, AppView::Filters | AppView::MeshAo)
-            && (self.show_filters_center || self.show_meshao_center);
+        let hide_right_panel = (matches!(
+            self.options.view,
+            AppView::Filters | AppView::MeshAo | AppView::Bake
+        ) && (self.show_filters_center || self.show_meshao_center || self.show_bake_center))
+            || self.show_bake_center;
         if !hide_right_panel {
             egui::SidePanel::right("inspector-panel")
                 .resizable(false)
@@ -11223,7 +11665,8 @@ impl eframe::App for GlazeApp {
                                     && !self.show_curves_center
                                     && !self.show_script_center
                                     && !self.show_filters_center
-                                    && !self.show_meshao_center,
+                                    && !self.show_meshao_center
+                                    && !self.show_bake_center,
                                 "Graph",
                                 "workflow-16",
                             )
@@ -11236,6 +11679,7 @@ impl eframe::App for GlazeApp {
                                 self.show_volume_panel = false;
                                 self.show_filters_center = false;
                                 self.show_meshao_center = false;
+                                self.show_bake_center = false;
                             }
                             if primer::tab(
                                 ui,
@@ -11252,6 +11696,7 @@ impl eframe::App for GlazeApp {
                                 self.show_volume_panel = false;
                                 self.show_filters_center = false;
                                 self.show_meshao_center = false;
+                                self.show_bake_center = false;
                             }
                             if primer::tab(ui, self.show_script_center, "Script", "pencil-16")
                                 .clicked()
@@ -11263,6 +11708,7 @@ impl eframe::App for GlazeApp {
                                 self.show_volume_panel = false;
                                 self.show_filters_center = false;
                                 self.show_meshao_center = false;
+                                self.show_bake_center = false;
                             }
                             if primer::tab(ui, self.show_timeline, "Timeline", "play-16").clicked()
                             {
@@ -11273,6 +11719,7 @@ impl eframe::App for GlazeApp {
                                 self.show_volume_panel = false;
                                 self.show_filters_center = false;
                                 self.show_meshao_center = false;
+                                self.show_bake_center = false;
                                 let has_anim = self.editor.project().animation.is_some();
                                 if !has_anim {
                                     self.seed_demo_animation();
@@ -11289,6 +11736,7 @@ impl eframe::App for GlazeApp {
                                 self.show_volume_panel = false;
                                 self.show_filters_center = false;
                                 self.show_meshao_center = false;
+                                self.show_bake_center = false;
                             }
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
@@ -11303,6 +11751,8 @@ impl eframe::App for GlazeApp {
                                         primer::caption(ui, "Designer filters - live preview");
                                     } else if self.show_meshao_center {
                                         primer::caption(ui, "Imported mesh - baked AO");
+                                    } else if self.show_bake_center {
+                                        primer::caption(ui, "Texture bake - PNG + tiled EXR");
                                     } else if self.show_3d_center {
                                         primer::caption(ui, "Displaced mesh - drag light");
                                     } else {
@@ -11327,6 +11777,15 @@ impl eframe::App for GlazeApp {
                         .inner_margin(egui::Margin::same(12.0))
                         .show(ui, |ui| {
                             self.meshao_center_ui(ui);
+                        });
+                    return;
+                }
+                if self.show_bake_center {
+                    egui::Frame::none()
+                        .fill(p.canvas_bg)
+                        .inner_margin(egui::Margin::same(12.0))
+                        .show(ui, |ui| {
+                            self.bake_center_ui(ui, ctx);
                         });
                     return;
                 }
@@ -11826,6 +12285,10 @@ mod tests {
         assert_eq!(AppView::parse("batch"), Some(AppView::Batch));
         assert_eq!(AppView::parse("queue"), Some(AppView::Queue));
         assert_eq!(AppView::parse("render-queue"), Some(AppView::Queue));
+        assert_eq!(AppView::parse("bake"), Some(AppView::Bake));
+        assert_eq!(AppView::parse("texture-bake"), Some(AppView::Bake));
+        assert_eq!(AppView::parse("bakeset"), Some(AppView::Bake));
+        assert_eq!(AppView::Bake.as_str(), "bake");
         assert_eq!(AppView::parse("history"), Some(AppView::History));
         assert_eq!(AppView::parse("recent"), Some(AppView::History));
         assert_eq!(AppView::parse("shape"), Some(AppView::Shape));

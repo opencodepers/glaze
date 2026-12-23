@@ -990,3 +990,63 @@ fn window_shows_v230_filters_mesh_ao_export_presets_and_queue_hardening() {
         }
     }
 }
+
+#[test]
+fn window_shows_v240_bake_and_queue_auth() {
+    if !have_display() {
+        return;
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let queue_file = root.join("examples/queue/jobs.json");
+    for theme in ["dark", "light"] {
+        // v2.4.0 bake panel with presets, preview and real byte/time report.
+        let (shot, keep) = showcase_or_temp(&format!("bake-{theme}"));
+        let stdout = run_automated(&[
+            "--preset",
+            "brick_wall",
+            "--view",
+            "bake",
+            "--theme",
+            theme,
+            "--size",
+            "1280x800",
+            "--frames",
+            "20",
+            "--screenshot",
+            shot.to_str().unwrap(),
+        ]);
+        let fields = smoke_line(&stdout);
+        assert_eq!(fields.get("view").map(String::as_str), Some("bake"));
+        assert_eq!(fields.get("valid").map(String::as_str), Some("true"));
+        assert_real_ui_screenshot(&shot, 1280, 800);
+        if !keep {
+            let _ = std::fs::remove_file(&shot);
+        }
+
+        // v2.4.0 queue panel with shared secret, auth token and retry/backoff fields.
+        let (shot, keep) = showcase_or_temp(&format!("queue-auth-{theme}"));
+        let stdout = run_automated(&[
+            "--preset",
+            "brick_wall",
+            "--view",
+            "queue",
+            "--queue-file",
+            queue_file.to_str().unwrap(),
+            "--theme",
+            theme,
+            "--size",
+            "1280x800",
+            "--frames",
+            "20",
+            "--screenshot",
+            shot.to_str().unwrap(),
+        ]);
+        let fields = smoke_line(&stdout);
+        assert_eq!(fields.get("view").map(String::as_str), Some("queue"));
+        assert_eq!(fields.get("valid").map(String::as_str), Some("true"));
+        assert_real_ui_screenshot(&shot, 1280, 800);
+        if !keep {
+            let _ = std::fs::remove_file(&shot);
+        }
+    }
+}

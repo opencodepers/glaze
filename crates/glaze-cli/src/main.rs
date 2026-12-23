@@ -101,6 +101,8 @@ enum Command {
     Channels(ChannelsArgs),
     /// One-click engine preset export: unity, unreal or gltf with base colour, normal and packed ORM (1024/2048/4096)
     Preset(PresetArgs),
+    /// Bake a PBR texture set (basecolor, normal, roughness, metalness, ao) at 256/512/1024/2048 px as PNG and tiled EXR
+    Bake(BakeArgs),
     /// Save, list, apply, export and import reusable material and graph presets
     Reuse(ReuseArgs),
     /// Render the channel set on a 3D mesh (sphere, plane, cube) with wgpu PBR shading and displacement
@@ -815,6 +817,15 @@ enum QueueCommand {
         /// Shared secret required from workers (fallback: GLAZE_QUEUE_SECRET)
         #[arg(long)]
         secret: Option<String>,
+        /// Auth token required from workers (fallback: GLAZE_QUEUE_AUTH_TOKEN)
+        #[arg(long)]
+        auth_token: Option<String>,
+        /// Reconnect attempts per worker before giving up (default: GLAZE_QUEUE_RETRY_ATTEMPTS or 5)
+        #[arg(long)]
+        retry_attempts: Option<u32>,
+        /// Base delay in milliseconds for exponential worker reconnect backoff (default: GLAZE_QUEUE_RETRY_BASE_MS or 100)
+        #[arg(long)]
+        retry_base_ms: Option<u64>,
         /// TLS certificate PEM for the coordinator (requires --tls-key)
         #[arg(long)]
         tls_cert: Option<PathBuf>,
@@ -844,6 +855,30 @@ enum QueueCommand {
         /// Stale-worker heartbeat timeout in milliseconds
         #[arg(long)]
         stale_timeout_ms: Option<u64>,
+        /// Shared secret required from workers (fallback: GLAZE_QUEUE_SECRET)
+        #[arg(long)]
+        secret: Option<String>,
+        /// Auth token required from workers (fallback: GLAZE_QUEUE_AUTH_TOKEN)
+        #[arg(long)]
+        auth_token: Option<String>,
+        /// Reconnect attempts per worker before giving up (fallback: GLAZE_QUEUE_RETRY_ATTEMPTS or 5)
+        #[arg(long)]
+        retry_attempts: Option<u32>,
+        /// Base delay in milliseconds for exponential worker reconnect backoff (fallback: GLAZE_QUEUE_RETRY_BASE_MS or 100)
+        #[arg(long)]
+        retry_base_ms: Option<u64>,
+        /// TLS certificate PEM for the coordinator (requires --tls-key)
+        #[arg(long)]
+        tls_cert: Option<PathBuf>,
+        /// TLS private key PEM for the coordinator (requires --tls-cert)
+        #[arg(long)]
+        tls_key: Option<PathBuf>,
+        /// CA/certificate PEM local workers use to verify the coordinator (default: --tls-cert)
+        #[arg(long)]
+        tls_ca: Option<PathBuf>,
+        /// TLS server name checked against the coordinator certificate
+        #[arg(long)]
+        tls_server_name: Option<String>,
         /// Print JSON
         #[arg(long)]
         json: bool,
@@ -859,6 +894,15 @@ enum QueueCommand {
         /// Shared secret required by the coordinator (fallback: GLAZE_QUEUE_SECRET)
         #[arg(long)]
         secret: Option<String>,
+        /// Auth token required by the coordinator (fallback: GLAZE_QUEUE_AUTH_TOKEN)
+        #[arg(long)]
+        auth_token: Option<String>,
+        /// Reconnect attempts with backoff before giving up (fallback: GLAZE_QUEUE_RETRY_ATTEMPTS or 5)
+        #[arg(long)]
+        retry_attempts: Option<u32>,
+        /// Base delay in milliseconds for exponential reconnect backoff (fallback: GLAZE_QUEUE_RETRY_BASE_MS or 100)
+        #[arg(long)]
+        retry_base_ms: Option<u64>,
         /// CA/certificate PEM to verify the coordinator and enable TLS (fallback: GLAZE_QUEUE_TLS_CA)
         #[arg(long)]
         tls_ca: Option<PathBuf>,
@@ -1161,6 +1205,30 @@ struct PresetArgs {
 }
 
 #[derive(Args)]
+struct BakeArgs {
+    /// Project file (.glaze)
+    file: PathBuf,
+    /// Output folder for the texture set and bake.json
+    #[arg(long)]
+    out: PathBuf,
+    /// Bake preset: draft (256), game (512), hero (1024) or film (2048)
+    #[arg(long)]
+    preset: Option<String>,
+    /// Square bake size in pixels: 256, 512, 1024 or 2048 (overrides the preset size)
+    #[arg(long)]
+    size: Option<usize>,
+    /// File formats: png, exr (half-float tiled OpenEXR) or both (default: both)
+    #[arg(long)]
+    format: Option<String>,
+    /// Normal map convention: opengl or directx (default: opengl)
+    #[arg(long)]
+    normal: Option<String>,
+    /// Print JSON
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Args)]
 struct MeshAoArgs {
     /// Wavefront OBJ mesh with UVs
     mesh: PathBuf,
@@ -1364,6 +1432,7 @@ fn run(command: Command) -> Result<i32> {
         Command::Preview(args) => cmd_preview(args),
         Command::Channels(args) => cmd_channels(args),
         Command::Preset(args) => cmd_preset(args),
+        Command::Bake(args) => cmd_bake(args),
         Command::Reuse(args) => cmd_reuse(args),
         Command::Preview3d(args) => cmd_preview3d(args),
         Command::Mesh(args) => cmd_mesh(args),
@@ -3987,6 +4056,9 @@ fn cmd_queue(args: QueueArgs) -> Result<i32> {
             workers,
             listen,
             secret,
+            auth_token,
+            retry_attempts,
+            retry_base_ms,
             tls_cert,
             tls_key,
             tls_ca,
@@ -4001,6 +4073,21 @@ fn cmd_queue(args: QueueArgs) -> Result<i32> {
                 None
             };
             let secret = secret.or_else(|| std::env::var("GLAZE_QUEUE_SECRET").ok());
+            let auth_token = auth_token.or_else(|| std::env::var("GLAZE_QUEUE_AUTH_TOKEN").ok());
+            let retry_attempts = retry_attempts
+                .or_else(|| {
+                    std::env::var("GLAZE_QUEUE_RETRY_ATTEMPTS")
+                        .ok()
+                        .and_then(|v| v.parse().ok())
+                })
+                .unwrap_or(5);
+            let retry_base_ms = retry_base_ms
+                .or_else(|| {
+                    std::env::var("GLAZE_QUEUE_RETRY_BASE_MS")
+                        .ok()
+                        .and_then(|v| v.parse().ok())
+                })
+                .unwrap_or(100);
             let tls_server_name =
                 tls_server_name.or_else(|| std::env::var("GLAZE_QUEUE_TLS_SERVER_NAME").ok());
             let cb: Option<Arc<dyn Fn(glaze_core::queue::QueueProgress) + Send + Sync>> =
@@ -4061,10 +4148,13 @@ fn cmd_queue(args: QueueArgs) -> Result<i32> {
                     let worker_ca = tls_ca.clone().or_else(|| tls_cert.clone());
                     let security = glaze_core::queue_dist::QueueSecurity {
                         secret: secret.clone(),
+                        auth_token: auth_token.clone(),
                         tls_cert: tls_cert.clone(),
                         tls_key: tls_key.clone(),
                         tls_ca: worker_ca.clone(),
                         tls_server_name: tls_server_name.clone(),
+                        retry_attempts,
+                        retry_base_ms,
                     };
                     let mut children = Vec::new();
                     for i in 0..n {
@@ -4083,6 +4173,13 @@ fn cmd_queue(args: QueueArgs) -> Result<i32> {
                         } else {
                             cmd.env_remove("GLAZE_QUEUE_SECRET");
                         }
+                        if let Some(token) = &auth_token {
+                            cmd.env("GLAZE_QUEUE_AUTH_TOKEN", token);
+                        } else {
+                            cmd.env_remove("GLAZE_QUEUE_AUTH_TOKEN");
+                        }
+                        cmd.env("GLAZE_QUEUE_RETRY_ATTEMPTS", retry_attempts.to_string());
+                        cmd.env("GLAZE_QUEUE_RETRY_BASE_MS", retry_base_ms.to_string());
                         if let Some(ca) = &worker_ca {
                             cmd.env("GLAZE_QUEUE_TLS_CA", ca);
                         } else {
@@ -4197,6 +4294,14 @@ fn cmd_queue(args: QueueArgs) -> Result<i32> {
             state,
             workers,
             stale_timeout_ms,
+            secret,
+            auth_token,
+            retry_attempts,
+            retry_base_ms,
+            tls_cert,
+            tls_key,
+            tls_ca,
+            tls_server_name,
             json,
         } => {
             let prev_stale = if let Some(ms) = stale_timeout_ms {
@@ -4206,13 +4311,42 @@ fn cmd_queue(args: QueueArgs) -> Result<i32> {
             } else {
                 None
             };
+            let secret = secret.or_else(|| std::env::var("GLAZE_QUEUE_SECRET").ok());
+            let auth_token = auth_token.or_else(|| std::env::var("GLAZE_QUEUE_AUTH_TOKEN").ok());
+            let tls_server_name = tls_server_name
+                .or_else(|| std::env::var("GLAZE_QUEUE_TLS_SERVER_NAME").ok());
+            let worker_ca = tls_ca.clone().or_else(|| tls_cert.clone());
+            let retry_attempts = retry_attempts
+                .or_else(|| {
+                    std::env::var("GLAZE_QUEUE_RETRY_ATTEMPTS")
+                        .ok()
+                        .and_then(|v| v.parse().ok())
+                })
+                .unwrap_or(5);
+            let retry_base_ms = retry_base_ms
+                .or_else(|| {
+                    std::env::var("GLAZE_QUEUE_RETRY_BASE_MS")
+                        .ok()
+                        .and_then(|v| v.parse().ok())
+                })
+                .unwrap_or(100);
+            let drain_security = glaze_core::queue_dist::QueueSecurity {
+                secret,
+                auth_token,
+                tls_cert,
+                tls_key,
+                tls_ca: worker_ca,
+                tls_server_name,
+                retry_attempts,
+                retry_base_ms,
+            };
             let result = match workers {
                 Some(n) => glaze_core::queue_dist::drain_queue_distributed_local(
                     &file,
                     state.as_deref(),
                     None,
                     n,
-                    &glaze_core::queue_dist::QueueSecurity::default(),
+                    &drain_security,
                 ),
                 None => glaze_core::queue::drain_queue_file(&file, state.as_deref(), None),
             };
@@ -4255,18 +4389,39 @@ fn cmd_queue(args: QueueArgs) -> Result<i32> {
             coordinator,
             id,
             secret,
+            auth_token,
+            retry_attempts,
+            retry_base_ms,
             tls_ca,
             tls_server_name,
         } => {
             let worker_id = id.unwrap_or_else(|| format!("worker-{}", std::process::id()));
+            let retry_attempts = retry_attempts
+                .or_else(|| {
+                    std::env::var("GLAZE_QUEUE_RETRY_ATTEMPTS")
+                        .ok()
+                        .and_then(|v| v.parse().ok())
+                })
+                .unwrap_or(5);
+            let retry_base_ms = retry_base_ms
+                .or_else(|| {
+                    std::env::var("GLAZE_QUEUE_RETRY_BASE_MS")
+                        .ok()
+                        .and_then(|v| v.parse().ok())
+                })
+                .unwrap_or(100);
             let security = glaze_core::queue_dist::QueueSecurity {
                 secret: secret.or_else(|| std::env::var("GLAZE_QUEUE_SECRET").ok()),
+                auth_token: auth_token
+                    .or_else(|| std::env::var("GLAZE_QUEUE_AUTH_TOKEN").ok()),
                 tls_cert: None,
                 tls_key: None,
                 tls_ca: tls_ca
                     .or_else(|| std::env::var("GLAZE_QUEUE_TLS_CA").ok().map(PathBuf::from)),
                 tls_server_name: tls_server_name
                     .or_else(|| std::env::var("GLAZE_QUEUE_TLS_SERVER_NAME").ok()),
+                retry_attempts,
+                retry_base_ms,
             };
             eprintln!(
                 "Worker {worker_id} joining {coordinator}{}",
@@ -5348,6 +5503,64 @@ fn cmd_preset(args: PresetArgs) -> Result<i32> {
         );
     }
     println!("  {}", report.notes);
+    Ok(0)
+}
+
+fn cmd_bake(args: BakeArgs) -> Result<i32> {
+    let request = glaze_core::bake::BakeRequest::resolve(
+        args.preset.as_deref(),
+        args.size,
+        args.format.as_deref(),
+        args.normal.as_deref(),
+    )?;
+    let project = load_validated(&args.file)?;
+    let report = glaze_core::bake::bake_project(&project, &args.out, &request)?;
+    if args.json {
+        let out = serde_json::json!({
+            "out_dir": args.out.display().to_string(),
+            "report": report,
+        });
+        println!("{}", serde_json::to_string_pretty(&out).unwrap());
+        return Ok(0);
+    }
+    println!(
+        "Baked \"{}\" at {}x{} to {} in {:.1} ms (eval {:.1} ms + encode {:.1} ms), {} files, {} bytes.",
+        project.name,
+        report.resolution,
+        report.resolution,
+        args.out.display(),
+        report.total_ms,
+        report.eval_ms,
+        report.encode_ms,
+        report.files.len() + 1,
+        report.output_bytes
+    );
+    if let Some(preset) = &report.preset {
+        println!("  preset: {preset}");
+    }
+    println!(
+        "  format: {}   normal: {}   EXR: tiled {}x{} half-float",
+        report.image_format,
+        report.normal_convention.as_str(),
+        report.exr_tile_size,
+        report.exr_tile_size
+    );
+    for f in &report.files {
+        println!(
+            "  {:<20} {:<6} {:<5} {:<6} {}x{}  {} bytes",
+            f.file,
+            f.format,
+            f.channels,
+            f.color_space,
+            f.width,
+            f.height,
+            f.bytes
+        );
+    }
+    println!(
+        "  bake.json            {} bytes",
+        report.manifest_bytes
+    );
     Ok(0)
 }
 

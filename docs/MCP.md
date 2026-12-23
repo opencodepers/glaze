@@ -1,6 +1,6 @@
 # Glaze MCP server
 
-The `glaze-mcp` binary (also available as `glaze mcp`) is a Model Context Protocol server over stdio. It implements protocol revision `2024-11-05` and exposes **74 tools**.
+The `glaze-mcp` binary (also available as `glaze mcp`) is a Model Context Protocol server over stdio. It implements protocol revision `2024-11-05` and exposes **75 tools**.
 
 ## Transport and startup
 
@@ -287,6 +287,19 @@ One-click engine preset export for unity, unreal or gltf. Writes base colour (sR
 | `path` | string (.glaze) | yes | Path to a .glaze project file. |
 | `preset` | string | yes |  Values: unity, unreal, gltf. |
 | `size` | integer | no | Output resolution (default: project resolution). Values: . |
+
+### `glaze_bake_texture_set`
+
+Bake a PBR texture set from the material graph at 256, 512, 1024 or 2048 px: basecolor, normal, roughness, metalness and AO written as lossless PNG and half-float tiled OpenEXR (64x64 tile blocks), plus bake.json with real byte sizes and measured eval/encode/total milliseconds. Optional bake preset draft (256), game (512), hero (1024) or film (2048).
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `format` | string | no | Write PNG, tiled EXR or both. Values: png, exr, both. |
+| `normal_convention` | string | no |  Values: opengl, directx. |
+| `out_dir` | string | yes | Output folder for the texture set and bake.json. |
+| `path` | string (.glaze) | yes | Path to a .glaze project file. |
+| `preset` | string | no | Optional bake preset selecting 256, 512, 1024 or 2048 px. Values: draft, game, hero, film. |
+| `size` | integer | no | Square bake size in pixels (default: preset size or 512). Values: . |
 
 ### `glaze_render_3d`
 
@@ -744,8 +757,11 @@ Run a resumable render queue file headlessly. Each job names a document, out fol
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
+| `auth_token` | string | no | Optional auth token required from workers (constant-time check). |
 | `path` | string (.glaze) | yes | Queue file (.json). |
 | `resume` | boolean | no | Reuse ok jobs from the recorded state file when their outputs are intact. Default: false. |
+| `retry_attempts` | integer | no | Optional worker reconnect attempts with exponential backoff (default 5). |
+| `retry_base_ms` | integer | no | Optional base delay in milliseconds for exponential reconnect backoff (default 100). |
 | `secret` | string | no | Optional shared secret required by workers when workers is set. |
 | `stale_timeout_ms` | integer | no | Optional stale-worker timeout in milliseconds (default: GLAZE_QUEUE_STALE_WORKER_TIMEOUT_MS or 5000). |
 | `state_path` | string | no | Optional state file path (default: <queue stem>.state.json next to the queue file). |
@@ -770,9 +786,15 @@ Drain a render queue: finish every remaining job (reusing intact ok jobs), write
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
+| `auth_token` | string | no | Optional auth token required from local workers. |
 | `path` | string (.glaze) | yes | Queue file (.json). |
+| `secret` | string | no | Optional shared secret required by local workers. |
 | `stale_timeout_ms` | integer | no | Optional stale-worker timeout in milliseconds (default: GLAZE_QUEUE_STALE_WORKER_TIMEOUT_MS or 5000). |
 | `state_path` | string | no | Optional state file path. |
+| `tls_ca` | string | no | Optional CA/certificate PEM path local workers use to verify the coordinator (default: tls_cert). |
+| `tls_cert` | string | no | Optional TLS certificate PEM path for the local coordinator (requires tls_key). |
+| `tls_key` | string | no | Optional TLS private key PEM path for the local coordinator (requires tls_cert). |
+| `tls_server_name` | string | no | Optional TLS server name checked against the coordinator certificate. |
 | `workers` | integer | no | Optional number of local workers; omitted runs sequentially. |
 
 ### `glaze_filter_auto_levels`
@@ -899,6 +921,8 @@ Bake real 3D mesh ambient occlusion from a Wavefront OBJ file with a BVH ray tes
 
 - `glaze_export_channels` exports the resolved channel set (base color, roughness, metallic, height, normal plus ao and orm) as separate PNGs with `channels.json`, or as one `<name>_channels.zip` with `packed=true`. Channel nodes in the graph override the material node per channel; a missing normal is generated from height.
 - `glaze_export_preset` writes the one-click Unity, Unreal or glTF preset at 1024, 2048 or 4096: base colour (sRGB), normal (OpenGL for Unity/glTF, DirectX for Unreal) and packed ORM (R=AO, G=roughness, B=metallic) plus `preset.json`. The material name is used for file names (`--name` equivalent: `name`).
+- `glaze_bake_texture_set` bakes basecolor, normal, roughness, metalness and ao at 256, 512, 1024 or 2048 px as lossless PNG and half-float tiled OpenEXR (64x64 tile blocks) plus `bake.json` with real byte sizes and measured eval/encode/total ms; presets draft/game/hero/film select the four sizes.
+- `glaze_queue_run` and `glaze_queue_drain` accept `secret` and `auth_token` (constant-time checks), TLS certificate/key/CA paths, worker `retry_attempts`/`retry_base_ms` with exponential backoff and resume after a coordinator restart; workers reconnect to a restarted coordinator and reuse intact ok jobs.
 - `glaze_render_3d` rasterises the channel set on a sphere, plane or cube with the wgpu PBR shader (GGX, normal mapping, AO, studio or outdoor environment) and a light direction set by `light_yaw` and `light_pitch`. Displacement uses the height channel with `displacement`, `midlevel` and `density`.
 - `glaze_export_mesh` writes a displaced mesh as OBJ + MTL or glTF 2.0 + BIN together with `basecolor.png`, `normal.png` and `orm.png`; mesh, displacement strength, midlevel and density are arguments.
 - `glaze_animate` renders a project's keyframed `animation` timeline to a PNG sequence and, through ffmpeg, an H.264 MP4 and a looping GIF. Timeline tracks animate numeric node parameters with linear, ease or hold interpolation; see docs/ANIMATION.md.
@@ -919,4 +943,4 @@ Bake real 3D mesh ambient occlusion from a Wavefront OBJ file with a BVH ray tes
 - A single server process handles one request at a time in arrival order.
 - Node reference for tool responses: see `docs/NODES.md` (generated from the same registry).
 
-<!-- Generated with `glaze mcp-docs` (120 node types, 74 tools). -->
+<!-- Generated with `glaze mcp-docs` (120 node types, 75 tools). -->

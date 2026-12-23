@@ -33,6 +33,7 @@
 //! `glaze-render`.
 
 pub mod animation;
+pub mod bake;
 pub mod batch;
 pub mod builtin_library;
 pub mod color;
@@ -64,6 +65,10 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub use animation::{
     apply_animation, evaluate_animated, sample_track, Animation, AnimationTrack, Keyframe,
     INTERPOLATIONS,
+};
+pub use bake::{
+    bake_file, bake_file_names, bake_maps, bake_project, BakeFile, BakeFormat, BakeMapInfo,
+    BakePreset, BakeReport, BakeRequest, BAKE_MAPS, BAKE_SIZES, EXR_TILE_SIZE,
 };
 pub use error::{ErrorKind, GlazeError, Result};
 pub use eval::{evaluate, ChannelInfo, Evaluation, MaterialMaps, CHANNEL_NAMES, MAP_KEYS};

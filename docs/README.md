@@ -56,4 +56,4 @@ Start here, then follow the links. Every document is checked in CI for required 
 | call Glaze from code or an AI client | [API.md](API.md), [MCP.md](MCP.md) |
 | check measured speed and limits | [BENCHMARKS.md](BENCHMARKS.md), [PERFORMANCE.md](PERFORMANCE.md) |
 
-v2.3.0 adds [releases/v2.3.0.md](releases/v2.3.0.md), the 120-node reference, the 74-tool MCP reference and the measured v2.3.0 benchmark in [BENCHMARKS.md](BENCHMARKS.md).
+v2.3.0 adds [releases/v2.3.0.md](releases/v2.3.0.md), the 120-node reference, the 74-tool MCP reference and the measured v2.3.0 benchmark in [BENCHMARKS.md](BENCHMARKS.md). v2.4.0 adds [releases/v2.4.0.md](releases/v2.4.0.md), the 75-tool MCP reference (nodes stay at 120), texture-set bake docs and the measured v2.4.0 benchmark in [BENCHMARKS.md](BENCHMARKS.md).

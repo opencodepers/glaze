@@ -492,3 +492,12 @@ A wrong or missing secret is refused before any task is sent (`invalid shared se
 - **Examples:** `examples/materials/v230_filters.glaze`, `examples/materials/v230_mesh_bake.glaze`, `examples/nodes/auto_levels.glaze` (and the other new nodes), `examples/renders/v230_*.png`.
 
 See [EXPORT.md](EXPORT.md), [BATCH.md](BATCH.md), [CLI.md](CLI.md), [NODES.md](NODES.md), [MCP.md](MCP.md) and [releases/v2.3.0.md](releases/v2.3.0.md).
+
+## 23. Texture-set bake, queue auth fields and capture guard (v2.4.0)
+
+- **Bake panel (`--view bake`).** Pick a preset (Draft 256, Game 512, Hero 1024, Film 2048), a format (PNG, EXR or Both) and a normal convention (OpenGL or DirectX), then press **Bake** (the panel bakes the current material once when it opens). It shows the basecolor preview, each map's PNG/EXR byte size, and the evaluation, encode and total milliseconds from the bake report. Output files land in the listed output folder with `bake.json`.
+- **Queue auth fields (`--view queue`).** Enter a shared secret and an auth token, set retry attempts (1..100) and backoff base in ms, then start or drain the queue. The badges show whether the auth token is on and the retry/backoff setting. Queue data at rest and plain-TCP traffic stay unencrypted: use TLS (`glaze queue cert`) for remote workers.
+- **CLI:** `glaze bake examples/materials/enamel_paint.glaze --out out/enamel_bake --preset hero --json`; `glaze queue worker --coordinator ADDR --id w1 --secret S --auth-token T --tls-ca cert.pem`.
+- **CI capture guard:** `scripts/capture-shot.sh out.png <command...>`; tests with `bash scripts/test_capture_guard.sh`.
+
+See [EXPORT.md](EXPORT.md), [BATCH.md](BATCH.md), [CLI.md](CLI.md), [API.md](API.md) and [releases/v2.4.0.md](releases/v2.4.0.md).

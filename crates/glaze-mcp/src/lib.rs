@@ -40,7 +40,7 @@ pub const PROTOCOL_VERSION: &str = "2024-11-05";
 /// Server name reported in `initialize`.
 pub const SERVER_NAME: &str = "glaze";
 /// Number of tools exposed through `tools/list`.
-pub const TOOL_COUNT: usize = 74;
+pub const TOOL_COUNT: usize = 75;
 
 /// Run the stdio JSON-RPC loop until stdin closes.
 pub fn serve_stdio() -> std::io::Result<()> {
@@ -417,6 +417,18 @@ pub fn tool_definitions() -> Vec<Json> {
             "density": {"type": "integer", "minimum": 8, "maximum": 160, "default": 48},
             "normal_convention": {"type": "string", "enum": ["opengl", "directx"], "description": "Optional normal convention override for the OBJ textures (default: preset convention)."}
         }), &["path", "out_dir", "preset"]),
+    );
+    add(
+        "glaze_bake_texture_set",
+        "Bake a PBR texture set from the material graph at 256, 512, 1024 or 2048 px: basecolor, normal, roughness, metalness and AO written as lossless PNG and half-float tiled OpenEXR (64x64 tile blocks), plus bake.json with real byte sizes and measured eval/encode/total milliseconds. Optional bake preset draft (256), game (512), hero (1024) or film (2048).",
+        schema(json!({
+            "path": path,
+            "out_dir": {"type": "string", "description": "Output folder for the texture set and bake.json."},
+            "preset": {"type": "string", "enum": ["draft", "game", "hero", "film"], "description": "Optional bake preset selecting 256, 512, 1024 or 2048 px."},
+            "size": {"type": "integer", "enum": [256, 512, 1024, 2048], "description": "Square bake size in pixels (default: preset size or 512)."},
+            "format": {"type": "string", "enum": ["png", "exr", "both"], "default": "both", "description": "Write PNG, tiled EXR or both."},
+            "normal_convention": {"type": "string", "enum": ["opengl", "directx"], "default": "opengl"}
+        }), &["path", "out_dir"]),
     );
     add(
         "glaze_render_3d",
@@ -835,6 +847,9 @@ pub fn tool_definitions() -> Vec<Json> {
             "state_path": {"type": "string", "description": "Optional state file path (default: <queue stem>.state.json next to the queue file)."},
             "workers": {"type": "integer", "minimum": 1, "maximum": 16, "description": "Optional number of local workers for a distributed run over loopback sockets; omitted runs sequentially."},
             "secret": {"type": "string", "description": "Optional shared secret required by workers when workers is set."},
+            "auth_token": {"type": "string", "description": "Optional auth token required from workers (constant-time check)."},
+            "retry_attempts": {"type": "integer", "minimum": 1, "maximum": 100, "description": "Optional worker reconnect attempts with exponential backoff (default 5)."},
+            "retry_base_ms": {"type": "integer", "minimum": 1, "maximum": 60000, "description": "Optional base delay in milliseconds for exponential reconnect backoff (default 100)."},
             "tls_cert": {"type": "string", "description": "Optional TLS certificate PEM path for the local coordinator (requires tls_key)."},
             "tls_key": {"type": "string", "description": "Optional TLS private key PEM path for the local coordinator (requires tls_cert)."},
             "tls_ca": {"type": "string", "description": "Optional CA/certificate PEM path local workers use to verify the coordinator (default: tls_cert)."},
@@ -857,7 +872,13 @@ pub fn tool_definitions() -> Vec<Json> {
             "path": {"type": "string", "description": "Queue file (.json)."},
             "state_path": {"type": "string", "description": "Optional state file path."},
             "workers": {"type": "integer", "minimum": 1, "maximum": 16, "description": "Optional number of local workers; omitted runs sequentially."},
-            "stale_timeout_ms": {"type": "integer", "minimum": 100, "maximum": 600000, "description": "Optional stale-worker timeout in milliseconds (default: GLAZE_QUEUE_STALE_WORKER_TIMEOUT_MS or 5000)."}
+            "stale_timeout_ms": {"type": "integer", "minimum": 100, "maximum": 600000, "description": "Optional stale-worker timeout in milliseconds (default: GLAZE_QUEUE_STALE_WORKER_TIMEOUT_MS or 5000)."},
+            "secret": {"type": "string", "description": "Optional shared secret required by local workers."},
+            "auth_token": {"type": "string", "description": "Optional auth token required from local workers."},
+            "tls_cert": {"type": "string", "description": "Optional TLS certificate PEM path for the local coordinator (requires tls_key)."},
+            "tls_key": {"type": "string", "description": "Optional TLS private key PEM path for the local coordinator (requires tls_cert)."},
+            "tls_ca": {"type": "string", "description": "Optional CA/certificate PEM path local workers use to verify the coordinator (default: tls_cert)."},
+            "tls_server_name": {"type": "string", "description": "Optional TLS server name checked against the coordinator certificate."}
         }), &["path"]),
     );
     for (name, _node_type, description) in [
@@ -1898,10 +1919,15 @@ pub fn call_tool(name: &str, args: &Json) -> Result<Json> {
             let state = opt_str(args, "state_path").map(PathBuf::from);
             let security = glaze_core::queue_dist::QueueSecurity {
                 secret: opt_str(args, "secret").map(str::to_string),
+                auth_token: opt_str(args, "auth_token").map(str::to_string),
                 tls_cert: opt_str(args, "tls_cert").map(PathBuf::from),
                 tls_key: opt_str(args, "tls_key").map(PathBuf::from),
                 tls_ca: opt_str(args, "tls_ca").map(PathBuf::from),
                 tls_server_name: opt_str(args, "tls_server_name").map(str::to_string),
+                retry_attempts: opt_u64(args, "retry_attempts")?
+                    .map(|v| v as u32)
+                    .unwrap_or(5),
+                retry_base_ms: opt_u64(args, "retry_base_ms")?.unwrap_or(100),
             };
             let prev_stale = if let Some(ms) = opt_u64(args, "stale_timeout_ms")? {
                 let prev = std::env::var("GLAZE_QUEUE_STALE_WORKER_TIMEOUT_MS").ok();
@@ -1937,6 +1963,32 @@ pub fn call_tool(name: &str, args: &Json) -> Result<Json> {
             }
             Ok(value)
         }
+        "glaze_bake_texture_set" => {
+            let path = PathBuf::from(arg_str(args, "path")?);
+            let out_dir = PathBuf::from(arg_str(args, "out_dir")?);
+            let size = match opt_u64(args, "size")? {
+                Some(v) if glaze_core::bake::BAKE_SIZES.contains(&(v as usize)) => Some(v as usize),
+                Some(v) => {
+                    return Err(GlazeError::usage(format!(
+                        "bake size {v} is not supported: use 256, 512, 1024 or 2048"
+                    )))
+                }
+                None => None,
+            };
+            let request = glaze_core::bake::BakeRequest::resolve(
+                opt_str(args, "preset"),
+                size,
+                opt_str(args, "format"),
+                opt_str(args, "normal_convention"),
+            )?;
+            let project = load_validated(&path)?;
+            let report = glaze_core::bake::bake_project(&project, &out_dir, &request)?;
+            Ok(json!({
+                "path": path.display().to_string(),
+                "out_dir": out_dir.display().to_string(),
+                "report": report
+            }))
+        }
         "glaze_queue_drain" => {
             let path = PathBuf::from(arg_str(args, "path")?);
             let state = opt_str(args, "state_path").map(PathBuf::from);
@@ -1947,13 +1999,22 @@ pub fn call_tool(name: &str, args: &Json) -> Result<Json> {
             } else {
                 None
             };
+            let drain_security = glaze_core::queue_dist::QueueSecurity {
+                secret: opt_str(args, "secret").map(str::to_string),
+                auth_token: opt_str(args, "auth_token").map(str::to_string),
+                tls_cert: opt_str(args, "tls_cert").map(PathBuf::from),
+                tls_key: opt_str(args, "tls_key").map(PathBuf::from),
+                tls_ca: opt_str(args, "tls_ca").map(PathBuf::from),
+                tls_server_name: opt_str(args, "tls_server_name").map(str::to_string),
+                ..glaze_core::queue_dist::QueueSecurity::default()
+            };
             let run_result = match opt_u64(args, "workers")? {
                 Some(n) => glaze_core::queue_dist::drain_queue_distributed_local(
                     &path,
                     state.as_deref(),
                     None,
                     n as usize,
-                    &glaze_core::queue_dist::QueueSecurity::default(),
+                    &drain_security,
                 ),
                 None => glaze_core::queue::drain_queue_file(&path, state.as_deref(), None),
             };
@@ -3461,6 +3522,8 @@ pub fn tools_markdown() -> String {
     s.push_str("## Channels, presets and 3D preview (v1.6.0)\n\n");
     s.push_str("- `glaze_export_channels` exports the resolved channel set (base color, roughness, metallic, height, normal plus ao and orm) as separate PNGs with `channels.json`, or as one `<name>_channels.zip` with `packed=true`. Channel nodes in the graph override the material node per channel; a missing normal is generated from height.\n");
     s.push_str("- `glaze_export_preset` writes the one-click Unity, Unreal or glTF preset at 1024, 2048 or 4096: base colour (sRGB), normal (OpenGL for Unity/glTF, DirectX for Unreal) and packed ORM (R=AO, G=roughness, B=metallic) plus `preset.json`. The material name is used for file names (`--name` equivalent: `name`).\n");
+    s.push_str("- `glaze_bake_texture_set` bakes basecolor, normal, roughness, metalness and ao at 256, 512, 1024 or 2048 px as lossless PNG and half-float tiled OpenEXR (64x64 tile blocks) plus `bake.json` with real byte sizes and measured eval/encode/total ms; presets draft/game/hero/film select the four sizes.\n");
+    s.push_str("- `glaze_queue_run` and `glaze_queue_drain` accept `secret` and `auth_token` (constant-time checks), TLS certificate/key/CA paths, worker `retry_attempts`/`retry_base_ms` with exponential backoff and resume after a coordinator restart; workers reconnect to a restarted coordinator and reuse intact ok jobs.\n");
     s.push_str("- `glaze_render_3d` rasterises the channel set on a sphere, plane or cube with the wgpu PBR shader (GGX, normal mapping, AO, studio or outdoor environment) and a light direction set by `light_yaw` and `light_pitch`. Displacement uses the height channel with `displacement`, `midlevel` and `density`.\n");
     s.push_str("- `glaze_export_mesh` writes a displaced mesh as OBJ + MTL or glTF 2.0 + BIN together with `basecolor.png`, `normal.png` and `orm.png`; mesh, displacement strength, midlevel and density are arguments.\n");
     s.push_str("- `glaze_animate` renders a project's keyframed `animation` timeline to a PNG sequence and, through ffmpeg, an H.264 MP4 and a looping GIF. Timeline tracks animate numeric node parameters with linear, ease or hold interpolation; see docs/ANIMATION.md.\n");

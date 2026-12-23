@@ -779,3 +779,11 @@ glaze queue cert --out DIR [--host NAME]
 - `glaze queue drain <jobs.json> [--state FILE] [--workers N] [--stale-timeout-ms MS] [--json]` — finish all remaining jobs, reuse intact ok jobs, write state and stop workers when empty.
 - `glaze queue status` prints a job's priority when it is not 0.
 - `glaze nodes --markdown` now emits 120 nodes; `glaze mcp-docs` emits 74 tools.
+
+## v2.4.0 commands
+
+- `glaze bake <file.glaze> --out <dir> [--preset draft|game|hero|film|256|512|1024|2048] [--size 256|512|1024|2048] [--format png|exr|both] [--normal opengl|directx] [--json]` — bake a texture set from the material graph: `basecolor`, `normal`, `roughness`, `metalness` and `ao`. PNG is lossless 8-bit; EXR is half-float OpenEXR with 64x64 tile blocks and lossless RLE compression. Writes `<map>.png` and/or `<map>.exr` plus `bake.json` with the file list, byte sizes, FNV-1a hashes and `eval_ms`/`encode_ms`/`total_ms`. `--json` prints `{path, out_dir, report}`. `--preset` names a size (default 512, format `both`, OpenGL normals); an explicit `--size` overrides the preset size.
+- `glaze queue run`, `glaze queue drain` and `glaze queue worker` accept `--auth-token` (`GLAZE_QUEUE_AUTH_TOKEN`), `--retry-attempts` (`GLAZE_QUEUE_RETRY_ATTEMPTS`, default 5) and `--retry-base-ms` (`GLAZE_QUEUE_RETRY_BASE_MS`, default 100). Local child workers inherit these through environment variables. A wrong or missing auth token is refused before any task is sent; workers reconnect with exponential backoff capped at 2000 ms, and a coordinator restarted on the same state file resumes and reuses intact ok jobs.
+- `glaze batch run` / `validate` accept bake fields on each job: `"bake": true`, `"bake_preset"`, `"bake_format"`; `out` is the output directory and the job reports target `bake`.
+- `glaze nodes --markdown` emits 120 nodes; `glaze mcp-docs` emits 75 tools. Editor views: `--view bake` (also `texture-bake`).
+- CI screenshot helper: `scripts/capture-shot.sh <out.png> <cmd...>`; tests in `scripts/test_capture_guard.sh`.

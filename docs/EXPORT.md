@@ -389,3 +389,19 @@ layouts) and from preset packs. See [REUSE.md](REUSE.md).
 | glTF | `<name>_baseColor.png` (sRGB), `<name>_normal.png`, `<name>_orm.png` | OpenGL | ORM: R=occlusion, G=roughness, B=metallic |
 
 By default each preset also exports the displaced mesh as OBJ + MTL next to the maps through `export_mesh_obj` and records it in `preset.json` via `attach_preset_mesh` (`--no-mesh` or MCP `mesh=false` skips it; `--mesh sphere|plane|cube`, `--displacement`, `--density` control the mesh). The editor Export dialog shows the file list, green-flip note, manifest and displaced-mesh toggle. Presets still do not create engine material assets or shaders; Unreal/Unity/glTF outputs are file layouts and manifest fields validated by tests and parsers, not opened inside the engines here.
+
+## v2.4.0 texture-set bake (PNG + tiled EXR)
+
+`glaze bake <file.glaze> --out DIR` (MCP `glaze_bake_texture_set`, batch `bake` fields) bakes the five standard PBR maps from the evaluated material graph:
+
+| Map | PNG | EXR | Notes |
+| --- | --- | --- | --- |
+| `basecolor` | 8-bit RGB, lossless | half-float RGB | sRGB/interchange colour space defaults |
+| `normal` | 8-bit RGB, lossless | half-float RGB | OpenGL default; `--normal directx` flips green |
+| `roughness` | 8-bit gray, lossless | half-float gray | linear |
+| `metalness` | 8-bit gray, lossless | half-float gray | linear |
+| `ao` | 8-bit gray, lossless | half-float gray | interchange colour space defaults |
+
+Sizes are 256, 512, 1024 and 2048 px (presets `draft`, `game`, `hero`, `film`); formats are `png`, `exr` or `both` (default). EXR files are written by the `exr` crate with its default `FAST_LOSSLESS` encoding: half-float channels in 64x64 tile blocks with lossless RLE compression. `bake.json` lists every file with width, height, channels, bit depth, real byte size, FNV-1a 64-bit hash and the measured `eval_ms`, `encode_ms`, `total_ms` and `total_bytes`. Bakes are deterministic for the same project and request.
+
+Limits: this bakes the evaluated material; there is no cage, high-to-low projection, bake-to-mesh unwrap, lighting bake or FBX / `.sbs` / `.sbsar` import.

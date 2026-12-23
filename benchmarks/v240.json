@@ -1,0 +1,219 @@
+{
+  "benchmark": "v240",
+  "version": "2.4.0",
+  "generated_at": "2026-12-23T14:20:31Z",
+  "binary": "target/release/glaze",
+  "runs_per_case": {
+    "bake_256_draft": 5,
+    "bake_512_game": 5,
+    "bake_1024_hero": 3,
+    "bake_2048_film": 2,
+    "queue_auth_token_drain_2_workers": 3
+  },
+  "vm": {
+    "hostname": "nei3k2ikg0",
+    "cpu_count": 4,
+    "cpu_model": "AMD Ryzen 7 3800X 8-Core Processor",
+    "kernel": "7.0.0-38-generic",
+    "machine": "x86_64",
+    "memory_total_kb": 16371860,
+    "hardware_gpu": false,
+    "vulkan_adapter": "llvmpipe (software Vulkan, no hardware GPU)"
+  },
+  "cases": [
+    {
+      "id": "bake_256_draft",
+      "description": "Bake 5 maps (basecolor, normal, roughness, metalness, ao) from enamel_paint.glaze at 256 px as lossless PNG + 64x64 tiled half-float EXR",
+      "command": "target/release/glaze bake examples/materials/enamel_paint.glaze --out /tmp/glaze-bench-v240/bake-256 --size 256 --format both --json",
+      "runs": 5,
+      "wall_ms_runs": [
+        93.983,
+        84.616,
+        96.647,
+        112.676,
+        45.764
+      ],
+      "median_wall_ms": 93.983,
+      "peak_rss_kb": 22456,
+      "peak_rss_mb": 21.9,
+      "peak_rss_kb_runs": [
+        22456,
+        22400,
+        22264,
+        22220,
+        22364
+      ],
+      "preset": "draft",
+      "resolution": 256,
+      "files": 10,
+      "output_files_on_disk": 11,
+      "total_bytes": 1016660,
+      "manifest_bytes": 4445,
+      "output_bytes": 1021105,
+      "eval_ms": 25.701493999999997,
+      "encode_ms": 15.512987,
+      "report_total_ms": 41.215301000000004,
+      "exr_tiled": true,
+      "exr_tile_size": 64,
+      "map_bytes": {
+        "basecolor": 469496,
+        "normal": 410599,
+        "roughness": 4215,
+        "metalness": 3799,
+        "ao": 128551
+      }
+    },
+    {
+      "id": "bake_512_game",
+      "description": "Bake 5 maps (basecolor, normal, roughness, metalness, ao) from enamel_paint.glaze at 512 px as lossless PNG + 64x64 tiled half-float EXR",
+      "command": "target/release/glaze bake examples/materials/enamel_paint.glaze --out /tmp/glaze-bench-v240/bake-512 --size 512 --format both --json",
+      "runs": 5,
+      "wall_ms_runs": [
+        244.038,
+        280.914,
+        248.37,
+        258.701,
+        214.252
+      ],
+      "median_wall_ms": 248.37,
+      "peak_rss_kb": 59060,
+      "peak_rss_mb": 57.7,
+      "peak_rss_kb_runs": [
+        58720,
+        58828,
+        58928,
+        58744,
+        59060
+      ],
+      "preset": "game",
+      "resolution": 512,
+      "files": 10,
+      "output_files_on_disk": 11,
+      "total_bytes": 3595379,
+      "manifest_bytes": 4446,
+      "output_bytes": 3599825,
+      "eval_ms": 136.70199,
+      "encode_ms": 65.85193100000001,
+      "report_total_ms": 202.554631,
+      "exr_tiled": true,
+      "exr_tile_size": 64,
+      "map_bytes": {
+        "basecolor": 1607633,
+        "normal": 1569560,
+        "roughness": 13719,
+        "metalness": 12823,
+        "ao": 391644
+      }
+    },
+    {
+      "id": "bake_1024_hero",
+      "description": "Bake 5 maps (basecolor, normal, roughness, metalness, ao) from enamel_paint.glaze at 1024 px as lossless PNG + 64x64 tiled half-float EXR",
+      "command": "target/release/glaze bake examples/materials/enamel_paint.glaze --out /tmp/glaze-bench-v240/bake-1024 --size 1024 --format both --json",
+      "runs": 3,
+      "wall_ms_runs": [
+        1214.117,
+        1240.179,
+        1382.629
+      ],
+      "median_wall_ms": 1240.179,
+      "peak_rss_kb": 203328,
+      "peak_rss_mb": 198.6,
+      "peak_rss_kb_runs": [
+        202824,
+        203328,
+        202736
+      ],
+      "preset": "hero",
+      "resolution": 1024,
+      "files": 10,
+      "output_files_on_disk": 11,
+      "total_bytes": 12429821,
+      "manifest_bytes": 4470,
+      "output_bytes": 12434291,
+      "eval_ms": 742.609687,
+      "encode_ms": 565.313219,
+      "report_total_ms": 1307.923656,
+      "exr_tiled": true,
+      "exr_tile_size": 64,
+      "map_bytes": {
+        "basecolor": 5451733,
+        "normal": 5684879,
+        "roughness": 50007,
+        "metalness": 47959,
+        "ao": 1195243
+      }
+    },
+    {
+      "id": "bake_2048_film",
+      "description": "Bake 5 maps (basecolor, normal, roughness, metalness, ao) from enamel_paint.glaze at 2048 px as lossless PNG + 64x64 tiled half-float EXR",
+      "command": "target/release/glaze bake examples/materials/enamel_paint.glaze --out /tmp/glaze-bench-v240/bake-2048 --size 2048 --format both --json",
+      "runs": 2,
+      "wall_ms_runs": [
+        6860.358,
+        6588.677
+      ],
+      "median_wall_ms": 6724.517,
+      "peak_rss_kb": 668916,
+      "peak_rss_mb": 653.2,
+      "peak_rss_kb_runs": [
+        668792,
+        668916
+      ],
+      "preset": "film",
+      "resolution": 2048,
+      "files": 10,
+      "output_files_on_disk": 11,
+      "total_bytes": 42808024,
+      "manifest_bytes": 4482,
+      "output_bytes": 42812506,
+      "eval_ms": 5208.630722,
+      "encode_ms": 1300.186848,
+      "report_total_ms": 6508.81843,
+      "exr_tiled": true,
+      "exr_tile_size": 64,
+      "map_bytes": {
+        "basecolor": 18719082,
+        "normal": 19901011,
+        "roughness": 191703,
+        "metalness": 186583,
+        "ao": 3809645
+      }
+    },
+    {
+      "id": "queue_auth_token_drain_2_workers",
+      "description": "Queue drain with 2 local socket workers, auth token, shared secret, TLS, 4 retry attempts with 25 ms base backoff, 4 jobs at 128 px",
+      "command": "target/release/glaze queue drain /tmp/glaze-bench-v240/jobs.json --workers 2 --secret bench-secret --auth-token bench-token --tls-cert /tmp/glaze-bench-v240/tls/cert.pem --tls-key /tmp/glaze-bench-v240/tls/key.pem --tls-server-name localhost --retry-attempts 4 --retry-base-ms 25 --stale-timeout-ms 5000 --json",
+      "runs": 3,
+      "wall_ms_runs": [
+        348.505,
+        558.065,
+        366.491
+      ],
+      "median_wall_ms": 366.491,
+      "peak_rss_kb": 33448,
+      "peak_rss_mb": 32.7,
+      "peak_rss_kb_runs": [
+        32224,
+        30496,
+        33448
+      ],
+      "jobs_ok": 4,
+      "jobs_failed": 0,
+      "workers_stopped": 2,
+      "tiles_total": 16,
+      "tiles_done": 16,
+      "requeues": 0,
+      "drained": true,
+      "export_ms": 18,
+      "output_bytes": 314195
+    }
+  ],
+  "notes": [
+    "All numbers are wall-clock times measured on this VM only; no hardware-GPU, other-machine or competitor claims are made.",
+    "Peak memory is the maximum RSS (ru_maxrss) of the measured process tree for each run, reported as the highest of the runs.",
+    "Bake rows evaluate the material graph on the CPU for all five maps, rasterise them at the given size, and write five lossless 8-bit PNGs plus five half-float EXR files in 64x64 tiled blocks (RLE, FAST_LOSSLESS) with a bake.json manifest.",
+    "eval_ms, encode_ms and report_total_ms come from the bake report itself; median_wall_ms includes process start, graph load, evaluation, encoding and disk writes.",
+    "map_bytes is the combined PNG + EXR size for each map from the bake report; total_bytes is the sum of the ten map files.",
+    "The queue row uses local worker processes over loopback with TLS, a shared secret, an auth token, 4 retry attempts with a 25 ms base backoff, 16 px tiles, worker heartbeats and a 5000 ms stale-worker timeout, and stops its workers when the queue is empty."
+  ]
+}

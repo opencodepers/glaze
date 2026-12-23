@@ -1,6 +1,16 @@
 # Glaze progress
 
-Status of the v2.3.0 line. Everything listed as shipped is covered by tests in the workspace suite and, where a GPU is needed, exercised on the GitHub Actions Ubuntu runner with Mesa llvmpipe (software Vulkan). `glaze_core::VERSION` and the workspace version are `2.3.0`.
+Status of the v2.4.0 line. Everything listed as shipped is covered by tests in the workspace suite and, where a GPU is needed, exercised on the GitHub Actions Ubuntu runner with Mesa llvmpipe (software Vulkan). `glaze_core::VERSION` and the workspace version are `2.4.0`.
+
+## Shipped in v2.4.0
+
+| Area | Status | Where |
+| --- | --- | --- |
+| Texture-set bake: basecolor, normal, roughness, metalness, AO at 256/512/1024/2048 px, lossless PNG + 64x64 tiled half-float EXR, `bake.json` bytes/timings; CLI, batch, MCP and Bake panel | Shipped in v2.4.0 | `crates/glaze-core/src/bake.rs`, `v240_bake.rs` (core/CLI/MCP), `crates/glaze-app/src/app.rs`, `docs/MCP.md` (75 tools) |
+| Queue auth token, exponential-backoff retry/reconnect, resume after restart, CLI/env/MCP/UI fields | Shipped in v2.4.0 | `crates/glaze-core/src/{queue_dist,queue}.rs`, `v240_queue_hardening.rs`, CLI/MCP/UI |
+| CI screenshot SIGSEGV guard with tests and docs; all CI and showcase captures wrapped | Shipped in v2.4.0 | `scripts/capture-shot.sh`, `scripts/test_capture_guard.sh`, `.github/workflows/{ci,showcase}.yml` |
+| UI: Bake panel and Queue auth/retry fields, Primer light/dark, Octicons only, screenshots in both themes | Shipped in v2.4.0 | `crates/glaze-app/src/app.rs`, `tests/ui_smoke.rs`, `assets/screenshots/bake-*.png`, `queue-auth-*.png` |
+| Docs, regenerated MCP reference, benchmark `benchmarks/v240.json`, annotated tag and GitHub Release | Shipped in v2.4.0 | this repo; see [releases/v2.4.0.md](releases/v2.4.0.md) |
 
 ## Shipped in v2.3.0
 

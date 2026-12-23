@@ -52,6 +52,7 @@ fn coordinator_security(secret: &str, cert: Option<(PathBuf, PathBuf)>) -> Queue
         tls_key: cert.as_ref().map(|c| c.1.clone()),
         tls_ca: None,
         tls_server_name: None,
+        ..QueueSecurity::default()
     }
 }
 
@@ -120,6 +121,7 @@ fn tls_with_shared_secret_runs_and_wrong_secret_is_refused() {
         tls_key: None,
         tls_ca: Some(cert.clone()),
         tls_server_name: Some("localhost".to_string()),
+        ..QueueSecurity::default()
     };
     let addr_bad = addr.clone();
     let sec_bad = worker_ok("intruder", "wrong");
@@ -177,6 +179,7 @@ fn local_tls_run_with_two_workers_completes() {
         tls_key: Some(key),
         tls_ca: None,
         tls_server_name: Some("localhost".to_string()),
+        ..QueueSecurity::default()
     };
     let summary = queue_dist::run_queue_distributed_local_with_security(
         &queue_path,
@@ -211,6 +214,7 @@ fn tls_wrong_ca_is_rejected_with_clear_error() {
         tls_key: None,
         tls_ca: Some(cert.clone()),
         tls_server_name: Some("localhost".to_string()),
+        ..QueueSecurity::default()
     };
     let addr_bad = addr.clone();
     let bad_sec = QueueSecurity {
@@ -219,6 +223,7 @@ fn tls_wrong_ca_is_rejected_with_clear_error() {
         tls_key: None,
         tls_ca: Some(other_cert),
         tls_server_name: Some("localhost".to_string()),
+        ..QueueSecurity::default()
     };
     // Connect the wrong-CA worker first so its TCP connection sits in the
     // listener backlog before the coordinator accepts. Then start the trusted

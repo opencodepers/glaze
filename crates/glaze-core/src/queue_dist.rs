@@ -56,18 +56,44 @@ fn tile_rect(size: usize, tile: usize) -> (usize, usize, usize, usize) {
 /// Worker side: `secret` is the shared secret to present; `tls_ca` trusts the
 /// coordinator certificate or CA and enables TLS; `tls_server_name` overrides
 /// the certificate name checked against the coordinator address.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct QueueSecurity {
     pub secret: Option<String>,
+    /// Auth token the worker presents and the coordinator checks (constant-time).
+    pub auth_token: Option<String>,
     pub tls_cert: Option<PathBuf>,
     pub tls_key: Option<PathBuf>,
     pub tls_ca: Option<PathBuf>,
     pub tls_server_name: Option<String>,
+    /// Maximum reconnect attempts for a worker with exponential backoff.
+    pub retry_attempts: u32,
+    /// Base delay in milliseconds for the first retry (doubles per attempt, capped at 2 s).
+    pub retry_base_ms: u64,
+}
+
+impl Default for QueueSecurity {
+    fn default() -> Self {
+        Self {
+            secret: None,
+            auth_token: None,
+            tls_cert: None,
+            tls_key: None,
+            tls_ca: None,
+            tls_server_name: None,
+            retry_attempts: 5,
+            retry_base_ms: 100,
+        }
+    }
 }
 
 impl QueueSecurity {
     pub fn with_secret(mut self, secret: Option<String>) -> Self {
         self.secret = secret;
+        self
+    }
+
+    pub fn with_auth_token(mut self, token: Option<String>) -> Self {
+        self.auth_token = token;
         self
     }
 
@@ -77,6 +103,21 @@ impl QueueSecurity {
             ..Self::default()
         }
     }
+
+    pub fn plain_worker_token(secret: Option<String>, token: Option<String>) -> Self {
+        Self {
+            secret,
+            auth_token: token,
+            ..Self::default()
+        }
+    }
+}
+
+/// Exponential retry delay: `base_ms * 2^attempt`, capped at 2000 ms.
+pub fn retry_backoff_delay(attempt: u32, base_ms: u64) -> Duration {
+    let shift = attempt.min(20);
+    let delay = base_ms.saturating_mul(1u64 << shift).min(2000);
+    Duration::from_millis(delay)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -103,6 +144,8 @@ enum WorkerMsg {
         worker_id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         secret: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        auth_token: Option<String>,
     },
     /// Periodic liveness signal sent while the worker is idle or rendering a tile.
     Heartbeat { worker_id: String },
@@ -440,7 +483,23 @@ pub fn run_worker_stream(
 ) -> Result<()> {
     let _ = stream.set_read_timeout(Some(Duration::from_millis(100)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
-    run_worker_transport(Transport::plain(stream), worker_id, drop_after_tasks, None)
+    run_worker_transport(
+        Transport::plain(stream),
+        worker_id,
+        drop_after_tasks,
+        None,
+        None,
+    )
+    .map(|_| ())
+}
+
+/// Why a worker loop returned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WorkerLoopExit {
+    /// Coordinator sent `Shutdown` (clean end of the queue run).
+    Shutdown,
+    /// Socket closed or broke; the outer worker loop may reconnect.
+    Disconnected,
 }
 
 fn run_worker_transport(
@@ -448,11 +507,13 @@ fn run_worker_transport(
     worker_id: &str,
     drop_after_tasks: Option<usize>,
     secret: Option<&str>,
-) -> Result<()> {
+    auth_token: Option<&str>,
+) -> Result<WorkerLoopExit> {
     transport
         .send(&WorkerMsg::Hello {
             worker_id: worker_id.to_string(),
             secret: secret.map(str::to_string),
+            auth_token: auth_token.map(str::to_string),
         })
         .map_err(|e| GlazeError::io(format!("cannot register worker: {e}")))?;
     let welcome: CoordMsg = loop {
@@ -496,11 +557,11 @@ fn run_worker_transport(
         let msg: CoordMsg = loop {
             match transport.read() {
                 Ok(Some(m)) => break m,
-                Ok(None) => return Ok(()),
+                Ok(None) => return Ok(WorkerLoopExit::Disconnected),
                 Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
                     if last_heartbeat.elapsed() >= heartbeat_every {
                         if !send_heartbeat(&mut transport) {
-                            return Ok(());
+                            return Ok(WorkerLoopExit::Disconnected);
                         }
                         last_heartbeat = Instant::now();
                     }
@@ -515,7 +576,7 @@ fn run_worker_transport(
             }
         };
         match msg {
-            CoordMsg::Shutdown => return Ok(()),
+            CoordMsg::Shutdown => return Ok(WorkerLoopExit::Shutdown),
             CoordMsg::Welcome { .. } => continue,
             CoordMsg::Refused { reason } => {
                 return Err(GlazeError::validation(format!(
@@ -527,7 +588,7 @@ fn run_worker_transport(
                 seen += 1;
                 if drop_after_tasks.is_some_and(|n| seen >= n) {
                     // Simulate a crashed worker: close the socket without a result.
-                    return Ok(());
+                    return Ok(WorkerLoopExit::Disconnected);
                 }
                 // Evaluate in a helper thread so this loop keeps sending heartbeats
                 // during long tile renders.
@@ -560,7 +621,7 @@ fn run_worker_transport(
                     if last_heartbeat.elapsed() >= heartbeat_every {
                         if !send_heartbeat(&mut transport) {
                             let _ = handle.join();
-                            return Ok(());
+                            return Ok(WorkerLoopExit::Disconnected);
                         }
                         last_heartbeat = Instant::now();
                     }
@@ -595,7 +656,7 @@ fn run_worker_transport(
                     },
                 };
                 if transport.send(&response).is_err() {
-                    return Ok(());
+                    return Ok(WorkerLoopExit::Disconnected);
                 }
                 last_heartbeat = Instant::now();
             }
@@ -615,21 +676,13 @@ fn connect_worker_transport(coordinator: &str, security: &QueueSecurity) -> Resu
         .collect();
     let mut last_err = None;
     let mut stream = None;
-    for attempt in 0..10 {
-        for addr in &addrs {
-            match TcpStream::connect_timeout(addr, Duration::from_millis(350)) {
-                Ok(s) => {
-                    stream = Some(s);
-                    break;
-                }
-                Err(e) => last_err = Some(e),
+    for addr in &addrs {
+        match TcpStream::connect_timeout(addr, Duration::from_millis(350)) {
+            Ok(s) => {
+                stream = Some(s);
+                break;
             }
-        }
-        if stream.is_some() {
-            break;
-        }
-        if attempt < 9 {
-            std::thread::sleep(Duration::from_millis(150));
+            Err(e) => last_err = Some(e),
         }
     }
     let stream = stream.ok_or_else(|| {
@@ -687,20 +740,70 @@ pub fn run_worker_with_drop(
     )
 }
 
-/// Worker entry with explicit secret and TLS options.
+/// Worker entry with explicit security (secret, auth token, TLS), reconnect
+/// retry with exponential backoff and resume support. A worker keeps trying to
+/// reach a restarted coordinator until `retry_attempts` is exhausted; a clean
+/// `Shutdown` or an authentication refusal ends the loop at once.
 pub fn run_worker_with_options(
     coordinator: &str,
     worker_id: &str,
     drop_after_tasks: Option<usize>,
     security: &QueueSecurity,
 ) -> Result<()> {
-    let transport = connect_worker_transport(coordinator, security)?;
-    run_worker_transport(
-        transport,
-        worker_id,
-        drop_after_tasks,
-        security.secret.as_deref(),
-    )
+    let max_attempts = if drop_after_tasks.is_some() {
+        1
+    } else {
+        security.retry_attempts.max(1)
+    };
+    let mut attempt = 0u32;
+    let mut first_error: Option<crate::error::GlazeError> = None;
+    loop {
+        let outcome = match connect_worker_transport(coordinator, security) {
+            Ok(transport) => run_worker_transport(
+                transport,
+                worker_id,
+                drop_after_tasks,
+                security.secret.as_deref(),
+                security.auth_token.as_deref(),
+            ),
+            Err(e) => Err(e),
+        };
+        match outcome {
+            Ok(WorkerLoopExit::Shutdown) => return Ok(()),
+            Ok(WorkerLoopExit::Disconnected) => {
+                if attempt + 1 >= max_attempts {
+                    return Ok(());
+                }
+            }
+            Err(e) if e.kind == crate::error::ErrorKind::Validation => return Err(e),
+            Err(e) => {
+                // TLS handshake/certificate failures are not transient socket
+                // losses; report them at once instead of retrying until the
+                // coordinator goes away and masks the real cause.
+                let msg = e.one_line();
+                if msg.contains("TLS handshake")
+                    || msg.contains("certificate")
+                    || msg.contains("invalid shared secret")
+                    || msg.contains("invalid auth token")
+                {
+                    return Err(e);
+                }
+                if let Some(first) = first_error.take() {
+                    if attempt + 1 >= max_attempts {
+                        return Err(first);
+                    }
+                    first_error = Some(first);
+                } else {
+                    if attempt + 1 >= max_attempts {
+                        return Err(e);
+                    }
+                    first_error = Some(e);
+                }
+            }
+        }
+        std::thread::sleep(retry_backoff_delay(attempt, security.retry_base_ms));
+        attempt += 1;
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -827,6 +930,7 @@ fn worker_handler(
     progress: Option<Arc<dyn Fn(QueueProgress) + Send + Sync>>,
     tls: Option<Arc<rustls::ServerConfig>>,
     secret: Option<Arc<String>>,
+    auth_token: Option<Arc<String>>,
 ) {
     let _ = stream.set_nonblocking(false);
     let _ = stream.set_read_timeout(Some(Duration::from_millis(100)));
@@ -857,8 +961,12 @@ fn worker_handler(
         Ok(Some(m)) => m,
         _ => return,
     };
-    let (wanted, presented) = match hello {
-        WorkerMsg::Hello { worker_id, secret } => (worker_id, secret),
+    let (wanted, presented, presented_token) = match hello {
+        WorkerMsg::Hello {
+            worker_id,
+            secret,
+            auth_token,
+        } => (worker_id, secret, auth_token),
         _ => return,
     };
     if let Some(expected) = &secret {
@@ -866,6 +974,15 @@ fn worker_handler(
         if !constant_time_eq(expected.as_bytes(), presented.as_bytes()) {
             let _ = transport.send(&CoordMsg::Refused {
                 reason: "invalid shared secret".to_string(),
+            });
+            return;
+        }
+    }
+    if let Some(expected) = &auth_token {
+        let presented = presented_token.unwrap_or_default();
+        if !constant_time_eq(expected.as_bytes(), presented.as_bytes()) {
+            let _ = transport.send(&CoordMsg::Refused {
+                reason: "invalid auth token".to_string(),
             });
             return;
         }
@@ -1297,6 +1414,7 @@ pub fn run_queue_on_listener_with_security(
         (None, None) => None,
     };
     let expected_secret: Option<Arc<String>> = security.secret.clone().map(Arc::new);
+    let expected_token: Option<Arc<String>> = security.auth_token.clone().map(Arc::new);
     let started = Instant::now();
     let queue = load_queue_file(queue_file)?;
     let base = base_dir(queue_file);
@@ -1438,8 +1556,9 @@ pub fn run_queue_on_listener_with_security(
                     let cb = progress.clone();
                     let tls = tls_config.clone();
                     let secret = expected_secret.clone();
+                    let auth_token = expected_token.clone();
                     handlers.push(std::thread::spawn(move || {
-                        worker_handler(stream, s, cb, tls, secret)
+                        worker_handler(stream, s, cb, tls, secret, auth_token)
                     }));
                 }
                 Err(e) if e.kind() == ErrorKind::WouldBlock => break,
@@ -1673,6 +1792,7 @@ pub fn run_queue_distributed_local_with_security(
     let workers = workers.clamp(1, 16);
     let worker_security = QueueSecurity {
         secret: security.secret.clone(),
+        auth_token: security.auth_token.clone(),
         tls_cert: None,
         tls_key: None,
         tls_ca: security
@@ -1680,6 +1800,8 @@ pub fn run_queue_distributed_local_with_security(
             .clone()
             .or_else(|| security.tls_cert.clone()),
         tls_server_name: security.tls_server_name.clone(),
+        retry_attempts: security.retry_attempts,
+        retry_base_ms: security.retry_base_ms,
     };
     let listener = TcpListener::bind("127.0.0.1:0")
         .map_err(|e| GlazeError::io(format!("cannot bind coordinator socket: {e}")))?;
