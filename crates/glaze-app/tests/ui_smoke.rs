@@ -1136,6 +1136,109 @@ fn window_shows_v250_image_pack_and_meshbake() {
 }
 
 #[test]
+fn window_shows_v260_plugin_packs_and_relative_image() {
+    if !have_display() {
+        return;
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let work = std::env::temp_dir().join(format!("glaze-app-v260-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&work);
+    let lib = work.join("library");
+    // Install the studio pack into the library and record its source and version,
+    // the same way `glaze plugins pack-import` does.
+    fn copy_dir(from: &Path, to: &Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for entry in std::fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            let src = entry.path();
+            let dst = to.join(entry.file_name());
+            if src.is_dir() {
+                copy_dir(&src, &dst);
+            } else {
+                std::fs::copy(&src, &dst).unwrap();
+            }
+        }
+    }
+    let studio = root.join("examples/packs/studio");
+    let pack_dir = lib.join("packs/studio");
+    copy_dir(&studio, &pack_dir);
+    let source = std::fs::canonicalize(&studio)
+        .unwrap_or_else(|_| studio.clone())
+        .display()
+        .to_string();
+    let state = serde_json::json!({
+        "disabled": [],
+        "sources": {"studio": source},
+        "versions": {"studio": "1.0.0"}
+    });
+    std::fs::write(
+        lib.join("pack-state.json"),
+        serde_json::to_string_pretty(&state).unwrap(),
+    )
+    .unwrap();
+
+    // Shipped example with an image path relative to the project file
+    // (../textures/v250_pattern.png next to examples/materials).
+    let project_path = root.join("examples/materials/v260_image_relative.glaze");
+
+    for theme in ["dark", "light"] {
+        // v2.6.0 Plugins panel with the plugin pack registry section.
+        let (shot, keep) = showcase_or_temp(&format!("plugins-packs-{theme}"));
+        let stdout = run_automated(&[
+            "--preset",
+            "painted_metal",
+            "--view",
+            "plugins",
+            "--library-dir",
+            lib.to_str().unwrap(),
+            "--theme",
+            theme,
+            "--size",
+            "1440x900",
+            "--frames",
+            "20",
+            "--screenshot",
+            shot.to_str().unwrap(),
+        ]);
+        let fields = smoke_line(&stdout);
+        assert_eq!(fields.get("view").map(String::as_str), Some("plugins"));
+        assert_eq!(fields.get("valid").map(String::as_str), Some("true"));
+        assert_eq!(fields.get("packs").map(String::as_str), Some("1"));
+        assert_eq!(fields.get("plugin_pack_skips").map(String::as_str), Some("0"));
+        assert_real_ui_screenshot(&shot, 1440, 900);
+        if !keep {
+            let _ = std::fs::remove_file(&shot);
+        }
+
+        // v2.6.0 Image panel with a project-relative image path.
+        let (shot, keep) = showcase_or_temp(&format!("image-relative-{theme}"));
+        let stdout = run_automated(&[
+            "--open",
+            project_path.to_str().unwrap(),
+            "--view",
+            "image",
+            "--theme",
+            theme,
+            "--size",
+            "1440x900",
+            "--frames",
+            "20",
+            "--screenshot",
+            shot.to_str().unwrap(),
+        ]);
+        let fields = smoke_line(&stdout);
+        assert_eq!(fields.get("view").map(String::as_str), Some("image"));
+        assert_eq!(fields.get("valid").map(String::as_str), Some("true"));
+        assert_eq!(fields.get("preview").map(String::as_str), Some("lit+tiled"));
+        assert_real_ui_screenshot(&shot, 1440, 900);
+        if !keep {
+            let _ = std::fs::remove_file(&shot);
+        }
+    }
+    let _ = std::fs::remove_dir_all(&work);
+}
+
+#[test]
 fn app_view_parses_v250_views() {
     assert_eq!(glaze_app::AppView::parse("image"), Some(glaze_app::AppView::ImageInput));
     assert_eq!(glaze_app::AppView::parse("image-input"), Some(glaze_app::AppView::ImageInput));

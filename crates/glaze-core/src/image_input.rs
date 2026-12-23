@@ -13,9 +13,137 @@
 use crate::error::{GlazeError, Result};
 use crate::image::Image;
 use crate::interchange::{linear_to_srgb, srgb_to_linear};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::{BufReader, Read};
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+static IMAGE_DECODES: AtomicU64 = AtomicU64::new(0);
+static IMAGE_CACHE_HITS: AtomicU64 = AtomicU64::new(0);
+
+/// Process-wide image decode counters since the last [`reset_image_decode_counters`].
+/// `decodes` counts real file decodes; `hits` counts image nodes that reused a
+/// decoded image from the cache of the same evaluation run.
+pub fn image_decode_counters() -> (u64, u64) {
+    (
+        IMAGE_DECODES.load(Ordering::Relaxed),
+        IMAGE_CACHE_HITS.load(Ordering::Relaxed),
+    )
+}
+
+/// Reset the process-wide image decode counters to zero.
+pub fn reset_image_decode_counters() {
+    IMAGE_DECODES.store(0, Ordering::Relaxed);
+    IMAGE_CACHE_HITS.store(0, Ordering::Relaxed);
+}
+
+/// Resolve an image node path against the project folder.
+///
+/// An absolute path is used as written. A relative path is resolved against the
+/// project folder when the file exists there; otherwise it falls back to the
+/// current working directory. The returned path is the one actually loaded (or the
+/// project-relative candidate when neither location has the file).
+pub fn resolve_image_path(project_base: Option<&Path>, raw: &str) -> PathBuf {
+    let path = Path::new(raw);
+    if path.is_absolute() {
+        return path.to_path_buf();
+    }
+    if let Some(base) = project_base {
+        let candidate = base.join(path);
+        if candidate.is_file() {
+            return candidate;
+        }
+        if path.is_file() {
+            return path.to_path_buf();
+        }
+        return candidate;
+    }
+    path.to_path_buf()
+}
+
+/// Rewrite an absolute image path to a project-relative path when the image lives
+/// inside the folder that contains the project file (or a subfolder of it).
+/// Returns `None` when the image is outside that folder, so the caller keeps the
+/// absolute path unchanged and resolution stays lossless.
+pub fn relativize_image_path(project_file: &Path, raw: &str) -> Option<String> {
+    let image = Path::new(raw);
+    if !image.is_absolute() {
+        return None;
+    }
+    let project_dir = match project_file.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
+        _ => PathBuf::from("."),
+    };
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let dir_abs = std::fs::canonicalize(&project_dir).unwrap_or_else(|_| {
+        if project_dir.is_absolute() {
+            project_dir.clone()
+        } else {
+            cwd.join(&project_dir)
+        }
+    });
+    let image_abs = std::fs::canonicalize(image).unwrap_or_else(|_| image.to_path_buf());
+    let dir_parts: Vec<Component<'_>> = dir_abs.components().collect();
+    let img_parts: Vec<Component<'_>> = image_abs.components().collect();
+    if dir_parts.is_empty() || img_parts.len() <= dir_parts.len() {
+        return None;
+    }
+    if img_parts[..dir_parts.len()] != dir_parts[..] {
+        return None;
+    }
+    let rel: PathBuf = img_parts[dir_parts.len()..].iter().collect();
+    if rel.as_os_str().is_empty() {
+        return None;
+    }
+    Some(rel.to_string_lossy().replace('\\', "/"))
+}
+
+/// Decoded-image cache shared by every node of one evaluation run.
+#[derive(Default)]
+pub struct ImageDecodeCache {
+    entries: HashMap<PathBuf, Arc<LoadedImage>>,
+    /// Real file decodes made through this cache.
+    pub decodes: u64,
+    /// Image nodes served from this cache without a new decode.
+    pub hits: u64,
+}
+
+/// Shared handle to a per-evaluation image decode cache.
+pub type SharedImageCache = Arc<Mutex<ImageDecodeCache>>;
+
+/// Create an empty decode cache for one evaluation run.
+pub fn new_image_cache() -> SharedImageCache {
+    Arc::new(Mutex::new(ImageDecodeCache::default()))
+}
+
+/// Load an image node path with the per-evaluation decode cache. Multiple image
+/// nodes, or one image node evaluated several times (layers, baked stacks,
+/// iterations), that resolve to the same file decode it once per run.
+pub fn load_image_cached(
+    project_base: Option<&Path>,
+    raw: &str,
+    cache: &SharedImageCache,
+) -> Result<(Arc<LoadedImage>, PathBuf)> {
+    let resolved = resolve_image_path(project_base, raw);
+    let key = std::fs::canonicalize(&resolved).unwrap_or_else(|_| resolved.clone());
+    // Decode while holding the cache lock: concurrent image nodes that resolve to the
+    // same file in one evaluation wave wait, then reuse the decoded image, so the file
+    // is decoded exactly once per run.
+    let mut guard = cache.lock().map_err(|_| {
+        GlazeError::evaluation("image decode cache lock was poisoned")
+    })?;
+    if let Some(hit) = guard.entries.get(&key).cloned() {
+        guard.hits += 1;
+        IMAGE_CACHE_HITS.fetch_add(1, Ordering::Relaxed);
+        return Ok((hit, resolved));
+    }
+    guard.decodes += 1;
+    IMAGE_DECODES.fetch_add(1, Ordering::Relaxed);
+    let loaded = Arc::new(load_image_file(&resolved)?);
+    guard.entries.insert(key, loaded.clone());
+    Ok((loaded, resolved))
+}
 
 /// Colour space of the values stored in an image file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

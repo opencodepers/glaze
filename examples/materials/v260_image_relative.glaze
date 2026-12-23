@@ -1,0 +1,85 @@
+{
+  "format": "glaze",
+  "version": 5,
+  "name": "Relative Image Path",
+  "description": "v2.6.0 image node portability example: the image path is relative to this project file (../textures/v250_pattern.png), with a current-directory fallback. Saving keeps the path relative.",
+  "resolution": 256,
+  "seed": 1,
+  "nodes": [
+    {
+      "id": "tex",
+      "type": "image",
+      "params": {
+        "path": "../textures/v250_pattern.png",
+        "color_space": "srgb",
+        "wrap": "tile"
+      },
+      "position": [
+        40.0,
+        40.0
+      ]
+    },
+    {
+      "id": "rough",
+      "type": "uniform",
+      "params": {
+        "value": 0.5
+      },
+      "position": [
+        40.0,
+        220.0
+      ]
+    },
+    {
+      "id": "metal",
+      "type": "uniform",
+      "params": {
+        "value": 0.0
+      },
+      "position": [
+        40.0,
+        320.0
+      ]
+    },
+    {
+      "id": "material",
+      "type": "material",
+      "position": [
+        380.0,
+        200.0
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "from_node": "tex",
+      "from_port": "color",
+      "to_node": "material",
+      "to_port": "base_color"
+    },
+    {
+      "from_node": "tex",
+      "from_port": "gray",
+      "to_node": "material",
+      "to_port": "height"
+    },
+    {
+      "from_node": "rough",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "roughness"
+    },
+    {
+      "from_node": "metal",
+      "from_port": "out",
+      "to_node": "material",
+      "to_port": "metallic"
+    },
+    {
+      "from_node": "tex",
+      "from_port": "gray",
+      "to_node": "material",
+      "to_port": "ao"
+    }
+  ]
+}

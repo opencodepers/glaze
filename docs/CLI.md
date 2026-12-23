@@ -395,7 +395,7 @@ Lists the 26 built-in materials across seven families (metal, stone, wood, fabri
 glaze mcp
 ```
 
-Runs the MCP server on stdin/stdout (newline-delimited JSON-RPC 2.0) and loads the active plugin registry at startup. Diagnostics go to stderr only. The standalone binary `glaze-mcp` does the same. It exposes 79 tools, including plugin listing/validation, group creation/expansion/flatten, pack install/list/export/remove/apply/insert/material, library scan/search/get/create-project tools and the editor/export helpers. See [MCP.md](MCP.md).
+Runs the MCP server on stdin/stdout (newline-delimited JSON-RPC 2.0) and loads the active plugin registry at startup. Diagnostics go to stderr only. The standalone binary `glaze-mcp` does the same. It exposes 82 tools, including plugin listing/validation, group creation/expansion/flatten, pack install/list/export/remove/apply/insert/material, library scan/search/get/create-project tools and the editor/export helpers. See [MCP.md](MCP.md).
 
 ## `glaze mcp-docs`
 
@@ -403,7 +403,7 @@ Runs the MCP server on stdin/stdout (newline-delimited JSON-RPC 2.0) and loads t
 glaze mcp-docs [--output <FILE>]
 ```
 
-Prints the generated MCP reference (the content of `docs/MCP.md`, 79 tools).
+Prints the generated MCP reference (the content of `docs/MCP.md`, 82 tools).
 
 ## `glaze eval`
 
@@ -780,6 +780,49 @@ glaze queue cert --out DIR [--host NAME]
 - `glaze queue status` prints a job's priority when it is not 0.
 - `glaze nodes --markdown` now emits 120 nodes; `glaze mcp-docs` emits 74 tools.
 
+## v2.6.0 commands
+
+### `glaze plugins pack-import <pack-dir> [--library DIR] [--json]`
+
+Strictly validates a pack folder (manifest and plugin specs: unknown fields, bad
+parameter ranges, duplicate plugin/node ids, built-in node shadowing, conflicting
+plugin ids in another installed pack) and installs it into
+`<library>/packs/<pack-id>/`, then reloads the plugin registry. The pack's `version`
+(`pack_version` or `format-v<manifest version>`) and `source` are recorded in
+`pack-state.json`. `--json` prints `{installed, library_dir, pack, registry_entry,
+skipped}`; text output prints the pack and each plugin spec's loaded or skipped state.
+A rejected pack changes nothing on disk and the error names the reason.
+
+### `glaze plugins pack-export <pack-id> <out-dir> [--library DIR] [--json]`
+
+Exports an installed pack to an empty output folder with deterministic bytes: data
+files are copied in sorted relative path order and `pack.json` is written last with
+materials, groups, node presets and plugins sorted by id. The exported folder passes
+the same strict validation as an install source. `--json` prints
+`{id, name, version, source, format_version, output, files, total_bytes,
+manifest_bytes, valid}`. Exporting twice gives byte-identical folders; a folder that
+already contains `pack.json` is refused.
+
+### `glaze plugins pack-list [--library DIR] [--json]`
+
+Lists the installed plugin pack registry: each pack's id, name, version, source,
+enabled state, material/group/node-preset counts and each plugin spec with `loaded`,
+node ids and `skip_reason`. Skipped specs are also emitted on stderr (text) or in the
+flat `skipped` array (JSON). `glaze plugins list` now includes enabled pack specs.
+
+### Related v2.6.0 behaviour
+
+- `glaze eval --json` (and text output) reports `image_decodes` and `image_cache_hits`
+  for the per-run image decode cache. Two image nodes that read the same file in one
+  run report 1 decode and 1 hit.
+- Image node paths resolve relative to the project file first, then the current
+  working directory. `glaze migrate --out` and every save rewrite absolute image paths
+  inside the output folder to relative paths; a missing image error names the node id,
+  the raw path and the resolved path.
+- `glaze layer flatten <file> --out <flat> --json` is unchanged in behaviour; the CLI
+  test suite compares exported maps of the live and flattened projects byte for byte.
+- `glaze mcp-docs` emits 82 tools; `glaze nodes --markdown` emits 122 nodes.
+
 ## v2.4.0 commands
 
 - `glaze bake <file.glaze> --out <dir> [--preset draft|game|hero|film|256|512|1024|2048] [--size 256|512|1024|2048] [--format png|exr|both] [--normal opengl|directx] [--json]` — bake a texture set from the material graph: `basecolor`, `normal`, `roughness`, `metalness` and `ao`. PNG is lossless 8-bit; EXR is half-float OpenEXR with 64x64 tile blocks and lossless RLE compression. Writes `<map>.png` and/or `<map>.exr` plus `bake.json` with the file list, byte sizes, FNV-1a hashes and `eval_ms`/`encode_ms`/`total_ms`. `--json` prints `{path, out_dir, report}`. `--preset` names a size (default 512, format `both`, OpenGL normals); an explicit `--size` overrides the preset size.
@@ -819,5 +862,5 @@ is not supported.
 - `glaze export` and other export paths automatically add the `packed` map when the project has an enabled channel pack.
 - `glaze import` wires recorded texture references into `image` nodes (ORM is unpacked through `channel_split`) so imported materials evaluate.
 - `glaze migrate` upgrades v1-v4 projects to format v5.
-- `glaze mcp-docs` emits 79 tools; `glaze nodes --markdown` emits 122 nodes.
+- `glaze mcp-docs` emits 82 tools; `glaze nodes --markdown` emits 122 nodes.
 - Editor views: `--view image` (also `image-input`), `--view channel-pack` (also `channelpack`, `pack-map`) and `--view meshbake` (also `mesh-bake`, `bake-mesh`). `--view meshao` stays the v2.3.0 Mesh AO view.

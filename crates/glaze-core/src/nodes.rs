@@ -378,7 +378,7 @@ const GENERATORS: &[NodeSpec] = &[
     NodeSpec {
         id: "image",
         category: NodeCategory::Generator,
-        doc: "Image input: loads a PNG, TIFF or EXR file from disk and samples it as a tileable colour or grayscale source. Reads 8-bit and 16-bit PNG and TIFF files (grayscale, RGB or RGBA) and half-float or float OpenEXR files. color_space=srgb (default) treats the stored RGB values as sRGB-encoded colour; color_space=linear treats them as linear light and converts them into the sRGB-encoded colour space Glaze colour nodes use. The gray output is always linear. wrap=tile (default) repeats the image seamlessly outside 0..1; wrap=clamp holds the edge pixels. Relative paths resolve from the current working directory. An empty path renders a neutral grey placeholder; a missing or unreadable file is an evaluation error (FBX is not an image format and is not supported).",
+        doc: "Image input: loads a PNG, TIFF or EXR file from disk and samples it as a tileable colour or grayscale source. Reads 8-bit and 16-bit PNG and TIFF files (grayscale, RGB or RGBA) and half-float or float OpenEXR files. color_space=srgb (default) treats the stored RGB values as sRGB-encoded colour; color_space=linear treats them as linear light and converts them into the sRGB-encoded colour space Glaze colour nodes use. The gray output is always linear. wrap=tile (default) repeats the image seamlessly outside 0..1; wrap=clamp holds the edge pixels. Since v2.6.0 a relative path resolves against the folder of the project file first, then falls back to the current working directory; saving a project rewrites absolute paths inside the project folder to relative paths, and existing absolute paths migrate losslessly. One decode cache is shared by every image node in an evaluation run, so repeated use of the same file decodes it once per run. An empty path renders a neutral grey placeholder; a missing file is an evaluation error that names the node and the path (resolved and raw) (FBX is not an image format and is not supported).",
         inputs: &[],
         outputs: &[
             output("color", DataType::Color, "Colour image (sRGB-encoded RGB, alpha preserved)."),
@@ -2681,7 +2681,7 @@ pub fn node_example(id: &str) -> Option<&'static str> {
             r##"{"id":"custom","type":"custom_function","params":{"expression":"clamp(x * 1.15 + 0.1 * sin(x * 12.566), 0, 1)"}}"##
         }
         "channel" => r##"{"id":"base_channel","type":"channel","params":{"channel":"basecolor"}}"##,
-        "image" => r##"{"id":"tex","type":"image","params":{"path":"textures/albedo.png","color_space":"srgb","wrap":"tile"}}"##,
+        "image" => r##"{"id":"tex","type":"image","params":{"path":"images/albedo.png","color_space":"srgb","wrap":"tile"}}"##,
         "channel_split" => r##"{"id":"orm_split","type":"channel_split","params":{}}"##,
         "spline" => {
             r##"{"id":"stroke","type":"spline","params":{"points":"0.10,0.50;0.35,0.18;0.66,0.80;0.90,0.42","width":0.06,"softness":0.03,"samples":64}}"##

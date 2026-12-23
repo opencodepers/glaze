@@ -142,6 +142,11 @@ pub struct PackPlugin {
 pub struct PackManifest {
     pub format: String,
     pub version: u32,
+    /// Optional release version of the pack content, for example `1.0.0`.
+    /// The registry reports it next to the pack source. When omitted the
+    /// registry uses `format-v<manifest version>`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pack_version: Option<String>,
     pub id: String,
     pub name: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -164,6 +169,13 @@ pub struct InstalledPack {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub description: String,
     pub path: String,
+    /// Pack release version from `pack.json` (`pack_version`, or `format-v<version>`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub version: String,
+    /// Where the pack came from: `bundled` for the embedded starter pack, otherwise
+    /// the folder it was installed or exported from.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub source: String,
     /// Enabled state: disabled packs stay installed but their plugins do not load.
     pub enabled: bool,
     pub materials: Vec<PackMaterial>,
@@ -181,6 +193,12 @@ impl InstalledPack {
             name: manifest.name,
             description: manifest.description,
             path: dir.display().to_string(),
+            version: manifest
+                .pack_version
+                .clone()
+                .filter(|v| !v.trim().is_empty())
+                .unwrap_or_else(|| format!("format-v{}", manifest.version)),
+            source: String::new(),
             enabled: true,
             materials: manifest.materials,
             node_presets: manifest.node_presets,
@@ -196,6 +214,12 @@ impl InstalledPack {
 pub struct PackState {
     #[serde(default)]
     pub disabled: Vec<String>,
+    /// Recorded install source per installed pack id (`bundled` or a folder path).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub sources: BTreeMap<String, String>,
+    /// Recorded pack version per installed pack id.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub versions: BTreeMap<String, String>,
 }
 
 fn valid_id(text: &str) -> bool {
@@ -543,6 +567,18 @@ fn validate_manifest_shape(manifest: &PackManifest) -> Result<()> {
     if manifest.name.trim().is_empty() {
         return Err(GlazeError::parse("pack name must not be empty"));
     }
+    if let Some(pv) = &manifest.pack_version {
+        if pv.trim().is_empty()
+            || pv.len() > 32
+            || !pv
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '+'))
+        {
+            return Err(GlazeError::parse(format!(
+                "invalid pack_version '{pv}': use 1 to 32 letters, digits, '.', '-', '_' or '+'"
+            )));
+        }
+    }
     if manifest.materials.is_empty()
         && manifest.node_presets.is_empty()
         && manifest.groups.is_empty()
@@ -807,7 +843,11 @@ fn save_pack_state(library_dir: &Path, state: &PackState) -> Result<()> {
     let mut disabled = state.disabled.clone();
     disabled.sort();
     disabled.dedup();
-    let clean = PackState { disabled };
+    let clean = PackState {
+        disabled,
+        sources: state.sources.clone(),
+        versions: state.versions.clone(),
+    };
     let text = serde_json::to_string_pretty(&clean)
         .map_err(|e| GlazeError::io(format!("cannot serialise pack state: {e}")))?;
     fs::write(&path, format!("{text}\n"))
@@ -1018,6 +1058,14 @@ pub fn install_pack(pack_dir: &Path, library_dir: &Path) -> Result<InstalledPack
         let _ = fs::remove_dir_all(&temp);
         return Err(e);
     }
+    let version = manifest
+        .pack_version
+        .clone()
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| format!("format-v{}", manifest.version));
+    let source = fs::canonicalize(pack_dir)
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|_| pack_dir.display().to_string());
     let dest = match place_pack(library_dir, &temp, &manifest.id) {
         Ok(dest) => dest,
         Err(e) => {
@@ -1025,12 +1073,27 @@ pub fn install_pack(pack_dir: &Path, library_dir: &Path) -> Result<InstalledPack
             return Err(e);
         }
     };
-    Ok(InstalledPack::from_manifest(manifest, &dest))
+    record_pack_install(library_dir, &manifest.id, &source, &version)?;
+    let mut pack = InstalledPack::from_manifest(manifest, &dest);
+    pack.source = source;
+    Ok(pack)
+}
+
+fn record_pack_install(library_dir: &Path, id: &str, source: &str, version: &str) -> Result<()> {
+    let mut state = load_pack_state(library_dir);
+    state.sources.insert(id.to_string(), source.to_string());
+    state.versions.insert(id.to_string(), version.to_string());
+    save_pack_state(library_dir, &state)
 }
 
 /// Install the bundled starter pack, embedded in the binary.
 pub fn install_bundled_pack(library_dir: &Path) -> Result<InstalledPack> {
     let manifest = parse_manifest_text(BUNDLED_MANIFEST)?;
+    let version = manifest
+        .pack_version
+        .clone()
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| format!("format-v{}", manifest.version));
     let temp = temp_pack_dir(library_dir, &manifest.id);
     let _ = fs::remove_dir_all(&temp);
     let write = || -> Result<()> {
@@ -1071,7 +1134,10 @@ pub fn install_bundled_pack(library_dir: &Path) -> Result<InstalledPack> {
             return Err(e);
         }
     };
-    Ok(InstalledPack::from_manifest(manifest, &dest))
+    record_pack_install(library_dir, &manifest.id, "bundled", &version)?;
+    let mut pack = InstalledPack::from_manifest(manifest, &dest);
+    pack.source = "bundled".to_string();
+    Ok(pack)
 }
 
 /// List installed packs in deterministic id order.
@@ -1096,6 +1162,14 @@ pub fn list_packs(library_dir: &Path) -> Result<Vec<InstalledPack>> {
         let manifest = read_pack_dir(&dir)?;
         let mut pack = InstalledPack::from_manifest(manifest, &dir);
         pack.enabled = !state.disabled.iter().any(|d| d == &pack.id);
+        pack.source = state
+            .sources
+            .get(&pack.id)
+            .cloned()
+            .unwrap_or_else(|| "unknown".to_string());
+        if let Some(version) = state.versions.get(&pack.id) {
+            pack.version = version.clone();
+        }
         packs.push(pack);
     }
     packs.sort_by(|a, b| a.id.cmp(&b.id));
@@ -1128,8 +1202,15 @@ pub fn remove_pack(library_dir: &Path, id: &str) -> Result<InstalledPack> {
         ))
     })?;
     let mut state = load_pack_state(library_dir);
-    if state.disabled.iter().any(|d| d == id) {
-        state.disabled.retain(|d| d != id);
+    let mut state_changed = state.disabled.iter().any(|d| d == id);
+    state.disabled.retain(|d| d != id);
+    if state.sources.remove(id).is_some() {
+        state_changed = true;
+    }
+    if state.versions.remove(id).is_some() {
+        state_changed = true;
+    }
+    if state_changed {
         save_pack_state(library_dir, &state)?;
     }
     Ok(pack)
@@ -1348,6 +1429,7 @@ pub fn export_pack_from_project(
     let mut manifest = PackManifest {
         format: PACK_FORMAT.to_string(),
         version: PACK_VERSION,
+        pack_version: Some("0.1.0".to_string()),
         id: id.to_string(),
         name: name.to_string(),
         description: description.to_string(),
@@ -1424,4 +1506,344 @@ pub fn export_pack_from_project(
         .map_err(|e| GlazeError::io(format!("cannot write pack.json: {e}")))?;
     let validated = validate_pack_dir(out_dir)?;
     Ok(InstalledPack::from_manifest(validated, out_dir))
+}
+
+// ---------------------------------------------------------------------------
+// Plugin pack registry and deterministic pack export (v2.6.0)
+// ---------------------------------------------------------------------------
+
+/// One plugin spec of an installed pack as seen by the plugin registry.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PackRegistryPlugin {
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    /// Relative spec path inside the pack folder.
+    pub spec: String,
+    /// Node ids supplied by this plugin when it is loaded; empty when skipped.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub nodes: Vec<String>,
+    /// True when the active registry loaded this spec in this evaluation of the registry.
+    pub loaded: bool,
+    /// Why the spec was not loaded, when `loaded` is false.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skip_reason: Option<String>,
+}
+
+/// One skipped plugin spec with its pack and reason.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PackSkippedPlugin {
+    pub pack: String,
+    pub plugin: String,
+    pub path: String,
+    pub reason: String,
+}
+
+/// Registry record of one installed pack: identity, version, source, enabled state
+/// and the load state of its plugin specs with skip reasons.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PackRegistryEntry {
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    /// Pack release version from `pack.json`.
+    pub version: String,
+    /// `bundled`, the install source folder, or `unknown` for packs installed before
+    /// the registry recorded sources.
+    pub source: String,
+    pub path: String,
+    pub enabled: bool,
+    pub material_count: usize,
+    pub group_count: usize,
+    pub node_preset_count: usize,
+    #[serde(default)]
+    pub plugins: Vec<PackRegistryPlugin>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped: Vec<PackSkippedPlugin>,
+}
+
+/// Registry of installed packs and their plugin specs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PackRegistry {
+    pub library_dir: String,
+    pub plugins_dir: String,
+    pub pack_count: usize,
+    pub packs: Vec<PackRegistryEntry>,
+    /// Every skipped plugin spec across all packs, with its reason.
+    #[serde(default)]
+    pub skipped: Vec<PackSkippedPlugin>,
+}
+
+fn same_path(a: &Path, b: &Path) -> bool {
+    match (fs::canonicalize(a), fs::canonicalize(b)) {
+        (Ok(x), Ok(y)) => x == y,
+        _ => a == b,
+    }
+}
+
+/// List installed packs with source, version, enabled state and per-plugin load
+/// state. A plugin spec that is disabled, duplicate (already loaded from the
+/// plugins folder or an earlier pack) or invalid is reported with its skip reason.
+pub fn pack_registry(library_dir: &Path) -> Result<PackRegistry> {
+    let plugins_dir = crate::plugins::default_plugins_dir();
+    let registry = crate::plugins::load_registry_for_library(&plugins_dir, library_dir);
+    let packs = list_packs(library_dir)?;
+    let mut entries = Vec::new();
+    let mut all_skipped = Vec::new();
+    for pack in packs {
+        let pack_dir = PathBuf::from(&pack.path);
+        let mut plugins = Vec::new();
+        let mut skipped = Vec::new();
+        for p in &pack.plugins {
+            let spec_path = pack_dir.join(&p.spec);
+            let spec_path_text = spec_path.display().to_string();
+            let (loaded, nodes, skip_reason) = if !pack.enabled {
+                (
+                    false,
+                    Vec::new(),
+                    Some("pack is disabled; enable the pack to load its plugins".to_string()),
+                )
+            } else if let Some(info) = registry
+                .plugins
+                .iter()
+                .find(|info| info.id == p.id && same_path(&info.source, &spec_path))
+            {
+                (true, info.node_ids.clone(), None)
+            } else {
+                let reason = if let Some(issue) = registry
+                    .issues
+                    .iter()
+                    .find(|i| same_path(Path::new(&i.path), &spec_path))
+                {
+                    issue.message.clone()
+                } else if let Some(other) = registry.plugins.iter().find(|info| info.id == p.id) {
+                    format!(
+                        "plugin id '{}' is already loaded from '{}'",
+                        p.id,
+                        other.source.display()
+                    )
+                } else if let Some(other) = registry
+                    .nodes
+                    .iter()
+                    .find(|n| crate::plugins::validate_plugin_file(&spec_path).ok().is_some_and(|s| s.nodes.iter().any(|pn| pn.id == n.id)))
+                {
+                    format!("node id '{}' is already supplied by plugin '{}'", other.id, other.plugin_id)
+                } else {
+                    crate::plugins::validate_plugin_file(&spec_path)
+                        .err()
+                        .unwrap_or_else(|| "plugin spec was not loaded".to_string())
+                };
+                (false, Vec::new(), Some(reason))
+            };
+            let entry = PackRegistryPlugin {
+                id: p.id.clone(),
+                name: p.name.clone(),
+                description: p.description.clone(),
+                spec: p.spec.clone(),
+                nodes,
+                loaded,
+                skip_reason: skip_reason.clone(),
+            };
+            if let Some(reason) = skip_reason {
+                skipped.push(PackSkippedPlugin {
+                    pack: pack.id.clone(),
+                    plugin: p.id.clone(),
+                    path: spec_path_text,
+                    reason,
+                });
+            }
+            plugins.push(entry);
+        }
+        all_skipped.extend(skipped.iter().cloned());
+        entries.push(PackRegistryEntry {
+            id: pack.id.clone(),
+            name: pack.name.clone(),
+            description: pack.description.clone(),
+            version: pack.version.clone(),
+            source: pack.source.clone(),
+            path: pack.path.clone(),
+            enabled: pack.enabled,
+            material_count: pack.materials.len(),
+            group_count: pack.groups.len(),
+            node_preset_count: pack.node_presets.len(),
+            plugins,
+            skipped,
+        });
+    }
+    Ok(PackRegistry {
+        library_dir: library_dir.display().to_string(),
+        plugins_dir: plugins_dir.display().to_string(),
+        pack_count: entries.len(),
+        packs: entries,
+        skipped: all_skipped,
+    })
+}
+
+/// Sort every entry list of a manifest by id, so the exported `pack.json` bytes do
+/// not depend on the order the entries were written in.
+pub fn sort_manifest(manifest: &mut PackManifest) {
+    manifest.materials.sort_by(|a, b| a.id.cmp(&b.id));
+    manifest.groups.sort_by(|a, b| a.id.cmp(&b.id));
+    manifest.node_presets.sort_by(|a, b| a.id.cmp(&b.id));
+    manifest.plugins.sort_by(|a, b| a.id.cmp(&b.id));
+}
+
+/// Canonical pretty JSON for a manifest with every entry list sorted by id.
+pub fn canonical_manifest_json(manifest: &PackManifest) -> Result<String> {
+    let mut sorted = manifest.clone();
+    sort_manifest(&mut sorted);
+    let mut text = serde_json::to_string_pretty(&sorted)
+        .map_err(|e| GlazeError::io(format!("cannot serialise pack.json: {e}")))?;
+    text.push('\n');
+    Ok(text)
+}
+
+/// Result of exporting an installed pack to a portable folder.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PackExportReport {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub source: String,
+    pub format_version: u32,
+    pub output: String,
+    /// Written files in sorted relative path order; `pack.json` is last.
+    pub files: Vec<String>,
+    pub total_bytes: u64,
+    pub manifest_bytes: usize,
+    pub valid: bool,
+}
+
+fn collect_rel_files(dir: &Path, root: &Path, out: &mut Vec<String>) -> Result<()> {
+    let mut entries: Vec<PathBuf> = fs::read_dir(dir)
+        .map_err(|e| GlazeError::io(format!("cannot read '{}': {e}", dir.display())))?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .collect();
+    entries.sort();
+    for path in entries {
+        let meta = fs::symlink_metadata(&path)
+            .map_err(|e| GlazeError::io(format!("cannot stat '{}': {e}", path.display())))?;
+        if meta.file_type().is_symlink() {
+            return Err(GlazeError::parse(format!(
+                "pack contains a symbolic link '{}'; symlinks are not allowed",
+                path.display()
+            )));
+        }
+        if meta.is_dir() {
+            collect_rel_files(&path, root, out)?;
+        } else if meta.is_file() {
+            let rel = path
+                .strip_prefix(root)
+                .map_err(|_| GlazeError::io("pack file escaped the pack folder"))?
+                .to_string_lossy()
+                .replace('\\', "/");
+            if rel != "pack.json" {
+                out.push(rel);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Export an installed pack to a portable folder with deterministic bytes.
+///
+/// The output folder contains every data file of the pack plus a canonical
+/// `pack.json` whose material, group, node preset and plugin entries are sorted by
+/// id. Files are copied in sorted relative path order and `pack.json` is written
+/// last. Exporting the same pack twice produces byte-identical folders, so the
+/// folder can be imported on another machine or checked into version control.
+pub fn export_installed_pack(
+    library_dir: &Path,
+    id: &str,
+    out_dir: &Path,
+) -> Result<PackExportReport> {
+    if !valid_id(id) {
+        return Err(GlazeError::usage(format!("invalid pack id '{id}'")));
+    }
+    let pack = find_pack(library_dir, id)?;
+    let pack_dir = PathBuf::from(&pack.path);
+    let report = verify_pack_folder(&pack_dir)?;
+    if !report.valid {
+        return Err(GlazeError::validation(format!(
+            "pack '{id}' cannot be exported because it does not verify: {}",
+            report.errors.join("; ")
+        )));
+    }
+    if out_dir.join("pack.json").exists() {
+        return Err(GlazeError::usage(format!(
+            "'{}' already contains pack.json; choose an empty folder",
+            out_dir.display()
+        )));
+    }
+    if out_dir.exists() {
+        let mut existing = fs::read_dir(out_dir)
+            .map_err(|e| GlazeError::io(format!("cannot read '{}': {e}", out_dir.display())))?;
+        if existing.next().is_some() {
+            return Err(GlazeError::usage(format!(
+                "'{}' is not empty; choose an empty folder",
+                out_dir.display()
+            )));
+        }
+    }
+    let manifest = validate_pack_dir(&pack_dir)?;
+    let manifest_text = canonical_manifest_json(&manifest)?;
+    let mut rel_files = Vec::new();
+    collect_rel_files(&pack_dir, &pack_dir, &mut rel_files)?;
+    rel_files.sort();
+    fs::create_dir_all(out_dir).map_err(|e| {
+        GlazeError::io(format!("cannot create '{}': {e}", out_dir.display()))
+    })?;
+    let mut total_bytes: u64 = 0;
+    let mut written = Vec::new();
+    for rel in &rel_files {
+        let src = pack_dir.join(rel);
+        let dst = out_dir.join(rel);
+        if let Some(parent) = dst.parent() {
+            fs::create_dir_all(parent).map_err(|e| {
+                GlazeError::io(format!("cannot create '{}': {e}", parent.display()))
+            })?;
+        }
+        fs::copy(&src, &dst).map_err(|e| {
+            GlazeError::io(format!(
+                "cannot copy '{}' to '{}': {e}",
+                src.display(),
+                dst.display()
+            ))
+        })?;
+        total_bytes += fs::metadata(&dst).map(|m| m.len()).unwrap_or(0);
+        written.push(rel.clone());
+    }
+    let manifest_path = out_dir.join("pack.json");
+    fs::write(&manifest_path, &manifest_text)
+        .map_err(|e| GlazeError::io(format!("cannot write '{}': {e}", manifest_path.display())))?;
+    total_bytes += manifest_text.len() as u64;
+    written.push("pack.json".to_string());
+    // The exported folder must pass the same strict validation as an install source.
+    let exported_manifest = validate_pack_dir(out_dir)?;
+    let verify = verify_pack_folder(out_dir)?;
+    if !verify.valid {
+        return Err(GlazeError::validation(format!(
+            "exported pack '{}' failed verification: {}",
+            out_dir.display(),
+            verify.errors.join("; ")
+        )));
+    }
+    Ok(PackExportReport {
+        id: exported_manifest.id.clone(),
+        name: exported_manifest.name.clone(),
+        version: exported_manifest
+            .pack_version
+            .clone()
+            .filter(|v| !v.trim().is_empty())
+            .unwrap_or_else(|| format!("format-v{}", exported_manifest.version)),
+        source: pack.source.clone(),
+        format_version: exported_manifest.version,
+        output: out_dir.display().to_string(),
+        files: written,
+        total_bytes,
+        manifest_bytes: manifest_text.len(),
+        valid: verify.valid,
+    })
 }

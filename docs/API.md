@@ -303,4 +303,32 @@ See [releases/v1.9.0.md](releases/v1.9.0.md), [EVALUATION.md](EVALUATION.md) and
 - **Channel pack:** `glaze_core::channel_pack::{ChannelPack, ChannelSource, ChannelPackResult, PackedChannelInfo, render_channel_pack, render_channel_pack_with_overrides, render_project_channel_pack, encode_channel_pack_png, describe_channels, quantize, CHANNEL_PACK_CHANNELS, CHANNEL_PACK_MAPS}`. `Project.channel_pack: Option<ChannelPack>` is serialized in format v5; `MaterialMaps.packed: Option<Image>` holds the rendered pack during evaluation and is exported as the `packed` map by `export_target`.
 - **Bake to mesh UVs:** `glaze_core::mesh_uv_bake::{bake_mesh_uv, bake_mesh_uv_with_paths, validate_mesh_bake_params, MeshUvBakeRequest, MeshUvBakeReport, MeshUvBakeOutput, MeshUvBakeFile, MESH_BAKE_MAPS, MESH_BAKE_SIZES}`. The module reuses `mesh_bake::{ImportedMesh, load_obj, parse_obj}` and `eval::MaterialMaps`.
 - **Import:** `glaze_core::interchange::import_material` now creates `image` nodes for recorded texture paths and a `channel_split` node for packed ORM, then wires the material inputs and saves format v5.
-- **MCP:** new tools `glaze_set_image_path`, `glaze_render_channel_pack`, `glaze_set_channel_pack` and `glaze_bake_mesh_uv` (79 tools total).
+- **MCP:** new tools `glaze_set_image_path`, `glaze_render_channel_pack`, `glaze_set_channel_pack` and `glaze_bake_mesh_uv` (79 tools in v2.5.0; 82 in v2.6.0).
+
+
+## v2.6.0 API additions
+
+- **Plugin packs and registry (`glaze_core::packs`):** `PackManifest.pack_version:
+  Option<String>`, `InstalledPack.version`, `InstalledPack.source`, `PackState.sources`
+  and `PackState.versions`; `pack_registry(library_dir) -> Result<PackRegistry>` with
+  `PackRegistry { library_dir, plugins_dir, pack_count, packs, skipped }`,
+  `PackRegistryEntry`, `PackRegistryPlugin`, `PackSkippedPlugin`;
+  `export_installed_pack(library_dir, id, out_dir) -> Result<PackExportReport>` with
+  `PackExportReport`; `canonical_manifest_json(manifest)` and `sort_manifest(manifest)`.
+- **Plugins (`glaze_core::plugins`):** `load_registry_for_library(plugins_dir,
+  library_dir) -> PluginRegistry` builds the registry from the plugins folder plus the
+  enabled pack specs without changing the active registry.
+- **Image portability (`glaze_core::image_input`, `graph`, `eval`):**
+  `resolve_image_path(project_base, raw)`, `relativize_image_path(project_file, raw)`,
+  `ImageDecodeCache { decodes, hits }`, `SharedImageCache`, `new_image_cache()`,
+  `load_image_cached(project_base, raw, cache)`, `image_decode_counters()`,
+  `reset_image_decode_counters()`, `Project.base_dir: Option<PathBuf>` (runtime-only,
+  `#[serde(skip)]`), `evaluate_with_image_stats(project, resolution) -> Result<(Evaluation, u64, u64)>`.
+- **CLI:** `glaze plugins pack-import <pack-dir>`, `glaze plugins pack-export <id>
+  <out-dir>`, `glaze plugins pack-list`, all with `--library <dir>` and `--json`;
+  `glaze eval --json` passes add `image_decodes` and `image_cache_hits`.
+- **MCP:** new tools `glaze_plugin_pack_import`, `glaze_plugin_pack_export` and
+  `glaze_plugin_pack_list` (82 tools total).
+- **Editor:** `AppView::Plugins` (Plugins panel) shows the Plugin packs registry section
+  with import/export/reload actions; `AppView::ImageInput` resolves project-relative
+  paths and reports the resolved path.

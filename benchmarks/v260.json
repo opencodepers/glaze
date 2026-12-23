@@ -1,0 +1,248 @@
+{
+  "benchmark": "v260",
+  "version": "2.6.0",
+  "generated_at": "2026-12-23T22:32:23Z",
+  "binary": "target/release/glaze",
+  "timing_note": "All timings are CPU wall times and peak RSS on the benchmark VM named in vm. No hardware GPU timing is measured or claimed, and no comparison to other tools is claimed.",
+  "runs_per_case": {
+    "plugin_pack_import": 5,
+    "plugin_pack_registry_list": 5,
+    "plugin_pack_export": 5,
+    "plugin_pack_import_exported": 5,
+    "image_relative_eval_1024": 3,
+    "image_shared_decode_1024": 3,
+    "layer_flatten": 3,
+    "layer_flatten_byte_equal_256": 3
+  },
+  "vm": {
+    "hostname": "nei3k2ikg0",
+    "cpu_count": 4,
+    "cpu_model": "AMD Ryzen 7 3800X 8-Core Processor",
+    "kernel": "7.0.0-38-generic",
+    "machine": "x86_64",
+    "memory_total_kb": 16371860,
+    "hardware_gpu": false,
+    "vulkan_adapter": "none used (all timings are CPU timings on this VM)"
+  },
+  "cases": [
+    {
+      "id": "plugin_pack_import",
+      "description": "Strictly validate, install and load the studio pack (pack.json with 2 materials, 1 group preset, 1 node preset and the studio_tiles plugin spec) into a fresh library, then rebuild the plugin registry",
+      "command": "target/release/glaze plugins pack-import examples/packs/studio --library /tmp/glaze-bench-v260/library --json",
+      "runs": 5,
+      "wall_ms_runs": [
+        9.963,
+        12.479,
+        8.75,
+        9.587,
+        15.284
+      ],
+      "median_wall_ms": 9.963,
+      "peak_rss_kb": 23428,
+      "peak_rss_mb": 22.9,
+      "peak_rss_kb_runs": [
+        23324,
+        23352,
+        23244,
+        23428,
+        23360
+      ],
+      "timing": "CPU wall time on the benchmark VM; no hardware GPU used",
+      "pack_id": "studio",
+      "version": "1.0.0",
+      "plugins_loaded": 1,
+      "skipped": 0
+    },
+    {
+      "id": "plugin_pack_registry_list",
+      "description": "List the installed plugin pack registry for the library (pack source and version, enabled state, entry counts and each plugin spec with loaded state and node ids), which also rebuilds the plugin registry from the plugins folder and enabled packs",
+      "command": "target/release/glaze plugins pack-list --library /tmp/glaze-bench-v260/library --json",
+      "runs": 5,
+      "wall_ms_runs": [
+        5.975,
+        2.811,
+        2.511,
+        6.287,
+        2.65
+      ],
+      "median_wall_ms": 2.811,
+      "peak_rss_kb": 23524,
+      "peak_rss_mb": 23.0,
+      "peak_rss_kb_runs": [
+        23356,
+        23356,
+        23348,
+        23524,
+        23348
+      ],
+      "timing": "CPU wall time on the benchmark VM; no hardware GPU used",
+      "pack_count": 1,
+      "plugins_loaded": 1,
+      "skipped": 0
+    },
+    {
+      "id": "plugin_pack_export",
+      "description": "Export the installed studio pack to a portable folder with deterministic sorted files (data files in sorted relative path order plus a canonical pack.json sorted by id) and verify the result",
+      "command": "target/release/glaze plugins pack-export studio /tmp/glaze-bench-v260/export --library /tmp/glaze-bench-v260/library --json",
+      "runs": 5,
+      "wall_ms_runs": [
+        10.961,
+        10.652,
+        11.198,
+        19.784,
+        14.954
+      ],
+      "median_wall_ms": 11.198,
+      "peak_rss_kb": 23360,
+      "peak_rss_mb": 22.8,
+      "peak_rss_kb_runs": [
+        23280,
+        23296,
+        23316,
+        23272,
+        23360
+      ],
+      "timing": "CPU wall time on the benchmark VM; no hardware GPU used",
+      "files": 8,
+      "total_bytes": 5991790,
+      "manifest_bytes": 1674,
+      "valid": true,
+      "version": "1.0.0"
+    },
+    {
+      "id": "plugin_pack_import_exported",
+      "description": "Import the previously exported studio pack folder into a second library and load its registry entry",
+      "command": "target/release/glaze plugins pack-import /tmp/glaze-bench-v260/export --library /tmp/glaze-bench-v260/library2 --json",
+      "runs": 5,
+      "wall_ms_runs": [
+        19.585,
+        10.839,
+        11.248,
+        9.287,
+        9.626
+      ],
+      "median_wall_ms": 10.839,
+      "peak_rss_kb": 23380,
+      "peak_rss_mb": 22.8,
+      "peak_rss_kb_runs": [
+        23284,
+        23260,
+        23196,
+        23380,
+        23256
+      ],
+      "timing": "CPU wall time on the benchmark VM; no hardware GPU used",
+      "pack_id": "studio",
+      "version": "1.0.0",
+      "plugins_loaded": 1,
+      "skipped": 0
+    },
+    {
+      "id": "image_relative_eval_1024",
+      "description": "Evaluate v260_image_relative.glaze at 1024 px on the CPU: one image node loads ../textures/v250_pattern.png relative to the project file (with cwd fallback) and drives base colour, height and AO",
+      "command": "target/release/glaze eval examples/materials/v260_image_relative.glaze --size 1024 --device cpu --json",
+      "runs": 3,
+      "wall_ms_runs": [
+        244.552,
+        242.931,
+        252.52
+      ],
+      "median_wall_ms": 244.552,
+      "peak_rss_kb": 187592,
+      "peak_rss_mb": 183.2,
+      "peak_rss_kb_runs": [
+        187592,
+        187236,
+        187204
+      ],
+      "timing": "CPU wall time on the benchmark VM; no hardware GPU used",
+      "resolution": 1024,
+      "device_used": "cpu",
+      "eval_ms": 236.86,
+      "nodes_evaluated": 4,
+      "image_decodes": 1,
+      "image_cache_hits": 0
+    },
+    {
+      "id": "image_shared_decode_1024",
+      "description": "Evaluate a project with three image nodes that all read images/shared.png (relative to the project file) at 1024 px on the CPU: the per-run decode cache decodes the file once and serves the other two nodes from cache (image_decodes=1, image_cache_hits=2)",
+      "command": "target/release/glaze eval /tmp/glaze-bench-v260/shared/scene.glaze --size 1024 --device cpu --json",
+      "runs": 3,
+      "wall_ms_runs": [
+        254.776,
+        269.453,
+        255.545
+      ],
+      "median_wall_ms": 255.545,
+      "peak_rss_kb": 232340,
+      "peak_rss_mb": 226.9,
+      "peak_rss_kb_runs": [
+        232340,
+        232328,
+        232108
+      ],
+      "timing": "CPU wall time on the benchmark VM; no hardware GPU used",
+      "resolution": 1024,
+      "device_used": "cpu",
+      "eval_ms": 240.103,
+      "nodes_evaluated": 5,
+      "image_decodes": 1,
+      "image_cache_hits": 2
+    },
+    {
+      "id": "layer_flatten",
+      "description": "Flatten the layer stack of layered_stone_wall.glaze into one baked_material node (one document operation; CLI glaze layer flatten) and write the flat project",
+      "command": "target/release/glaze layer flatten examples/materials/layered_stone_wall.glaze --out /tmp/glaze-bench-v260/flat_layers.glaze --json",
+      "runs": 3,
+      "wall_ms_runs": [
+        4.479,
+        3.815,
+        3.249
+      ],
+      "median_wall_ms": 3.815,
+      "peak_rss_kb": 23340,
+      "peak_rss_mb": 22.8,
+      "peak_rss_kb_runs": [
+        23340,
+        23280,
+        23224
+      ],
+      "timing": "CPU wall time on the benchmark VM; no hardware GPU used",
+      "layer_count": 1,
+      "active_layers": 1,
+      "nodes_before": 27,
+      "nodes_after": 1,
+      "connections_before": 37,
+      "connections_after": 0,
+      "stack_bytes": 6527
+    },
+    {
+      "id": "layer_flatten_byte_equal_256",
+      "description": "Flatten layered_stone_wall.glaze, export every PBR map of the live stack and of the flattened project at 256 px as 8-bit PNG, and compare the exported folders byte for byte with diff -r (plus manifest.json)",
+      "command": "bash -c set -euo pipefail; 'target/release/glaze' layer flatten 'examples/materials/layered_stone_wall.glaze' --out '/tmp/glaze-bench-v260/flat_layers.glaze' --json > /dev/null; rm -rf '/tmp/glaze-bench-v260/maps_before' '/tmp/glaze-bench-v260/maps_after'; 'target/release/glaze' export 'examples/materials/layered_stone_wall.glaze' --out '/tmp/glaze-bench-v260/maps_before' --size 256 --format png8 > /dev/null; 'target/release/glaze' export '/tmp/glaze-bench-v260/flat_layers.glaze' --out '/tmp/glaze-bench-v260/maps_after' --size 256 --format png8 > /dev/null; diff -r '/tmp/glaze-bench-v260/maps_before' '/tmp/glaze-bench-v260/maps_after'",
+      "runs": 3,
+      "wall_ms_runs": [
+        232.427,
+        250.413,
+        236.735
+      ],
+      "median_wall_ms": 236.735,
+      "peak_rss_kb": 47080,
+      "peak_rss_mb": 46.0,
+      "peak_rss_kb_runs": [
+        45440,
+        46884,
+        47080
+      ],
+      "timing": "CPU wall time on the benchmark VM; no hardware GPU used",
+      "maps_equal": true,
+      "maps_compared": 7
+    }
+  ],
+  "notes": [
+    "plugin_pack_import and plugin_pack_import_exported measure strict pack validation, install, registry reload and JSON reporting for the studio pack (2 materials, 1 group preset, 1 node preset, 1 plugin spec).",
+    "plugin_pack_export is deterministic: every run deletes the output folder first; two exports of the same pack are byte-identical (checked by tests and CI diff -r).",
+    "image_relative_eval_1024 and image_shared_decode_1024 use CPU evaluation (glaze eval --device cpu) and report the image decode cache counters from the same run.",
+    "layer_flatten and layer_flatten_byte_equal_256 measure the CLI layer flatten operation; equality is checked through exported PNG files and manifest.json with diff -r."
+  ]
+}

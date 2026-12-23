@@ -508,3 +508,27 @@ See [EXPORT.md](EXPORT.md), [BATCH.md](BATCH.md), [CLI.md](CLI.md), [API.md](API
 - **Channel pack.** Open the `Channel Pack` view (`--view channel-pack`) to pick R/G/B/A sources (map names or `node:port`), invert channels and choose 8 or 16 bits, then Save to document. The pack is stored in `.glaze` format v5, renders live in the preview, exports automatically as the `packed` map and has CLI `glaze channel-pack` plus MCP `glaze_render_channel_pack`/`glaze_set_channel_pack`. `examples/materials/v250_channel_pack.glaze` shows a saved 16-bit pack.
 - **Bake to mesh UVs.** Open the `Bake to mesh UVs` view (`--view meshbake`), choose an OBJ mesh (and an optional low-poly cage OBJ and offset), size and padding, then Bake. The panel shows the basecolor atlas, coverage percentage, covered and dilated pixel counts, timing and the five output files. CLI: `glaze bake-mesh`; MCP: `glaze_bake_mesh_uv`. FBX is not supported.
 - **Import.** `glaze import <material.gltf|.usda> --out imported.glaze` now wires recorded texture paths into `image` nodes and unpacks ORM through `channel_split`, so the imported material validates and evaluates immediately.
+
+
+## v2.6.0 quick guide
+
+- **Plugin packs.** `glaze plugins pack-import <pack-dir> --library .glaze-library`
+  validates a pack (materials, group presets, node presets and plugin specs) strictly
+  and loads its plugins; `glaze plugins pack-export <pack-id> <out-dir>` writes a
+  portable folder with deterministic sorted files; `glaze plugins pack-list` shows the
+  registry with each pack's version, source, enabled state and each plugin spec's
+  loaded or skipped state with the reason. In the editor open **Plugins** (`--view
+  plugins`): the **Plugin packs** section lists the registry and has **Import pack...**,
+  **Export** and **Reload registry** actions.
+- **Layer flatten.** In the editor Layers panel click **Flatten** to replace the stack
+  with one baked material node; CLI `glaze layer flatten <file> --out <flat>` and MCP
+  `glaze_flatten_layers` do the same. Rendered and exported maps are byte-identical
+  before and after flatten.
+- **Relative image paths.** Open `examples/materials/v260_image_relative.glaze` in the
+  Image view (`--view image`): the path `../textures/v250_pattern.png` resolves from
+  the project file (with a working-directory fallback), the panel shows the resolved
+  path, and saving keeps it relative. A missing image error names the node and path.
+  Multiple image nodes that read the same file decode it once per evaluation run
+  (`glaze eval --json` shows `image_decodes` and `image_cache_hits`).
+- **Benchmarks.** `bash scripts/bench_v260.sh` writes `benchmarks/v260.json` and prints
+  a table; see [BENCHMARKS.md](BENCHMARKS.md) for the measured numbers on VM `nei3k2ikg0`.

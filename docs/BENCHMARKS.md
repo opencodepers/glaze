@@ -237,6 +237,33 @@ Per-map combined PNG+EXR bytes at 512 px (`game`): basecolor 1,607,633; normal 1
 
 Committed in [`benchmarks/v240.json`](../benchmarks/v240.json).
 
+
+## v2.6.0 benchmarks (CPU timings, VM `nei3k2ikg0`)
+
+`bash scripts/bench_v260.sh` / `python3 scripts/bench_v260.py` writes `benchmarks/v260.json` and prints a Markdown table.
+Benchmark VM: `nei3k2ikg0`, AMD Ryzen 7 3800X 8-Core Processor, 4 logical CPUs, kernel 7.0.0-38-generic, 15,988 MB RAM, no hardware GPU. All timings are CPU wall-clock timings on this VM (release build, fresh helper process per run, 5 runs for plugin pack cases, 3 runs for image and layer cases); no hardware-GPU timing and no comparison to other tools is claimed.
+
+| Case | Median wall (ms) | Runs (ms) | Peak RSS (MB) | Result |
+| --- | ---: | --- | ---: | --- |
+| `plugin_pack_import` | 9.963 | 9.963, 12.479, 8.750, 9.587, 15.284 | 22.9 | pack studio v1.0.0, 1 plugin(s) loaded, 0 skipped |
+| `plugin_pack_registry_list` | 2.811 | 5.975, 2.811, 2.511, 6.287, 2.650 | 23.0 | 1 pack(s), 1 plugin(s) loaded, 0 skipped |
+| `plugin_pack_export` | 11.198 | 10.961, 10.652, 11.198, 19.784, 14.954 | 22.8 | 8 files, 5,991,790 bytes, manifest 1,674 bytes, valid=true |
+| `plugin_pack_import_exported` | 10.839 | 19.585, 10.839, 11.248, 9.287, 9.626 | 22.8 | pack studio v1.0.0 from exported folder, 1 plugin(s) loaded |
+| `image_relative_eval_1024` | 244.552 | 244.552, 242.931, 252.520 | 183.2 | eval 236.9 ms at 1024 px, 4 nodes, image_decodes=1, image_cache_hits=0 |
+| `image_shared_decode_1024` | 255.545 | 254.776, 269.453, 255.545 | 226.9 | eval 240.1 ms at 1024 px, 5 nodes, image_decodes=1, image_cache_hits=2 |
+| `layer_flatten` | 3.815 | 4.479, 3.815, 3.249 | 22.8 | 1 layer(s) (1 active), nodes 27 -> 1, connections 37 -> 0, stack 6,527 bytes |
+| `layer_flatten_byte_equal_256` | 236.735 | 232.427, 250.413, 236.735 | 46.0 | 7 maps compared, byte-identical=true |
+
+Notes: plugin pack rows import/export/list `examples/packs/studio` (2 materials, 1 group preset, 1 node preset and the
+`studio_tiles` plugin spec) into a fresh library; export deletes its output folder before every run and writes 8 files
+including a canonical sorted `pack.json` of 1,674 bytes. `image_relative_eval_1024` evaluates
+`examples/materials/v260_image_relative.glaze` (path `../textures/v250_pattern.png` resolved from the project file);
+`image_shared_decode_1024` evaluates a project whose three image nodes all read `images/shared.png`, and the per-run
+decode cache reports `image_decodes=1` and `image_cache_hits=2`. `layer_flatten` runs `glaze layer flatten` on
+`examples/materials/layered_stone_wall.glaze`; `layer_flatten_byte_equal_256` exports all seven PBR maps plus
+`manifest.json` of the live stack and of the flattened project at 256 px and compares the folders with `diff -r`
+(byte-identical). JSON is committed in `benchmarks/v260.json`.
+
 ## v2.5.0 benchmark (VM `nei3k2ikg0`)
 
 `scripts/bench_v250.sh` / `scripts/bench_v250.py` record wall time and peak RSS per fresh helper process in `benchmarks/v250.json`. Environment: VM `nei3k2ikg0`, AMD Ryzen 7 3800X 8-Core, 4 logical CPUs, kernel 7.0.0-38-generic, x86_64, no hardware GPU (llvmpipe software Vulkan for previews only), release build. No comparison with another tool and no hardware-GPU claim is made.

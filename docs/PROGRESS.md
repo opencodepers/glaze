@@ -1,6 +1,17 @@
 # Glaze progress
 
-Status of the v2.5.0 line. Everything listed as shipped is covered by tests in the workspace suite and, where a GPU is needed, exercised on the GitHub Actions Ubuntu runner with Mesa llvmpipe (software Vulkan). `glaze_core::VERSION` and the workspace version are `2.5.0`.
+Status of the v2.6.0 line. Everything listed as shipped is covered by tests in the workspace suite and, where a GPU is needed, exercised on the GitHub Actions Ubuntu runner with Mesa llvmpipe (software Vulkan). `glaze_core::VERSION` and the workspace version are `2.6.0`.
+
+## Shipped in v2.6.0
+
+| Area | Status | Where |
+| --- | --- | --- |
+| Cross-project plugin packs: `pack_version`, registry version/source, deterministic sorted export, strict validation with reasons, skip reasons | Shipped in v2.6.0 | `crates/glaze-core/src/{packs,plugins}.rs`, `v260_features.rs` (core/CLI/MCP) |
+| CLI `glaze plugins pack-import | pack-export | pack-list`; MCP `glaze_plugin_pack_import`, `glaze_plugin_pack_export`, `glaze_plugin_pack_list` (82 tools); editor Plugins panel Plugin packs registry section | Shipped in v2.6.0 | `crates/glaze-cli/src/main.rs`, `crates/glaze-mcp/src/lib.rs`, `crates/glaze-app/src/app.rs` |
+| Layer stack flatten proven byte-identical through rendered maps, exported PNG files and MCP tool | Shipped in v2.6.0 | `crates/glaze-core/tests/v260_features.rs`, `crates/glaze-cli/tests/v260_features.rs`, `crates/glaze-mcp/tests/v260_features.rs`, `crates/glaze-core/src/layers.rs` |
+| Image node portability: project-relative paths with cwd fallback, relative on save, lossless migration, per-run decode cache with counters, missing-file error naming node and paths | Shipped in v2.6.0 | `crates/glaze-core/src/{graph,eval,image_input}.rs`, `examples/materials/v260_image_relative.glaze`, `v260_features.rs` |
+| UI: Plugins panel Plugin packs section and Image panel path resolution note, Primer light/dark, Octicons only, four new 1440x900 screenshots | Shipped in v2.6.0 | `crates/glaze-app/src/app.rs`, `tests/ui_smoke.rs`, `assets/screenshots/{plugins-packs,image-relative}-{dark,light}.png` |
+| Docs, regenerated NODES (122) and MCP (82), benchmark `benchmarks/v260.json`, annotated tag and GitHub Release | Shipped in v2.6.0 | this repo; see [releases/v2.6.0.md](releases/v2.6.0.md) |
 
 ## Shipped in v2.5.0
 

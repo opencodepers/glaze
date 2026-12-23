@@ -222,6 +222,7 @@ impl IncrementalEvaluator {
             Some(&mut self.cache),
             Some(&mut self.order),
             &mut stats,
+            None,
         )?;
         self.stats = stats;
         self.prune();
@@ -333,6 +334,37 @@ pub fn streaming_for_resolution(resolution: usize) -> bool {
     }
 }
 
+/// Evaluate a project and return the number of real image decodes and cache hits
+/// made by its per-evaluation image decode cache. Two image nodes that read the
+/// same file in one run report one decode and one hit.
+pub fn evaluate_with_image_stats(
+    project: &Project,
+    resolution: Option<usize>,
+) -> Result<(Evaluation, u64, u64)> {
+    let reg = crate::plugins::active_registry();
+    project.validate_strict_with_registry(&reg)?;
+    let grouped = crate::groups::expand_groups_with_registry(project, &reg)?;
+    let flat = crate::plugins::expand_plugins(&grouped, &reg)?;
+    flat.validate_strict_with_registry(&reg)?;
+    let cache = crate::image_input::new_image_cache();
+    let mut stats = EvalStats::default();
+    let ev = evaluate_flat(
+        &flat,
+        resolution,
+        default_eval_threads(),
+        false,
+        None,
+        None,
+        &mut stats,
+        Some(&cache),
+    )?;
+    let (decodes, hits) = cache
+        .lock()
+        .map(|guard| (guard.decodes, guard.hits))
+        .unwrap_or((0, 0));
+    Ok((ev, decodes, hits))
+}
+
 /// Evaluate a validated project with an explicit CPU thread count for independent
 /// graph nodes (`threads` is clamped to at least 1). Results are bit-identical for
 /// every thread count and match the serial evaluator.
@@ -364,6 +396,7 @@ fn evaluate_with_threads_mode(
         None,
         None,
         &mut stats,
+        None,
     )
 }
 
@@ -379,6 +412,8 @@ fn eval_ready_job(
     size: usize,
     scale: f32,
     project_seed: u32,
+    image_cache: &crate::image_input::SharedImageCache,
+    image_base: Option<&std::path::Path>,
 ) -> Result<Vec<Image>> {
     let get = |port: &str| -> Option<&Image> { job.inputs.get(port) };
     let produced = eval_node(
@@ -390,6 +425,8 @@ fn eval_ready_job(
         size,
         scale,
         project_seed,
+        image_cache,
+        image_base,
     )
     .map_err(|e| e.with_node(job.node_id.to_string()))?;
     if produced.len() != job.spec.outputs.len() {
@@ -413,7 +450,14 @@ fn evaluate_flat(
     mut cache: Option<&mut HashMap<u64, Vec<Image>>>,
     mut cache_order: Option<&mut Vec<u64>>,
     stats: &mut EvalStats,
+    image_cache: Option<&crate::image_input::SharedImageCache>,
 ) -> Result<Evaluation> {
+    // One decode cache per evaluation run: every image node in this run (including
+    // nodes inside baked material stacks and graph_iterate subgraphs) shares it.
+    let decode_cache = image_cache
+        .cloned()
+        .unwrap_or_else(crate::image_input::new_image_cache);
+    let image_base = project.base_dir.as_deref();
     let size = resolution.unwrap_or(project.resolution as usize);
     if !(crate::graph::MIN_RESOLUTION as usize..=crate::graph::MAX_RESOLUTION as usize)
         .contains(&size)
@@ -572,7 +616,16 @@ fn evaluate_flat(
         }
         let job_results: Vec<Result<Vec<Image>>> = if jobs.len() <= 1 || threads <= 1 {
             jobs.iter()
-                .map(|job| eval_ready_job(job, size, scale, project_seed))
+                .map(|job| {
+                    eval_ready_job(
+                        job,
+                        size,
+                        scale,
+                        project_seed,
+                        &decode_cache,
+                        image_base,
+                    )
+                })
                 .collect()
         } else {
             let worker_count = threads.min(jobs.len()).max(1);
@@ -584,12 +637,20 @@ fn evaluate_flat(
                     let jobs = &jobs;
                     let next = &next;
                     let slots = &slots;
+                    let decode_cache = &decode_cache;
                     scope.spawn(move || loop {
                         let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         if index >= jobs.len() {
                             break;
                         }
-                        let result = eval_ready_job(&jobs[index], size, scale, project_seed);
+                        let result = eval_ready_job(
+                            &jobs[index],
+                            size,
+                            scale,
+                            project_seed,
+                            &decode_cache,
+                            image_base,
+                        );
                         if let Ok(mut guard) = slots.lock() {
                             guard[index] = Some(result);
                         }
@@ -1763,6 +1824,8 @@ fn eval_node<'a>(
     height: usize,
     scale: f32,
     project_seed: u32,
+    image_cache: &crate::image_input::SharedImageCache,
+    image_base: Option<&std::path::Path>,
 ) -> Result<Vec<Image>> {
     let req = |port: &str| -> Result<&Image> {
         input(port).ok_or_else(|| {
@@ -1816,15 +1879,40 @@ fn eval_node<'a>(
                     Image::new_gray(w, h, 1.0),
                 ]);
             }
-            let loaded = crate::image_input::load_image_file(std::path::Path::new(path_text))
-                .map_err(|e| {
-                    GlazeError::evaluation(format!(
-                        "image node cannot load '{path_text}': {}",
-                        e.message
-                    ))
-                    .with_node(node_id)
-                    .with_param("path")
-                })?;
+            let loaded = match crate::image_input::load_image_cached(
+                image_base,
+                path_text,
+                image_cache,
+            ) {
+                Ok((loaded, _resolved)) => loaded,
+                Err(e) => {
+                    let resolved = crate::image_input::resolve_image_path(image_base, path_text);
+                    let is_absolute = std::path::Path::new(path_text).is_absolute();
+                    let missing = !resolved.exists();
+                    let message = if missing {
+                        match (image_base, is_absolute) {
+                            (Some(base), false) => format!(
+                                "image node '{node_id}' is missing image file '{path_text}': not found at '{}' (resolved against project folder '{}' with current-directory fallback)",
+                                resolved.display(),
+                                base.display()
+                            ),
+                            _ => format!(
+                                "image node '{node_id}' is missing image file '{path_text}': not found at '{}'",
+                                resolved.display()
+                            ),
+                        }
+                    } else {
+                        format!(
+                            "image node '{node_id}' cannot load image '{path_text}' (resolved to '{}'): {}",
+                            resolved.display(),
+                            e.message
+                        )
+                    };
+                    return Err(GlazeError::evaluation(message)
+                        .with_node(node_id)
+                        .with_param("path"));
+                }
+            };
             let color_space = crate::image_input::ImageColorSpace::parse(p.text("color_space"))
                 .unwrap_or(crate::image_input::ImageColorSpace::Srgb);
             let wrap = crate::image_input::ImageWrap::parse(p.text("wrap"))
@@ -4107,12 +4195,15 @@ fn eval_node<'a>(
                 let gray = color.to_gray();
                 return Ok(vec![gray, color]);
             }
-            let inner: Project = serde_json::from_str(&graph_text).map_err(|e| {
+            let mut inner: Project = serde_json::from_str(&graph_text).map_err(|e| {
                 GlazeError::evaluation(format!(
                     "graph_iterate embedded graph is not valid JSON: {e}"
                 ))
                 .with_param("graph")
             })?;
+            if inner.base_dir.is_none() {
+                inner.base_dir = image_base.map(|p| p.to_path_buf());
+            }
             let depth = ITERATE_DEPTH.with(|d| {
                 let n = d.get() + 1;
                 d.set(n);
@@ -4132,8 +4223,16 @@ fn eval_node<'a>(
                     let prev =
                         ITERATE_FEEDBACK.with(|cell| cell.replace(Some((color.clone(), gray))));
                     let mut stats = EvalStats::default();
-                    let evaluated =
-                        evaluate_flat(&inner, Some(w), 1, false, None, None, &mut stats);
+                    let evaluated = evaluate_flat(
+                        &inner,
+                        Some(w),
+                        1,
+                        false,
+                        None,
+                        None,
+                        &mut stats,
+                        Some(image_cache),
+                    );
                     ITERATE_FEEDBACK.with(|cell| {
                         cell.replace(prev);
                     });
@@ -4961,9 +5060,14 @@ fn eval_node<'a>(
                 let orm = pack_orm(&ao, &roughness, &metallic, w, h);
                 return Ok(vec![base, height_img, normal, roughness, metallic, ao, orm]);
             }
-            let inner: Project = serde_json::from_str(&text).map_err(|e| {
+            let mut inner: Project = serde_json::from_str(&text).map_err(|e| {
                 GlazeError::evaluation(format!("baked material stack is not valid JSON: {e}"))
             })?;
+            // A baked stack has no file of its own; resolve its image nodes against
+            // the project folder of the outer project, like a layer would.
+            if inner.base_dir.is_none() {
+                inner.base_dir = image_base.map(|p| p.to_path_buf());
+            }
             BAKED_DEPTH.with(|depth| {
                 let next = depth.get() + 1;
                 depth.set(next);
@@ -4978,7 +5082,16 @@ fn eval_node<'a>(
             let result = (|| -> Result<Vec<Image>> {
                 inner.validate_strict()?;
                 let mut inner_stats = EvalStats::default();
-                let ev = evaluate_flat(&inner, Some(w), 1, false, None, None, &mut inner_stats)?;
+                let ev = evaluate_flat(
+                    &inner,
+                    Some(w),
+                    1,
+                    false,
+                    None,
+                    None,
+                    &mut inner_stats,
+                    Some(image_cache),
+                )?;
                 Ok(vec![
                     ev.material.base_color,
                     ev.material.height,

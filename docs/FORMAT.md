@@ -2,7 +2,7 @@
 
 ## Project file
 
-A `.glaze` file is UTF-8 JSON. **Format version 5 is the current stable published format** (introduced in v2.5.0 for the optional top-level `channel_pack` object; see [Format version 5](#format-version-5-v250) and [Compatibility guarantee](#compatibility-guarantee)). Glaze 2.5.0 reads format versions 1, 2, 3, 4 and 5 and writes version 5. Group definitions live in format v3+, nested exposed parameters in format v4 and the channel pack in format v5; v1, v2, v3 and v4 files load losslessly and migrate to v5 in memory or explicitly with `glaze migrate` (the next save writes v5). Unknown top-level, node, group or connection fields are rejected on load (`E_FORMAT` / `E_PARSE`), while missing optional fields take their defaults. A file whose `version` is newer than the running build returns `E_VERSION` telling you to upgrade Glaze, even if the rest of the document would not parse as v5.
+A `.glaze` file is UTF-8 JSON. **Format version 5 is the current stable published format** (introduced in v2.5.0 for the optional top-level `channel_pack` object; see [Format version 5](#format-version-5-v250) and [Compatibility guarantee](#compatibility-guarantee)). Glaze 2.6.0 reads format versions 1, 2, 3, 4 and 5 and writes version 5 (v2.6.0 adds no serialized fields; image path rules changed, see [Image node paths (v2.6.0)](#image-node-paths-v260)). Group definitions live in format v3+, nested exposed parameters in format v4 and the channel pack in format v5; v1, v2, v3 and v4 files load losslessly and migrate to v5 in memory or explicitly with `glaze migrate` (the next save writes v5). Unknown top-level, node, group or connection fields are rejected on load (`E_FORMAT` / `E_PARSE`), while missing optional fields take their defaults. A file whose `version` is newer than the running build returns `E_VERSION` telling you to upgrade Glaze, even if the rest of the document would not parse as v5.
 
 ```json
 {
@@ -47,7 +47,7 @@ A `.glaze` file is UTF-8 JSON. **Format version 5 is the current stable publishe
 | Field | Type | Required | Notes |
 |---|---|---|---|
 | `format` | string | yes | Must be exactly `"glaze"`. |
-| `version` | integer | yes | Format version. Glaze 2.5.0 supports `1..=5`; files are saved as the stable version `5`. |
+| `version` | integer | yes | Format version. Glaze 2.6.0 supports `1..=5`; files are saved as the stable version `5`. |
 | `name` | string | yes | Display name; also used in manifest and graph drawings. |
 | `description` | string | no | Notes; omitted when empty. |
 | `resolution` | integer | yes | Preferred square map size, 64..=4096. Used when `render`/`preview` have no `--size`. |
@@ -288,10 +288,12 @@ is `None`. The packed map exports through every export target as the extra map k
 - `image` (Generator) has parameters `path` (text, default `""`), `color_space`
   (`srgb` default or `linear`) and `wrap` (`tile` default or `clamp`), and outputs
   `color` (color), `gray` (gray, linear Rec. 709 luma) and `alpha` (gray). It loads PNG
-  8/16-bit, TIFF 8/16-bit and EXR half-float/float files. Relative paths resolve from
-  the current working directory; `glaze import` writes absolute paths resolved against
-  the material description file. An empty path renders a neutral grey placeholder; a
-  missing or unreadable file is an evaluation error naming the node and path.
+  8/16-bit, TIFF 8/16-bit and EXR half-float/float files. Since v2.6.0 a relative path
+  resolves against the folder of the project file first and falls back to the current
+  working directory; saving rewrites absolute paths inside the project folder to
+  relative paths (paths outside stay absolute). An empty path renders a neutral grey
+  placeholder; a missing file is an evaluation error naming the node, the raw path and
+  the resolved path.
 - `channel_split` (Operation) has one colour input `in` and four gray outputs `r`, `g`,
   `b`, `a`.
 
@@ -300,3 +302,28 @@ is `None`. The packed map exports through every export target as the extra map k
 v1, v2, v3 and v4 files load losslessly: they receive `channel_pack: None` and version
 5 in memory; the next save writes version 5. A v1-v4 file that declares `channel_pack`
 fails validation. A version 6+ file fails with `E_VERSION` and an upgrade message.
+
+
+## Image node paths (v2.6.0)
+
+Format version stays 5: the path is still the plain string parameter `path` on an
+`image` node, and the project folder is runtime-only state (`Project.base_dir`, never
+serialized). The portable convention for new and saved projects is a relative path
+using `/` separators, for example `"images/albedo.png"` or
+`"../textures/pattern.png"`.
+
+Resolution order for a relative `path` during load/evaluation:
+
+1. `<project folder>/<path>` when that file exists;
+2. `<current working directory>/<path>` when that file exists (fallback, keeps older
+   projects and command-line use working);
+3. otherwise the node fails with `E_EVALUATION` naming the node id, the raw path and
+   the resolved `<project folder>/<path>` candidate.
+
+On save (`save_project`, including `glaze migrate --out` and `glaze layer flatten --out`):
+an absolute image path under the output folder (or a subfolder of it) is rewritten to a
+path relative to the output file; an absolute path outside the output folder is kept
+unchanged. Both cases resolve to the same file, so migration is lossless and saving
+again is idempotent. Evaluation shares one decoded-image cache per run across every image
+node (including nodes inside a `baked_material` stack and `graph_iterate` subgraphs), so
+a file referenced by several nodes is decoded once per run.

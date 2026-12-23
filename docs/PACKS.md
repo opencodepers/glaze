@@ -298,3 +298,32 @@ changing the library.
 ## v2.2.0: packs with the new nodes
 
 Pack format, verification and install behavior are unchanged in v2.2.0. Pack materials, group presets and node presets can now use the new v2.2.0 nodes (`graph_iterate`, `graph_input`, `scatter_shape`, the twelve `shape_*` primitives, `mesh_ao`, `pixel_script`, `volume_noise`, `volume_sphere`, `volume_fog`), because verification validates `.glaze` projects against the same 116-node registry. Existing verified/refused states and the Verify button continue to work; no pack needs to be reinstalled after the update. See [NODES.md](NODES.md) for parameters and [PROGRESS.md](PROGRESS.md) for the v2.2.0 status.
+
+
+## v2.6.0: pack version, source, deterministic export and the plugin pack registry
+
+`pack.json` takes an optional `pack_version` string (1 to 32 letters, digits, `.`, `-`,
+`_` or `+`), for example `"pack_version": "1.0.0"`. The installed pack record and the
+plugin pack registry report it as `version` (packs without `pack_version` report
+`format-v<manifest version>`). The install source is stored per pack in
+`<library>/pack-state.json` (`sources` and `versions` maps next to `disabled`) and is
+reported as `source`: `bundled` for the embedded starter pack, otherwise the folder the
+pack was installed or exported from (`unknown` for packs installed before v2.6.0).
+
+Deterministic export (`export_installed_pack`, CLI `glaze plugins pack-export <id> <out>`,
+MCP `glaze_plugin_pack_export`): every data file is copied in sorted relative path
+order, then `pack.json` is written last with `materials`, `groups`, `node_presets` and
+`plugins` sorted by id. The exported folder is verified with the same strict checks as
+an install source, and exporting the same pack twice produces byte-identical files.
+
+The registry (`pack_registry`, CLI `glaze plugins pack-list`, MCP
+`glaze_plugin_pack_list`) lists installed packs with version, source, enabled state,
+entry counts and each plugin spec's loaded state, node ids and skip reason (disabled
+pack, duplicate plugin id already loaded, invalid spec). `glaze plugins pack-import`
+and MCP `glaze_plugin_pack_import` run the same strict validation as `glaze packs
+install` and report skip reasons after reloading the plugin registry. The editor
+Plugins panel shows the registry in its Plugin packs section.
+
+Example: `glaze plugins pack-import examples/packs/studio --library .glaze-library`,
+then `glaze plugins pack-export studio exported-studio --library .glaze-library`, then
+`glaze plugins pack-import exported-studio --library other-library`.

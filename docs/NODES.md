@@ -1,6 +1,6 @@
 # Glaze node reference
 
-Generated from the `glaze-core` node registry for Glaze v2.5.0. Do not edit by hand; run `scripts/gen-nodes-doc.sh`.
+Generated from the `glaze-core` node registry for Glaze v2.6.0. Do not edit by hand; run `scripts/gen-nodes-doc.sh`.
 
 The library has **122 node types** in eight categories. Port types are `gray` (single channel linear data) and `color` (RGB). A `gray` output can connect to a `color` input (it is promoted by replication); a `color` output cannot connect to a `gray` input.
 
@@ -21,7 +21,7 @@ All generators tile on the unit square. Pixel-sized parameters (blur radii, AO r
 
 ### `image`
 
-Image input: loads a PNG, TIFF or EXR file from disk and samples it as a tileable colour or grayscale source. Reads 8-bit and 16-bit PNG and TIFF files (grayscale, RGB or RGBA) and half-float or float OpenEXR files. color_space=srgb (default) treats the stored RGB values as sRGB-encoded colour; color_space=linear treats them as linear light and converts them into the sRGB-encoded colour space Glaze colour nodes use. The gray output is always linear. wrap=tile (default) repeats the image seamlessly outside 0..1; wrap=clamp holds the edge pixels. Relative paths resolve from the current working directory. An empty path renders a neutral grey placeholder; a missing or unreadable file is an evaluation error (FBX is not an image format and is not supported).
+Image input: loads a PNG, TIFF or EXR file from disk and samples it as a tileable colour or grayscale source. Reads 8-bit and 16-bit PNG and TIFF files (grayscale, RGB or RGBA) and half-float or float OpenEXR files. color_space=srgb (default) treats the stored RGB values as sRGB-encoded colour; color_space=linear treats them as linear light and converts them into the sRGB-encoded colour space Glaze colour nodes use. The gray output is always linear. wrap=tile (default) repeats the image seamlessly outside 0..1; wrap=clamp holds the edge pixels. Since v2.6.0 a relative path resolves against the folder of the project file first, then falls back to the current working directory; saving a project rewrites absolute paths inside the project folder to relative paths, and existing absolute paths migrate losslessly. One decode cache is shared by every image node in an evaluation run, so repeated use of the same file decodes it once per run. An empty path renders a neutral grey placeholder; a missing file is an evaluation error that names the node and the path (resolved and raw) (FBX is not an image format and is not supported).
 
 **Inputs:** none
 
@@ -39,7 +39,7 @@ Image input: loads a PNG, TIFF or EXR file from disk and samples it as a tileabl
 | `color_space` | enum | srgb | srgb, linear | How to interpret RGB values read from the file: srgb (default) or linear light. |
 | `wrap` | enum | tile | tile, clamp | Sampling outside 0..1: tile wraps seamlessly (default), clamp holds edge pixels. |
 
-**Example:** `{"id":"tex","type":"image","params":{"path":"textures/albedo.png","color_space":"srgb","wrap":"tile"}}`
+**Example:** `{"id":"tex","type":"image","params":{"path":"images/albedo.png","color_space":"srgb","wrap":"tile"}}`
 
 ### `uniform`
 
@@ -2782,4 +2782,4 @@ Seamless checker-style tile height and mask. Composes the built-in tiles generat
 | `bevel` | float | 0.06 | 0.01..=0.25 | Bevel width from the mortar edge to the tile top. |
 | `variation` | float | 0.25 | 0..=0.8 | Per-tile height variation. |
 
-Generated from the active registry for Glaze v2.5.0.
+Generated from the active registry for Glaze v2.6.0.

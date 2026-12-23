@@ -402,3 +402,42 @@ Mona Sans bundle and curve/path gaps stay open and are listed in ROADMAP.
 - **Import wires texture references into image nodes.** `interchange::import_material` resolves every recorded texture path against the description file folder, creates `image` nodes (sRGB for base colour, linear for data maps), wires them into the material node and unpacks a packed ORM texture with a `channel_split` node (R = AO, G = roughness, B = metallic). Missing required maps fall back to uniform constants. Imported projects validate and evaluate instead of being an inert starter graph.
 - **Format v5 with lossless migration.** `CURRENT_VERSION = 5`; v1-v4 files load losslessly and save as v5, and only v5 may declare `channel_pack`. Tests cover v4 -> v5 canonical migration, rejection of a newer version and lossless round trips.
 - **Benchmark VM name is the measured hostname.** The v2.5.0 runs executed on VM `nei3k2ikg0` and all docs name that VM and its measured numbers only. No speed comparison with other tools is made.
+
+
+## v2.6.0 decisions
+
+- **Plugin packs are packs, not a second format.** Plugin specs stay declarative JSON
+  files inside a pack folder (`plugins/<spec>.json`), listed in `pack.json` under
+  `plugins`; the pack manifest version stays 2 with an optional `pack_version` field.
+  The plugin registry (`pack_registry`) is derived from the installed packs plus the
+  plugins folder, not stored as a separate database, so there is no second source of
+  truth. `pack-state.json` gains `sources` and `versions` maps only to remember each
+  pack's install provenance; packs installed before v2.6.0 report `unknown`.
+- **Deterministic pack export.** Export copies data files in sorted relative path order
+  and writes a canonical `pack.json` sorted by id, then verifies the result with the
+  install checks. Two exports of the same pack are byte-identical, which lets packs be
+  diffed, cached or checked into version control. Import never rewrites the source
+  folder; it validates and installs a copy.
+- **Skip reasons instead of a hard failure at load time.** A plugin spec that cannot
+  load (disabled pack, duplicate plugin id already loaded from the plugins folder or an
+  earlier pack, invalid spec) is skipped with a reason in the registry; pack install
+  still rejects invalid packs strictly. One bad or conflicting installed pack cannot
+  take down every other plugin in the editor or CLI.
+- **Image paths are relative to the project file, with cwd fallback.** The project
+  folder is stored in runtime-only `Project.base_dir` (never serialized) so `.glaze`
+  stays format v5; there is no new format field and no migration step to run. Load
+  resolves relative paths against the project folder first, then the working directory,
+  so existing projects and command-line use keep working.
+- **Lossless save rewrite.** Save rewrites an absolute image path to relative only when
+  the image lives inside the output folder (or a subfolder); paths outside the project
+  folder stay absolute. Both resolve to the same file, saving is idempotent, and an
+  image outside the project folder is never silently broken by a `..` path.
+- **Per-run decode cache, not a cross-run cache.** Image files are decoded into one
+  cache shared by every image node of one evaluation run (including baked material
+  stacks and `graph_iterate` subgraphs); the cache is dropped when the run ends so an
+  edited or replaced image file is always re-read on the next run. `glaze eval --json`
+  reports `image_decodes` and `image_cache_hits`.
+- **Layer flatten is one operation already shipped; v2.6.0 proves it.** `glaze layer
+  flatten`, `glaze_flatten_layers` and the editor Layers panel action all call
+  `layers::flatten_layer_stack`. v2.6.0 adds byte-for-byte tests through rendered maps,
+  exported PNG files and a benchmark `diff -r` instead of adding a second flatten path.

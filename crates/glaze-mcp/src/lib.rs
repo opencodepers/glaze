@@ -40,7 +40,7 @@ pub const PROTOCOL_VERSION: &str = "2024-11-05";
 /// Server name reported in `initialize`.
 pub const SERVER_NAME: &str = "glaze";
 /// Number of tools exposed through `tools/list`.
-pub const TOOL_COUNT: usize = 79;
+pub const TOOL_COUNT: usize = 82;
 
 /// Run the stdio JSON-RPC loop until stdin closes.
 pub fn serve_stdio() -> std::io::Result<()> {
@@ -563,6 +563,28 @@ pub fn tool_definitions() -> Vec<Json> {
         schema(json!({
             "plugins_dir": {"type": "string", "description": "Optional plugins folder; defaults to GLAZE_PLUGINS_DIR or ./plugins."}
         }), &[]),
+    );
+    add(
+        "glaze_plugin_pack_list",
+        "List the installed plugin pack registry: every installed pack with its id, name, version, source (bundled or install folder), enabled state, entry counts and each plugin spec with its loaded state, node ids and skip reason. Skipped plugin specs are also returned in a flat list with reasons.",
+        schema(json!({"library_dir": {"type": "string", "description": "Library folder; defaults to GLAZE_LIBRARY_DIR or .glaze-library."}}), &[]),
+    );
+    add(
+        "glaze_plugin_pack_import",
+        "Strictly validate and import a pack folder carrying materials, groups, node presets and declarative plugin specs into <library_dir>/packs/<pack-id>, then reload the plugin registry. Rejects unknown fields, bad parameter ranges, duplicate ids, built-in node shadowing and conflicting plugin ids with a clear reason; reports every skipped plugin spec with its reason.",
+        schema(json!({
+            "path": {"type": "string", "description": "Pack folder containing pack.json."},
+            "library_dir": {"type": "string", "description": "Library folder; defaults to GLAZE_LIBRARY_DIR or .glaze-library."}
+        }), &["path"]),
+    );
+    add(
+        "glaze_plugin_pack_export",
+        "Export an installed pack to a portable folder with deterministic sorted files: every data file is copied in sorted relative path order and pack.json is rewritten with material, group, node preset and plugin entries sorted by id. The exported folder passes the same strict validation as an install source and can be imported on another project or machine.",
+        schema(json!({
+            "id": {"type": "string", "description": "Installed pack id, for example starter."},
+            "out_dir": {"type": "string", "description": "Empty output folder for the exported pack."},
+            "library_dir": {"type": "string", "description": "Library folder; defaults to GLAZE_LIBRARY_DIR or .glaze-library."}
+        }), &["id", "out_dir"]),
     );
     add(
         "glaze_validate_plugin",
@@ -1434,6 +1456,37 @@ pub fn call_tool(name: &str, args: &Json) -> Result<Json> {
                 "nodes": nodes,
                 "issues": issues
             }))
+        }
+        "glaze_plugin_pack_list" => {
+            let dir = library_dir_from_args(args);
+            let reg = glaze_core::packs::pack_registry(&dir)?;
+            Ok(serde_json::to_value(reg).unwrap_or(Json::Null))
+        }
+        "glaze_plugin_pack_import" => {
+            let dir = library_dir_from_args(args);
+            let path = PathBuf::from(arg_str(args, "path")?);
+            let installed = glaze_core::packs::install_pack(&path, &dir)?;
+            glaze_core::plugins::reload_active_plugins_for_library(&dir);
+            let reg = glaze_core::packs::pack_registry(&dir)?;
+            let entry = reg.packs.into_iter().find(|p| p.id == installed.id);
+            let skipped = entry
+                .as_ref()
+                .map(|p| p.skipped.clone())
+                .unwrap_or_default();
+            Ok(json!({
+                "imported": true,
+                "library_dir": dir.display().to_string(),
+                "pack": installed,
+                "registry_entry": entry,
+                "skipped": skipped
+            }))
+        }
+        "glaze_plugin_pack_export" => {
+            let dir = library_dir_from_args(args);
+            let id = arg_str(args, "id")?;
+            let out_dir = PathBuf::from(arg_str(args, "out_dir")?);
+            let report = glaze_core::packs::export_installed_pack(&dir, id, &out_dir)?;
+            Ok(serde_json::to_value(report).unwrap_or(Json::Null))
         }
         "glaze_validate_plugin" => {
             let path = PathBuf::from(arg_str(args, "path")?);

@@ -89,7 +89,8 @@ fn image_node_reads_png_tiff_and_exr_with_colour_space_and_wrap() {
     // Missing file is a clear evaluation error; empty path gives the neutral placeholder.
     let missing = image_project(dir.join("nope.png").to_str().unwrap(), "srgb", "tile");
     let err = evaluate_auto(&missing, Some(64)).unwrap_err();
-    assert!(err.message.contains("cannot load"), "{}", err.message);
+    assert!(err.message.contains("image node 'tex'"), "{}", err.message);
+    assert!(err.message.contains("nope.png"), "{}", err.message);
     let empty = evaluate_auto(&image_project("", "srgb", "tile"), Some(64)).unwrap();
     let px = empty.material.base_color.pixel(0, 0);
     assert!((px[0] - 0.5).abs() < 1e-6);

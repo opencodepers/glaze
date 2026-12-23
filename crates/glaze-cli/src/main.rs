@@ -434,6 +434,39 @@ enum PluginsCommand {
         #[arg(long)]
         out: PathBuf,
     },
+    /// List installed packs in the plugin registry with source, version and plugin load state
+    PackList {
+        /// Library folder (default: --library, GLAZE_LIBRARY_DIR, .glaze-library)
+        #[arg(long)]
+        library: Option<PathBuf>,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Strictly validate and install a pack folder (materials, groups, node presets and plugin specs)
+    PackImport {
+        /// Pack folder containing pack.json
+        pack: PathBuf,
+        /// Library folder (default: --library, GLAZE_LIBRARY_DIR, .glaze-library)
+        #[arg(long)]
+        library: Option<PathBuf>,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Export an installed pack to a portable folder with deterministic sorted files
+    PackExport {
+        /// Installed pack id, for example starter
+        id: String,
+        /// Empty output folder for the exported pack
+        out: PathBuf,
+        /// Library folder (default: --library, GLAZE_LIBRARY_DIR, .glaze-library)
+        #[arg(long)]
+        library: Option<PathBuf>,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Args)]
@@ -2981,7 +3014,8 @@ fn cmd_plugins(args: PluginsArgs) -> Result<i32> {
     match args.command {
         PluginsCommand::List { json } => {
             let dir = default_plugins_dir();
-            let reg = PluginRegistry::load_dir(&dir);
+            let library = library::resolve_library_dir(None);
+            let reg = glaze_core::plugins::load_registry_for_library(&dir, &library);
             if json {
                 let plugins: Vec<serde_json::Value> = reg
                     .plugins
@@ -3182,6 +3216,144 @@ fn cmd_plugins(args: PluginsArgs) -> Result<i32> {
             std::fs::remove_file(&file)
                 .map_err(|e| GlazeError::io(format!("cannot remove '{}': {e}", file.display())))?;
             println!("Removed plugin '{}' from {}", id, file.display());
+            Ok(0)
+        }
+        PluginsCommand::PackList { library, json } => {
+            let dir = library::resolve_library_dir(library.as_deref());
+            let reg = glaze_core::packs::pack_registry(&dir)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&reg).unwrap());
+                return Ok(0);
+            }
+            println!("Pack registry: {}", dir.display());
+            if reg.packs.is_empty() {
+                println!("No packs installed. Import one with `glaze plugins pack-import <folder>`.");
+            }
+            for pack in &reg.packs {
+                println!(
+                    "  {} ({}) v{} [{}] - {}",
+                    pack.id,
+                    pack.name,
+                    pack.version,
+                    if pack.enabled { "enabled" } else { "disabled" },
+                    pack.source
+                );
+                println!(
+                    "      {} material(s), {} group(s), {} node preset(s), {} plugin spec(s)",
+                    pack.material_count,
+                    pack.group_count,
+                    pack.node_preset_count,
+                    pack.plugins.len()
+                );
+                for p in &pack.plugins {
+                    if p.loaded {
+                        println!(
+                            "      plugin {} [{}] loaded (nodes: {})",
+                            p.id,
+                            p.spec,
+                            p.nodes.join(", ")
+                        );
+                    } else {
+                        println!(
+                            "      plugin {} [{}] skipped: {}",
+                            p.id,
+                            p.spec,
+                            p.skip_reason.as_deref().unwrap_or("not loaded")
+                        );
+                    }
+                }
+            }
+            for sk in &reg.skipped {
+                eprintln!(
+                    "  skipped plugin '{}' from pack '{}': {} ({})",
+                    sk.plugin, sk.pack, sk.reason, sk.path
+                );
+            }
+            println!(
+                "{} pack(s), {} plugin spec(s) skipped.",
+                reg.pack_count,
+                reg.skipped.len()
+            );
+            Ok(0)
+        }
+        PluginsCommand::PackImport {
+            pack,
+            library,
+            json,
+        } => {
+            let dir = library::resolve_library_dir(library.as_deref());
+            let installed = glaze_core::packs::install_pack(&pack, &dir)?;
+            glaze_core::plugins::reload_active_plugins_for_library(&dir);
+            let reg = glaze_core::packs::pack_registry(&dir)?;
+            let entry = reg.packs.iter().find(|p| p.id == installed.id).cloned();
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "installed": true,
+                        "library_dir": dir.display().to_string(),
+                        "pack": installed,
+                        "registry_entry": entry,
+                        "skipped": entry.as_ref().map(|p| p.skipped.clone()).unwrap_or_default()
+                    }))
+                    .unwrap()
+                );
+                return Ok(0);
+            }
+            println!(
+                "Imported pack '{}' ({}) v{} from {} into {}",
+                installed.id,
+                installed.name,
+                installed.version,
+                pack.display(),
+                dir.display()
+            );
+            println!(
+                "  {} material(s), {} group(s), {} node preset(s), {} plugin spec(s)",
+                installed.materials.len(),
+                installed.groups.len(),
+                installed.node_presets.len(),
+                installed.plugins.len()
+            );
+            if let Some(entry) = &entry {
+                for p in &entry.plugins {
+                    if p.loaded {
+                        println!(
+                            "  plugin {} loaded (nodes: {})",
+                            p.id,
+                            p.nodes.join(", ")
+                        );
+                    } else {
+                        println!(
+                            "  plugin {} skipped: {}",
+                            p.id,
+                            p.skip_reason.as_deref().unwrap_or("not loaded")
+                        );
+                    }
+                }
+            }
+            Ok(0)
+        }
+        PluginsCommand::PackExport {
+            id,
+            out,
+            library,
+            json,
+        } => {
+            let dir = library::resolve_library_dir(library.as_deref());
+            let report = glaze_core::packs::export_installed_pack(&dir, &id, &out)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report).unwrap());
+                return Ok(0);
+            }
+            println!(
+                "Exported pack '{}' v{} to {} ({} file(s), {} bytes, deterministic sorted pack.json)",
+                report.id,
+                report.version,
+                report.output,
+                report.files.len(),
+                report.total_bytes
+            );
             Ok(0)
         }
         PluginsCommand::Example { out } => {
@@ -6669,10 +6841,13 @@ fn cmd_eval(
         }
         let mut inc = IncrementalEvaluator::new();
         for pass in 0..passes {
+            glaze_core::image_input::reset_image_decode_counters();
             let t = Instant::now();
             let ev = inc.evaluate(&project, size)?;
             let ms = t.elapsed().as_secs_f64() * 1000.0;
             let stats = inc.stats();
+            let (image_decodes, image_cache_hits) =
+                glaze_core::image_input::image_decode_counters();
             rows.push(serde_json::json!({
                 "pass": pass,
                 "evaluated_nodes": stats.evaluated,
@@ -6680,15 +6855,19 @@ fn cmd_eval(
                 "total_nodes": stats.total,
                 "ms": (ms * 1000.0).round() / 1000.0,
                 "resolution": ev.resolution,
-                "cache_entries": inc.cached_entries()
+                "cache_entries": inc.cached_entries(),
+                "image_decodes": image_decodes,
+                "image_cache_hits": image_cache_hits
             }));
         }
     } else {
+        glaze_core::image_input::reset_image_decode_counters();
         let t = Instant::now();
         let out = glaze_render::evaluate_project(&project, size, requested)?;
         let ev = out.evaluation;
         backend = out.backend;
         let ms = t.elapsed().as_secs_f64() * 1000.0;
+        let (image_decodes, image_cache_hits) = glaze_core::image_input::image_decode_counters();
         rows.push(serde_json::json!({
             "pass": 0,
             "evaluated_nodes": ev.order.len(),
@@ -6696,7 +6875,9 @@ fn cmd_eval(
             "total_nodes": ev.order.len(),
             "ms": (ms * 1000.0).round() / 1000.0,
             "resolution": ev.resolution,
-            "cache_entries": 0
+            "cache_entries": 0,
+            "image_decodes": image_decodes,
+            "image_cache_hits": image_cache_hits
         }));
     }
     let out = serde_json::json!({
@@ -6742,12 +6923,14 @@ fn cmd_eval(
         }
         for row in out["passes"].as_array().unwrap() {
             println!(
-                "  pass {}: {} evaluated, {} cached of {} node(s), {:.1} ms",
+                "  pass {}: {} evaluated, {} cached of {} node(s), {:.1} ms (image decodes: {}, image cache hits: {})",
                 row["pass"],
                 row["evaluated_nodes"],
                 row["cached_nodes"],
                 row["total_nodes"],
-                row["ms"].as_f64().unwrap_or(0.0)
+                row["ms"].as_f64().unwrap_or(0.0),
+                row["image_decodes"],
+                row["image_cache_hits"]
             );
         }
     }

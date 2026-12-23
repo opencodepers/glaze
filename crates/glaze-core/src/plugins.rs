@@ -1426,11 +1426,18 @@ pub fn reload_active_plugins() -> Arc<PluginRegistry> {
     reload_active_plugins_for_library(&library)
 }
 
+/// Build a plugin registry from an explicit plugins folder plus the enabled pack
+/// specs of a library folder, without changing the active registry.
+pub fn load_registry_for_library(plugins_dir: &Path, library_dir: &Path) -> PluginRegistry {
+    let mut registry = PluginRegistry::load_dir(plugins_dir);
+    load_pack_specs(&mut registry, library_dir);
+    registry
+}
+
 /// Load the active registry from the default plugins folder plus the enabled pack
 /// specs of an explicit library folder.
 pub fn reload_active_plugins_for_library(library_dir: &Path) -> Arc<PluginRegistry> {
-    let mut registry = PluginRegistry::load_dir(&default_plugins_dir());
-    load_pack_specs(&mut registry, library_dir);
+    let registry = load_registry_for_library(&default_plugins_dir(), library_dir);
     set_active_registry(registry)
 }
 

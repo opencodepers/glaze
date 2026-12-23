@@ -1,6 +1,7 @@
 {
   "format": "glaze-pack",
   "version": 2,
+  "pack_version": "1.0.0",
   "id": "starter",
   "name": "Glaze Starter Pack",
   "description": "Bundled starter pack with two material presets, one group preset, two reusable node presets and one plugin spec.",
@@ -34,14 +35,25 @@
       "name": "Fine value noise",
       "description": "High-frequency soft value noise for stains and grain masks.",
       "node_type": "value_noise",
-      "params": {"scale": 24, "seed": 7, "contrast": 1.6}
+      "params": {
+        "scale": 24,
+        "seed": 7,
+        "contrast": 1.6
+      }
     },
     {
       "id": "shallow_bricks",
       "name": "Shallow bricks",
       "description": "Wide brick rows with a tight mortar gap and low bevel.",
       "node_type": "bricks",
-      "params": {"rows": 6, "cols": 4, "gap": 0.04, "bevel": 0.035, "variation": 0.18, "seed": 3}
+      "params": {
+        "rows": 6,
+        "cols": 4,
+        "gap": 0.04,
+        "bevel": 0.035,
+        "variation": 0.18,
+        "seed": 3
+      }
     }
   ],
   "plugins": [

@@ -859,6 +859,10 @@ struct GlazeApp {
     group_message_error: bool,
     expose_name_buffers: HashMap<String, String>,
     plugins_message: String,
+    plugin_packs: Vec<glaze_core::packs::PackRegistryEntry>,
+    plugin_packs_skipped: Vec<glaze_core::packs::PackSkippedPlugin>,
+    plugin_packs_message: String,
+    plugin_packs_error: Option<String>,
     show_library_panel: bool,
     show_batch_panel: bool,
     show_queue_panel: bool,
@@ -879,19 +883,20 @@ struct GlazeApp {
 }
 
 fn load_plugin_registry() -> (PathBuf, PluginRegistry) {
+    let library = library::resolve_library_dir(None);
     let dir = default_plugins_dir();
     if dir.exists() {
-        let reg = PluginRegistry::load_dir(&dir);
+        let reg = glaze_core::plugins::load_registry_for_library(&dir, &library);
         return (dir, reg);
     }
     // Development and `cargo test` runs may start outside the workspace root; fall
     // back to the repository's plugins folder when the configured one is absent.
     let fallback = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../plugins");
     if fallback.exists() {
-        let reg = PluginRegistry::load_dir(&fallback);
+        let reg = glaze_core::plugins::load_registry_for_library(&fallback, &library);
         return (fallback, reg);
     }
-    let reg = PluginRegistry::load_dir(&dir);
+    let reg = glaze_core::plugins::load_registry_for_library(&dir, &library);
     (dir, reg)
 }
 
@@ -1106,6 +1111,10 @@ impl GlazeApp {
             group_message_error: false,
             expose_name_buffers: HashMap::new(),
             plugins_message: String::new(),
+            plugin_packs: Vec::new(),
+            plugin_packs_skipped: Vec::new(),
+            plugin_packs_message: String::new(),
+            plugin_packs_error: None,
             show_library_panel: false,
             show_batch_panel: false,
             show_queue_panel: false,
@@ -1363,16 +1372,18 @@ impl GlazeApp {
             AppView::Plugins => {
                 self.show_plugins_panel = true;
                 self.show_groups_panel = false;
+                self.refresh_plugin_packs();
                 self.plugins_message = format!(
                     "{} plugin(s) installed, {} validation issue(s)",
                     self.plugins.plugins.len(),
                     self.plugins.issues.len()
                 );
                 self.status = format!(
-                    "Plugins view: {} plugin(s), {} node type(s), {} validation issue(s)",
+                    "Plugins view: {} plugin(s), {} node type(s), {} validation issue(s), {} pack(s) in the registry",
                     self.plugins.plugins.len(),
                     self.plugins.nodes.len(),
-                    self.plugins.issues.len()
+                    self.plugins.issues.len(),
+                    self.plugin_packs.len()
                 );
             }
             AppView::Packs => {
@@ -5448,17 +5459,30 @@ impl GlazeApp {
             self.image_panel.error = None;
             return;
         }
-        match glaze_core::image_input::load_image_file(Path::new(&path)) {
+        // Resolve relative to the project file first, with a cwd fallback, exactly
+        // like graph evaluation does.
+        let base = self.editor.project().base_dir.clone();
+        let resolved = glaze_core::image_input::resolve_image_path(base.as_deref(), &path);
+        let origin = if Path::new(&path).is_absolute() {
+            "absolute".to_string()
+        } else if let Some(b) = &base {
+            format!("relative to project folder {}", b.display())
+        } else {
+            "relative to working directory".to_string()
+        };
+        match glaze_core::image_input::load_image_file(&resolved) {
             Ok(loaded) => {
                 self.image_panel.meta = format!(
-                    "{}x{} - {} - {}-bit {} - {} channel(s){}",
+                    "{}x{} - {} - {}-bit {} - {} channel(s){} - {} - resolved: {}",
                     loaded.width,
                     loaded.height,
                     loaded.format,
                     loaded.bit_depth,
                     loaded.sample_type,
                     loaded.channels,
-                    if loaded.has_alpha { " - alpha" } else { "" }
+                    if loaded.has_alpha { " - alpha" } else { "" },
+                    origin,
+                    resolved.display()
                 );
                 self.image_panel.preview = Some(Self::preview_texture_from_image(
                     ctx,
@@ -5469,7 +5493,14 @@ impl GlazeApp {
             }
             Err(e) => {
                 self.image_panel.preview = None;
-                self.image_panel.error = Some(e.one_line());
+                self.image_panel.error = Some(format!(
+                    "image node '{}' cannot load '{}': {} ({}, resolved to '{}')",
+                    self.image_panel.node_id,
+                    path,
+                    e.message,
+                    origin,
+                    resolved.display()
+                ));
             }
         }
     }
@@ -5625,11 +5656,13 @@ impl GlazeApp {
             primer::badge(ui, "PNG - TIFF - EXR", p.fg_accent, p.bg_accent_muted);
             primer::badge(ui, "8/16-bit - half-float", p.fg_success, p.bg_success_muted);
             primer::badge(ui, "Tileable wrap", p.fg_muted, p.bg_neutral_muted);
+            primer::badge(ui, "Project-relative paths", p.fg_success, p.bg_success_muted);
+            primer::badge(ui, "Decode cache per run", p.fg_accent, p.bg_accent_muted);
         });
         ui.add_space(2.0);
         primer::caption(
             ui,
-            "Loads PNG, TIFF and EXR files from disk. color_space=srgb treats stored RGB as sRGB-encoded colour; linear converts linear light into the Glaze colour space. The gray output is always linear. wrap=tile repeats the image seamlessly.",
+            "Loads PNG, TIFF and EXR files from disk. Paths resolve relative to the project file first, then the working directory; saving keeps paths relative. color_space=srgb treats stored RGB as sRGB-encoded colour; linear converts linear light into the Glaze colour space. The gray output is always linear. wrap=tile repeats the image seamlessly.",
         );
         ui.add_space(6.0);
         egui::Frame::none()
@@ -5683,6 +5716,29 @@ impl GlazeApp {
                         apply = true;
                     }
                 });
+                let raw_path = self.image_panel.path.trim().to_string();
+                if !raw_path.is_empty() {
+                    let base = self.editor.project().base_dir.clone();
+                    let resolved =
+                        glaze_core::image_input::resolve_image_path(base.as_deref(), &raw_path);
+                    let info = if Path::new(&raw_path).is_absolute() {
+                        format!("absolute path -> {}", resolved.display())
+                    } else if let Some(b) = &base {
+                        format!(
+                            "relative: project folder {} -> {}",
+                            b.display(),
+                            resolved.display()
+                        )
+                    } else {
+                        format!("relative to working directory -> {}", resolved.display())
+                    };
+                    ui.add_space(4.0);
+                    primer::caption(ui, format!("Path resolution: {info}"));
+                    primer::caption(
+                        ui,
+                        "Missing files name the node and path. One decode cache is shared by every image node in an evaluation run; saving rewrites absolute paths inside the project folder to relative paths.",
+                    );
+                }
                 if let Some(err) = &self.image_panel.error {
                     ui.add_space(4.0);
                     primer::notice(ui, primer::NoticeKind::Danger, err);
@@ -9411,6 +9467,27 @@ impl GlazeApp {
         }
     }
 
+    fn refresh_plugin_packs(&mut self) {
+        match glaze_core::packs::pack_registry(&self.packs.library_dir) {
+            Ok(reg) => {
+                self.plugin_packs = reg.packs;
+                self.plugin_packs_skipped = reg.skipped;
+                self.plugin_packs_message = format!(
+                    "{} pack(s) in the registry, {} skipped plugin spec(s)",
+                    self.plugin_packs.len(),
+                    self.plugin_packs_skipped.len()
+                );
+                self.plugin_packs_error = None;
+            }
+            Err(e) => {
+                self.plugin_packs.clear();
+                self.plugin_packs_skipped.clear();
+                self.plugin_packs_message = e.one_line();
+                self.plugin_packs_error = Some(e.one_line());
+            }
+        }
+    }
+
     fn packs_panel_ui(&mut self, ui: &mut Ui) {
         let p = primer::pal(ui);
         let mut refresh = false;
@@ -9774,7 +9851,7 @@ impl GlazeApp {
                 });
             ui.add_space(8.0);
         }
-        primer::caption(ui, "CLI: glaze packs list | install | verify | enable | disable | remove (plus glaze pack apply | insert | material | export). MCP: glaze_list_packs, glaze_install_pack, glaze_verify_pack, glaze_enable_pack, glaze_disable_pack, glaze_remove_pack, glaze_apply_node_preset, glaze_insert_group_preset, glaze_pack_material, glaze_export_pack.");
+        primer::caption(ui, "CLI: glaze packs list | install | verify | enable | disable | remove (plus glaze pack apply | insert | material | export) and glaze plugins pack-import | pack-export | pack-list. MCP: glaze_list_packs, glaze_install_pack, glaze_verify_pack, glaze_enable_pack, glaze_disable_pack, glaze_remove_pack, glaze_apply_node_preset, glaze_insert_group_preset, glaze_pack_material, glaze_export_pack, glaze_plugin_pack_import, glaze_plugin_pack_export, glaze_plugin_pack_list.");
 
         if refresh {
             self.refresh_packs();
@@ -10022,6 +10099,13 @@ impl GlazeApp {
         let dir = self.plugins_dir.clone();
         let reg = self.plugins.clone();
         let mut reload = false;
+        let library_dir = self.packs.library_dir.clone();
+        let packs_list = self.plugin_packs.clone();
+        let packs_skipped = self.plugin_packs_skipped.clone();
+        let packs_message = self.plugin_packs_message.clone();
+        let packs_error = self.plugin_packs_error.clone();
+        let mut import_pack = false;
+        let mut export_pack: Option<(String, String)> = None;
         ui.horizontal(|ui| {
             let (rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
             primer::paint_icon(ui.painter(), rect, "plug-16", p.fg_muted);
@@ -10053,6 +10137,14 @@ impl GlazeApp {
                 reg.issues.len()
             ),
         );
+        primer::caption(
+            ui,
+            format!(
+                "{} pack(s) in the plugin pack registry \u{b7} {} skipped plugin spec(s)",
+                packs_list.len(),
+                packs_skipped.len()
+            ),
+        );
         if !self.plugins_message.is_empty() {
             primer::notice(ui, primer::NoticeKind::Success, &self.plugins_message);
         }
@@ -10063,6 +10155,158 @@ impl GlazeApp {
             .id_salt("plugins-scroll")
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                primer::subheading(ui, "Plugin packs");
+                primer::caption(
+                    ui,
+                    format!(
+                        "Library: {} \u{b7} {}",
+                        library_dir.display(),
+                        packs_message
+                    ),
+                );
+                ui.horizontal_wrapped(|ui| {
+                    if primer::small_button_icon(ui, "Import pack...", "package-16")
+                        .on_hover_text(
+                            "Strictly validate and import a pack folder (pack.json with materials, group presets, node presets and plugin specs), then reload the registry",
+                        )
+                        .clicked()
+                    {
+                        import_pack = true;
+                    }
+                    if primer::small_button_icon(ui, "Reload registry", "sync-16")
+                        .on_hover_text("Rescan installed packs and rebuild the plugin registry")
+                        .clicked()
+                    {
+                        reload = true;
+                    }
+                });
+                if let Some(err) = &packs_error {
+                    primer::notice(ui, primer::NoticeKind::Danger, err);
+                }
+                if packs_list.is_empty() {
+                    primer::muted(
+                        ui,
+                        "No packs installed. Import a pack folder to share materials, groups, node presets and plugin specs across projects.",
+                    );
+                }
+                for pack in &packs_list {
+                    egui::Frame::none()
+                        .fill(p.bg_default)
+                        .stroke(egui::Stroke::new(1.0_f32, p.border_default))
+                        .rounding(egui::Rounding::same(primer::RADIUS_MEDIUM))
+                        .inner_margin(egui::Margin::same(8.0))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.horizontal(|ui| {
+                                let (rect, _) = ui.allocate_exact_size(
+                                    egui::vec2(16.0, 16.0),
+                                    egui::Sense::hover(),
+                                );
+                                primer::paint_icon(ui.painter(), rect, "package-16", p.fg_accent);
+                                ui.add_space(2.0);
+                                ui.label(
+                                    RichText::new(&pack.name)
+                                        .font(primer::semibold_font(primer::TEXT_SM))
+                                        .color(p.fg_default),
+                                );
+                                primer::badge(ui, &pack.id, p.fg_muted, p.bg_neutral_muted);
+                                primer::badge(
+                                    ui,
+                                    &format!("v{}", pack.version),
+                                    p.fg_accent,
+                                    p.bg_accent_muted,
+                                );
+                                if pack.enabled {
+                                    primer::badge(ui, "enabled", p.fg_success, p.bg_success_muted);
+                                } else {
+                                    primer::badge(
+                                        ui,
+                                        "disabled",
+                                        p.fg_attention,
+                                        p.bg_attention_muted,
+                                    );
+                                }
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if primer::small_button_icon(ui, "Export", "download-16")
+                                            .on_hover_text(
+                                                "Export this pack to a portable folder with deterministic sorted files",
+                                            )
+                                            .clicked()
+                                        {
+                                            export_pack =
+                                                Some((pack.id.clone(), pack.name.clone()));
+                                        }
+                                    },
+                                );
+                            });
+                            primer::caption(ui, format!("source: {}", pack.source));
+                            primer::caption(
+                                ui,
+                                format!(
+                                    "{} material(s) \u{b7} {} group preset(s) \u{b7} {} node preset(s) \u{b7} {} plugin spec(s)",
+                                    pack.material_count,
+                                    pack.group_count,
+                                    pack.node_preset_count,
+                                    pack.plugins.len()
+                                ),
+                            );
+                            if pack.plugins.is_empty() {
+                                primer::muted(ui, "This pack has no plugin specs.");
+                            }
+                            for pl in &pack.plugins {
+                                ui.add_space(2.0);
+                                ui.horizontal_wrapped(|ui| {
+                                    let (rect, _) = ui.allocate_exact_size(
+                                        egui::vec2(16.0, 16.0),
+                                        egui::Sense::hover(),
+                                    );
+                                    primer::paint_icon(ui.painter(), rect, "plug-16", p.fg_accent);
+                                    ui.label(
+                                        RichText::new(&pl.name)
+                                            .font(primer::medium_font(primer::TEXT_SM))
+                                            .color(p.fg_default),
+                                    );
+                                    primer::badge(ui, &pl.id, p.fg_muted, p.bg_neutral_muted);
+                                    if pl.loaded {
+                                        primer::badge(
+                                            ui,
+                                            "loaded",
+                                            p.fg_success,
+                                            p.bg_success_muted,
+                                        );
+                                    } else {
+                                        primer::badge(
+                                            ui,
+                                            "skipped",
+                                            p.fg_attention,
+                                            p.bg_attention_muted,
+                                        );
+                                    }
+                                    primer::caption(
+                                        ui,
+                                        format!("spec: {}", pl.spec),
+                                    );
+                                });
+                                if pl.loaded {
+                                    primer::caption(
+                                        ui,
+                                        format!("nodes: {}", pl.nodes.join(", ")),
+                                    );
+                                } else if let Some(reason) = &pl.skip_reason {
+                                    ui.label(
+                                        RichText::new(format!("skip reason: {reason}"))
+                                            .small()
+                                            .color(p.fg_danger),
+                                    );
+                                }
+                            }
+                        });
+                    ui.add_space(6.0);
+                }
+                primer::thin_rule(ui);
+                ui.add_space(6.0);
                 if reg.plugins.is_empty() {
                     primer::muted(
                         ui,
@@ -10166,11 +10410,13 @@ impl GlazeApp {
             self.plugins = reg;
             self.plugins_dir = dir;
             self.preview.key = None;
+            self.refresh_plugin_packs();
             self.plugins_message = format!(
-                "Reloaded: {} plugin(s), {} node type(s), {} validation issue(s)",
+                "Reloaded: {} plugin(s), {} node type(s), {} validation issue(s), {} pack(s)",
                 self.plugins.plugins.len(),
                 self.plugins.nodes.len(),
-                self.plugins.issues.len()
+                self.plugins.issues.len(),
+                self.plugin_packs.len()
             );
             self.status = format!(
                 "Reloaded plugins from {}: {} installed, {} issue(s)",
@@ -10179,6 +10425,66 @@ impl GlazeApp {
                 self.plugins.issues.len()
             );
             self.refresh_buffers();
+        }
+        if import_pack {
+            if let Some(src) = rfd::FileDialog::new()
+                .set_title("Choose a pack folder (contains pack.json)")
+                .pick_folder()
+            {
+                match glaze_core::packs::install_pack(&src, &self.packs.library_dir) {
+                    Ok(pack) => {
+                        self.plugin_packs_error = None;
+                        self.plugins_message = format!(
+                            "Imported pack '{}' ({}) v{} from {} ({} plugin spec(s))",
+                            pack.id,
+                            pack.name,
+                            pack.version,
+                            src.display(),
+                            pack.plugins.len()
+                        );
+                        self.status = self.plugins_message.clone();
+                        let (dir, reg) = load_plugin_registry();
+                        set_active_registry(reg.clone());
+                        self.plugins = reg;
+                        self.plugins_dir = dir;
+                        self.preview.key = None;
+                        self.refresh_plugin_packs();
+                        self.refresh_buffers();
+                    }
+                    Err(e) => {
+                        self.plugin_packs_error = Some(e.one_line());
+                        self.status = e.one_line();
+                    }
+                }
+            }
+        }
+        if let Some((id, name)) = export_pack {
+            if let Some(out) = rfd::FileDialog::new()
+                .set_title("Choose an empty folder for the exported pack")
+                .pick_folder()
+            {
+                match glaze_core::packs::export_installed_pack(&self.packs.library_dir, &id, &out)
+                {
+                    Ok(report) => {
+                        self.plugin_packs_error = None;
+                        self.plugins_message = format!(
+                            "Exported pack '{}' ({}) v{} to {} ({} file(s), {} bytes, deterministic sorted pack.json)",
+                            report.id,
+                            name,
+                            report.version,
+                            report.output,
+                            report.files.len(),
+                            report.total_bytes
+                        );
+                        self.status = self.plugins_message.clone();
+                        self.refresh_plugin_packs();
+                    }
+                    Err(e) => {
+                        self.plugin_packs_error = Some(e.one_line());
+                        self.status = e.one_line();
+                    }
+                }
+            }
         }
     }
 
@@ -12316,7 +12622,7 @@ impl GlazeApp {
                 }
             });
         let line = format!(
-            "glaze-app smoke: view={} theme={} settings_theme={} frames={} avg_update_ms={:.2} project=\"{}\" nodes={} connections={} layers={} groups={} plugins={} plugin_issues={} selected={} selected_layer={} edited={} dirty={} undo_depth={} redo_depth={} valid={} errors={} preview={} screenshot={} library_entries={} library_loading={} batch_jobs={} batch_status={} batch_progress={}/{}",
+            "glaze-app smoke: view={} theme={} settings_theme={} frames={} avg_update_ms={:.2} project=\"{}\" nodes={} connections={} layers={} groups={} plugins={} plugin_issues={} packs={} plugin_pack_skips={} selected={} selected_layer={} edited={} dirty={} undo_depth={} redo_depth={} valid={} errors={} preview={} screenshot={} library_entries={} library_loading={} batch_jobs={} batch_status={} batch_progress={}/{}",
             self.options.view.as_str(),
             self.active_theme.as_str(),
             self.settings.theme.as_str(),
@@ -12329,6 +12635,8 @@ impl GlazeApp {
             project.groups.len(),
             self.plugins.plugins.len(),
             self.plugins.issues.len(),
+            self.plugin_packs.len(),
+            self.plugin_packs_skipped.len(),
             self.editor.selected().unwrap_or("-"),
             self.editor.selected_layer().unwrap_or("-"),
             if self.smoke_edited.is_empty() { "-" } else { &self.smoke_edited },

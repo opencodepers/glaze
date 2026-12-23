@@ -501,3 +501,21 @@ Measured with `scripts/bench_v250.sh` / `scripts/bench_v250.py` in a release bui
 | `bake_mesh_2048` | 10,471.025 | 11,142.403, 9,799.647 | 1,449.9 | 5 maps, 43.65% coverage, 1,830,609 covered px, 47,224 dilated px, raster 2,536.0 ms, encode 839.2 ms, 3,364,918 bytes |
 
 Notes: image rows evaluate `examples/materials/v250_image_input.glaze` whose two image nodes decode `examples/textures/v250_pattern.png` each pass; the channel pack row writes the saved 16-bit pack of `examples/materials/v250_channel_pack.glaze`; mesh rows evaluate `brick_wall.glaze` at the same resolution and rasterise the 128-triangle UV layout of `examples/meshes/v230_notched_block.obj` with 4 px padding. The first `image_eval_1024` run includes cold file cache. JSON is committed in `benchmarks/v250.json`.
+
+
+## v2.6.0 (CPU timings on VM `nei3k2ikg0`)
+
+Measured with `scripts/bench_v260.sh` / `benchmarks/v260.json` on `nei3k2ikg0` (AMD Ryzen 7 3800X 8-Core Processor, 4 logical CPUs,
+kernel 7.0.0-38-generic, no hardware GPU, llvmpipe only for previews; all numbers below are CPU wall times on that VM):
+
+- plugin pack import (strict validation + install + registry reload): median 9.963 ms, peak RSS 22.9 MB.
+- plugin pack registry list (`glaze plugins pack-list`): median 2.811 ms, peak RSS 23.0 MB.
+- deterministic plugin pack export: median 11.198 ms, peak RSS 22.8 MB (5,991,790 bytes in 8 files).
+- relative image evaluation (`v260_image_relative.glaze`, 1024 px CPU): median 244.552 ms, peak RSS 183.2 MB, image_decodes=1, image_cache_hits=0.
+- shared-decode image evaluation (three image nodes reading one PNG, 1024 px CPU): median 255.545 ms, peak RSS 226.9 MB, image_decodes=1, image_cache_hits=2.
+- layer flatten (`layered_stone_wall.glaze`): median 3.815 ms, peak RSS 22.8 MB; nodes 27 -> 1.
+- layer flatten plus byte-equal map export at 256 px (`diff -r` of exported folders): median 236.735 ms, peak RSS 46.0 MB, 7 maps byte-identical.
+
+No hardware GPU was used and no speed comparison with other tools is claimed. The per-run image decode cache is
+dropped after each evaluation run; it is not a cross-run cache. See [BENCHMARKS.md](BENCHMARKS.md) and
+[benchmarks/v260.json](../benchmarks/v260.json).

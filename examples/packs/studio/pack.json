@@ -1,6 +1,7 @@
 {
   "format": "glaze-pack",
   "version": 2,
+  "pack_version": "1.0.0",
   "id": "studio",
   "name": "Studio Pack",
   "description": "Cross-project example pack that carries materials, a group preset, a node preset and a plugin spec together in one manifest.",
@@ -36,7 +37,15 @@
       "name": "Wide tiles",
       "description": "Large tile grid with a narrow mortar line.",
       "node_type": "tiles",
-      "params": {"rows": 4, "cols": 4, "gap": 0.05, "bevel": 0.05, "roundness": 0.1, "variation": 0.2, "seed": 2}
+      "params": {
+        "rows": 4,
+        "cols": 4,
+        "gap": 0.05,
+        "bevel": 0.05,
+        "roundness": 0.1,
+        "variation": 0.2,
+        "seed": 2
+      }
     }
   ],
   "plugins": [

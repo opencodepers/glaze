@@ -1,6 +1,6 @@
 # Glaze MCP server
 
-The `glaze-mcp` binary (also available as `glaze mcp`) is a Model Context Protocol server over stdio. It implements protocol revision `2024-11-05` and exposes **79 tools**.
+The `glaze-mcp` binary (also available as `glaze mcp`) is a Model Context Protocol server over stdio. It implements protocol revision `2024-11-05` and exposes **82 tools**.
 
 ## Transport and startup
 
@@ -451,6 +451,33 @@ List installed declarative plugins from the plugins folder (or an explicit plugi
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `plugins_dir` | string | no | Optional plugins folder; defaults to GLAZE_PLUGINS_DIR or ./plugins. |
+
+### `glaze_plugin_pack_list`
+
+List the installed plugin pack registry: every installed pack with its id, name, version, source (bundled or install folder), enabled state, entry counts and each plugin spec with its loaded state, node ids and skip reason. Skipped plugin specs are also returned in a flat list with reasons.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `library_dir` | string | no | Library folder; defaults to GLAZE_LIBRARY_DIR or .glaze-library. |
+
+### `glaze_plugin_pack_import`
+
+Strictly validate and import a pack folder carrying materials, groups, node presets and declarative plugin specs into <library_dir>/packs/<pack-id>, then reload the plugin registry. Rejects unknown fields, bad parameter ranges, duplicate ids, built-in node shadowing and conflicting plugin ids with a clear reason; reports every skipped plugin spec with its reason.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `library_dir` | string | no | Library folder; defaults to GLAZE_LIBRARY_DIR or .glaze-library. |
+| `path` | string (.glaze) | yes | Pack folder containing pack.json. |
+
+### `glaze_plugin_pack_export`
+
+Export an installed pack to a portable folder with deterministic sorted files: every data file is copied in sorted relative path order and pack.json is rewritten with material, group, node preset and plugin entries sorted by id. The exported folder passes the same strict validation as an install source and can be imported on another project or machine.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `id` | string | yes | Installed pack id, for example starter. |
+| `library_dir` | string | no | Library folder; defaults to GLAZE_LIBRARY_DIR or .glaze-library. |
+| `out_dir` | string | yes | Empty output folder for the exported pack. |
 
 ### `glaze_validate_plugin`
 
@@ -1012,4 +1039,4 @@ Bake the five standard PBR maps (basecolor, normal, roughness, metalness, ao) in
 - A single server process handles one request at a time in arrival order.
 - Node reference for tool responses: see `docs/NODES.md` (generated from the same registry).
 
-<!-- Generated with `glaze mcp-docs` (122 node types, 79 tools). -->
+<!-- Generated with `glaze mcp-docs` (122 node types, 82 tools). -->

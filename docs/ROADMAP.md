@@ -1,6 +1,6 @@
 # Glaze roadmap
 
-Glaze is built milestone by milestone. Each heading has the form `## vX.Y.Z - Title`; the release workflow reads the title for the matching `vX.Y.Z` tag. v1.0.0 reached parity with the big material tools; v1.1.0, v1.2.0, v1.3.0, v1.4.0, v1.5.0, v1.6.0, v1.7.0, v1.8.0 and v1.9.0 continue the 1.x follow-up line; v2.0.0 starts the 2.x line with packs, nested group editing and a render queue; v2.1.0 adds distributed worker rendering, closes the curve/path node gaps and verifies packs before install; v2.2.0 adds graph iteration and scatter-over-shape, the complete basic shape library, height-field mesh AO, pixel scripting, 3D/volumetric nodes and queue shared-secret plus optional TLS security; v2.3.0 adds real 3D mesh AO, the remaining Designer filter nodes, engine presets with displaced meshes and queue priority/heartbeat/drain; v2.4.0 adds texture-set baking (PNG + tiled EXR), queue auth tokens with retry/backoff and resume, and a tested CI screenshot capture guard; v2.5.0 adds the image input node, a document channel pack exported through every target, bake-to-mesh-UVs with coverage and an optional cage, material import wiring and `.glaze` format v5.
+Glaze is built milestone by milestone. Each heading has the form `## vX.Y.Z - Title`; the release workflow reads the title for the matching `vX.Y.Z` tag. v1.0.0 reached parity with the big material tools; v1.1.0, v1.2.0, v1.3.0, v1.4.0, v1.5.0, v1.6.0, v1.7.0, v1.8.0 and v1.9.0 continue the 1.x follow-up line; v2.0.0 starts the 2.x line with packs, nested group editing and a render queue; v2.1.0 adds distributed worker rendering, closes the curve/path node gaps and verifies packs before install; v2.2.0 adds graph iteration and scatter-over-shape, the complete basic shape library, height-field mesh AO, pixel scripting, 3D/volumetric nodes and queue shared-secret plus optional TLS security; v2.3.0 adds real 3D mesh AO, the remaining Designer filter nodes, engine presets with displaced meshes and queue priority/heartbeat/drain; v2.4.0 adds texture-set baking (PNG + tiled EXR), queue auth tokens with retry/backoff and resume, and a tested CI screenshot capture guard; v2.5.0 adds the image input node, a document channel pack exported through every target, bake-to-mesh-UVs with coverage and an optional cage, material import wiring and `.glaze` format v5; v2.6.0 adds cross-project plugin packs with a plugin registry, proves layer-stack flatten byte for byte and makes image node paths portable.
 
 ## v0.1.0 - Graph core, PBR maps and CLI/MCP
 
@@ -152,7 +152,7 @@ Shipped. This release.
 These items remain open and are not half-built:
 
 - [ ] Optional GPU compute path for material evaluation with CPU fallback (only lit previews use wgpu; map generation is CPU-only). **Still open after v1.3.0.**
-- [ ] Cross-project plugin packs / plugin registry (plugins remain folder-local declarative JSON specs; library packs carry materials, not plugins). **Still open after v1.3.0.**
+- [x] Cross-project plugin packs / plugin registry (plugins remain folder-local declarative JSON specs; library packs carry materials, not plugins). **Shipped in v2.6.0: packs carry plugin specs, `glaze plugins pack-import|pack-export|pack-list`, MCP tools and the editor Plugin packs registry.**
 - [ ] Remote or headless render workers and a distributed queue (the batch farm runs locally). **Still open after v1.3.0.**
 - [x] 4K preset coverage for heavier presets on low-memory machines (memory-aware tiling or streaming evaluation). **Shipped in v1.3.0.**
 - [x] Editor Batch panel controls for resume and log folders (the editor runs all queued jobs fresh and does not expose `--resume` or `--logs` yet; the CLI and core expose them). **Shipped in v1.3.0.**
@@ -163,10 +163,31 @@ These items remain open and are not half-built:
 These items remain open and are not half-built:
 
 - [ ] Optional GPU compute path for material evaluation with CPU fallback (only lit previews use wgpu; map generation is CPU-only).
-- [ ] Cross-project plugin packs / plugin registry (plugins remain folder-local declarative JSON specs). **Node and material preset packs shipped in v1.4.0; plugin specs are still not part of packs.**
+- [x] Cross-project plugin packs / plugin registry (plugins remain folder-local declarative JSON specs). **Node and material preset packs shipped in v1.4.0; plugin specs in packs, deterministic export and the registry shipped in v2.6.0.**
 - [x] Remote or headless render workers and a distributed queue (the batch farm runs locally). **Shipped in v1.4.0 as a documented headless worker with a stable atomic report; there is no queue server, leasing or worker registry.**
 - [ ] Bundle a licensed web font if Cudic wants exact Mona Sans glyphs on every OS instead of the Primer system font stack.
-- [x] Larger graph-editor gaps: flattening a layer stack into a single material and nested group editing (layers remain a live stack; groups expand at evaluation). **Nested group enter/leave and flatten shipped in v1.4.0; flattening a layer stack into one material is still open.**
+- [x] Larger graph-editor gaps: flattening a layer stack into a single material and nested group editing (layers remain a live stack; groups expand at evaluation). **Nested group enter/leave and flatten shipped in v1.4.0; layer-stack flatten shipped in v1.9.0 and is proven byte-identical through tests and exported maps in v2.6.0.**
+
+## v2.6.0 - Plugin packs, layer flatten proof and portable image paths
+
+Shipped. This release.
+
+- [x] **Cross-project plugin packs and a plugin registry.** Packs carry materials, groups, node presets and declarative plugin specs. Pack manifests take an optional `pack_version`; the registry reports each installed pack's version, source (`bundled` or install/export folder), enabled state and per-plugin load state with skip reasons. Export produces deterministic sorted files (data files in sorted relative path order, canonical `pack.json` sorted by id), and both export and import run the strict pack validation: unknown fields, bad parameter ranges, duplicate ids and built-in node shadowing are rejected with the reason named. CLI `glaze plugins pack-export <id> <out>`, `pack-import <folder>`, `pack-list`; MCP `glaze_plugin_pack_export`, `glaze_plugin_pack_import`, `glaze_plugin_pack_list`; editor Plugins panel Plugin packs section. This closes the cross-project plugin packs roadmap item open since v1.0.0.
+- [x] **Flatten a layer stack into a single material.** One document operation replaces the stack with one `baked_material` node graph with equal output: CLI `glaze layer flatten`, MCP `glaze_flatten_layers` and the editor Layers panel Flatten action. Tests compare every rendered map and encoded PNG byte for byte before and after flatten (core, CLI exported maps, MCP tool); the benchmark compares exported map folders with `diff -r`.
+- [x] **Image node portability.** Relative image paths resolve against the project file first and fall back to the working directory; saving keeps paths relative (absolute paths inside the project folder are rewritten, paths outside stay absolute, so migration is lossless); one decode cache is shared by all image nodes in an evaluation run; missing files fail with a clear error naming the node, raw path and resolved path. `glaze migrate --out` rewrites absolute paths under the target folder to relative paths. Format stays v5 (no new serialized fields). Example `examples/materials/v260_image_relative.glaze`.
+- [x] **Full-quality UI.** Primer tokens light and dark, Octicon SVGs only, no typed glyphs or emoji. Plugins panel Plugin packs registry section and Image panel path resolution note; eight new 1440x900 screenshots in both themes: `plugins-packs-{dark,light}.png` and `image-relative-{dark,light}.png`.
+- [x] **Docs and repo upkeep.** README, CHANGELOG, ROADMAP, FORMAT, NODES (regenerated, 122 nodes), CLI, MCP (regenerated and diffed, 82 tools), PLUGINS, PACKS, PROGRESS, API, USER_GUIDE, DECISIONS, PERFORMANCE, BENCHMARKS and `docs/releases/v2.6.0.md`. Repository description, topics, README links and folder layout stay correct.
+- [x] **Benchmarks.** `scripts/bench_v260.sh` / `scripts/bench_v260.py` wrote `benchmarks/v260.json` on VM `nei3k2ikg0` with CPU timings for plugin pack import/list/export, relative and shared-decode image evaluation, layer flatten and byte-equal map export. No hardware GPU timing or comparison claim.
+- [x] **Release bar.** Version 2.6.0 everywhere, annotated tag `v2.6.0`, GitHub Release with the CHANGELOG section as body and nine checksum-verified assets, CI, Showcase and Release green.
+
+### v2.6.0 known limits and open items
+
+- FBX import stays open and unsupported (OBJ only); native `.sbs`/`.sbsar` support stays open and unsupported.
+- Optional GPU compute evaluation for material maps stays optional and unsupported on this VM (no hardware GPU); only lit previews and the 3D viewport use wgpu. All map evaluation timings are CPU timings.
+- Mona Sans is not bundled (Primer system font stack is used); code signing for macOS and Windows builds is not done.
+- Image node decode cache lives for one evaluation run only; there is no cross-run or on-disk cache. Absolute image paths outside the project folder stay absolute, so moving the project without those outside files still breaks those references. Image path strings use `/` separators on every platform.
+- Plugin packs remain declarative JSON specs composed from built-in nodes: no native code, no scripting language, no plugin-provided UI. A pack plugin spec that is disabled, duplicate (already loaded from the plugins folder or an earlier pack) or invalid is skipped and reported with its reason instead of failing the whole registry.
+- macOS and Windows builds are CI-built and unsigned; real desktop dialogs and the macOS/Windows archives were not run on real machines here.
 
 ## v2.5.0 - Image input, channel pack and bake to mesh UVs
 
@@ -423,7 +444,7 @@ Shipped. This release.
 These items remain open and are not half-built:
 
 - [ ] Optional GPU compute path for material evaluation with CPU fallback (only lit previews use wgpu; map generation is CPU-only).
-- [ ] Cross-project plugin packs / plugin registry (plugins remain folder-local declarative JSON specs; library packs carry materials, not plugins).
+- [x] Cross-project plugin packs / plugin registry (plugins remain folder-local declarative JSON specs; library packs carry materials, not plugins). **Shipped in v2.6.0 (packs carry plugin specs, deterministic export, plugin pack registry, CLI/MCP/editor).**
 - [ ] Remote or headless render workers and a distributed queue (the batch farm runs locally).
 - [ ] 4K preset coverage for heavier presets on low-memory machines (memory-aware tiling or streaming evaluation).
 - [ ] Editor Batch panel controls for resume and log folders (the editor runs all queued jobs fresh and does not expose `--resume` or `--logs` yet; the CLI and core expose them).

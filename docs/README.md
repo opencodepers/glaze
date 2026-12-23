@@ -32,16 +32,16 @@ Start here, then follow the links. Every document is checked in CI for required 
 ## Reference
 
 - [Node reference](NODES.md) — generated full reference for all 122 built-in nodes, example plugin nodes and remaining Substance Designer gaps.
-- [MCP tool reference](MCP.md) — generated reference for the 79 MCP tools.
+- [MCP tool reference](MCP.md) — generated reference for the 82 MCP tools.
 - [Performance](PERFORMANCE.md) — evaluation model, measured timings, memory notes and limits.
 - [Benchmarks](BENCHMARKS.md) — public benchmark suite, committed baseline, CI regression gate and measured 4K target.
 - [Parity matrix](PARITY.md) — feature comparison against established tools from published documentation, plus a site-ready table.
 
 ## Project
 
-- [Roadmap](ROADMAP.md) — every milestone through v2.2.0 and the open follow-up list.
-- [Changelog](CHANGELOG.md) — `[2.2.0]`, `[2.1.0]`, `[2.0.0]`, `[1.9.0]`, `[1.8.0]`, `[1.7.0]`, `[1.6.0]`, `[1.5.0]`, `[1.4.0]`, `[1.3.0]`, `[1.2.0]`, `[1.1.0]`, `[1.0.0]` and earlier release notes.
-- [Examples](../examples/) — 29 example `.glaze` materials (26 presets plus `curve_paths`, `v220_scripted_cells` and `v220_volumetric`), three reusable presets in `examples/presets/`, library samples, batch jobs and migration fixtures; real renders in [examples/renders](../examples/renders/).
+- [Roadmap](ROADMAP.md) — every milestone through v2.6.0 and the open follow-up list.
+- [Changelog](CHANGELOG.md) — `[2.6.0]`, `[2.5.0]`, `[2.4.0]`, `[2.3.0]`, `[2.2.0]`, `[2.1.0]`, `[2.0.0]`, `[1.9.0]`, `[1.8.0]`, `[1.7.0]`, `[1.6.0]`, `[1.5.0]`, `[1.4.0]`, `[1.3.0]`, `[1.2.0]`, `[1.1.0]`, `[1.0.0]` and earlier release notes.
+- [Examples](../examples/) — 35 example `.glaze` materials (26 presets plus `curve_paths`, `v220_scripted_cells`, `v220_volumetric` and the v2.5.0/v2.6.0 feature examples), three reusable presets in `examples/presets/`, library samples, batch jobs and migration fixtures; real renders in [examples/renders](../examples/renders/).
 - [Plugins](../plugins/) — example declarative plugin spec.
 
 ## Quick links by task
@@ -56,4 +56,4 @@ Start here, then follow the links. Every document is checked in CI for required 
 | call Glaze from code or an AI client | [API.md](API.md), [MCP.md](MCP.md) |
 | check measured speed and limits | [BENCHMARKS.md](BENCHMARKS.md), [PERFORMANCE.md](PERFORMANCE.md) |
 
-v2.3.0 adds [releases/v2.3.0.md](releases/v2.3.0.md), the 120-node reference, the 74-tool MCP reference and the measured v2.3.0 benchmark in [BENCHMARKS.md](BENCHMARKS.md). v2.4.0 adds [releases/v2.4.0.md](releases/v2.4.0.md), the 75-tool MCP reference (nodes stay at 120), texture-set bake docs and the measured v2.4.0 benchmark in [BENCHMARKS.md](BENCHMARKS.md). v2.5.0 adds [releases/v2.5.0.md](releases/v2.5.0.md), the 122-node reference, the 79-tool MCP reference, format v5 channel pack docs, image input and bake-to-mesh UV docs and the measured v2.5.0 benchmark in [BENCHMARKS.md](BENCHMARKS.md).
+v2.3.0 adds [releases/v2.3.0.md](releases/v2.3.0.md), the 120-node reference, the 74-tool MCP reference and the measured v2.3.0 benchmark in [BENCHMARKS.md](BENCHMARKS.md). v2.4.0 adds [releases/v2.4.0.md](releases/v2.4.0.md), the 75-tool MCP reference (nodes stay at 120), texture-set bake docs and the measured v2.4.0 benchmark in [BENCHMARKS.md](BENCHMARKS.md). v2.5.0 adds [releases/v2.5.0.md](releases/v2.5.0.md), the 122-node reference, the 79-tool MCP reference, format v5 channel pack docs, image input and bake-to-mesh UV docs and the measured v2.5.0 benchmark in [BENCHMARKS.md](BENCHMARKS.md). v2.6.0 adds [releases/v2.6.0.md](releases/v2.6.0.md), plugin pack registry docs ([PLUGINS.md](PLUGINS.md), [PACKS.md](PACKS.md)), image path portability rules in [FORMAT.md](FORMAT.md), the 82-tool MCP reference (nodes stay at 122) and the measured v2.6.0 benchmark in [BENCHMARKS.md](BENCHMARKS.md).

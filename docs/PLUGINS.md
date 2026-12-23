@@ -366,3 +366,41 @@ allowed UTF-8 text and image types, oversized/binary file refusal (8 MiB file, 6
 pack, 512 files) and duplicate ids across materials, node presets, groups and plugins.
 A refused pack changes nothing on disk and `glaze packs install` reports
 `pack refused: <reasons>`.
+
+
+## v2.6.0: plugin packs and the plugin registry
+
+Plugins can travel inside packs. A pack manifest (version 2) lists plugin specs under
+`plugins` (`id`, `name`, `description`, `spec`), and an installed pack lists its
+`version` (`pack_version` from `pack.json`, or `format-v<manifest version>`) and
+`source` (`bundled` for the embedded starter pack, otherwise the folder it was installed
+or exported from). The plugin registry combines the plugins folder with the enabled
+packs' specs; when a spec is skipped the registry reports why.
+
+```
+glaze plugins pack-import <pack-dir> [--library DIR] [--json]
+glaze plugins pack-export <pack-id> <out-dir> [--library DIR] [--json]
+glaze plugins pack-list [--library DIR] [--json]
+```
+
+- `pack-import` runs the full pack validation before installing: unknown manifest or
+  plugin spec fields, invalid or out-of-range parameters, missing min/max, duplicate
+  plugin or node ids, built-in node shadowing and conflicting plugin ids in another
+  installed pack are rejected with the reason in the error. After install it reloads
+  the plugin registry and reports each plugin spec's load state and any skip reason.
+- `pack-export` writes a portable folder with deterministic bytes: data files are
+  copied in sorted relative path order and `pack.json` is written last with materials,
+  groups, node presets and plugins sorted by id. The output is verified with the same
+  checks as an install source; exporting twice gives byte-identical folders.
+- `pack-list` prints the registry: every installed pack with id, name, version, source,
+  enabled state, entry counts and each plugin spec with `loaded`, node ids and
+  `skip_reason`. Skipped specs are also listed flat. Reasons include a disabled pack,
+  a duplicate plugin id already loaded from the plugins folder or an earlier pack, and
+  an invalid spec.
+
+MCP tools: `glaze_plugin_pack_import`, `glaze_plugin_pack_export`,
+`glaze_plugin_pack_list` (82 tools total). Editor: the Plugins panel carries a
+**Plugin packs** section with the same registry data (version, source, enabled badge,
+loaded/skipped badges and skip reasons) plus **Import pack...**, **Export** and
+**Reload registry** actions. Plugins remain plain declarative JSON; no native code is
+loaded.

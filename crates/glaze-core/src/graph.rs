@@ -8,7 +8,7 @@ use crate::plugins::{active_registry, NodeLookup, PluginRegistry};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map as JsonMap, Value as Json};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Format identifier stored in every project file.
 pub const FORMAT_NAME: &str = "glaze";
@@ -219,6 +219,11 @@ pub struct Project {
     /// Optional custom packed-map output (format version 5+).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub channel_pack: Option<crate::channel_pack::ChannelPack>,
+    /// Folder of the `.glaze` file this project was loaded from. Relative image
+    /// node paths resolve against it (with a current-directory fallback).
+    /// Runtime-only: never serialized into a project file.
+    #[serde(skip)]
+    pub base_dir: Option<PathBuf>,
 }
 
 impl Project {
@@ -237,6 +242,7 @@ impl Project {
             groups: Vec::new(),
             animation: None,
             channel_pack: None,
+            base_dir: None,
         }
     }
 
@@ -1039,17 +1045,25 @@ pub fn migrate_project_str(text: &str) -> Result<(Project, u32)> {
 }
 
 /// Load a `.glaze` file from disk. Does not run graph validation.
+///
+/// The project folder is recorded in [`Project::base_dir`] so relative image node
+/// paths resolve against the project file, with a current-directory fallback.
 pub fn load_project(path: impl AsRef<Path>) -> Result<Project> {
     let path = path.as_ref();
     let text = std::fs::read_to_string(path)
         .map_err(|e| GlazeError::io(format!("cannot read '{}': {e}", path.display())))?;
-    parse_project_str(&text).map_err(|e| match e.subject {
+    let mut project = parse_project_str(&text).map_err(|e| match e.subject {
         Some(_) => e,
         None => GlazeError {
             subject: Some(path.display().to_string()),
             ..e
         },
-    })
+    })?;
+    project.base_dir = Some(match path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
+        _ => PathBuf::from("."),
+    });
+    Ok(project)
 }
 
 /// Load and fully validate a `.glaze` file.
@@ -1068,11 +1082,35 @@ pub fn project_to_json(project: &Project) -> Result<String> {
 }
 
 /// Save a project as `.glaze` JSON. The format version is written as the current version.
+///
+/// Image node paths that are absolute and point inside the output folder (or a
+/// subfolder of it) are rewritten to project-relative paths, so a saved project and
+/// its images stay portable together. Absolute paths outside the output folder are
+/// kept unchanged, so the rewrite never changes which file a node loads. Save is
+/// idempotent: saving a project that already has relative image paths changes nothing.
 pub fn save_project(path: impl AsRef<Path>, project: &Project) -> Result<()> {
     let path = path.as_ref();
     let mut out = project.clone();
     out.format = FORMAT_NAME.to_string();
     out.version = CURRENT_VERSION;
+    out.base_dir = None;
+    for node in &mut out.nodes {
+        if node.node_type != "image" {
+            continue;
+        }
+        let raw = node
+            .params
+            .get("path")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
+        if let Some(raw) = raw {
+            if Path::new(&raw).is_absolute() {
+                if let Some(rel) = crate::image_input::relativize_image_path(path, &raw) {
+                    node.params.insert("path".to_string(), Json::String(rel));
+                }
+            }
+        }
+    }
     let text = project_to_json(&out)?;
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
