@@ -180,7 +180,7 @@ fn every_blend_mode_matches_its_defined_math() {
 
 #[test]
 fn format_v1_loads_without_layers_and_saves_as_current() {
-    assert_eq!(CURRENT_VERSION, 5);
+    assert_eq!(CURRENT_VERSION, 6);
     let mut v1 = Project::empty("old");
     v1.version = 1;
     v1.layers.clear();

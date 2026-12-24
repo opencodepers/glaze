@@ -523,7 +523,7 @@ mod tests {
     fn format_v5_roundtrips_channel_pack() {
         let p = pack_project();
         assert_eq!(p.version, crate::graph::CURRENT_VERSION);
-        assert_eq!(p.version, 5);
+        assert_eq!(p.version, 6);
         let json = crate::graph::project_to_json(&p).unwrap();
         assert!(json.contains("\"channel_pack\""));
         let back = crate::graph::parse_project_str(&json).unwrap();

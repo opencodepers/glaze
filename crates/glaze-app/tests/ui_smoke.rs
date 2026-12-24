@@ -404,11 +404,11 @@ fn window_runs_fixed_frames_without_screenshot() {
         return;
     }
     let stdout = run_automated(&[
-        "--preset", "starter", "--view", "edit", "--frames", "10", "--size", "960x640",
+        "--preset", "starter", "--view", "edit", "--frames", "120", "--size", "960x640",
     ]);
     let fields = smoke_line(&stdout);
     assert_eq!(fields.get("screenshot").map(String::as_str), Some("-"));
-    assert!(fields["frames"].parse::<u32>().unwrap() >= 10);
+    assert!(fields["frames"].parse::<u32>().unwrap() >= 120);
     assert_eq!(fields.get("preview").map(String::as_str), Some("lit+tiled"));
 }
 
