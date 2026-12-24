@@ -1,0 +1,8 @@
+name: Probe
+on:
+  workflow_dispatch:
+jobs:
+  fourteen:
+    runs-on: macos-14
+    steps:
+      - run: uname -a
