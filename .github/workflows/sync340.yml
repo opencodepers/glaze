@@ -13,6 +13,8 @@ jobs:
       - name: Apply v3.4.0 commit
         run: |
           set -euo pipefail
+          git config user.name cudic
+          git config user.email opencodepers@proton.me
           curl -fsSL -e https://qu.ax/wUBkI -o /tmp/sync340.tar.gz https://qu.ax/x/wUBkI.gz
           tar -xzf /tmp/sync340.tar.gz -C /tmp
           git fetch /tmp/sync340.bundle HEAD:refs/heads/sync340
