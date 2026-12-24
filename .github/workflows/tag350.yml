@@ -12,8 +12,15 @@ jobs:
           fetch-depth: 0
       - name: Create annotated v3.5.0 tag
         run: |
-          set -euo pipefail
+          set +e
           git config user.name cudic
           git config user.email opencodepers@proton.me
-          git tag -a v3.5.0 -m "Glaze v3.5.0" ee051e042251db0032b597464b92b9eff05fd33d
-          git push origin v3.5.0
+          { git cat-file -t ee051e042251db0032b597464b92b9eff05fd33d; git tag -a v3.5.0 ee051e042251db0032b597464b92b9eff05fd33d -m "Glaze v3.5.0"; git push origin v3.5.0; } > tag_error.txt 2>&1
+          CODE=$?
+          echo "exit=$CODE" >> tag_error.txt
+          git remote -v >> tag_error.txt 2>&1
+          git checkout -b taglog || true
+          git add tag_error.txt
+          git commit -m "debug: tag workflow error" || true
+          git push origin HEAD:refs/heads/taglog || true
+          exit $CODE
