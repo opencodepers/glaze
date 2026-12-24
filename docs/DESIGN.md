@@ -96,3 +96,14 @@ Every icon in the editor is a real `@primer/octicons` 19.44.0 16px glyph from `a
 **Queue auth fields.** The Queue panel adds shared secret, auth token, retry attempts and backoff inputs to the existing queue card, with `Auth token on/off` and `Retry N x M ms backoff` badges. The values go into `QueueSecurity` on the background worker thread; the auth token and secret are passed to local child workers via environment variables, never as command-line arguments.
 
 **CI capture guard.** The Xvfb + Mesa llvmpipe screenshot path can die with SIGSEGV (exit 139) during startup or teardown, intermittently. The guard `scripts/capture-shot.sh` removes stale output, runs the wrapped command, accepts only exit 0 plus a non-empty PNG-signature file, retries up to `CAPTURE_SHOT_ATTEMPTS` (default 3) with `CAPTURE_SHOT_RETRY_DELAY` seconds between tries, and fails with the wrapped command's exit code when all attempts fail. It deliberately does not hide persistent crashes. `scripts/test_capture_guard.sh` covers retry after exit 139, the attempt cap, empty and invalid output rejection and first-try success; CI runs it in the docs job and routes all 24 screenshot captures through the guard.
+
+## v3.3.0 Design panel tabs
+
+The Design panel keeps its Primer tokens, Octicon-only icons, light/dark themes and keyboard reachable controls, and adds four tabs:
+
+- **Generate** — v3.2 prompt-to-graph flow plus star rating (0–5) and **Save variant to library**. Saving validates the selected variant, writes `<library>/saved/<slug>.glaze`, scans the library index, writes a thumbnail and applies the optional star rating.
+- **Compare** — up to three variants side by side as 1024 px lit previews rendered on CPU through `render_lit_preview`, each with noise family, seed, wear, node count and a save button. Loading, error and unavailable states are explicit.
+- **Queue** — multi-prompt queue with one row per prompt: `queued`, `working`, `done`, `fallback` or `failed`. **Stop** cancels the working row and leaves queued rows queued. Each finished row has an **Open** button that imports it as a new unsaved project in one undo step.
+- **Recipes** — searchable recipe browser with built-in and **user-supplied** badges, skipped-file reasons, counts and **Use prompt**.
+
+The panel uses a 880x710 default window at (280, 36) with a 740 maximum height, so it fits 1440x900 and 1280x800. Screenshot states: `--design-state browser|compare|queue|saved` (in addition to the v3.2 states). New 1440x900 screenshots in both themes: `design-browser`, `design-compare`, `design-queue`, `design-saved`.

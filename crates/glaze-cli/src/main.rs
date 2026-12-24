@@ -152,8 +152,10 @@ enum Command {
     Queue(QueueArgs),
     /// Inspect or clear the on-disk image decode and incremental node caches
     Cache(CacheArgs),
-    /// Turn a material prompt into a valid editable graph and variants (offline local recipe engine)
+    /// Turn material prompts into valid editable graphs and variants (offline local recipe engine)
     Design(DesignArgs),
+    /// List, validate, install, remove and export declarative design recipes
+    Recipes(RecipesArgs),
     /// List built-in material presets or write them to a folder
     Presets {
         /// Write every preset .glaze file into this folder
@@ -202,15 +204,18 @@ enum Command {
 
 #[derive(Args)]
 struct DesignArgs {
-    /// Material prompt, for example "rusty iron plate" or "wet slate roof"
-    prompt: String,
+    /// Material prompt, for example "rusty iron plate", "rusty iron with brass rivets" or "wet slate with moss"
+    prompt: Option<String>,
+    /// Batch design: read one prompt per line (blank lines and # comments are skipped)
+    #[arg(long)]
+    file: Option<PathBuf>,
     /// Number of variants to generate (1..=8)
     #[arg(long, default_value_t = 3)]
     variants: usize,
     /// Master seed for deterministic variants
     #[arg(long, default_value_t = 1)]
     seed: u64,
-    /// Output folder (default: out/design/<prompt-slug>)
+    /// Output folder (default: out/design/<prompt-slug> for one prompt, out/design for --file)
     #[arg(long)]
     out: Option<PathBuf>,
     /// Render each generated variant map set on CPU
@@ -222,6 +227,46 @@ struct DesignArgs {
     /// Print JSON
     #[arg(long)]
     json: bool,
+}
+
+#[derive(Args)]
+struct RecipesArgs {
+    #[command(subcommand)]
+    command: RecipesCommand,
+}
+
+#[derive(Subcommand)]
+#[command(rename_all = "kebab-case")]
+enum RecipesCommand {
+    /// List built-in and user-supplied recipes, plus skipped bad specs with reasons
+    List {
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Validate one glaze-recipe v1 JSON file strictly
+    Validate {
+        /// Recipe JSON file
+        path: PathBuf,
+    },
+    /// Validate and install one recipe into the active recipes folder
+    Install {
+        /// Recipe JSON file
+        path: PathBuf,
+    },
+    /// Remove one installed user recipe (built-ins cannot be removed)
+    Remove {
+        /// Recipe id
+        id: String,
+    },
+    /// Export a built-in template or installed user recipe to a folder
+    Export {
+        /// Recipe id
+        id: String,
+        /// Output folder
+        #[arg(long)]
+        out: PathBuf,
+    },
 }
 
 #[derive(Args)]
@@ -1675,6 +1720,7 @@ fn run(command: Command) -> Result<i32> {
         Command::Queue(args) => cmd_queue(args),
         Command::Cache(args) => cmd_cache(args),
         Command::Design(args) => cmd_design(args),
+        Command::Recipes(args) => cmd_recipes(args),
         Command::Presets { write, json } => cmd_presets(write, json),
         Command::Eval {
             file,
@@ -7037,12 +7083,176 @@ fn design_slug(text: &str) -> String {
     }
 }
 
+fn cmd_recipes(args: RecipesArgs) -> Result<i32> {
+    let dir = glaze_core::recipe_spec::recipes_dir();
+    match args.command {
+        RecipesCommand::List { json } => {
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&glaze_core::design::catalog_json()).unwrap()
+                );
+                return Ok(0);
+            }
+            let catalog = glaze_core::recipe_spec::load_recipe_catalog(&dir);
+            println!("Recipes folder: {}", dir.display());
+            println!("Built-in recipes (12):");
+            for r in glaze_core::design::RECIPES {
+                println!("  {}  {}  [built-in]  example: {}", r.id, r.name, r.example);
+            }
+            println!("User-supplied recipes ({}):", catalog.recipes.len());
+            for spec in &catalog.recipes {
+                println!(
+                    "  {}  {}  [user-supplied]  keywords: {}  nodes: {}",
+                    spec.id,
+                    spec.name,
+                    spec.keywords.material.join(", "),
+                    spec.template.nodes.len()
+                );
+            }
+            if !catalog.skipped.is_empty() {
+                println!("Skipped recipe files ({}):", catalog.skipped.len());
+                for issue in &catalog.skipped {
+                    println!("  {}: {}", issue.path, issue.reason);
+                }
+            }
+            Ok(0)
+        }
+        RecipesCommand::Validate { path } => {
+            let spec = glaze_core::recipe_spec::validate_recipe_file(&path)?;
+            println!(
+                "valid recipe: {} ({}) - {} template nodes, {} connections, {} material keywords",
+                spec.id,
+                spec.name,
+                spec.template.nodes.len(),
+                spec.template.connections.len(),
+                spec.keywords.material.len()
+            );
+            Ok(0)
+        }
+        RecipesCommand::Install { path } => {
+            let (spec, target) =
+                glaze_core::recipe_spec::install_recipe_file(&path, &dir)?;
+            println!(
+                "Installed recipe {} ({}) into {}",
+                spec.id,
+                spec.name,
+                target.display()
+            );
+            Ok(0)
+        }
+        RecipesCommand::Remove { id } => {
+            let removed = glaze_core::recipe_spec::remove_recipe(&id, &dir)?;
+            println!("Removed recipe {} ({})", id, removed.display());
+            Ok(0)
+        }
+        RecipesCommand::Export { id, out } => {
+            let spec = match glaze_core::design::builtin_recipe_spec(&id) {
+                Ok(spec) => spec,
+                Err(builtin_err) => {
+                    let catalog = glaze_core::recipe_spec::load_recipe_catalog(&dir);
+                    match catalog.recipes.iter().find(|r| r.id == id) {
+                        Some(spec) => spec.clone(),
+                        None => {
+                            return Err(GlazeError::not_found(format!(
+                                "recipe '{}' does not exist ({}; installed user recipes: {})",
+                                id,
+                                builtin_err.one_line(),
+                                if catalog.recipes.is_empty() {
+                                    "none".to_string()
+                                } else {
+                                    catalog
+                                        .recipes
+                                        .iter()
+                                        .map(|r| r.id.clone())
+                                        .collect::<Vec<_>>()
+                                        .join(", ")
+                                }
+                            )))
+                        }
+                    }
+                }
+            };
+            let path = glaze_core::recipe_spec::export_recipe_spec(&spec, &out)?;
+            println!(
+                "Exported recipe {} ({}) to {}",
+                spec.id,
+                spec.name,
+                path.display()
+            );
+            Ok(0)
+        }
+    }
+}
+
 fn cmd_design(args: DesignArgs) -> Result<i32> {
-    let result = glaze_core::design::design(&args.prompt, args.seed, args.variants)?;
+    if args.file.is_some() && args.prompt.is_some() {
+        return Err(GlazeError::usage(
+            "give either a prompt or --file, not both",
+        ));
+    }
+    if args.file.is_none() && args.prompt.is_none() {
+        return Err(GlazeError::usage(
+            "give a material prompt or --file <prompts.txt>",
+        ));
+    }
+    if let Some(file) = &args.file {
+        let text = std::fs::read_to_string(file).map_err(|e| {
+            GlazeError::io(format!("cannot read prompt file '{}': {e}", file.display()))
+        })?;
+        let prompts: Vec<String> = text.lines().map(|l| l.to_string()).collect();
+        let out_dir = args
+            .out
+            .clone()
+            .unwrap_or_else(|| PathBuf::from("out/design"));
+        let report = glaze_core::design::run_design_batch(
+            &prompts,
+            &out_dir,
+            args.seed,
+            args.variants,
+            args.render,
+            args.size,
+        )?;
+        let report_path = out_dir.join("design-report.json");
+        if args.json {
+            println!("{}", serde_json::to_string_pretty(&report).unwrap());
+        } else {
+            println!(
+                "Designed {} prompt(s) -> {} ({} variants each, seed {})",
+                report.prompts, out_dir.display(), report.variants, report.seed
+            );
+            println!("{}", report.engine);
+            for e in &report.entries {
+                println!(
+                    "  {:>2}. [{}] {} -> {}{}  variants={}  {:.3}s  {}",
+                    e.index,
+                    e.status,
+                    e.prompt,
+                    e.recipe_id.as_deref().unwrap_or("-"),
+                    if e.fallback { " (closest single recipe)" } else { "" },
+                    e.variants.len(),
+                    e.wall_seconds,
+                    e.folder
+                );
+                if let Some(note) = &e.fallback_note {
+                    println!("      Note: {note}");
+                }
+                if let Some(err) = &e.error {
+                    println!("      Error: {err}");
+                }
+            }
+            println!("  design-report.json  ({:.3}s total)", report.total_wall_seconds);
+        }
+        let _ = report_path;
+        let failed = report.entries.iter().any(|e| e.status == "failed");
+        return Ok(if failed { 1 } else { 0 });
+    }
+    let prompt = args.prompt.clone().expect("checked above");
+    let result = glaze_core::design::design(&prompt, args.seed, args.variants)?;
     let out_dir = args
         .out
         .clone()
-        .unwrap_or_else(|| PathBuf::from("out/design").join(design_slug(&args.prompt)));
+        .unwrap_or_else(|| PathBuf::from("out/design").join(design_slug(&prompt)));
     std::fs::create_dir_all(&out_dir).map_err(|e| {
         GlazeError::io(format!(
             "cannot create output folder '{}': {e}",
@@ -7095,17 +7305,22 @@ fn cmd_design(args: DesignArgs) -> Result<i32> {
     let manifest_path = out_dir.join("design.json");
     export::write_bytes(
         &manifest_path,
-        serde_json::to_string_pretty(&manifest).unwrap().as_bytes(),
+        format!("{}\n", serde_json::to_string_pretty(&manifest).unwrap()).as_bytes(),
     )?;
     if args.json {
         println!("{}", serde_json::to_string_pretty(&manifest).unwrap());
         return Ok(0);
     }
     println!(
-        "Designed \"{}\" -> recipe {} ({}){} in {}",
+        "Designed \"{}\" -> recipe {} ({}){}{} in {}",
         result.parsed.raw,
         result.parsed.recipe_name,
         result.parsed.recipe_id,
+        if result.parsed.user_supplied {
+            " [user-supplied]"
+        } else {
+            ""
+        },
         if result.parsed.matched {
             "".to_string()
         } else {
@@ -7113,6 +7328,18 @@ fn cmd_design(args: DesignArgs) -> Result<i32> {
         },
         out_dir.display()
     );
+    if let Some(blend) = &result.parsed.blend {
+        println!(
+            "Blend: {} ({}) base + {} ({}) layer over a real masked layer stack",
+            blend.base_recipe_name,
+            blend.base_recipe_id,
+            blend.layer_recipe_name,
+            blend.layer_recipe_id
+        );
+    }
+    if let Some(note) = &result.parsed.blend_note {
+        println!("Note: {note}");
+    }
     if let Some(note) = &result.parsed.fallback {
         println!("Note: {note}");
     }
@@ -7130,14 +7357,15 @@ fn cmd_design(args: DesignArgs) -> Result<i32> {
     println!("{}", result.engine_note);
     for (i, variant) in result.variants.iter().enumerate() {
         println!(
-            "  variant-{}.glaze  {}  noise={}  seed={}  wear={:.2}  nodes={}  links={}",
+            "  variant-{}.glaze  {}  noise={}  seed={}  wear={:.2}  nodes={}  links={}  layers={}",
             i + 1,
             variant.name,
             variant.noise_family,
             variant.seed,
             variant.wear,
             variant.project.nodes.len(),
-            variant.project.connections.len()
+            variant.project.connections.len(),
+            variant.project.layers.len()
         );
     }
     for r in &rendered {

@@ -49,6 +49,8 @@ use glaze_render::{Preview3dSettings, PreviewEnvironment, PreviewMesh};
 use serde_json::{json, Value as Json};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
+mod design_ui;
+
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::{Arc, Condvar, Mutex};
@@ -306,6 +308,65 @@ enum DesignInsertMode {
     ReplaceGraph,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DesignTab {
+    Generate,
+    Compare,
+    Queue,
+    Recipes,
+}
+
+impl DesignTab {
+    fn as_str(self) -> &'static str {
+        match self {
+            DesignTab::Generate => "generate",
+            DesignTab::Compare => "compare",
+            DesignTab::Queue => "queue",
+            DesignTab::Recipes => "recipes",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DesignQueueState {
+    Queued,
+    Working,
+    Done,
+    Fallback,
+    Failed,
+}
+
+impl DesignQueueState {
+    fn as_str(self) -> &'static str {
+        match self {
+            DesignQueueState::Queued => "queued",
+            DesignQueueState::Working => "working",
+            DesignQueueState::Done => "done",
+            DesignQueueState::Fallback => "fallback",
+            DesignQueueState::Failed => "failed",
+        }
+    }
+}
+
+struct DesignQueueRow {
+    prompt: String,
+    state: DesignQueueState,
+    recipe: Option<String>,
+    note: Option<String>,
+    error: Option<String>,
+    project: Option<glaze_core::graph::Project>,
+}
+
+struct DesignRecipeRow {
+    id: String,
+    name: String,
+    summary: String,
+    example: String,
+    source: String,
+    user_supplied: bool,
+    materials: String,
+}
+
 struct DesignPanelState {
     prompt: String,
     seed_text: String,
@@ -320,6 +381,34 @@ struct DesignPanelState {
     hold_loading: bool,
     auto_insert: Option<DesignInsertMode>,
     inserted_note: Option<String>,
+    tab: DesignTab,
+    // Variant compare view (1024 px lit previews, up to three).
+    compare_rx: Option<Receiver<std::result::Result<Vec<(usize, Image)>, String>>>,
+    compare_thumbs: Vec<Option<egui::TextureHandle>>,
+    compare_running: bool,
+    compare_error: Option<String>,
+    compare_for: u64,
+    // Multi-prompt queue.
+    queue_text: String,
+    queue_rows: Vec<DesignQueueRow>,
+    queue_rx: Option<Receiver<(u64, usize, Option<std::result::Result<glaze_core::design::DesignResult, String>>)>>,
+    queue_running: bool,
+    queue_generation: u64,
+    queue_cancel: Option<Arc<AtomicBool>>,
+    // Recipe browser.
+    recipe_search: String,
+    recipe_rows: Vec<DesignRecipeRow>,
+    recipe_skipped: Vec<String>,
+    recipe_selected: usize,
+    recipe_loaded: bool,
+    recipe_error: Option<String>,
+    // Save variant to library.
+    stars: u8,
+    save_note: Option<String>,
+    save_error: Option<String>,
+    auto_save: bool,
+    saved_once: bool,
+    saved_entry_id: Option<String>,
 }
 
 impl DesignPanelState {
@@ -338,6 +427,30 @@ impl DesignPanelState {
             hold_loading: false,
             auto_insert: None,
             inserted_note: None,
+            tab: DesignTab::Generate,
+            compare_rx: None,
+            compare_thumbs: Vec::new(),
+            compare_running: false,
+            compare_error: None,
+            compare_for: 0,
+            queue_text: String::new(),
+            queue_rows: Vec::new(),
+            queue_rx: None,
+            queue_running: false,
+            queue_generation: 0,
+            queue_cancel: None,
+            recipe_search: String::new(),
+            recipe_rows: Vec::new(),
+            recipe_skipped: Vec::new(),
+            recipe_selected: 0,
+            recipe_loaded: false,
+            recipe_error: None,
+            stars: 0,
+            save_note: None,
+            save_error: None,
+            auto_save: false,
+            saved_once: false,
+            saved_entry_id: None,
         }
     }
 }
@@ -1875,6 +1988,42 @@ impl GlazeApp {
                             self.design.prompt = "wet slate roof".to_string();
                         }
                         self.design.auto_insert = Some(DesignInsertMode::ReplaceGraph);
+                        self.start_design(ctx);
+                    }
+                    "browser" => {
+                        self.design.tab = DesignTab::Recipes;
+                        self.design.recipe_loaded = false;
+                        self.refresh_design_recipes();
+                        self.status = "Design: browse built-in and user-supplied recipes".to_string();
+                    }
+                    "compare" => {
+                        self.design.tab = DesignTab::Compare;
+                        if self.design.prompt.trim().is_empty() {
+                            self.design.prompt = "rusty iron with brass rivets".to_string();
+                        }
+                        self.start_design(ctx);
+                    }
+                    "queue" => {
+                        self.design.tab = DesignTab::Queue;
+                        if self.design.queue_text.trim().is_empty() {
+                            if prompt.trim().is_empty() {
+                                self.design.queue_text = "rusty iron plate\nblorptastic surface\n\nwet moss\nworn brass".to_string();
+                            } else if prompt.contains('|') {
+                                self.design.queue_text = prompt.replace('|', "\n");
+                            } else {
+                                self.design.queue_text = prompt.replace("\\n", "\n");
+                            }
+                        }
+                        self.start_design_queue(ctx);
+                    }
+                    "saved" => {
+                        self.design.tab = DesignTab::Generate;
+                        self.design.auto_save = true;
+                        self.design.saved_once = false;
+                        self.design.stars = 4;
+                        if self.design.prompt.trim().is_empty() {
+                            self.design.prompt = "rusty iron with brass rivets".to_string();
+                        }
                         self.start_design(ctx);
                     }
                     _ => {
@@ -10498,6 +10647,14 @@ impl GlazeApp {
         self.design.thumbnails.clear();
         self.design.error = None;
         self.design.hold_loading = false;
+        self.design.compare_rx = None;
+        self.design.compare_thumbs.clear();
+        self.design.compare_running = false;
+        self.design.compare_error = None;
+        self.design.compare_for = self.design.generation.wrapping_add(1);
+        self.design.save_note = None;
+        self.design.save_error = None;
+        self.design.saved_once = false;
         if prompt.is_empty() {
             self.design.auto_insert = None;
             self.design.status = DesignUiStatus::Error;
@@ -10545,6 +10702,8 @@ impl GlazeApp {
     }
 
     fn poll_design_worker(&mut self, ctx: &egui::Context) {
+        self.poll_design_compare(ctx);
+        self.poll_design_queue(ctx);
         if self.design.hold_loading {
             return;
         }
@@ -10587,6 +10746,10 @@ impl GlazeApp {
                 );
                 if let Some(mode) = self.design.auto_insert.take() {
                     self.insert_design_variant(mode == DesignInsertMode::ReplaceGraph, ctx);
+                }
+                if self.design.auto_save && !self.design.saved_once {
+                    self.design.auto_save = false;
+                    self.save_design_variant(ctx);
                 }
             }
             Err(e) => {
@@ -10668,11 +10831,381 @@ impl GlazeApp {
         }
     }
 
+    fn refresh_design_recipes(&mut self) {
+        let catalog = glaze_core::catalog_json();
+        let mut rows = Vec::new();
+        if let Some(list) = catalog["recipes"].as_array() {
+            for r in list {
+                let materials = r["keywords"]["material"]
+                    .as_array()
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|v| v.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    })
+                    .unwrap_or_default();
+                rows.push(DesignRecipeRow {
+                    id: r["id"].as_str().unwrap_or("").to_string(),
+                    name: r["name"].as_str().unwrap_or("").to_string(),
+                    summary: r["summary"].as_str().unwrap_or("").to_string(),
+                    example: r["example"].as_str().unwrap_or("").to_string(),
+                    source: r["source"].as_str().unwrap_or("builtin").to_string(),
+                    user_supplied: r["user_supplied"].as_bool().unwrap_or(false),
+                    materials,
+                });
+            }
+        }
+        self.design.recipe_skipped = catalog["skipped"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .map(|v| {
+                        let file = v["file"].as_str().or_else(|| v["path"].as_str()).unwrap_or("recipe file");
+                        let reason = v["reason"].as_str().unwrap_or("invalid recipe spec");
+                        format!("{file}: {reason}")
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        self.design.recipe_rows = rows;
+        self.design.recipe_selected = self
+            .design
+            .recipe_selected
+            .min(self.design.recipe_rows.len().saturating_sub(1));
+        self.design.recipe_loaded = true;
+        self.design.recipe_error = None;
+    }
+
+    fn start_design_compare(&mut self, ctx: &egui::Context) {
+        if self.design.compare_running {
+            return;
+        }
+        if self.design.compare_for == self.design.generation && !self.design.compare_thumbs.is_empty() {
+            return;
+        }
+        let Some(result) = self.design.result.as_ref() else {
+            return;
+        };
+        if result.variants.is_empty() {
+            return;
+        }
+        let generation = self.design.generation;
+        let convention = self.preview_convention;
+        let projects: Vec<(usize, glaze_core::graph::Project)> = result
+            .variants
+            .iter()
+            .take(3)
+            .enumerate()
+            .map(|(i, v)| (i, v.project.clone()))
+            .collect();
+        let count = projects.len();
+        self.design.compare_for = generation;
+        self.design.compare_thumbs = vec![None; count];
+        self.design.compare_running = true;
+        self.design.compare_error = None;
+        let (tx, rx) = mpsc::channel();
+        let repaint = ctx.clone();
+        std::thread::spawn(move || {
+            let out = (|| -> std::result::Result<Vec<(usize, Image)>, String> {
+                let mut previews = Vec::with_capacity(projects.len());
+                for (i, project) in projects {
+                    project.validate_strict().map_err(|e| e.one_line())?;
+                    let ev = evaluate_auto(&project, Some(1024)).map_err(|e| e.one_line())?;
+                    let preview = glaze_render::render_lit_preview(&ev.material, convention, 1024, 1024)
+                        .map_err(|e| e.one_line())?;
+                    previews.push((i, preview.image));
+                }
+                Ok(previews)
+            })();
+            let _ = tx.send(out);
+            repaint.request_repaint();
+        });
+        self.design.compare_rx = Some(rx);
+    }
+
+    fn poll_design_compare(&mut self, ctx: &egui::Context) {
+        let msg = self.design.compare_rx.as_ref().and_then(|rx| match rx.try_recv() {
+            Ok(v) => Some(v),
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => {
+                Some(Err("compare worker stopped before returning previews".to_string()))
+            }
+        });
+        let Some(msg) = msg else {
+            return;
+        };
+        self.design.compare_rx = None;
+        self.design.compare_running = false;
+        match msg {
+            Ok(previews) => {
+                let generation = self.design.generation;
+                for (i, img) in previews {
+                    let name = format!("design-compare-{generation}-{i}");
+                    let tex = Self::preview_texture_from_image(ctx, &name, &img);
+                    if i >= self.design.compare_thumbs.len() {
+                        self.design.compare_thumbs.resize(i + 1, None);
+                    }
+                    self.design.compare_thumbs[i] = Some(tex);
+                }
+                self.design.compare_error = None;
+                self.status = format!(
+                    "Design: {} lit 1024 px compare preview(s) ready",
+                    self.design.compare_thumbs.iter().filter(|t| t.is_some()).count()
+                );
+            }
+            Err(e) => {
+                self.design.compare_error = Some(e.clone());
+                self.status = format!("Design compare failed: {e}");
+            }
+        }
+        ctx.request_repaint();
+    }
+
+    fn start_design_queue(&mut self, ctx: &egui::Context) {
+        let prompts: Vec<String> = self
+            .design
+            .queue_text
+            .lines()
+            .map(|l| l.trim().to_string())
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+            .collect();
+        if prompts.is_empty() {
+            self.design.queue_rows.clear();
+            self.design.queue_running = false;
+            self.status = "Design queue: add at least one prompt, one per line".to_string();
+            return;
+        }
+        let generation = self.design.queue_generation.wrapping_add(1);
+        self.design.queue_generation = generation;
+        self.design.queue_rows = prompts
+            .iter()
+            .map(|p| DesignQueueRow {
+                prompt: p.clone(),
+                state: DesignQueueState::Queued,
+                recipe: None,
+                note: None,
+                error: None,
+                project: None,
+            })
+            .collect();
+        self.design.queue_running = true;
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.design.queue_cancel = Some(cancel.clone());
+        let (tx, rx) = mpsc::channel();
+        let repaint = ctx.clone();
+        std::thread::spawn(move || {
+            for (i, prompt) in prompts.into_iter().enumerate() {
+                if cancel.load(Ordering::SeqCst) {
+                    break;
+                }
+                let _ = tx.send((generation, i, None));
+                let res = if prompt.trim().is_empty() {
+                    Err("Prompt is empty. Enter a material description.".to_string())
+                } else {
+                    glaze_core::design::design(&prompt, 1, 1).map_err(|e| e.one_line())
+                };
+                let _ = tx.send((generation, i, Some(res)));
+                if cancel.load(Ordering::SeqCst) {
+                    break;
+                }
+            }
+            repaint.request_repaint();
+        });
+        self.design.queue_rx = Some(rx);
+        self.status = format!(
+            "Design queue: running {} prompt(s) in sequence; Stop cancels the working row",
+            self.design.queue_rows.len()
+        );
+    }
+
+    fn stop_design_queue(&mut self) {
+        if let Some(cancel) = self.design.queue_cancel.as_ref() {
+            cancel.store(true, Ordering::SeqCst);
+        }
+        self.design.queue_generation = self.design.queue_generation.wrapping_add(1);
+        self.design.queue_rx = None;
+        self.design.queue_running = false;
+        for row in &mut self.design.queue_rows {
+            if row.state == DesignQueueState::Working {
+                row.state = DesignQueueState::Failed;
+                row.error = Some("Stopped by user".to_string());
+            }
+        }
+        self.status = "Design queue: stopped; queued rows remain queued".to_string();
+    }
+
+    fn poll_design_queue(&mut self, ctx: &egui::Context) {
+        let mut msgs = Vec::new();
+        let mut disconnected = false;
+        if let Some(rx) = self.design.queue_rx.as_ref() {
+            loop {
+                match rx.try_recv() {
+                    Ok(m) => msgs.push(m),
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        disconnected = true;
+                        break;
+                    }
+                }
+            }
+        }
+        let generation = self.design.queue_generation;
+        let had_msgs = !msgs.is_empty();
+        for (gen, idx, payload) in msgs {
+            if gen != generation {
+                continue;
+            }
+            let Some(row) = self.design.queue_rows.get_mut(idx) else {
+                continue;
+            };
+            match payload {
+                None => {
+                    row.state = DesignQueueState::Working;
+                    row.error = None;
+                }
+                Some(Ok(result)) => {
+                    let parsed = &result.parsed;
+                    row.recipe = Some(parsed.recipe_name.clone());
+                    let fell_back = !parsed.matched || parsed.blend_note.is_some();
+                    row.state = if fell_back {
+                        DesignQueueState::Fallback
+                    } else {
+                        DesignQueueState::Done
+                    };
+                    row.note = parsed
+                        .blend_note
+                        .clone()
+                        .or_else(|| parsed.fallback.clone())
+                        .or_else(|| {
+                            parsed.blend.as_ref().map(|b| {
+                                format!("Blend with {} ({})", b.layer_recipe_name, b.layer_keyword)
+                            })
+                        });
+                    row.project = result.variants.first().map(|v| v.project.clone());
+                }
+                Some(Err(e)) => {
+                    row.state = DesignQueueState::Failed;
+                    row.error = Some(e);
+                }
+            }
+        }
+        if disconnected {
+            self.design.queue_rx = None;
+            if generation == self.design.queue_generation && self.design.queue_running {
+                self.design.queue_running = false;
+                let done = self
+                    .design
+                    .queue_rows
+                    .iter()
+                    .filter(|r| matches!(r.state, DesignQueueState::Done | DesignQueueState::Fallback))
+                    .count();
+                self.status = format!("Design queue finished: {done} row(s) ready to open");
+            }
+        }
+        if had_msgs || disconnected {
+            ctx.request_repaint();
+        }
+    }
+
+    fn open_design_queue_row(&mut self, idx: usize) {
+        let Some(row) = self.design.queue_rows.get(idx) else {
+            return;
+        };
+        let Some(project) = row.project.clone() else {
+            return;
+        };
+        let prompt = row.prompt.clone();
+        let recipe = row.recipe.clone().unwrap_or_else(|| "design".to_string());
+        let mut project = project;
+        let base_dir = self.editor.project().base_dir.clone();
+        project.base_dir = base_dir;
+        self.path = None;
+        match self.editor.mutate_project(|p| {
+            *p = project;
+            Ok(())
+        }) {
+            Ok(()) => {
+                self.preview.key = None;
+                self.preview3d.applied_key = None;
+                self.preview3d.submitted_key = None;
+                self.canvas.request_fit();
+                self.refresh_buffers();
+                let msg = format!(
+                    "Opened Design queue row {} ({recipe}) for \"{prompt}\" as a new unsaved project. Ctrl+Z restores the previous project.",
+                    idx + 1
+                );
+                self.design.inserted_note = Some(msg.clone());
+                self.status = msg;
+            }
+            Err(e) => {
+                self.design.save_error = Some(e.one_line());
+                self.status = format!("Open queue row failed: {}", e.one_line());
+            }
+        }
+    }
+
+    fn save_design_variant(&mut self, _ctx: &egui::Context) {
+        let Some(result) = self.design.result.as_ref() else {
+            self.design.save_error = Some("Generate variants before saving to the library".to_string());
+            return;
+        };
+        let Some(variant) = result.variants.get(self.design.selected) else {
+            self.design.save_error = Some("No selected variant to save".to_string());
+            return;
+        };
+        let mut project = variant.project.clone();
+        project.name = format!("{} Variant {}", result.parsed.recipe_name, variant.number);
+        let stars = self.design.stars.min(5);
+        let library_dir = self.library.library_dir.clone();
+        self.design.save_error = None;
+        self.design.save_note = None;
+        match glaze_core::save_variant_to_library(&project, &library_dir, stars) {
+            Ok(saved) => {
+                self.design.saved_once = true;
+                self.design.saved_entry_id = Some(saved.entry_id.clone());
+                let note = format!(
+                    "Saved variant {} to the library as {} ({} star{}). Project: {}",
+                    variant.number,
+                    saved.entry_id,
+                    saved.stars,
+                    if saved.stars == 1 { "" } else { "s" },
+                    saved.path
+                );
+                self.design.save_note = Some(note.clone());
+                self.status = note;
+                match glaze_core::library::scan_library(&library_dir, &library_dir) {
+                    Ok(index) => {
+                        self.library.entries = index.entries.clone();
+                        self.library.selected = Some(saved.entry_id.clone());
+                        self.library.loading = false;
+                        self.library.worker_done = true;
+                        self.library.error = None;
+                        self.library.message = format!(
+                            "{} entries: saved design variant {} into the library",
+                            index.entries.len(),
+                            saved.entry_id
+                        );
+                    }
+                    Err(e) => {
+                        self.design.save_error = Some(e.one_line());
+                    }
+                }
+            }
+            Err(e) => {
+                let msg = e.one_line();
+                self.design.save_error = Some(msg.clone());
+                self.status = format!("Save to library failed: {msg}");
+            }
+        }
+    }
+
     fn design_panel_ui(&mut self, ui: &mut Ui, ctx: &egui::Context) {
         let p = primer::pal(ui);
         let mut do_generate = false;
         let mut quick: Option<String> = None;
         let mut action: Option<DesignAction> = None;
+        let mut save_now = false;
         ui.horizontal(|ui| {
             let (rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
             primer::paint_icon(ui.painter(), rect, "paintbrush-16", p.fg_muted);
@@ -10694,7 +11227,38 @@ impl GlazeApp {
             ui,
             "Turn a material prompt into a valid editable graph and variants. This is a local recipe engine, not a language model: offline, deterministic, no network call and no API key.",
         );
-        ui.add_space(6.0);
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            for (tab, label, icon, hint) in [
+                (DesignTab::Generate, "Generate", "paintbrush-16", "Prompt to graph, variants and save to library"),
+                (DesignTab::Compare, "Compare", "columns-16", "Up to three variants side by side as 1024 px lit previews"),
+                (DesignTab::Queue, "Queue", "list-unordered-16", "Multi-prompt queue with row states, Stop and Open"),
+                (DesignTab::Recipes, "Recipes", "book-16", "Browse built-in and user-supplied recipes with search"),
+            ] {
+                if primer::tab(ui, self.design.tab == tab, label, icon)
+                    .on_hover_text(hint)
+                    .clicked()
+                {
+                    self.design.tab = tab;
+                }
+            }
+        });
+        ui.separator();
+        match self.design.tab {
+            DesignTab::Recipes => {
+                self.design_recipes_ui(ui, ctx);
+                return;
+            }
+            DesignTab::Compare => {
+                self.design_compare_ui(ui, ctx);
+                return;
+            }
+            DesignTab::Queue => {
+                self.design_queue_ui(ui, ctx);
+                return;
+            }
+            DesignTab::Generate => {}
+        }
         if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter)) {
             do_generate = true;
         }
@@ -10990,6 +11554,36 @@ impl GlazeApp {
                         ui,
                         "Each insert is one undo step: Ctrl+Z restores the previous project or graph. Variant graphs are complete, valid and editable.",
                     );
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        primer::caption(ui, "LIBRARY");
+                        for s in 0u8..=5 {
+                            let label = if s == 0 { "0".to_string() } else { format!("{s}") };
+                            if primer::small_button(ui, &label)
+                                .on_hover_text(if s == 0 { "No star rating".to_string() } else { format!("{s} star rating") })
+                                .clicked()
+                            {
+                                self.design.stars = s;
+                            }
+                        }
+                        if primer::small_button_icon(ui, "Save variant to library", "star-16")
+                            .on_hover_text("Write the selected variant project, a thumbnail and optional star rating into the material library")
+                            .clicked()
+                        {
+                            save_now = true;
+                        }
+                        if self.design.save_note.is_some() {
+                            primer::badge(ui, "saved", p.fg_success, p.bg_success_muted);
+                        }
+                    });
+                    if let Some(note) = &self.design.save_note {
+                        ui.add_space(4.0);
+                        primer::notice(ui, primer::NoticeKind::Success, note);
+                    }
+                    if let Some(err) = &self.design.save_error {
+                        ui.add_space(4.0);
+                        primer::notice(ui, primer::NoticeKind::Danger, err);
+                    }
                     if let Some(note) = &self.design.inserted_note {
                         ui.add_space(4.0);
                         primer::notice(ui, primer::NoticeKind::Success, note);
@@ -11013,6 +11607,9 @@ impl GlazeApp {
                     self.insert_design_variant(replace, ctx);
                 }
             }
+        }
+        if save_now {
+            self.save_design_variant(ctx);
         }
     }
 
@@ -14990,8 +15587,39 @@ impl GlazeApp {
             .filter(|t| t.is_some())
             .count();
         let design_inserted = self.design.inserted_note.is_some();
+        let design_tab = self.design.tab.as_str();
+        let design_compare = self
+            .design
+            .compare_thumbs
+            .iter()
+            .filter(|t| t.is_some())
+            .count();
+        let design_compare_running = self.design.compare_running;
+        let design_compare_error = self.design.compare_error.is_some();
+        let q_count = |state: DesignQueueState| {
+            self.design
+                .queue_rows
+                .iter()
+                .filter(|r| r.state == state)
+                .count()
+        };
+        let design_queue_total = self.design.queue_rows.len();
+        let design_queue_queued = q_count(DesignQueueState::Queued);
+        let design_queue_working = q_count(DesignQueueState::Working);
+        let design_queue_done = q_count(DesignQueueState::Done);
+        let design_queue_fallback = q_count(DesignQueueState::Fallback);
+        let design_queue_failed = q_count(DesignQueueState::Failed);
+        let design_recipes = self.design.recipe_rows.len();
+        let design_recipes_custom = self
+            .design
+            .recipe_rows
+            .iter()
+            .filter(|r| r.user_supplied)
+            .count();
+        let design_saved = self.design.saved_once;
+        let design_stars = self.design.stars;
         let line = format!(
-            "glaze-app smoke: view={} theme={} settings_theme={} frames={} avg_update_ms={:.2} project=\"{}\" nodes={} connections={} layers={} groups={} plugins={} plugin_issues={} packs={} plugin_pack_skips={} selected={} selected_layer={} edited={} dirty={} undo_depth={} redo_depth={} valid={} errors={} preview={} screenshot={} library_entries={} library_loading={} batch_jobs={} batch_status={} batch_progress={}/{} batch_resume={} batch_write_logs={} batch_log_dir=\"{}\" queue_resume={} queue_resume_plan={} queue_log_dir=\"{}\" spill_dir=\"{}\" spill_last_written={} spill_last_peak={} queue_logs_written={} cache_files={} cache_bytes={} cache_dir=\"{}\" threads_used={} settings_threads={} inc_cache_files={} inc_cache_bytes={} inc_cache_dir=\"{}\" cache_last_hits={} cache_last_misses={} batch_report_jobs={} queue_summary_jobs={} design_state={} design_prompt=\"{}\" design_recipe={} design_variants={} design_matched={} design_thumbnails={} design_inserted={}",
+            "glaze-app smoke: view={} theme={} settings_theme={} frames={} avg_update_ms={:.2} project=\"{}\" nodes={} connections={} layers={} groups={} plugins={} plugin_issues={} packs={} plugin_pack_skips={} selected={} selected_layer={} edited={} dirty={} undo_depth={} redo_depth={} valid={} errors={} preview={} screenshot={} library_entries={} library_loading={} batch_jobs={} batch_status={} batch_progress={}/{} batch_resume={} batch_write_logs={} batch_log_dir=\"{}\" queue_resume={} queue_resume_plan={} queue_log_dir=\"{}\" spill_dir=\"{}\" spill_last_written={} spill_last_peak={} queue_logs_written={} cache_files={} cache_bytes={} cache_dir=\"{}\" threads_used={} settings_threads={} inc_cache_files={} inc_cache_bytes={} inc_cache_dir=\"{}\" cache_last_hits={} cache_last_misses={} batch_report_jobs={} queue_summary_jobs={} design_state={} design_prompt=\"{}\" design_recipe={} design_variants={} design_matched={} design_thumbnails={} design_inserted={} design_tab={} design_compare={} design_compare_running={} design_compare_error={} design_queue_total={} design_queue_queued={} design_queue_working={} design_queue_done={} design_queue_fallback={} design_queue_failed={} design_recipes={} design_recipes_custom={} design_saved={} design_stars={}",
             self.options.view.as_str(),
             self.active_theme.as_str(),
             self.settings.theme.as_str(),
@@ -15055,6 +15683,20 @@ impl GlazeApp {
             design_matched,
             design_thumbnails,
             design_inserted,
+            design_tab,
+            design_compare,
+            design_compare_running,
+            design_compare_error,
+            design_queue_total,
+            design_queue_queued,
+            design_queue_working,
+            design_queue_done,
+            design_queue_fallback,
+            design_queue_failed,
+            design_recipes,
+            design_recipes_custom,
+            design_saved,
+            design_stars,
         );
         println!("{line}");
         self.report.lock().unwrap().smoke_line = Some(line);
@@ -15073,12 +15715,21 @@ impl GlazeApp {
             ctx.request_repaint_after(std::time::Duration::from_millis(60));
             return;
         }
-        if self.options.view == AppView::Design
-            && self.design.status == DesignUiStatus::Loading
-            && !self.design.hold_loading
-        {
-            ctx.request_repaint_after(std::time::Duration::from_millis(40));
-            return;
+        if self.options.view == AppView::Design && !self.design.hold_loading {
+            let loading = self.design.status == DesignUiStatus::Loading;
+            let compare_pending = self.design.tab == DesignTab::Compare
+                && self.design.status == DesignUiStatus::Done
+                && self.design.compare_error.is_none()
+                && (self.design.compare_running
+                    || self.design.compare_for != self.design.generation
+                    || self.design.compare_thumbs.iter().all(|t| t.is_none()));
+            let saving = self.design.saved_once
+                && self.library.loading
+                && !self.library.worker_done;
+            if loading || compare_pending || self.design.queue_running || saving {
+                ctx.request_repaint_after(std::time::Duration::from_millis(40));
+                return;
+            }
         }
         self.frame += 1;
         let mut max_frames = if self.options.frames == 0 {
@@ -15618,10 +16269,10 @@ impl GlazeApp {
             egui::Window::new("Design")
                 .title_bar(false)
                 .frame(primer::dialog_frame(ctx))
-                .default_pos(egui::pos2(280.0, 40.0))
-                .default_size(egui::vec2(880.0, 730.0))
+                .default_pos(egui::pos2(280.0, 36.0))
+                .default_size(egui::vec2(880.0, 710.0))
                 .min_width(720.0)
-                .max_height(760.0)
+                .max_height(740.0)
                 .vscroll(true)
                 .resizable(false)
                 .show(ctx, |ui| {

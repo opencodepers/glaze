@@ -346,3 +346,18 @@ A wgpu adapter (Vulkan, Metal or DX12) is needed for `preview3d` and `preview --
 | Six new Primer 1440x900 screenshots both themes (`settings-threads`, `batch-threads`, `queue-threads`) | Shipped in v3.0.0 | `assets/screenshots/`, `scripts/showcase-capture.sh`, `scripts/showcase-inventory.sh` |
 | `benchmarks/v300.json`: serial vs parallel at 2048/4096, incremental rerun after edit, peak RSS, SHA-256 equality | Shipped in v3.0.0 | `scripts/bench_v300.py`, `benchmarks/v300.json`, `docs/BENCHMARKS.md` |
 | Docs, regenerated NODES/MCP, release notes, annotated tag `v3.0.0`, GitHub Release with nine assets | Shipped in v3.0.0 | this repo; see [releases/v3.0.0.md](releases/v3.0.0.md) |
+
+## Shipped in v3.3.0
+
+| Capability | Status | Where |
+|---|---|---|
+| Declarative `glaze-recipe` v1 custom recipes with strict validation, catalog ranking, built-in export, two example recipes (`moss`, `terracotta`) | Shipped in v3.3.0 | `crates/glaze-core/src/recipe_spec.rs`, `recipes/`, `docs/RECIPES.md` |
+| CLI `glaze recipes list|validate|install|remove|export`; 39 top-level commands | Shipped in v3.3.0 | `crates/glaze-cli/src/main.rs`, `docs/CLI.md` |
+| MCP extended catalog plus `glaze_validate_design_recipe` and `glaze_install_design_recipe`; 90 tools | Shipped in v3.3.0 | `crates/glaze-mcp/src/lib.rs`, `docs/MCP.md` |
+| Two-material blends from one prompt through the real layer system with blend mask, deterministic and strictly validated; plain fallback when unblendable | Shipped in v3.3.0 | `crates/glaze-core/src/design.rs`, `docs/PROMPTS.md` |
+| Batch design `glaze design --file` with `design-report.json` (status, recipe, fallback, variants, wall time, SHA-256 hashes) | Shipped in v3.3.0 | `crates/glaze-core/src/design.rs`, `crates/glaze-cli/src/main.rs` |
+| Editor Design panel tabs Generate/Compare/Queue/Recipes, 1024 px lit compare previews, save-to-library with stars, queue row states/Stop/Open | Shipped in v3.3.0 | `crates/glaze-app/src/app.rs`, `crates/glaze-app/src/app/design_ui.rs` |
+| Core, CLI, MCP and UI tests for recipe validation/rejection, blends, batch reports/byte-identical output, library save and UI tabs | Shipped in v3.3.0 | `crates/glaze-core/tests/v330_features.rs`, `crates/glaze-cli/tests/v330_design.rs`, `crates/glaze-mcp/tests/v330_features.rs`, `crates/glaze-app/tests/ui_smoke.rs` |
+| Benchmarks `benchmarks/v330.json`: prompt and blend prompt to inserted graph, 20-prompt batch at default variants, byte-identical reruns | Shipped in v3.3.0 | `scripts/bench_v330.py`, `benchmarks/v330.json`, `docs/BENCHMARKS.md` |
+| New 1440x900 screenshots in both themes: `design-browser`, `design-compare`, `design-queue`, `design-saved` | Shipped in v3.3.0 | `assets/screenshots/`, `scripts/showcase-capture.sh`, `scripts/showcase-inventory.sh` |
+| Annotated tag `v3.3.0` and GitHub Release with nine checksum-verified assets | Shipped in v3.3.0 | this repository; see [releases/v3.3.0.md](releases/v3.3.0.md) |

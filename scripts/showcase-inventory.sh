@@ -33,3 +33,6 @@ set -euo pipefail
   for name in design-empty-dark design-empty-light design-loading-dark design-loading-light design-error-dark design-error-light design-done-dark design-done-light design-fallback-dark design-fallback-light design-inserted-dark design-inserted-light; do
     test -s "assets/screenshots/${name}.png"
   done
+  for name in design-browser-dark design-browser-light design-compare-dark design-compare-light design-queue-dark design-queue-light design-saved-dark design-saved-light; do
+    test -s "assets/screenshots/${name}.png"
+  done

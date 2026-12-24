@@ -40,7 +40,7 @@ pub const PROTOCOL_VERSION: &str = "2024-11-05";
 /// Server name reported in `initialize`.
 pub const SERVER_NAME: &str = "glaze";
 /// Number of tools exposed through `tools/list`.
-pub const TOOL_COUNT: usize = 88;
+pub const TOOL_COUNT: usize = 90;
 
 /// Run the stdio JSON-RPC loop until stdin closes.
 pub fn serve_stdio() -> std::io::Result<()> {
@@ -210,8 +210,23 @@ pub fn tool_definitions() -> Vec<Json> {
     );
     add(
         "glaze_list_design_recipes",
-        "List the built-in prompt-to-graph recipes, finish words, noise families and the local recipe engine note. This is a deterministic offline recipe library, not a language model.",
+        "List built-in and user-supplied prompt-to-graph recipes with source badges, finish words, noise families, skipped bad recipe files with reasons, and the local recipe engine note. This is a deterministic offline recipe library, not a language model.",
         schema(json!({}), &[]),
+    );
+    add(
+        "glaze_validate_design_recipe",
+        "Strictly validate one glaze-recipe v1 JSON recipe file. Checks unknown fields, built-in shadowing, unknown node types and ids, parameter ranges, cycles, dangling terminal nodes and bindings. Returns the id, name, keyword slots and template size when valid.",
+        schema(json!({
+            "path": {"type": "string", "description": "Path to a glaze-recipe v1 JSON file."}
+        }), &["path"]),
+    );
+    add(
+        "glaze_install_design_recipe",
+        "Validate one glaze-recipe v1 JSON file and install it into the active recipes folder (default recipes/ or GLAZE_RECIPES_DIR). Invalid recipes are rejected with the reason and nothing is written.",
+        schema(json!({
+            "path": {"type": "string", "description": "Path to a glaze-recipe v1 JSON file."},
+            "dir": {"type": "string", "description": "Optional recipe folder override; defaults to GLAZE_RECIPES_DIR or recipes/."}
+        }), &["path"]),
     );
     add(
         "glaze_design",
@@ -3838,18 +3853,45 @@ fn call_tool_inner(name: &str, args: &Json) -> Result<Json> {
                 "entry": meta
             }))
         }
-        "glaze_list_design_recipes" => Ok(json!({
-            "recipes": glaze_core::design::RECIPES.iter().map(|r| json!({
-                "id": r.id,
-                "name": r.name,
-                "summary": r.summary,
-                "keywords": r.keywords,
-                "example": r.example
-            })).collect::<Vec<_>>(),
-            "finishes": ["rusty", "wet", "worn", "polished", "painted", "fabric"],
-            "noise_families": glaze_core::design::NOISE_FAMILIES,
-            "engine_note": "Offline local recipe engine, not a language model. No network call and no API key."
-        })),
+        "glaze_list_design_recipes" => Ok(glaze_core::design::catalog_json()),
+        "glaze_validate_design_recipe" => {
+            let path = PathBuf::from(arg_str(args, "path")?);
+            let spec = glaze_core::recipe_spec::validate_recipe_file(&path)?;
+            Ok(json!({
+                "valid": true,
+                "path": path.display().to_string(),
+                "id": spec.id,
+                "name": spec.name,
+                "summary": spec.summary,
+                "example": if spec.example.trim().is_empty() {
+                    spec.keywords.material.first().cloned().unwrap_or_default()
+                } else {
+                    spec.example.clone()
+                },
+                "keywords": spec.keywords,
+                "base_scale": spec.base_scale,
+                "node_count": spec.template.nodes.len(),
+                "connection_count": spec.template.connections.len(),
+                "engine_note": "Offline local recipe engine, not a language model."
+            }))
+        }
+        "glaze_install_design_recipe" => {
+            let path = PathBuf::from(arg_str(args, "path")?);
+            let dir = match opt_str(args, "dir") {
+                Some(d) => PathBuf::from(d),
+                None => glaze_core::recipe_spec::recipes_dir(),
+            };
+            let (spec, installed) =
+                glaze_core::recipe_spec::install_recipe_file(&path, &dir)?;
+            Ok(json!({
+                "installed": true,
+                "id": spec.id,
+                "name": spec.name,
+                "path": installed.display().to_string(),
+                "recipes_dir": dir.display().to_string(),
+                "user_supplied": true
+            }))
+        }
         "glaze_design" => {
             let prompt = arg_str(args, "prompt")?;
             let variants = opt_u64(args, "variants")?.unwrap_or(3) as usize;

@@ -463,3 +463,11 @@ See [releases/v1.9.0.md](releases/v1.9.0.md), [EVALUATION.md](EVALUATION.md) and
 - **Editor:** `AppView::Design` (`--view design`), Design panel state with prompt, seed, variant count, worker
   thumbnails and empty/loading/error/done/fallback states; `AppOptions.design_prompt` and
   `AppOptions.design_state` support screenshots and smoke tests.
+
+## v3.3.0 API additions
+
+- **Recipes (`glaze_core`):** `RecipeSpec`, `KeywordSlots`, `TemplateNode`, `TemplateConnection`, `TemplateGraph`, `RecipeIssue`, `RecipeCatalog`, `BindingContext`, `parse_recipe_str`, `parse_recipe_value`, `validate_recipe`, `validate_recipe_file`, `load_recipe_catalog`, `load_custom_recipes`, `recipes_dir`, `install_recipe_file`, `remove_recipe`, `export_recipe_spec`, `build_spec_project`, `spec_json`, `RECIPE_FORMAT`, `RECIPE_VERSION`, `RECIPES_DIR`.
+- **Design (`glaze_core`):** `builtin_recipe_spec`, `catalog_json` (extended catalog), `BlendInfo` (new fields on `ParsedPrompt`: `user_supplied`, `blend`, `blend_note`), `run_design_batch`, `DesignBatchReport`, `BatchPromptReport`, `BatchVariantReport`, `BatchFileHash`, `save_variant_to_library` and `SavedDesignVariant` in `glaze_core::library`.
+- **CLI:** top-level `glaze recipes list|validate|install|remove|export` and `glaze design --file <prompts.txt> --out DIR [--variants N] [--render] [--json]` (39 top-level commands).
+- **MCP:** `glaze_list_design_recipes` now returns the full catalog with user-supplied recipes and skipped files; new `glaze_validate_design_recipe` and `glaze_install_design_recipe` (server tool count 90).
+- **Editor:** Design panel tabs Generate / Compare / Queue / Recipes, 1024 px lit compare previews, save-to-library with 0–5 stars and `--design-state browser|compare|queue|saved` automation states.

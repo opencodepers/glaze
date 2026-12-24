@@ -2,6 +2,31 @@
 
 All notable changes to Glaze are documented here. The format follows Keep a Changelog and the project uses semantic versioning. The release workflow publishes the section for the tagged version as the GitHub release body.
 
+## [3.3.0] - 2026-12-24
+
+Custom declarative recipes, two-material blends, batch design, a full-quality Design panel with Compare/Queue/Recipes tabs, and measured benchmarks on the named CPU-only VM.
+
+### Added
+
+- **Declarative recipes (`glaze-recipe` v1).** `recipes/*.json` specs with id, name, summary, `base_scale`, example, keyword slots (material, finish, scale, wear) and a template graph of real built-in nodes with `${seed}`, `${scale}`, `${wear}` and `${resolution}` parameter bindings. Built-ins export as valid specs under `<id>-template`. Strict validation rejects unknown fields, built-in id shadowing, unknown node ids/types/ports/params, bad ranges, cycles, unreachable/dangling nodes and terminal-node errors. Bad files are reported with file and reason and skipped; the engine never crashes. Two example recipes ship: `recipes/moss.json` and `recipes/terracotta.json`. See `docs/RECIPES.md`.
+- **Recipes CLI and MCP.** `glaze recipes list [--json] | validate <path> | install <path> | remove <id> | export <id> --out DIR` (39 top-level CLI commands). MCP `glaze_list_design_recipes` now returns the full catalog with user-supplied recipes and skipped files; new `glaze_validate_design_recipe` and `glaze_install_design_recipe` bring the server to 90 tools.
+- **Two-material blends from one prompt.** Prompts such as `rusty iron with brass rivets`, `wet slate with moss` and `worn leather with painted trim` build a layered project through the existing layer system: layer nodes prefixed `layer_`, `layer_material`, a noise-driven `levels` blend mask plus `blend_mask_noise`, and a normal layer entry. Deterministic, strictly validated and byte-identical on rerun. A blend request without a matching second material returns a plain `Cannot blend ...` note and uses the closest single recipe.
+- **Batch design.** `glaze design --file prompts.txt --out DIR [--variants N] [--render] [--json]` writes `pNN-<slug>/variant-N.glaze`, `design.json`, optional renders and `DIR/design-report.json` with status (`done`/`fallback`/`failed`), chosen recipe, fallback flag, blend details, user-supplied flag, variants, per-prompt wall seconds and SHA-256 hashes. Projects, manifests and renders are byte-identical on rerun.
+- **Design panel at full quality.** Tabs Generate / Compare / Queue / Recipes; Compare shows up to three variants as 1024 px lit previews; Queue shows queued/working/done/fallback/failed rows with Stop and Open; Recipes has search, built-in and user-supplied badges and skipped-file warnings; "Save variant to library" writes the project, thumbnail and optional 0-5 star rating into the material library. All states covered, keyboard reachable, fits 1440x900 and 1280x800, Primer tokens and Octicons only, light and dark. New `--design-state browser|compare|queue|saved` automation states.
+- **Benchmarks.** `scripts/bench_v330.py` writes `benchmarks/v330.json` on VM `nei3k2ikg0` (CPU only): prompt and blend prompt to inserted graph, a 20-prompt batch at the default variant count, and byte-identical reruns of every produced file. Results are summarised in `docs/BENCHMARKS.md`.
+- **Docs and screenshots.** New `docs/RECIPES.md`, revised `docs/PROMPTS.md`, regenerated `docs/NODES.md` and `docs/MCP.md`, updated `docs/CLI.md`, README, ROADMAP, PARITY (122 nodes, 39 CLI commands, 90 MCP tools, 12 built-in + 2 shipped user-supplied recipes), USER_GUIDE, DESIGN, API, DECISIONS, PROGRESS, BENCHMARKS, release notes and `scripts/check-docs.sh`. Eight new 1440x900 screenshots in both themes: `design-browser`, `design-compare`, `design-queue`, `design-saved`.
+
+### Tests
+
+- Core `v330_features`: example recipes valid, bad specs rejected, install/validate/remove and bad-file skipping, custom matching/graph determinism/render, three blend prompts with masked layers and determinism, plain blend fallback, all 12 built-in exports valid, library save with project/thumbnail/stars.
+- CLI `v330_design`: recipes list/validate/install/remove/export and skipped bad specs; blend projects with layers, mask and fallback note; batch report statuses, SHA-256 hashes and byte-identical reruns of projects, renders and manifests.
+- MCP `v330_features`: catalog counts, recipe validation rejection, install, and blended design output.
+- UI smoke: browser, compare (3 lit previews), queue (3 done, 1 fallback) and save-to-library with 4 stars in both themes at 1440x900.
+
+### Left out (open calls)
+
+- FBX export and import, native `.sbs`/`.sbsar`, GPU compute evaluation, Mona Sans bundle, code signing, website repositories and network/API-key dependencies.
+
 ## [3.2.0] - 2026-12-24
 
 Offline deterministic prompt-to-graph design across CLI, MCP and the editor Design panel, a true parity matrix rebuilt against v3.2.0, full-quality UI screenshots in both themes and measured benchmarks on the named CPU-only VM.

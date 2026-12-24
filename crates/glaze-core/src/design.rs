@@ -6,8 +6,9 @@
 //! back to a stated closest recipe and never produce an empty graph.
 
 use crate::error::{GlazeError, Result};
-use crate::graph::{Node, Project};
+use crate::graph::{Connection, Layer, Node, PortRef, Project};
 use crate::presets::load_preset;
+use crate::recipe_spec::{self, BindingContext, RecipeCatalog, RecipeSpec};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -139,7 +140,9 @@ pub const RECIPES: &[Recipe] = &[
         id: "wood",
         name: "Wood",
         summary: "Grain-lined timber with warm brown tone variation.",
-        keywords: &["wood", "timber", "plank", "planks", "oak", "log", "lumber", "floor", "floorboards"],
+        keywords: &[
+            "wood", "timber", "plank", "planks", "oak", "log", "lumber", "floor", "floorboards", "trim",
+        ],
         palette: "0:#1a120c;0.25:#3b2718;0.5:#6a4528;0.72:#9a6a42;1:#d7b086",
         paint: "0:#173c36;0.45:#2e6b5f;0.8:#58a08f;1:#a9d6ca",
         metallic: 0.0,
@@ -277,6 +280,33 @@ pub struct ParsedPrompt {
     pub wear: f64,
     /// Words the parser did not use as a noun, finish, scale or wear term.
     pub ignored_terms: Vec<String>,
+    /// True when the selected recipe comes from the user recipe folder.
+    #[serde(default)]
+    pub user_supplied: bool,
+    /// Blend selection when the prompt names two different materials.
+    #[serde(default)]
+    pub blend: Option<BlendInfo>,
+    /// Plain note when a blend was requested but could not be built.
+    #[serde(default)]
+    pub blend_note: Option<String>,
+}
+
+/// A two-material blend chosen from one prompt.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BlendInfo {
+    /// Base material recipe id.
+    pub base_recipe_id: String,
+    /// Base material display name.
+    pub base_recipe_name: String,
+    /// Layer material recipe id.
+    pub layer_recipe_id: String,
+    /// Layer material display name.
+    pub layer_recipe_name: String,
+    /// Layer material keyword that matched in the prompt.
+    pub layer_keyword: String,
+    /// True when the layer recipe comes from the user recipe folder.
+    #[serde(default)]
+    pub layer_user_supplied: bool,
 }
 
 /// One generated variant: a complete editable project plus metadata.
@@ -466,6 +496,11 @@ fn fallback_recipe(tokens: &[String], finishes: &[Finish]) -> &'static Recipe {
 
 /// Parse a prompt into recipe, finishes, scale and wear. Empty prompts are a
 /// usage error; unknown prompts fall back to a stated closest recipe.
+///
+/// Material keywords from built-in recipes and valid user recipe specs rank
+/// together by longest keyword phrase. A prompt that names two different
+/// materials selects a blended material stack; if a blend word is present but no
+/// second material matches, the prompt says so and uses the single recipe.
 pub fn parse_prompt(text: &str) -> Result<ParsedPrompt> {
     let raw = text.trim().to_string();
     if raw.is_empty() {
@@ -479,44 +514,132 @@ pub fn parse_prompt(text: &str) -> Result<ParsedPrompt> {
             "prompt has no words; try a material description such as \"wet slate roof\"",
         ));
     }
+    let catalog = recipe_spec::load_custom_recipes();
 
-    // Match the longest noun keyword phrase first.
-    let mut noun_match: Option<(usize, &'static Recipe, String)> = None;
+    #[derive(Clone)]
+    struct Matcher {
+        id: String,
+        name: String,
+        user: bool,
+        keyword: String,
+    }
+    let mut matchers: Vec<Matcher> = Vec::new();
     for r in RECIPES {
         for k in r.keywords {
-            if let Some((start, end)) = contains_phrase(&tokens, k) {
-                let len = end - start;
-                if noun_match.as_ref().map(|m| len > m.0).unwrap_or(true) {
-                    noun_match = Some((len, r, (*k).to_string()));
-                }
-            }
+            matchers.push(Matcher {
+                id: r.id.to_string(),
+                name: r.name.to_string(),
+                user: false,
+                keyword: (*k).to_string(),
+            });
+        }
+    }
+    for spec in &catalog.recipes {
+        for k in &spec.keywords.material {
+            matchers.push(Matcher {
+                id: spec.id.clone(),
+                name: spec.name.clone(),
+                user: true,
+                keyword: k.clone(),
+            });
+        }
+    }
+    #[derive(Clone)]
+    struct Found {
+        start: usize,
+        end: usize,
+        id: String,
+        name: String,
+        user: bool,
+        keyword: String,
+    }
+    let mut found: Vec<Found> = Vec::new();
+    for m in &matchers {
+        if let Some((start, end)) = contains_phrase(&tokens, &m.keyword) {
+            found.push(Found {
+                start,
+                end,
+                id: m.id.clone(),
+                name: m.name.clone(),
+                user: m.user,
+                keyword: m.keyword.clone(),
+            });
+        }
+    }
+    // Longest keyword wins at the same start; built-ins win exact ties.
+    found.sort_by(|a, b| {
+        a.start
+            .cmp(&b.start)
+            .then_with(|| b.end.cmp(&a.end))
+            .then_with(|| a.user.cmp(&b.user))
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    let mut selected: Vec<Found> = Vec::new();
+    for f in found {
+        if selected
+            .iter()
+            .any(|s| f.start < s.end && s.start < f.end)
+        {
+            continue;
+        }
+        selected.push(f);
+    }
+    let mut groups: Vec<Found> = Vec::new();
+    for f in &selected {
+        if !groups.iter().any(|g| g.id == f.id) {
+            groups.push(f.clone());
+        }
+    }
+    // Detect a blend request even when only one material matches.
+    let blend_requested = tokens
+        .iter()
+        .any(|t| matches!(t.as_str(), "with" | "and" | "plus" | "over" | "onto" | "blend" | "mixed"))
+        || raw.contains(" + ");
+
+    let mut used = vec![false; tokens.len()];
+    for f in &selected {
+        for u in used.iter_mut().take(f.end).skip(f.start) {
+            *u = true;
         }
     }
 
-    let mut used = vec![false; tokens.len()];
+    // Custom slot keywords from valid user recipes.
+    let mut custom_finish: std::collections::BTreeMap<String, Finish> =
+        std::collections::BTreeMap::new();
+    let mut custom_scale: std::collections::BTreeMap<String, f32> =
+        std::collections::BTreeMap::new();
+    let mut custom_wear: std::collections::BTreeMap<String, f32> =
+        std::collections::BTreeMap::new();
+    for spec in &catalog.recipes {
+        for (word, target) in &spec.keywords.finish {
+            let finish = match target.as_str() {
+                "rusty" => Finish::Rusty,
+                "wet" => Finish::Wet,
+                "worn" => Finish::Worn,
+                "polished" => Finish::Polished,
+                "painted" => Finish::Painted,
+                "fabric" => Finish::Fabric,
+                _ => continue,
+            };
+            custom_finish.entry(word.clone()).or_insert(finish);
+        }
+        for (word, mult) in &spec.keywords.scale {
+            custom_scale.entry(word.clone()).or_insert(*mult);
+        }
+        for (word, intensity) in &spec.keywords.wear {
+            custom_wear.entry(word.clone()).or_insert(*intensity);
+        }
+    }
+
     let mut finishes: Vec<Finish> = Vec::new();
     let mut scale = 1.0f32;
     let mut intensity = 1.0f32;
     let mut ignored = Vec::new();
 
-    // Mark noun tokens as used.
-    if let Some((_, r, keyword)) = &noun_match {
-        for k in r.keywords {
-            if let Some((s, e)) = contains_phrase(&tokens, k) {
-                if k == keyword {
-                    for u in used.iter_mut().take(e).skip(s) {
-                        *u = true;
-                    }
-                    break;
-                }
-            }
-        }
-    }
-
     // Finish words are recognised even when the same token also named the noun
     // (for example "fabric" or "weathered brick wall").
     for (idx, token) in tokens.iter().enumerate() {
-        if let Some(f) = finish_for_word(token) {
+        if let Some(f) = finish_for_word(token).or_else(|| custom_finish.get(token).copied()) {
             if !finishes.contains(&f) {
                 finishes.push(f);
             }
@@ -528,6 +651,18 @@ pub fn parse_prompt(text: &str) -> Result<ParsedPrompt> {
     while i < tokens.len() {
         let w = tokens[i].as_str();
         if used[i] {
+            i += 1;
+            continue;
+        }
+        if let Some(mult) = custom_scale.get(w) {
+            scale = *mult;
+            used[i] = true;
+            i += 1;
+            continue;
+        }
+        if let Some(value) = custom_wear.get(w) {
+            intensity = *value;
+            used[i] = true;
             i += 1;
             continue;
         }
@@ -557,29 +692,83 @@ pub fn parse_prompt(text: &str) -> Result<ParsedPrompt> {
         i += 1;
     }
 
-    // Noun fallback with a stated closest match; never a blank graph.
-    let (selected, matched, subject, fallback) = match noun_match {
-        Some((_, r, keyword)) => (r, true, Some(keyword), None),
+    let mut blend: Option<BlendInfo> = None;
+    let (selected_recipe, matched, subject, fallback, user_supplied, blend_note) = match groups.first() {
+        Some(base) => {
+            let mut note: Option<String> = None;
+            if let Some(layer) = groups.get(1) {
+                blend = Some(BlendInfo {
+                    base_recipe_id: base.id.clone(),
+                    base_recipe_name: base.name.clone(),
+                    layer_recipe_id: layer.id.clone(),
+                    layer_recipe_name: layer.name.clone(),
+                    layer_keyword: layer.keyword.clone(),
+                    layer_user_supplied: layer.user,
+                });
+            } else if blend_requested {
+                note = Some(format!(
+                    "Cannot blend \"{raw}\": no second material recipe matched. Using the closest single recipe {} ({}).",
+                    base.name, base.id
+                ));
+            }
+            (
+                (base.id.clone(), base.name.clone(), base.user, base.keyword.clone()),
+                true,
+                Some(if let Some(layer) = groups.get(1) {
+                    format!("{} + {}", base.keyword, layer.keyword)
+                } else {
+                    base.keyword.clone()
+                }),
+                None,
+                base.user,
+                note,
+            )
+        }
         None => {
             let r = fallback_recipe(&tokens, &finishes);
-            let note = format!(
-                "No built-in recipe matched \"{raw}\". Closest match: {} ({}). The local recipe engine uses keyword similarity, not a language model.",
+            let mut note = format!(
+                "No recipe matched \"{raw}\". Closest match: {} ({}). The local recipe engine uses keyword similarity, not a language model.",
                 r.name, r.id
             );
-            (r, false, None, Some(note))
+            let mut blend_text: Option<String> = None;
+            if blend_requested {
+                let text = format!(
+                    "Cannot blend \"{raw}\": no material recipe matched. Using the closest single recipe {} ({}).",
+                    r.name, r.id
+                );
+                blend_text = Some(text.clone());
+                note.push(' ');
+                note.push_str(&text);
+            }
+            (
+                (r.id.to_string(), r.name.to_string(), false, String::new()),
+                false,
+                None,
+                Some(note),
+                false,
+                blend_text,
+            )
         }
     };
+    let (recipe_id, recipe_name, _base_matched_kind, base_keyword) = selected_recipe;
 
     for (idx, t) in tokens.iter().enumerate() {
         if !used[idx] {
             ignored.push(t.clone());
         }
     }
-    // Finish tokens were marked used; ignored terms are only unrecognised words.
-    if let Some(subject) = &subject {
-        // Remove the subject keyword tokens from ignored if the noun matched.
-        let words: Vec<&str> = subject.split_whitespace().collect();
+    if !base_keyword.is_empty() {
+        let words: Vec<&str> = base_keyword.split_whitespace().collect();
         ignored.retain(|t| !words.contains(&t.as_str()));
+    }
+    // Remove custom keyword words that matched from ignored.
+    if let Some(subject) = &subject {
+        for part in subject.split('+') {
+            for w in part.split_whitespace() {
+                let wl = w.to_ascii_lowercase();
+                ignored.retain(|t| t != &wl);
+            }
+        }
     }
 
     let mut wear = 0.25f32;
@@ -598,20 +787,26 @@ pub fn parse_prompt(text: &str) -> Result<ParsedPrompt> {
     }
     if !any_finish {
         wear = 0.25;
+        if !custom_wear.is_empty() {
+            wear *= intensity;
+        }
     }
     wear = (wear * intensity).clamp(0.02, 1.0);
 
     Ok(ParsedPrompt {
         raw,
         subject,
-        recipe_id: selected.id.to_string(),
-        recipe_name: selected.name.to_string(),
+        recipe_id,
+        recipe_name,
         matched,
         fallback,
         finishes: finishes.iter().map(|f| f.as_str().to_string()).collect(),
         scale,
         wear: ((wear * 1000.0).round() / 1000.0) as f64,
         ignored_terms: ignored,
+        user_supplied,
+        blend,
+        blend_note,
     })
 }
 
@@ -685,7 +880,7 @@ fn noise_node(id: &str, family: &str, scale: f32, seed: u64, contrast: f32) -> N
 fn waves_node(id: &str, angle: f32, frequency: f32, seed: u64) -> Node {
     Node::new(id, "wave")
         .with_param("angle", angle)
-        .with_param("frequency", (frequency.round() as i64).max(1))
+        .with_param("frequency", (frequency.round() as i64).clamp(1, 32))
         .with_param("phase", 0.0)
         .with_param("seed", seed)
         .with_param("warp", 0.25)
@@ -1236,6 +1431,183 @@ fn build_project(
     b.project
 }
 
+fn title_prompt(raw: &str) -> String {
+    raw.split_whitespace()
+        .map(|w| {
+            let mut chars = w.chars();
+            match chars.next() {
+                Some(c) => c.to_uppercase().collect::<String>() + chars.as_str(),
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn build_for_recipe(
+    parsed: &ParsedPrompt,
+    catalog: &RecipeCatalog,
+    recipe_id: &str,
+    variant_index: usize,
+    variant_seed: u64,
+    family: &str,
+    wear: f32,
+    resolution: u32,
+) -> Result<Project> {
+    if let Some(base_recipe) = recipe(recipe_id) {
+        return Ok(build_project(
+            parsed,
+            base_recipe,
+            variant_index,
+            3,
+            variant_seed,
+            family,
+            wear,
+            resolution,
+        ));
+    }
+    let spec = catalog
+        .recipes
+        .iter()
+        .find(|s| s.id == recipe_id)
+        .ok_or_else(|| GlazeError::not_found(format!("recipe '{recipe_id}' does not exist")))?;
+    let title = title_prompt(&parsed.raw);
+    let name = format!("{} - Variant {} ({})", title, variant_index + 1, family);
+    let description = format!(
+        "Prompt: \"{}\"\nRecipe: {} ({}) [user-supplied recipe spec, glaze-recipe v1]. Noise family: {}. Variant seed: {}. Wear: {:.2}. Scale: {:.2}.\nBuilt offline by the Glaze local recipe engine (not a language model).",
+        parsed.raw,
+        spec.name,
+        spec.id,
+        family,
+        variant_seed,
+        wear,
+        parsed.scale
+    );
+    let ctx = BindingContext {
+        seed: variant_seed,
+        scale: spec.base_scale * parsed.scale,
+        wear,
+        resolution,
+    };
+    recipe_spec::build_spec_project(spec, &name, &ctx, &description)
+}
+
+fn build_blended_project(
+    parsed: &ParsedPrompt,
+    catalog: &RecipeCatalog,
+    blend: &BlendInfo,
+    variant_index: usize,
+    variant_seed: u64,
+    family: &str,
+    wear: f32,
+    resolution: u32,
+) -> Result<Project> {
+    let mut base = build_for_recipe(
+        parsed,
+        catalog,
+        &blend.base_recipe_id,
+        variant_index,
+        variant_seed,
+        family,
+        wear,
+        resolution,
+    )?;
+    let layer = build_for_recipe(
+        parsed,
+        catalog,
+        &blend.layer_recipe_id,
+        variant_index,
+        variant_seed.wrapping_add(7001),
+        family,
+        wear,
+        resolution,
+    )?;
+    let base_scale = recipe(&blend.base_recipe_id)
+        .map(|r| r.base_scale)
+        .or_else(|| {
+            catalog
+                .recipes
+                .iter()
+                .find(|s| s.id == blend.base_recipe_id)
+                .map(|s| s.base_scale)
+        })
+        .unwrap_or(6.0);
+    for mut n in layer.nodes {
+        n.id = format!("layer_{}", n.id);
+        n.position = None;
+        base.nodes.push(n);
+    }
+    for c in &layer.connections {
+        base.connections.push(Connection::new(
+            format!("layer_{}", c.from_node),
+            &c.from_port,
+            format!("layer_{}", c.to_node),
+            &c.to_port,
+        ));
+    }
+    // A real per-pixel blend mask: noise field shaped by wear, wired into the
+    // layer stack mask (same system as hand-authored layers).
+    base.nodes.push(noise_node(
+        "blend_mask_noise",
+        family,
+        base_scale * parsed.scale * 1.6,
+        variant_seed.wrapping_add(131),
+        1.45,
+    ));
+    let threshold = (0.56 - 0.30 * wear).clamp(0.18, 0.72);
+    base.nodes.push(
+        Node::new("blend_mask", "levels")
+            .with_param("in_low", threshold)
+            .with_param("in_high", (threshold + 0.18).min(0.97))
+            .with_param("gamma", 1.1)
+            .with_param("out_low", 0.0)
+            .with_param("out_high", 1.0),
+    );
+    base.connections.push(Connection::new(
+        "blend_mask_noise",
+        "out",
+        "blend_mask",
+        "in",
+    ));
+    base.layers.push(Layer {
+        id: format!("blend_{}", blend.layer_recipe_id),
+        name: format!("{} accents", blend.layer_recipe_name),
+        material: "layer_material".to_string(),
+        mode: "normal".to_string(),
+        opacity: 0.88,
+        muted: false,
+        solo: false,
+        mask: Some(PortRef::new("blend_mask", "out")),
+    });
+    for (idx, node) in base.nodes.iter_mut().enumerate() {
+        let col = (idx / 8) as f32;
+        let row = (idx % 8) as f32;
+        node.position = Some([40.0 + col * 250.0, 40.0 + row * 120.0]);
+    }
+    let blend_line = format!(
+        "Blend: {} ({}) base with {} ({}) layer over a real per-pixel gray mask (layer 'blend_{}', normal mode, opacity 0.88). Mask noise family: {}. Base seed: {}. Layer seed: {}.",
+        blend.base_recipe_name,
+        blend.base_recipe_id,
+        blend.layer_recipe_name,
+        blend.layer_recipe_id,
+        blend.layer_recipe_id,
+        family,
+        variant_seed,
+        variant_seed.wrapping_add(7001)
+    );
+    if base.description.is_empty() {
+        base.description = blend_line;
+    } else {
+        base.description.push('\n');
+        base.description.push_str(&blend_line);
+    }
+    if let Some(note) = &parsed.blend_note {
+        base.description.push_str("\nNote: ");
+        base.description.push_str(note);
+    }
+    Ok(base)
+}
+
 fn variant_wear(base: f32, index: usize, count: usize) -> f64 {
     if count <= 1 {
         return base.clamp(0.02, 1.0) as f64;
@@ -1253,31 +1625,58 @@ fn derive_seed(base: u64, index: usize) -> u64 {
 ///
 /// Results are fully deterministic: the same prompt, seed and variant count
 /// produce byte-identical projects. Every variant validates strictly and is
-/// designed to render.
+/// designed to render. User recipe specs from `recipes/` rank with built-ins.
+/// Two-material prompts build a layered blend with a real mask; a blend that
+/// cannot be built falls back to the closest single recipe with a plain note.
 pub fn design(text: &str, seed: u64, variants: usize) -> Result<DesignResult> {
     if variants == 0 || variants > 8 {
-        return Err(GlazeError::usage(
-            "variants must be between 1 and 8",
-        ));
+        return Err(GlazeError::usage("variants must be between 1 and 8"));
     }
     let parsed = parse_prompt(text)?;
-    let base_recipe = recipe(&parsed.recipe_id)
-        .ok_or_else(|| GlazeError::not_found(format!("recipe '{}' missing", parsed.recipe_id)))?;
+    let catalog = recipe_spec::load_custom_recipes();
+    if recipe(&parsed.recipe_id).is_none()
+        && !catalog.recipes.iter().any(|s| s.id == parsed.recipe_id)
+    {
+        return Err(GlazeError::not_found(format!(
+            "recipe '{}' missing",
+            parsed.recipe_id
+        )));
+    }
     let mut out = Vec::with_capacity(variants);
     for i in 0..variants {
         let family = NOISE_FAMILIES[i % NOISE_FAMILIES.len()];
         let vseed = derive_seed(seed, i);
         let wear = variant_wear(parsed.wear as f32, i, variants);
-        let project = build_project(
-            &parsed, base_recipe, i, variants, vseed, family, wear as f32, 1024,
-        );
-        project
-            .validate_strict()
-            .map_err(|e| GlazeError::validation(format!(
+        let project = if let Some(blend) = &parsed.blend {
+            build_blended_project(
+                &parsed,
+                &catalog,
+                blend,
+                i,
+                vseed,
+                family,
+                wear as f32,
+                1024,
+            )?
+        } else {
+            build_for_recipe(
+                &parsed,
+                &catalog,
+                &parsed.recipe_id,
+                i,
+                vseed,
+                family,
+                wear as f32,
+                1024,
+            )?
+        };
+        project.validate_strict().map_err(|e| {
+            GlazeError::validation(format!(
                 "generated variant {} failed validation: {}",
                 i + 1,
                 e.one_line()
-            )))?;
+            ))
+        })?;
         out.push(DesignVariant {
             index: i,
             number: i + 1,
@@ -1292,7 +1691,8 @@ pub fn design(text: &str, seed: u64, variants: usize) -> Result<DesignResult> {
         parsed,
         seed,
         variants: out,
-        engine_note: "Offline local recipe engine, not a language model. No network call and no API key.".to_string(),
+        engine_note: "Offline local recipe engine, not a language model. No network call and no API key."
+            .to_string(),
     })
 }
 
@@ -1306,18 +1706,181 @@ pub fn design_variant(text: &str, seed: u64, index: usize) -> Result<DesignVaria
         .ok_or_else(|| GlazeError::not_found(format!("variant {index} does not exist")))
 }
 
-/// Static recipe list for docs, UI hints and MCP discovery.
+/// Recipe list for docs, UI hints and MCP discovery: 12 built-ins plus valid
+/// user-supplied recipes from the active `recipes/` folder.
 pub fn recipe_json() -> serde_json::Value {
-    json!(RECIPES
+    let catalog = recipe_spec::load_custom_recipes();
+    let mut entries: Vec<serde_json::Value> = RECIPES
         .iter()
-        .map(|r| json!({
-            "id": r.id,
-            "name": r.name,
-            "summary": r.summary,
-            "keywords": r.keywords,
-            "example": r.example
-        }))
-        .collect::<Vec<_>>())
+        .map(|r| {
+            json!({
+                "id": r.id,
+                "name": r.name,
+                "summary": r.summary,
+                "source": "builtin",
+                "user_supplied": false,
+                "keywords": {
+                    "material": r.keywords,
+                    "finish": {},
+                    "scale": {},
+                    "wear": {}
+                },
+                "example": r.example
+            })
+        })
+        .collect();
+    for spec in &catalog.recipes {
+        entries.push(recipe_spec::spec_json(spec));
+    }
+    json!(entries)
+}
+
+/// Full catalog response including skipped recipe files and their reasons.
+pub fn catalog_json() -> serde_json::Value {
+    let catalog = recipe_spec::load_custom_recipes();
+    let recipes = recipe_json();
+    json!({
+        "recipes": recipes,
+        "builtin_count": RECIPES.len(),
+        "user_supplied_count": catalog.recipes.len(),
+        "skipped": catalog.skipped,
+        "finishes": ["rusty", "wet", "worn", "polished", "painted", "fabric"],
+        "noise_families": NOISE_FAMILIES,
+        "engine_note": "Offline local recipe engine, not a language model. No network call and no API key."
+    })
+}
+
+/// Export a built-in recipe as a valid `glaze-recipe` v1 spec. The exported id
+/// is `<builtin>-template` so it never shadows the built-in when installed.
+pub fn builtin_recipe_spec(id: &str) -> Result<RecipeSpec> {
+    let r = recipe(id)
+        .ok_or_else(|| GlazeError::not_found(format!("built-in recipe '{id}' does not exist")))?;
+    let parsed = ParsedPrompt {
+        raw: r.example.to_string(),
+        subject: Some(r.keywords[0].to_string()),
+        recipe_id: r.id.to_string(),
+        recipe_name: r.name.to_string(),
+        matched: true,
+        fallback: None,
+        finishes: vec![],
+        scale: 1.0,
+        wear: 0.25,
+        ignored_terms: vec![],
+        user_supplied: false,
+        blend: None,
+        blend_note: None,
+    };
+    let mut project = build_project(&parsed, r, 0, 1, 1, "fbm", 0.25, 512);
+    let mut nodes = Vec::new();
+    for node in project.nodes.drain(..) {
+        nodes.push(recipe_spec::TemplateNode {
+            id: node.id,
+            node_type: node.node_type,
+            params: node.params.into_iter().collect(),
+        });
+    }
+    let connections = project
+        .connections
+        .iter()
+        .map(|c| recipe_spec::TemplateConnection {
+            from: c.from_node.clone(),
+            from_port: c.from_port.clone(),
+            to: c.to_node.clone(),
+            to_port: c.to_port.clone(),
+        })
+        .collect::<Vec<_>>();
+    let material_keywords = r
+        .keywords
+        .iter()
+        .take(4)
+        .map(|k| k.to_string())
+        .collect::<Vec<_>>();
+    let spec = RecipeSpec {
+        format: recipe_spec::RECIPE_FORMAT.to_string(),
+        version: recipe_spec::RECIPE_VERSION,
+        id: format!("{}-template", r.id),
+        name: format!("{} (template)", r.name),
+        summary: format!(
+            "Exported template graph for the built-in recipe {} ({}).",
+            r.name, r.id
+        ),
+        base_scale: r.base_scale,
+        example: r.example.to_string(),
+        keywords: recipe_spec::KeywordSlots {
+            material: material_keywords,
+            finish: Default::default(),
+            scale: Default::default(),
+            wear: Default::default(),
+        },
+        template: recipe_spec::TemplateGraph {
+            nodes,
+            connections,
+        },
+    };
+    recipe_spec::validate_recipe(&spec)?;
+    Ok(spec)
+}
+
+/// Save one design variant into the material library: write the project file,
+/// scan it into the library index, render its cached thumbnail and apply an
+/// optional star rating (0 = unrated).
+pub fn save_variant_to_library(
+    project: &Project,
+    library_dir: &std::path::Path,
+    stars: u8,
+) -> Result<crate::library::SavedDesignVariant> {
+    if stars > 5 {
+        return Err(GlazeError::usage(format!(
+            "stars must be 0..=5, got {stars}"
+        )));
+    }
+    project.validate_strict()?;
+    let saved_dir = library_dir.join("saved");
+    std::fs::create_dir_all(&saved_dir).map_err(|e| {
+        GlazeError::io(format!(
+            "cannot create library folder '{}': {e}",
+            saved_dir.display()
+        ))
+    })?;
+    let base = project.name.trim().to_ascii_lowercase();
+    let mut slug = String::new();
+    let mut last_dash = false;
+    for c in base.chars() {
+        if c.is_ascii_alphanumeric() {
+            slug.push(c);
+            last_dash = false;
+        } else if !last_dash && !slug.is_empty() {
+            slug.push('-');
+            last_dash = true;
+        }
+    }
+    let slug = slug.trim_matches('-').to_string();
+    let slug = if slug.is_empty() {
+        "design-variant".to_string()
+    } else {
+        slug.chars().take(48).collect::<String>()
+    };
+    let path = saved_dir.join(format!("{slug}.glaze"));
+    crate::graph::save_project(&path, project)?;
+    let index = crate::library::scan_library(library_dir, library_dir)?;
+    let entry = index
+        .entries
+        .iter()
+        .find(|e| e.file.as_deref() == Some(path.to_string_lossy().as_ref()))
+        .cloned()
+        .ok_or_else(|| GlazeError::io("saved variant did not appear in the library index"))?;
+    crate::library::refresh_thumbnails(library_dir, &index, crate::library::DEFAULT_THUMB_SIZE)?;
+    if stars > 0 {
+        crate::library::rate_entry(library_dir, &entry.id, Some(stars), None)?;
+    }
+    let thumb = crate::library::thumbnail_path(library_dir, &entry);
+    Ok(crate::library::SavedDesignVariant {
+        entry_id: entry.id,
+        path: path.display().to_string(),
+        thumbnail_path: thumb.display().to_string(),
+        stars,
+        library_dir: library_dir.display().to_string(),
+    })
 }
 
 /// Preset-backed fallback project for prompts that parse to an unknown term.
@@ -1325,6 +1888,302 @@ pub fn recipe_json() -> serde_json::Value {
 /// normal prompt processing always returns a generated recipe graph instead.
 pub fn closest_starter() -> Project {
     load_preset("cast_iron").unwrap_or_else(|| crate::presets::starter_project("Design", 512))
+}
+
+/// One hashed output file in a batch report.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BatchFileHash {
+    /// Path relative to the batch output folder.
+    pub file: String,
+    /// SHA-256 hex digest of the file bytes.
+    pub sha256: String,
+}
+
+/// Per-variant entry in a batch report.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BatchVariantReport {
+    pub number: usize,
+    pub file: String,
+    pub sha256: String,
+    pub node_count: usize,
+    pub connection_count: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub render_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub render_hashes: Vec<BatchFileHash>,
+}
+
+/// Per-prompt entry in a batch design report.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BatchPromptReport {
+    pub index: usize,
+    pub prompt: String,
+    pub folder: String,
+    /// `done`, `fallback` or `failed`.
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recipe_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recipe_name: Option<String>,
+    #[serde(default)]
+    pub user_supplied: bool,
+    pub fallback: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback_note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blend: Option<BlendInfo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(default)]
+    pub variants: Vec<BatchVariantReport>,
+    #[serde(default)]
+    pub hashes: Vec<BatchFileHash>,
+    pub wall_seconds: f64,
+}
+
+/// Complete report written to `design-report.json` by a batch design run.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DesignBatchReport {
+    pub prompts: usize,
+    pub variants: usize,
+    pub seed: u64,
+    pub out: String,
+    pub rendered: bool,
+    pub render_size: Option<usize>,
+    pub engine: String,
+    pub entries: Vec<BatchPromptReport>,
+    pub total_wall_seconds: f64,
+}
+
+fn round_secs(d: std::time::Duration) -> f64 {
+    (d.as_secs_f64() * 1000.0).round() / 1000.0
+}
+
+fn hash_file(path: &std::path::Path) -> Result<String> {
+    crate::image_cache::sha256_file_hex(path)
+}
+
+/// Run prompt-to-graph for a list of prompts and write one folder per prompt
+/// plus `design-report.json`. Empty lines and `#` comment lines are skipped.
+/// Every prompt gets `variant-N.glaze`, `design.json` and optional CPU renders.
+pub fn run_design_batch(
+    prompts: &[String],
+    out_dir: &std::path::Path,
+    seed: u64,
+    variants: usize,
+    render: bool,
+    render_size: Option<usize>,
+) -> Result<DesignBatchReport> {
+    if variants == 0 || variants > 8 {
+        return Err(GlazeError::usage("variants must be between 1 and 8"));
+    }
+    if let Some(size) = render_size {
+        if !(64..=4096).contains(&size) {
+            return Err(GlazeError::usage("--size must be between 64 and 4096"));
+        }
+    }
+    let cleaned: Vec<String> = prompts
+        .iter()
+        .map(|p| p.trim().to_string())
+        .filter(|p| !p.is_empty() && !p.starts_with('#'))
+        .collect();
+    if cleaned.is_empty() {
+        return Err(GlazeError::usage(
+            "prompt file has no prompts; add one material prompt per line",
+        ));
+    }
+    std::fs::create_dir_all(out_dir).map_err(|e| {
+        GlazeError::io(format!(
+            "cannot create output folder '{}': {e}",
+            out_dir.display()
+        ))
+    })?;
+    let total_start = std::time::Instant::now();
+    let mut entries = Vec::with_capacity(cleaned.len());
+    for (idx, prompt) in cleaned.iter().enumerate() {
+        let started = std::time::Instant::now();
+        let folder_name = format!("p{:02}-{}", idx + 1, design_slug_for_batch(prompt));
+        let folder = out_dir.join(&folder_name);
+        let mut hashes: Vec<BatchFileHash> = Vec::new();
+        let mut variant_reports: Vec<BatchVariantReport> = Vec::new();
+        let result = design(prompt, seed, variants);
+        match result {
+            Ok(result) => {
+                std::fs::create_dir_all(&folder).map_err(|e| {
+                    GlazeError::io(format!(
+                        "cannot create output folder '{}': {e}",
+                        folder.display()
+                    ))
+                })?;
+                let mut variant_files = Vec::new();
+                let mut renders = Vec::new();
+                for (i, variant) in result.variants.iter().enumerate() {
+                    let file = variant_file_name(i + 1);
+                    let path = folder.join(&file);
+                    crate::graph::save_project(&path, &variant.project)?;
+                    let sha256 = hash_file(&path)?;
+                    hashes.push(BatchFileHash {
+                        file: format!("{folder_name}/{file}"),
+                        sha256: sha256.clone(),
+                    });
+                    variant_files.push(file.clone());
+                    let mut render_dir_rel = None;
+                    let mut render_hashes = Vec::new();
+                    if render {
+                        let size = render_size.unwrap_or(variant.project.resolution as usize);
+                        let ev = crate::eval::evaluate_auto(&variant.project, Some(size))?;
+                        let render_dir = folder.join(format!("variant-{}", i + 1));
+                        let manifest = crate::export::export_map_set(
+                            &ev.material,
+                            &variant.project.name,
+                            variant.project.seed,
+                            &render_dir,
+                            8,
+                            crate::export::NormalConvention::OpenGl,
+                        )?;
+                        let mut maps: Vec<String> = manifest
+                            .files
+                            .iter()
+                            .map(|m| m.file.clone())
+                            .collect();
+                        if !manifest.preview_tiled.is_empty() {
+                            maps.push(manifest.preview_tiled.clone());
+                        }
+                        for map in &maps {
+                            let p = render_dir.join(map);
+                            let h = hash_file(&p)?;
+                            let rel = format!("{folder_name}/variant-{}/{}", i + 1, map);
+                            render_hashes.push(BatchFileHash {
+                                file: rel.clone(),
+                                sha256: h.clone(),
+                            });
+                            hashes.push(BatchFileHash {
+                                file: rel,
+                                sha256: h,
+                            });
+                        }
+                        render_dir_rel = Some(format!("{folder_name}/variant-{}", i + 1));
+                        renders.push(json!({
+                            "variant": variant.number,
+                            "dir": format!("variant-{}", i + 1),
+                            "size": ev.resolution,
+                            "device": "cpu",
+                            "maps": manifest.files.iter().map(|m| m.file.clone()).collect::<Vec<_>>(),
+                            "preview_tiled": manifest.preview_tiled
+                        }));
+                    }
+                    variant_reports.push(BatchVariantReport {
+                        number: variant.number,
+                        file: format!("{folder_name}/{file}"),
+                        sha256,
+                        node_count: variant.project.nodes.len(),
+                        connection_count: variant.project.connections.len(),
+                        render_dir: render_dir_rel,
+                        render_hashes,
+                    });
+                }
+                let mut manifest = serde_json::to_value(result.summary()).unwrap();
+                manifest["prompt"] = json!(result.parsed.raw);
+                manifest["engine"] = json!("offline local recipe engine (not a language model)");
+                manifest["out"] = json!(folder_name);
+                manifest["rendered"] = json!(render);
+                manifest["renders"] = json!(renders);
+                manifest["variant_files"] = json!(variant_files);
+                let manifest_path = folder.join("design.json");
+                let manifest_text = serde_json::to_string_pretty(&manifest).unwrap();
+                crate::export::write_bytes(
+                    &manifest_path,
+                    format!("{manifest_text}\n").as_bytes(),
+                )?;
+                let manifest_sha = hash_file(&manifest_path)?;
+                hashes.push(BatchFileHash {
+                    file: format!("{folder_name}/design.json"),
+                    sha256: manifest_sha,
+                });
+                let blend_fallback = result.parsed.blend_note.is_some();
+                let is_fallback = !result.parsed.matched || blend_fallback;
+                let wall_seconds = round_secs(started.elapsed());
+                entries.push(BatchPromptReport {
+                    index: idx + 1,
+                    prompt: prompt.clone(),
+                    folder: folder_name,
+                    status: if is_fallback { "fallback" } else { "done" }.to_string(),
+                    recipe_id: Some(result.parsed.recipe_id.clone()),
+                    recipe_name: Some(result.parsed.recipe_name.clone()),
+                    user_supplied: result.parsed.user_supplied,
+                    fallback: is_fallback,
+                    fallback_note: result
+                        .parsed
+                        .fallback
+                        .clone()
+                        .or_else(|| result.parsed.blend_note.clone()),
+                    blend: result.parsed.blend.clone(),
+                    error: None,
+                    variants: variant_reports,
+                    hashes,
+                    wall_seconds,
+                });
+            }
+            Err(e) => {
+                entries.push(BatchPromptReport {
+                    index: idx + 1,
+                    prompt: prompt.clone(),
+                    folder: folder_name,
+                    status: "failed".to_string(),
+                    recipe_id: None,
+                    recipe_name: None,
+                    user_supplied: false,
+                    fallback: false,
+                    fallback_note: None,
+                    blend: None,
+                    error: Some(e.one_line()),
+                    variants: Vec::new(),
+                    hashes: Vec::new(),
+                    wall_seconds: round_secs(started.elapsed()),
+                });
+            }
+        }
+    }
+    let report = DesignBatchReport {
+        prompts: entries.len(),
+        variants,
+        seed,
+        out: out_dir.display().to_string(),
+        rendered: render,
+        render_size,
+        engine: "offline local recipe engine (not a language model)".to_string(),
+        entries,
+        total_wall_seconds: round_secs(total_start.elapsed()),
+    };
+    let report_text = serde_json::to_string_pretty(&report).unwrap();
+    crate::export::write_bytes(
+        &out_dir.join("design-report.json"),
+        format!("{report_text}\n").as_bytes(),
+    )?;
+    Ok(report)
+}
+
+fn design_slug_for_batch(text: &str) -> String {
+    let mut slug = String::new();
+    let mut last_dash = false;
+    for c in text.to_ascii_lowercase().chars() {
+        if c.is_ascii_alphanumeric() {
+            slug.push(c);
+            last_dash = false;
+        } else if !last_dash && !slug.is_empty() {
+            slug.push('-');
+            last_dash = true;
+        }
+        if slug.len() >= 40 {
+            break;
+        }
+    }
+    let slug = slug.trim_matches('-').to_string();
+    if slug.is_empty() {
+        "material".to_string()
+    } else {
+        slug
+    }
 }
 
 #[cfg(test)]

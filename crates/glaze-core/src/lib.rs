@@ -60,6 +60,7 @@ pub mod plugins;
 pub mod presets;
 pub mod queue;
 pub mod queue_dist;
+pub mod recipe_spec;
 pub mod reuse;
 pub mod script;
 pub mod stream_maps;
@@ -78,8 +79,17 @@ pub use bake::{
     BakePreset, BakeReport, BakeRequest, BAKE_MAPS, BAKE_SIZES, EXR_TILE_SIZE,
 };
 pub use design::{
-    design, design_variant, parse_prompt, recipe, DesignResult, DesignSummary, DesignVariant,
+    builtin_recipe_spec, catalog_json, design, design_variant, parse_prompt, recipe, recipe_json,
+    run_design_batch, save_variant_to_library, BatchFileHash, BatchPromptReport,
+    BatchVariantReport, BlendInfo, DesignBatchReport, DesignResult, DesignSummary, DesignVariant,
     Finish, ParsedPrompt, Recipe, RECIPES, NOISE_FAMILIES,
+};
+pub use recipe_spec::{
+    build_spec_project, export_recipe_spec, install_recipe_file, load_custom_recipes,
+    load_recipe_catalog, parse_recipe_str, parse_recipe_value, recipes_dir, remove_recipe,
+    spec_json, validate_recipe, validate_recipe_file, BindingContext, KeywordSlots, RecipeCatalog,
+    RecipeIssue, RecipeSpec, TemplateConnection, TemplateGraph, TemplateNode, RECIPES_DIR,
+    RECIPE_FORMAT, RECIPE_VERSION,
 };
 pub use channel_pack::{
     encode_channel_pack_png, render_channel_pack, render_project_channel_pack, ChannelPack,
@@ -126,6 +136,7 @@ pub use interchange::{
     ExportedFile, ImageFormat, MapEncoding, MaterialDescription, Raster,
 };
 pub use layers::LAYER_BLEND_MODES;
+pub use library::SavedDesignVariant;
 pub use nodes::{node_count, node_spec, node_specs, NodeSpec};
 pub use reuse::{
     apply_preset, apply_preset_to_file, export_preset_file, extract_graph_preset,

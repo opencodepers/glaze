@@ -1,6 +1,6 @@
 # Prompt to graph
 
-Glaze v3.2.0 turns a material name or short description into a valid, editable node graph plus variants. **This is a local recipe engine, not a language model.** It makes no network call, needs no API key, and gives the same result for the same prompt, seed and variant count on every run.
+Glaze v3.3.0 turns a material name or short description into a valid, editable node graph plus variants. **This is a local recipe engine, not a language model.** It makes no network call, needs no API key, and gives the same result for the same prompt, seed and variant count on every run.
 
 The engine lives in `crates/glaze-core/src/design.rs` and is wired into the CLI, the MCP server and the editor Design panel.
 
@@ -110,3 +110,53 @@ Open the **Design** tab in the editor toolbar, or start with `glaze-app --view d
 - Generated graphs use real nodes from the built-in library and are fully editable, but they are a starting point; edit nodes, parameters and layers as usual.
 - The editor thumbnails are 160 px base-colour swatches, not lit 3D previews. The full graph renders maps, normals, AO and lit previews through the normal Glaze pipeline.
 - No network, API key, telemetry or generative model is involved. Everything runs locally and deterministically.
+
+## v3.3.0: custom recipes, blends and batch design
+
+### Custom recipes
+
+The 12 built-in recipes can be exported as loadable `glaze-recipe` v1 JSON specs. Put custom specs in `recipes/` (or set `GLAZE_RECIPES_DIR`). Custom recipes rank with the built-ins, are marked user-supplied, and bad specs are reported with a reason and skipped, never a crash. See [RECIPES.md](RECIPES.md) for the full format, validation rules and CLI/MCP commands.
+
+Two example recipes ship in `recipes/`: `moss.json` and `terracotta.json`.
+
+### Two-material blends from one prompt
+
+When a prompt names two materials connected by a blend word (`with`, `and`, `plus`, `over`, `onto`, `blend`, `mixed`, or a literal ` + `), Glaze builds a layered material stack instead of a single graph:
+
+- `rusty iron with brass rivets` builds iron as the base plus brass as a layer;
+- `wet slate with moss` builds slate plus the user-supplied moss recipe;
+- `worn leather with painted trim` builds leather plus wood (the built-in recipe whose keywords include `trim`).
+
+The layer uses the existing layer system: the layer recipe's graph is added with prefixed ids (`layer_*`), its material is `layer_material`, and a real blend mask is built from a `levels` node (`blend_mask`) driven by a noise field (`blend_mask_noise`). The layer is applied with the `blend_<layer>` layer entry and opacity `0.88`. The result is deterministic, strictly validated and byte-identical on rerun.
+
+The parsed prompt reports `blend` with base and layer recipe ids/names, the layer keyword and whether the layer is user-supplied. If a blend is requested but no second material recipe matches, the engine says so plainly in `blend_note` (`Cannot blend "...": no second material recipe matched. Using the closest single recipe ...`) and falls back to the closest single recipe. Nothing crashes and no blank graph is produced.
+
+```sh
+glaze design "rusty iron with brass rivets" --out out/iron_brass --render --size 1024 --json
+glaze design "wet slate with moss" --json
+```
+
+### Batch design
+
+```sh
+glaze design --file prompts.txt --out DIR [--variants N] [--render] [--size N] [--json]
+```
+
+`prompts.txt` holds one prompt per line; blank lines and `#` comments are skipped. The batch writes:
+
+- `pNN-<slug>/variant-N.glaze` and `pNN-<slug>/design.json` for every prompt;
+- with `--render`, `pNN-<slug>/variant-N/` map sets on CPU;
+- `DIR/design-report.json` with one entry per prompt: `status` (`done`, `fallback` or `failed`), chosen recipe, `fallback` flag, blend details, `user_supplied`, variant metadata, per-prompt `wall_seconds`, and SHA-256 hashes of every produced project and manifest.
+
+Every project is validated strictly. Reruns with the same prompts, seed and options produce byte-identical project files, manifests and renders. `design-report.json` carries measured wall times, so its timing fields differ between runs.
+
+### Editor Design panel tabs
+
+The Design panel has four keyboard-reachable tabs (all controls use Primer tokens, Octicon icons, light and dark themes, and fit 1440x900 and 1280x800):
+
+- **Generate** — the v3.2 prompt box, variants, thumbnails, Insert/Replace, plus star rating and **Save variant to library** (project, thumbnail and optional 0–5 star rating written into the material library).
+- **Compare** — up to three variants side by side as 1024 px lit previews rendered on CPU, with variant metadata and per-variant save.
+- **Queue** — multi-prompt queue, one prompt per line. Each row shows `queued`, `working`, `done`, `fallback` or `failed`; the working row can be stopped with **Stop**; every finished row has an **Open** button that imports it as a new unsaved project (one undo step).
+- **Recipes** — searchable recipe browser with built-in and **user-supplied** badges, skipped-file warnings and **Use prompt**.
+
+The CLI smoke automation exposes `--design-state browser|compare|queue|saved` for screenshot capture and tests.

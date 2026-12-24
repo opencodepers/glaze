@@ -632,3 +632,38 @@ See [EXPORT.md](EXPORT.md), [BATCH.md](BATCH.md), [CLI.md](CLI.md), [API.md](API
 - CLI: `glaze design "<prompt>" [--variants N] [--seed N] [--out DIR] [--render] [--size N] [--json]`. MCP: `glaze_design` and `glaze_list_design_recipes`.
 - Editor: open the **Design** tab in the toolbar or start with `glaze-app --view design` (optionally `--design-prompt "<prompt>"`). The panel has a prompt box, seed and variants controls, quick examples, real variant thumbnails, and empty, loading, error, done and fallback states. Use **Previous variant** / **Next variant** or click a card to select; **Insert as new project** uses the variant as a new unsaved project and **Replace current graph** keeps the current project name and path. Both are one undo step (Ctrl+Z restores the previous project or graph).
 - The panel fits 1440x900 and 1280x800 and follows the Primer light and dark themes with Octicons only. Showcase captures `design-{empty,loading,error,done,fallback,inserted}-{dark,light}` at 1440x900.
+
+## v3.3.0 custom recipes, blends, batch design and Design panel tabs
+
+### Recipes CLI
+
+```sh
+glaze recipes list [--json]
+glaze recipes validate <path>
+glaze recipes install <path>
+glaze recipes remove <id>
+glaze recipes export <id> --out DIR
+```
+
+`install` validates first and copies to the active `recipes/` folder (`GLAZE_RECIPES_DIR` overrides it). Bad recipe files are listed with their reasons and skipped. Built-ins export as `<id>-template.json`; remove refuses built-ins. See [RECIPES.md](RECIPES.md).
+
+### Blends
+
+Prompts that name two materials with `with`, `and`, `plus`, `over`, `onto`, `blend`, `mixed` or ` + ` build a layered stack with a real blend mask through the layer system. Examples: `rusty iron with brass rivets`, `wet slate with moss`, `worn leather with painted trim`. If the second material is unknown, the output says `Cannot blend ...` and uses the closest single recipe.
+
+### Batch design
+
+```sh
+glaze design --file prompts.txt --out DIR --variants 3 --seed 1 --render --size 512 --json
+```
+
+One prompt per line; blank lines and `#` comments are skipped. Output: `pNN-<slug>/variant-N.glaze`, `pNN-<slug>/design.json`, optional `pNN-<slug>/variant-N/` renders, and `DIR/design-report.json` with status (`done`/`fallback`/`failed`), recipe, fallback flag, blend details, variant metadata, per-prompt wall seconds and SHA-256 hashes. Reruns of projects, manifests and renders are byte-identical; report timing fields differ.
+
+### Design panel
+
+Open with the Design toolbar tab or `--view design`. Tabs:
+
+- **Generate** — prompt box, variants, thumbnails, Insert/Replace, star rating and **Save variant to library**.
+- **Compare** — up to three 1024 px lit previews side by side.
+- **Queue** — multi-prompt queue with queued/working/done/fallback/failed rows, **Stop** and **Open** per finished row.
+- **Recipes** — searchable browser with built-in and user-supplied badges and **Use prompt**.

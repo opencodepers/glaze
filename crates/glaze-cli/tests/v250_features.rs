@@ -274,6 +274,6 @@ fn export_includes_packed_map_and_image_project_evaluates() {
     assert_eq!(v["device"]["used"], "cpu");
     let (ok, stdout, _) = run(&["mcp-docs"]);
     assert!(ok);
-    assert_eq!(stdout.matches("### `glaze_").count(), 88);
+    assert_eq!(stdout.matches("### `glaze_").count(), 90);
     let _ = std::fs::remove_dir_all(&dir);
 }

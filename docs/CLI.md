@@ -1,6 +1,6 @@
 # Glaze CLI reference
 
-Binary: `glaze` (crate `glaze-cli`). Run `glaze --help` or `glaze <command> --help` for the built-in help. `glaze --version` prints `glaze 3.2.0`.
+Binary: `glaze` (crate `glaze-cli`). Run `glaze --help` or `glaze <command> --help` for the built-in help. `glaze --version` prints `glaze 3.3.0`.
 
 The native editor binary `glaze-app` is documented in the [glaze-app section](#glaze-app-editor-binary) at the end of this file.
 
@@ -974,3 +974,30 @@ is not supported.
   empty|loading|error|done|fallback|inserted|replaced` for screenshots and smoke tests, and
   `--bench-design-json` for the prompt-to-inserted-graph benchmark used by `scripts/bench_v320.py`.
 - Top-level command count is 38 (37 in v3.1.0 plus `design`); `glaze nodes --markdown` still emits 122 nodes.
+
+
+## v3.3.0 CLI notes
+
+- New top-level command family `glaze recipes` (top-level command count is 39):
+  - `glaze recipes list [--json]` lists built-in and user-supplied recipes from the active recipe folder,
+    with skipped files and their reasons; text mode marks custom recipes `[user-supplied]`.
+  - `glaze recipes validate <path>` validates one `glaze-recipe` v1 JSON spec and exits non-zero with the reason.
+  - `glaze recipes install <path>` validates then copies the spec to `<active recipes folder>/<id>.json`.
+  - `glaze recipes remove <id>` removes a user-supplied recipe; built-ins cannot be removed.
+  - `glaze recipes export <id> --out DIR` writes a valid spec (`<id>-template.json` for built-ins).
+- `glaze design` adds batch mode:
+  `glaze design --file <prompts.txt> --out DIR [--variants N] [--seed N] [--render] [--size N] [--json]`.
+  One prompt per line (blank lines and `#` comments skipped), default variants 3. It writes
+  `pNN-<slug>/variant-N.glaze`, `pNN-<slug>/design.json`, optional `pNN-<slug>/variant-N/` renders and
+  `DIR/design-report.json` with status (`done`/`fallback`/`failed`), recipe, fallback flag, blend details,
+  variant metadata, per-prompt `wall_seconds` and SHA-256 hashes of every produced project/manifest/render.
+  Projects, manifests and renders are byte-identical on rerun; report timing fields differ.
+- Blend prompts (`rusty iron with brass rivets`, `wet slate with moss`, `worn leather with painted trim`)
+  build a layered project with a real blend mask. Prompts that request a blend without a matching second
+  material set `parsed.blend_note` and fall back to the closest single recipe. See [RECIPES.md](RECIPES.md)
+  and [PROMPTS.md](PROMPTS.md).
+- `glaze mcp-docs` emits 90 tools: `glaze_list_design_recipes` is extended with the full catalog and two
+  tools are new: `glaze_validate_design_recipe` and `glaze_install_design_recipe`.
+- `glaze-app` adds Design panel tabs Generate/Compare/Queue/Recipes, `--design-state browser|compare|queue|saved`,
+  and saves variants to the library (project, thumbnail, 0-5 stars).
+- `glaze nodes --markdown` still emits 122 nodes; 12 built-in recipes and 2 shipped user-supplied recipes.

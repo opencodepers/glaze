@@ -1,6 +1,6 @@
 # Glaze MCP server
 
-The `glaze-mcp` binary (also available as `glaze mcp`) is a Model Context Protocol server over stdio. It implements protocol revision `2024-11-05` and exposes **88 tools**.
+The `glaze-mcp` binary (also available as `glaze mcp`) is a Model Context Protocol server over stdio. It implements protocol revision `2024-11-05` and exposes **90 tools**.
 
 ## Transport and startup
 
@@ -67,10 +67,29 @@ List the built-in example materials that ship with Glaze.
 
 ### `glaze_list_design_recipes`
 
-List the built-in prompt-to-graph recipes, finish words, noise families and the local recipe engine note. This is a deterministic offline recipe library, not a language model.
+List built-in and user-supplied prompt-to-graph recipes with source badges, finish words, noise families, skipped bad recipe files with reasons, and the local recipe engine note. This is a deterministic offline recipe library, not a language model.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
+
+### `glaze_validate_design_recipe`
+
+Strictly validate one glaze-recipe v1 JSON recipe file. Checks unknown fields, built-in shadowing, unknown node types and ids, parameter ranges, cycles, dangling terminal nodes and bindings. Returns the id, name, keyword slots and template size when valid.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string (.glaze) | yes | Path to a glaze-recipe v1 JSON file. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
+
+### `glaze_install_design_recipe`
+
+Validate one glaze-recipe v1 JSON file and install it into the active recipes folder (default recipes/ or GLAZE_RECIPES_DIR). Invalid recipes are rejected with the reason and nothing is written.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `dir` | string | no | Optional recipe folder override; defaults to GLAZE_RECIPES_DIR or recipes/. |
+| `path` | string (.glaze) | yes | Path to a glaze-recipe v1 JSON file. |
 | `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_design`
@@ -1185,4 +1204,4 @@ Bake the five standard PBR maps (basecolor, normal, roughness, metalness, ao) in
 - A single server process handles one request at a time in arrival order.
 - Node reference for tool responses: see `docs/NODES.md` (generated from the same registry).
 
-<!-- Generated with `glaze mcp-docs` (122 node types, 88 tools). -->
+<!-- Generated with `glaze mcp-docs` (122 node types, 90 tools). -->

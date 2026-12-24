@@ -89,7 +89,7 @@ fn mcp_plugin_pack_tools_import_list_export() {
                 .collect();
             (names.len(), names)
         };
-        assert_eq!(count, 88, "v2.8.0 MCP tool count");
+        assert_eq!(count, 90, "v2.8.0 MCP tool count");
         for name in [
             "glaze_plugin_pack_list",
             "glaze_plugin_pack_import",

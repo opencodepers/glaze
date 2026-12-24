@@ -590,3 +590,13 @@ Mona Sans bundle and curve/path gaps stay open and are listed in ROADMAP.
 - **UI states are real.** Empty, loading, error, done and fallback are driven by the actual worker and parser results (empty prompt and invalid seed are real errors; fallback is the parser's closest-match result); screenshot flags select those states for Showcase capture.
 - **Parity claims use published documentation only.** `docs/PARITY.md` was rebuilt for v3.2.0 and lists only capabilities backed by linked official documentation with the scope in the cell; unverified cells say `Unknown`, and no speed or unsupported competitive claim is made.
 - **Benchmarks measure CPU wall times on the named VM.** `benchmarks/v320.json` records prompt-to-inserted-graph time in the real Editor model, CPU render time at 1024 and 2048 px, and SHA-256 equality of rerenders. No hardware GPU timing is claimed.
+
+## v3.3.0 decisions
+
+- **Recipes are declarative templates, not code.** `glaze-recipe` v1 specs use real built-in nodes, strict serde (`deny_unknown_fields`) and real parameter bindings (`${seed}`, `${scale}`, `${wear}`, `${resolution}`). No scripts, plugins, network lookup or executable hooks are allowed.
+- **Validation is strict at every layer.** Unknown fields, built-in id shadowing, unknown ids/types/ports/params, bad ranges, cycles, unreachable/dangling nodes and non-material or multiple terminal nodes are rejected with a reason. Catalog loading records skipped files with reasons and continues; one bad file never hides valid recipes.
+- **Built-ins export under `<id>-template`.** Exporting a built-in produces a loadable spec that never shadows the built-in on install.
+- **Blends use the real layer system.** A second material adds prefixed nodes, a `layer_material`, a noise-driven `levels` blend mask and a normal layer entry. No fake single-graph merge and no shader trick. Unblendable prompts state the reason and fall back to the closest single recipe.
+- **Batch reports hash every deterministic output.** `.glaze` projects, `design.json` manifests and renders are SHA-256 hashed and must be byte-identical on rerun. `design-report.json` holds measured wall times, so timing fields are excluded from byte comparisons.
+- **Editor features stay offline and local.** Compare previews render on CPU with the existing lit preview path; saving to library reuses `save_variant_to_library` (project, thumbnail, rating) and scans the library folder. All UI uses Primer tokens and Octicons only.
+- **Left out on purpose:** FBX export/import, native `.sbs`/`.sbsar`, GPU compute evaluation, Mona Sans bundle, code signing, website repositories and network/API-key dependencies remain open calls for Cudic.

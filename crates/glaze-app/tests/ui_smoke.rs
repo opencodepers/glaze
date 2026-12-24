@@ -1951,6 +1951,94 @@ fn window_shows_v320_design_panel_states_insert_and_replace() {
     }
 }
 
+#[test]
+fn window_shows_v330_design_panel_browser_compare_queue_save() {
+    if !have_display() {
+        return;
+    }
+    for theme in ["dark", "light"] {
+        // Recipe browser: search, counts, user-supplied badges.
+        let (shot, _keep) = showcase_or_temp(&format!("design-browser-{theme}"));
+        let stdout = run_automated(&[
+            "--preset", "brick_wall", "--view", "design", "--design-state", "browser",
+            "--theme", theme, "--size", "1440x900", "--frames", "12",
+            "--screenshot", shot.to_str().unwrap(),
+        ]);
+        let fields = smoke_line(&stdout);
+        assert_eq!(fields.get("design_tab").map(String::as_str), Some("recipes"));
+        assert_eq!(fields.get("design_recipes").map(String::as_str), Some("14"));
+        assert_eq!(fields.get("design_recipes_custom").map(String::as_str), Some("2"));
+        assert_eq!(fields.get("valid").map(String::as_str), Some("true"));
+        assert_real_ui_screenshot(&shot, 1440, 900);
+        let _ = std::fs::remove_file(&shot);
+
+        // Variant compare: three 1024 px lit previews side by side.
+        let (shot, _keep) = showcase_or_temp(&format!("design-compare-{theme}"));
+        let stdout = run_automated(&[
+            "--preset", "brick_wall", "--view", "design", "--design-state", "compare",
+            "--design-prompt", "rusty iron with brass rivets", "--theme", theme,
+            "--size", "1440x900", "--frames", "20", "--screenshot", shot.to_str().unwrap(),
+        ]);
+        let fields = smoke_line(&stdout);
+        assert_eq!(fields.get("design_tab").map(String::as_str), Some("compare"));
+        assert_eq!(fields.get("design_state").map(String::as_str), Some("done"));
+        assert_eq!(fields.get("design_recipe").map(String::as_str), Some("iron"));
+        assert_eq!(fields.get("design_variants").map(String::as_str), Some("3"));
+        assert_eq!(fields.get("design_compare").map(String::as_str), Some("3"));
+        assert_eq!(fields.get("design_compare_running").map(String::as_str), Some("false"));
+        assert_eq!(fields.get("design_compare_error").map(String::as_str), Some("false"));
+        assert_real_ui_screenshot(&shot, 1440, 900);
+        let _ = std::fs::remove_file(&shot);
+
+        // Multi-prompt queue: done, fallback and no row left running.
+        let (shot, _keep) = showcase_or_temp(&format!("design-queue-{theme}"));
+        let stdout = run_automated(&[
+            "--preset", "brick_wall", "--view", "design", "--design-state", "queue",
+            "--design-prompt", "rusty iron plate|blorptastic surface|wet moss|worn brass",
+            "--theme", theme, "--size", "1440x900", "--frames", "20",
+            "--screenshot", shot.to_str().unwrap(),
+        ]);
+        let fields = smoke_line(&stdout);
+        assert_eq!(fields.get("design_tab").map(String::as_str), Some("queue"));
+        assert_eq!(fields.get("design_queue_total").map(String::as_str), Some("4"));
+        assert_eq!(fields.get("design_queue_queued").map(String::as_str), Some("0"));
+        assert_eq!(fields.get("design_queue_working").map(String::as_str), Some("0"));
+        assert_eq!(fields.get("design_queue_done").map(String::as_str), Some("3"));
+        assert_eq!(fields.get("design_queue_fallback").map(String::as_str), Some("1"));
+        assert_eq!(fields.get("design_queue_failed").map(String::as_str), Some("0"));
+        assert_real_ui_screenshot(&shot, 1440, 900);
+        let _ = std::fs::remove_file(&shot);
+
+        // Save variant to library with a 4-star rating in an isolated library folder.
+        let shot = temp_out(&format!("v330-design-saved-{theme}"));
+        let library = shot.parent().unwrap().join("library");
+        let stdout = run_automated(&[
+            "--preset", "brick_wall", "--view", "design", "--design-state", "saved",
+            "--design-prompt", "rusty iron with brass rivets", "--theme", theme,
+            "--library-dir", library.to_str().unwrap(), "--size", "1440x900",
+            "--frames", "20", "--screenshot", shot.to_str().unwrap(),
+        ]);
+        let fields = smoke_line(&stdout);
+        assert_eq!(fields.get("design_tab").map(String::as_str), Some("generate"));
+        assert_eq!(fields.get("design_saved").map(String::as_str), Some("true"));
+        assert_eq!(fields.get("design_stars").map(String::as_str), Some("4"));
+        let entries: u64 = fields
+            .get("library_entries")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0);
+        assert!(entries >= 27, "library entries {entries}");
+        let saved_dir = library.join("saved");
+        let projects: Vec<_> = std::fs::read_dir(&saved_dir)
+            .expect("saved folder")
+            .filter_map(|e| e.ok())
+            .filter(|e| e.path().extension().map(|x| x == "glaze").unwrap_or(false))
+            .collect();
+        assert!(!projects.is_empty(), "saved project must exist in {}", saved_dir.display());
+        assert_real_ui_screenshot(&shot, 1440, 900);
+        let _ = std::fs::remove_dir_all(shot.parent().unwrap());
+    }
+}
+
 fn batch_default_log_dir(job_file: &Path) -> PathBuf {
     match job_file.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent.join("batch-logs"),

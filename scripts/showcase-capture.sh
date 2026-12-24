@@ -386,6 +386,31 @@ PY
   ls -l assets/screenshots
 )
 
+# --- Capture v3.3.0 Primer dark and light screenshots (Design panel tabs) ---
+(
+  set -euo pipefail
+  mkdir -p assets/screenshots target/showcase-v330-cache
+  SHOT33() {
+    name="$1"; shift
+    xvfb-run -a -s "-screen 0 1440x900x24" \
+      bash scripts/capture-shot.sh "assets/screenshots/${name}.png" \
+      ./target/release/glaze-app "$@" \
+        --size 1440x900 --screenshot "assets/screenshots/${name}.png"
+    test -s "assets/screenshots/${name}.png"
+  }
+  export GLAZE_INCREMENTAL_CACHE_DIR="$PWD/target/showcase-v330-cache"
+  export GLAZE_SETTINGS_PATH="$PWD/target/showcase-v330-settings.json"
+  for theme in dark light; do
+    rm -rf target/showcase-v330-cache target/showcase-v330-settings.json target/showcase-v330-library
+    SHOT33 "design-browser-${theme}" --preset brick_wall --view design --design-state browser --theme "${theme}" --frames 12
+    SHOT33 "design-compare-${theme}" --preset brick_wall --view design --design-state compare --design-prompt "rusty iron with brass rivets" --theme "${theme}" --frames 20
+    SHOT33 "design-queue-${theme}" --preset brick_wall --view design --design-state queue --design-prompt "rusty iron plate|blorptastic surface|wet moss|worn brass" --theme "${theme}" --frames 20
+    SHOT33 "design-saved-${theme}" --preset brick_wall --view design --design-state saved --design-prompt "rusty iron with brass rivets" --theme "${theme}" --library-dir "$PWD/target/showcase-v330-library" --frames 20
+  done
+  rm -rf target/showcase-v330-cache target/showcase-v330-settings.json target/showcase-v330-library
+  ls -l assets/screenshots
+)
+
 # --- Render the animation example to PNG, MP4 and looping GIF ---
 (
   set -euo pipefail

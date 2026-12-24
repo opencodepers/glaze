@@ -400,3 +400,17 @@ Prompt `rusty iron plate`, seed 42, three variants; incremental cache disabled (
 | Byte-identical rerenders at 2048 px | true; every `.glaze` and all 8 PNG outputs per variant match by SHA-256 across two runs |
 
 Per-variant render seconds include CPU evaluation plus PNG map export (basecolor, height, normal, roughness, metallic, ao, orm and tiled preview). `glaze-app --bench-design-json` measures prompt-to-inserted-graph time in the real `Editor` model. JSON includes the SHA-256 hashes for both runs and sizes.
+
+
+## v3.3.0 benchmark (custom recipes, blends and batch design)
+
+`python3 scripts/bench_v330.py` writes [`benchmarks/v330.json`](../benchmarks/v330.json). VM: `nei3k2ikg0`, AMD Ryzen 7 3800X 8-Core Processor, 4 logical CPUs, kernel 7.0.0-38-generic, x86_64, 15,988 MiB RAM, no hardware GPU. All timings are CPU wall times on this VM (release build, incremental cache disabled); no hardware-GPU timing and no comparison to other tools is claimed.
+
+| Measurement | Result |
+|---|---|
+| Prompt `rusty iron plate` to inserted graph (Editor model: parse, 3 variants, strict validation, one undoable insert; 9 iterations, 1 warmup discarded) | median **0.701 ms**, mean 0.697 ms (min 0.65 ms, max 0.759 ms); 24 nodes, 33 links |
+| Two-material blend prompt `rusty iron with brass rivets` to inserted graph | median **1.195 ms**, mean 1.227 ms (min 1.155 ms, max 1.541 ms); 50 nodes, 67 links |
+| 20-prompt batch, default variants (3), `glaze design --file prompts.txt --out DIR --seed 42 --threads 4 --json` | **0.034 s** wall run A, 0.032 s run B; statuses: 19 done, 1 fallback; 6 blends; 60 variant projects; 81 files |
+| Byte-identical reruns of every produced file | 80 non-report files (60 `.glaze` projects + 20 `design.json` manifests) byte-identical by SHA-256; `design-report.json` equal with only wall-time fields and the absolute output folder removed |
+
+The 20 batch prompts cover all 12 built-in recipes, both shipped user-supplied recipes (`terracotta`, `moss`), three blend prompts, one unblendable fallback prompt, scale words and wear words. `design-report.json` carries measured wall times, so its timing fields differ between runs by nature.

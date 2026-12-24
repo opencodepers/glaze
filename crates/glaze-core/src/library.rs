@@ -105,6 +105,21 @@ fn is_zero(v: &u8) -> bool {
     *v == 0
 }
 
+/// Result of saving one design variant into the library.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedDesignVariant {
+    /// Library entry id created by the scan.
+    pub entry_id: String,
+    /// Project file written under `<library>/saved/`.
+    pub path: String,
+    /// Cached thumbnail PNG path.
+    pub thumbnail_path: String,
+    /// Star rating applied (0 = unrated).
+    pub stars: u8,
+    /// Library folder used.
+    pub library_dir: String,
+}
+
 /// User rating and favourite flag for one library entry.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LibraryRating {
