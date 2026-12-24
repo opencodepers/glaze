@@ -1312,7 +1312,9 @@ fn evaluate_graph_outputs(
                     }
                 }
             }
-            if crate::eval_cache::disk_cache_allowed() {
+            // Image nodes always run so the image decode cache reports real decode
+            // work; their outputs feed downstream keys, which still use the disk cache.
+            if spec.id != "image" && crate::eval_cache::disk_cache_allowed() {
                 if let Some(key) = node_keys.get(node_id) {
                     if let Some(cached) = crate::eval_cache::lookup(*key, spec.outputs.len(), size) {
                         produced_slots[wave_index] = Some(Ok(cached));
@@ -1412,7 +1414,7 @@ fn evaluate_graph_outputs(
                 Err(GlazeError::evaluation("evaluation produced no node result"))
             };
             let produced = result?;
-            if evaluated_now && crate::eval_cache::disk_cache_allowed() {
+            if evaluated_now && spec.id != "image" && crate::eval_cache::disk_cache_allowed() {
                 if let Some(key) = node_keys.get(node_id) {
                     crate::eval_cache::store(*key, &produced);
                 }
