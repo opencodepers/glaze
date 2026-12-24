@@ -331,17 +331,17 @@ PY
         --size 1440x900 --screenshot "assets/screenshots/${name}.png"
     test -s "assets/screenshots/${name}.png"
   }
-  rm -rf target/showcase-v310-cache target/showcase-v310-settings.json
   export GLAZE_INCREMENTAL_CACHE_DIR="$PWD/target/showcase-v310-cache"
   export GLAZE_INCREMENTAL_CACHE_MAX_MB=512
   export GLAZE_SETTINGS_PATH="$PWD/target/showcase-v310-settings.json"
-  ./target/release/glaze eval examples/materials/painted_metal.glaze --size 2048 --device cpu --threads 2 --json >/dev/null
-  ./target/release/glaze eval examples/materials/engine_trim.glaze --size 256 --device cpu --threads 2 --json >/dev/null
-  GLAZE_BENCH_WARM=1 ./target/release/glaze-app --preset painted_metal --bench-ladder-json >/dev/null
   for theme in dark light; do
-    SHOT31 "cache-inspector-${theme}" --preset painted_metal --view cache --theme "${theme}"
+    rm -rf target/showcase-v310-cache target/showcase-v310-settings.json
+    ./target/release/glaze eval examples/materials/painted_metal.glaze --size 2048 --device cpu --threads 2 --json >/dev/null
+    ./target/release/glaze eval examples/materials/engine_trim.glaze --size 256 --device cpu --threads 2 --json >/dev/null
+    GLAZE_BENCH_WARM=1 ./target/release/glaze-app --preset painted_metal --bench-ladder-json >/dev/null
     SHOT31 "editor-render-progress-${theme}" --preset painted_metal --view render --threads 2 --theme "${theme}"
     SHOT31 "editor-ladder-${theme}" --preset painted_metal --view ladder --threads 2 --theme "${theme}"
+    SHOT31 "cache-inspector-${theme}" --preset painted_metal --view cache --theme "${theme}"
   done
   rm -rf target/showcase-v310-cache target/showcase-v310-settings.json
   ls -l assets/screenshots

@@ -2746,7 +2746,7 @@ impl GlazeApp {
                     let fill = if is_sel { p.bg_accent_muted } else { p.bg_default };
                     let stroke = if is_sel { p.fg_accent } else { p.border_default };
                     let (rect, resp) = ui.allocate_exact_size(
-                        egui::vec2(ui.available_width(), 46.0),
+                        egui::vec2(ui.available_width(), 62.0),
                         egui::Sense::click(),
                     );
                     let resp = resp.interact(egui::Sense::click());
@@ -2757,9 +2757,9 @@ impl GlazeApp {
                         egui::Stroke::new(1.0_f32, stroke),
                     );
                     let mut child =
-                        ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink(8.0)));
+                        ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink(10.0)));
                     child.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = 2.0;
+                        ui.spacing_mut().item_spacing.y = 4.0;
                         ui.horizontal(|ui| {
                             ui.label(
                                 RichText::new(&ns.project)
@@ -14989,11 +14989,11 @@ impl GlazeApp {
                 .title_bar(false)
                 .frame(primer::dialog_frame(ctx))
                 .default_pos(egui::pos2(360.0, 120.0))
-                .default_size(egui::vec2(720.0, 560.0))
+                .default_size(egui::vec2(720.0, 340.0))
                 .min_width(640.0)
                 .max_height(760.0)
                 .vscroll(true)
-                .resizable(true)
+                .resizable(false)
                 .show(ctx, |ui| {
                     self.cache_panel_ui(ui);
                 });
