@@ -3660,10 +3660,6 @@ impl GlazeApp {
                         .small()
                         .color(p.fg_default),
                     );
-                    primer::caption(
-                        ui,
-                        "Key: graph hash + params + resolution + mode · env GLAZE_INCREMENTAL_CACHE_DIR, _MAX_MB, =0 off",
-                    );
                     ui.add_space(4.0);
                     ui.horizontal_wrapped(|ui| {
                         primer::badge(
