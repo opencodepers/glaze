@@ -22,6 +22,6 @@ jobs:
           set -euo pipefail
           for id in ${IDS//,/ }; do
             echo "### JOB $id"
-            gh api "repos/${{ github.repository }}/actions/jobs/$id/logs" > /tmp/job.log || true
+            gh api --allow-escape-sequences "repos/${{ github.repository }}/actions/jobs/$id/logs" > /tmp/job.log || true
             grep -n -E 'FAILED|panicked|assertion|Error:|error\[|Process completed|failures:|test result' -A 15 -B 2 /tmp/job.log | tail -n 80 || true
           done
