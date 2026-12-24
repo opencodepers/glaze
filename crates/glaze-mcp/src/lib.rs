@@ -2499,7 +2499,12 @@ fn call_tool_inner(name: &str, args: &Json) -> Result<Json> {
                 "info" => {
                     let info = glaze_core::image_cache::image_cache_info()?;
                     let incremental = glaze_core::eval_cache::incremental_cache_info()?;
-                    Ok(json!({"image_decode": info, "incremental": incremental}))
+                    let mut merged = serde_json::to_value(&info).unwrap_or(Json::Null);
+                    if let Some(obj) = merged.as_object_mut() {
+                        obj.insert("image_decode".to_string(), serde_json::to_value(&info).unwrap_or(Json::Null));
+                        obj.insert("incremental".to_string(), serde_json::to_value(&incremental).unwrap_or(Json::Null));
+                    }
+                    Ok(merged)
                 }
                 "list" => {
                     let info = glaze_core::eval_cache::incremental_cache_info()?;
