@@ -3,7 +3,7 @@
 //! Every node in Glaze is declared once in this file. The same declarations drive
 //! editor help, parameter validation, `glaze nodes`, `docs/NODES.md` and the MCP tools.
 
-use crate::color::{parse_curve, parse_hex, parse_stops};
+use crate::color::{parse_curve, parse_hex, parse_point, parse_stops};
 use crate::error::{GlazeError, Result};
 use serde_json::Value as Json;
 use std::collections::BTreeMap;
@@ -2367,7 +2367,7 @@ impl Params {
                 }
                 (ParamKind::Text { default }, None) => Value::Text(default.to_string()),
                 (ParamKind::Text { .. }, Some(Json::String(s))) => {
-                    validate_text_param(p, s)
+                    validate_text_param(spec.id, p, s)
                         .map_err(|m| GlazeError::validation(m).with_subject(subject.clone()))?;
                     Value::Text(s.clone())
                 }
@@ -2463,7 +2463,59 @@ impl Params {
 
 fn variants_used(_p: &ParamSpec) {}
 
-fn validate_text_param(p: &ParamSpec, s: &str) -> std::result::Result<(), String> {
+/// Kind of editable control-point parameter shared by validation and the editor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CurveParamKind {
+    /// Strict monotone x/y curve (at least two points).
+    Curve,
+    /// Periodic spline/path point list (strict monotone x/y, at least two points).
+    Path,
+    /// One x,y Bezier handle.
+    BezierHandle,
+}
+
+/// Control-point parameter metadata for a built-in node type and parameter name.
+pub fn curve_param_kind(node_type: &str, param: &str) -> Option<CurveParamKind> {
+    Some(match (node_type, param) {
+        ("curve_gradient", "curve")
+        | ("curve_remap", "points")
+        | ("curve", "points")
+        | ("value_processor", "curve_r" | "curve_g" | "curve_b" | "curve_a") => {
+            CurveParamKind::Curve
+        }
+        ("spline", "points")
+        | ("shape_path", "path")
+        | ("curve_spline", "points")
+        | ("path_gradient", "points")
+        | ("path_scatter", "points")
+        | ("spline_warp", "path") => CurveParamKind::Path,
+        ("bezier_curve", "p0" | "p1" | "p2" | "p3") => CurveParamKind::BezierHandle,
+        _ => return None,
+    })
+}
+
+/// All control-point parameters of a built-in node type, in declaration order.
+pub fn node_curve_params(node_type: &str) -> Vec<(&'static str, CurveParamKind)> {
+    let names: &[&'static str] = match node_type {
+        "curve_gradient" => &["curve"],
+        "curve_remap" | "curve" => &["points"],
+        "value_processor" => &["curve_r", "curve_g", "curve_b", "curve_a"],
+        "spline" | "curve_spline" | "path_gradient" | "path_scatter" => &["points"],
+        "shape_path" | "spline_warp" => &["path"],
+        "bezier_curve" => &["p0", "p1", "p2", "p3"],
+        _ => &[],
+    };
+    names
+        .iter()
+        .filter_map(|n| curve_param_kind(node_type, n).map(|k| (*n, k)))
+        .collect()
+}
+
+fn validate_text_param(
+    node_type: &str,
+    p: &ParamSpec,
+    s: &str,
+) -> std::result::Result<(), String> {
     if p.name == "stack" {
         // Baked layer stacks hold a complete embedded .glaze project.
         if s.len() > 4_000_000 {
@@ -2515,6 +2567,16 @@ fn validate_text_param(p: &ParamSpec, s: &str) -> std::result::Result<(), String
             "parameter '{}' is too long (limit 4096 characters)",
             p.name
         ));
+    }
+    if let Some(kind) = curve_param_kind(node_type, &p.name) {
+        return match kind {
+            CurveParamKind::Curve | CurveParamKind::Path => parse_curve(s)
+                .map(|_| ())
+                .map_err(|e| format!("parameter '{}': {}", p.name, e.message)),
+            CurveParamKind::BezierHandle => parse_point(s)
+                .map(|_| ())
+                .map_err(|e| format!("parameter '{}': {}", p.name, e.message)),
+        };
     }
     match p.name {
         "stops" => parse_stops(s)

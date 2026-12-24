@@ -727,3 +727,26 @@ The Export dialog has an **Export presets** section above the destination fields
 - Choose **Delete** to remove the selected preset from the project.
 
 CLI `glaze export-preset list|save|apply|remove` and MCP `glaze_list_export_presets` / `glaze_save_export_preset` / `glaze_apply_export_preset` / `glaze_remove_export_preset` manage the same presets. The project file format is now v6; `glaze migrate` and normal loading migrate v1-v5 files losslessly and `export_presets` is added when saved.
+
+## v3.6.0 curve editor and graph tools
+
+### Visual curve editor
+
+Select a curve, path or Bezier node to open its editor at the top of the inspector: `curve_gradient.curve`, `curve.points`, `curve_remap.points`, `value_processor.curve_r/g/b/a` (choose the channel), path lists (`spline.points`, `curve_spline.points`, `path_gradient.points`, `path_scatter.points`, `spline_warp.path`, `shape_path.path`) and the four cubic handles of `bezier_curve`.
+
+- **Drag** a point to edit it; one completed drag is one undo step.
+- **Double-click** empty canvas to add a point; **right-click** a point or press **Delete** to remove it (minimum two points).
+- Hold **Shift** while dragging or adding to snap to the 0.1 grid; arrow keys nudge the selected point (Shift+arrows move by 0.1).
+- **Reset** restores the declared default points. **Presets** offers Linear, Ease-in, Ease-out, S-curve and Spike for graph curves.
+- The **Values** field keeps exact text entry available (`0,0;0.5,0.5;1,1`). Invalid or out-of-range text shows an inline error naming the failing index, keeps the last valid project value and is not applied until fixed. Empty, default, edited, invalid-text and out-of-range states all have explicit messages.
+- Curve validation is strict: unsorted x, duplicate x, fewer than two points and values outside 0..1 are rejected. The CLI, MCP server and editor use the same validator; old valid `.glaze` projects load unchanged.
+
+### Graph menu
+
+The top toolbar **Graph** menu has three commands, each keyboard reachable:
+
+- **Tidy graph** opens a confirmation naming the node count, layer count, moved count and node ids; confirming repositions nodes by dependency depth and records one undo step.
+- **Find unused nodes** opens a read-only list of nodes that feed no material or channel output, or a success notice when every node feeds an output.
+- **Collapse to group** opens a confirmation naming the selected nodes and external link count and lets you edit the group name; confirming wraps the selection into one group, reconnects links and exposes ports as one undo step. Select nodes in the Groups panel or on the canvas first.
+
+The same operations are available as `glaze graph tidy|unused|collapse` and MCP `glaze_graph_tidy` / `glaze_graph_unused` / `glaze_graph_collapse`. The top toolbar was also tightened so all controls fit at 1440 px without overlap.

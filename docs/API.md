@@ -501,3 +501,13 @@ CLI: `glaze recipes save`, `glaze recipes pack`, `glaze recipes unpack`. MCP: `g
 - `.glaze` format: `CURRENT_VERSION = 6`; `Project.export_presets: Vec<NamedExportPreset>`; v1-v5 migrate losslessly in memory and validation rejects presets on version < 6.
 - `glaze_mcp`: `TOOL_COUNT` is 98; new tools `glaze_recipe_variations`, `glaze_check_seam`, `glaze_list_export_presets`, `glaze_save_export_preset`, `glaze_apply_export_preset`, `glaze_remove_export_preset`.
 - CLI: 41 top-level commands, including `glaze check seam` and `glaze export-preset`, plus `glaze recipes vary`.
+
+## v3.6.0 curve validation and graph tool symbols
+
+- `glaze_core::color`: `parse_curve(text) -> Result<Vec<[f32; 2]>>` and `parse_point(text) -> Result<[f32; 2]>`. Both are strict: unsorted x, duplicate x, fewer than two curve points, malformed values and values outside 0..1 return a validation error naming the failing 0-based index. `sample_curve` is unchanged.
+- `glaze_core::nodes`: `CurveParamKind` (`Curve`, `Path`, `BezierHandle`), `curve_param_kind(node_type, param)`, `node_curve_params(node_type)`. `validate_text_param(node_type, param, text)` now applies the strict curve rules; the node registry also exposes `bezier_curve`, `spline`, `curve_spline`, `path_gradient`, `path_scatter`, `spline_warp`, `shape_path`, `curve_remap`, `value_processor` and `curve_gradient` parameters through this metadata.
+- `glaze_core::graphops`: `tidy_project(&mut Project) -> Result<TidyReport>`, `unused_nodes(&Project) -> Result<UnusedReport>`, `collapse_nodes(&mut Project, &[String], name) -> Result<CollapseReport>`, `is_output_node_type(node_type)`; re-exported from the crate root with `TidyReport`, `UnusedReport`, `UnusedNode` and `CollapseReport`. Constants `TIDY_NODE_W` (220), `TIDY_NODE_H` (90), `TIDY_GAP_X` (60), `TIDY_GAP_Y` (40), `TIDY_MARGIN` (40).
+- `glaze_app::Editor`: `set_param`, `set_param_live` and `validate_param_value` validate curve, path and Bezier-handle parameters strictly; `tidy_graph() -> Result<TidyReport>`, `unused_graph_nodes() -> Result<UnusedReport>` and `collapse_nodes_to_group(&[String], name) -> Result<CreateGroupResult>` each record one undo step.
+- `glaze_mcp`: `TOOL_COUNT` is 101; new tools `glaze_graph_tidy`, `glaze_graph_unused`, `glaze_graph_collapse`.
+- CLI: `glaze graph tidy PROJECT [--in-place|--out FILE] [--json]`, `glaze graph unused PROJECT [--json]`, `glaze graph collapse PROJECT --nodes ID,ID --name NAME [--json]`.
+

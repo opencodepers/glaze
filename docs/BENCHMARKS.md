@@ -442,3 +442,16 @@ Recipe round-trip checks in the benchmark compare the saved JSON against the sou
 | Export preset apply through every target | `glaze export-preset apply ... --name "Bench <target>" --out DIR --json` | 2 per target | Median: generic **43.6 ms** (4 files), unity **40.0 ms** (4), unreal **38.3 ms** (4), gltf **37.3 ms** (5), usd **33.7 ms** (5). Every produced file was byte-identical on the rerun for all five targets. |
 
 Variation seeds were deterministic: 42, 779908, 635141, 415006, 270239, 125472, 905338, 760571. Resolutions were 384 px for variations 1 and 4 and 256 px for the others; changed parameters covered `seed`, `base_scale`, `scale`, `wear` and `resolution` from the declared block only. The top-level `variations.json` report matched across reruns after removing timing, absolute output paths and resume flags; all 88 files inside the `variation-NN` folders matched byte for byte. Every run had `all_checks_passed: true`.
+
+## v3.6.0 graph tools and curve-edited render
+
+`python3 scripts/bench_v360.py` ran on VM `nei3k2ikg0` on 2026-12-24 with release Glaze 3.6.0: AMD Ryzen 7 3800X 8-Core, 4 logical CPUs, kernel 7.0.0-38-generic, 16,371,860 kB RAM, no hardware GPU. All timings are CPU wall times on that VM (CLI process startup included, incremental cache disabled, 4 threads); no hardware GPU timing is measured or claimed. Results are committed in [`benchmarks/v360.json`](../benchmarks/v360.json).
+
+| Measurement | Command | Runs | Result |
+|---|---|---|---|
+| Graph tidy on the largest shipped example `examples/materials/painted_metal.glaze` (41 nodes) | `glaze graph tidy DIR/painted_metal.glaze --in-place --json` | 3 | Median **3.7 ms** (run A 3.7 ms, run B 3.8 ms, run C 3.7 ms); 7 dependency layers, 41 nodes moved, 1980x1470 canvas. Second tidy on the same file: **3.5 ms**, 0 moved. Independently tidied fresh copies are byte-identical. |
+| Unused-node scan | `glaze graph unused DIR/painted_metal.glaze --json` | 3 | Median **2.8 ms** (2.6 / 2.8 / 2.8 ms); 7 unused nodes in painted_metal. On the 60-node selection fixture (rusted_metal plus unused noise nodes): 33 unused, **2.7 ms**. |
+| Collapse round trip on a 60-node selection | `glaze graph collapse FILE --nodes <60 ids> --name "Bench 60" --json` then `glaze groups expand FILE --out OUT` | 2 | Collapse median **6.4 ms** (6.3 / 6.6 ms); expand median **3.6 ms** (3.1 / 4.1 ms). 60 nodes collapsed into one group, 0 exposed inputs, 5 exposed outputs, 36 internal links, 2 remaining top-level nodes; expanded graph has 61 nodes, 41 connections, 0 groups, identical node ids and connection set to the input. |
+| Curve-edited graph render | `glaze render curve-edited.glaze --out DIR --size 256 --no-previews` with `curve_gradient.curve = 0,0;0.25,0.08;0.75,0.92;1,1` | 2 | Median **19.0 ms** (run A 19.5 ms, run B 18.5 ms); all **9** produced files (7 maps, `manifest.json`, `preview_tiled.png`) byte-identical by SHA-256 on rerun, same file list. |
+
+Every measurement had `all_checks_passed: true`. The 60-node fixture has no layer stack so all 60 non-terminal nodes can be collapsed into a valid group.

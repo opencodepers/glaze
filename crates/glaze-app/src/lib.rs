@@ -581,9 +581,37 @@ impl Editor {
         Ok(())
     }
 
+    /// Validate one parameter value against the current node's parameter spec.
+    fn validate_param_value(&self, node_id: &str, param: &str, value: &Json) -> Result<()> {
+        let node = self
+            .view_project()
+            .node(node_id)
+            .cloned()
+            .ok_or_else(|| GlazeError::not_found(format!("node '{node_id}' does not exist")))?;
+        if node.node_type == groups::GROUP_NODE_TYPE {
+            return Ok(());
+        }
+        // Only curve, point-list and Bezier-handle parameters are validated on edit;
+        // scalar range checks stay on the explicit Validate/save path as before.
+        if glaze_core::nodes::curve_param_kind(&node.node_type, param).is_none() {
+            return Ok(());
+        }
+        let reg = active_registry();
+        let Some(lookup) = NodeLookup::get(&reg, &node.node_type) else {
+            return Ok(());
+        };
+        let mut raw = node.params.clone();
+        raw.insert(param.to_string(), value.clone());
+        lookup.validate_params(node_id, &raw)?;
+        Ok(())
+    }
+
     /// Set (or add) one parameter value in the current view and record an undo checkpoint.
+    /// The value is validated first against the node parameter spec (including strict
+    /// curve and point-list validation), so an invalid value leaves the project unchanged.
     pub fn set_param(&mut self, node_id: &str, param: &str, value: Json) -> Result<()> {
         self.check_param_target(node_id, param)?;
+        self.validate_param_value(node_id, param, &value)?;
         self.with_graph(|project| {
             if let Some(node) = project.nodes.iter_mut().find(|n| n.id == node_id) {
                 node.params.insert(param.to_string(), value);
@@ -593,15 +621,37 @@ impl Editor {
     }
 
     /// Set one parameter value without recording history. Used for live dragging; pair
-    /// it with [`Editor::commit_snapshot`] when the interaction ends.
+    /// it with [`Editor::commit_snapshot`] when the interaction ends. The value is
+    /// validated with the same rules as [`Editor::set_param`].
     pub fn set_param_live(&mut self, node_id: &str, param: &str, value: Json) -> Result<()> {
         self.check_param_target(node_id, param)?;
+        self.validate_param_value(node_id, param, &value)?;
         self.apply_view(|project| {
             if let Some(node) = project.nodes.iter_mut().find(|n| n.id == node_id) {
                 node.params.insert(param.to_string(), value);
             }
             Ok(())
         })
+    }
+
+    /// Tidy the current graph view by dependency depth. Records one undo step.
+    pub fn tidy_graph(&mut self) -> Result<glaze_core::graphops::TidyReport> {
+        let before = self.project.clone();
+        let report = match self.apply_view(|view| glaze_core::graphops::tidy_project(view)) {
+            Ok(report) => report,
+            Err(e) => {
+                self.project = before;
+                return Err(e);
+            }
+        };
+        self.commit_snapshot(before);
+        Ok(report)
+    }
+
+    /// List nodes in the current graph view that feed no output.
+    pub fn unused_graph_nodes(&self) -> Result<glaze_core::graphops::UnusedReport> {
+        let view = self.view_project();
+        glaze_core::graphops::unused_nodes(&view)
     }
 
     /// Remove an explicit parameter value so the node falls back to its default.
@@ -828,6 +878,36 @@ impl Editor {
                 groups::create_group_in_definition(&mut self.project, &parent, &selected, name)
             }
             None => groups::create_group(&mut self.project, &selected, name),
+        };
+        match result {
+            Ok(result) => {
+                self.commit_snapshot(before);
+                self.selected = Some(result.node_id.clone());
+                self.selected_group = Some(result.group_id.clone());
+                self.selected_layer = None;
+                self.group_selection.clear();
+                Ok(result)
+            }
+            Err(e) => {
+                self.project = before;
+                Err(e)
+            }
+        }
+    }
+
+    /// Collapse an explicit list of nodes into one group as a single undo step.
+    /// Works in the top-level graph or inside the open nested group view.
+    pub fn collapse_nodes_to_group(
+        &mut self,
+        selected: &[String],
+        name: &str,
+    ) -> Result<groups::CreateGroupResult> {
+        let before = self.project.clone();
+        let result = match self.group_view.last().cloned() {
+            Some(parent) => {
+                groups::create_group_in_definition(&mut self.project, &parent, selected, name)
+            }
+            None => groups::create_group(&mut self.project, selected, name),
         };
         match result {
             Ok(result) => {
@@ -1355,6 +1435,55 @@ mod tests {
     use super::*;
     use glaze_core::presets::starter_project;
     use serde_json::json;
+
+    #[test]
+    fn curve_drag_live_edits_commit_as_one_undo_step() {
+        let mut ed = Editor::new(starter_project("Starter", 128));
+        ed.mutate_project(|p| {
+            p.add_node(Node::new("ramp", "curve_gradient"));
+            Ok(())
+        })
+        .unwrap();
+        ed.mark_saved();
+        let depth = ed.undo_depth();
+        let before = ed.project().clone();
+        // Simulate a drag: several live edits followed by one snapshot commit.
+        ed.set_param_live("ramp", "curve", json!("0,0;0.5,0.5;1,1"))
+            .unwrap();
+        ed.set_param_live("ramp", "curve", json!("0,0;0.25,0.2;0.75,0.8;1,1"))
+            .unwrap();
+        ed.set_param_live("ramp", "curve", json!("0,0;0.25,0.35;0.75,0.8;1,1"))
+            .unwrap();
+        ed.commit_snapshot(before.clone());
+        assert_eq!(ed.undo_depth(), depth + 1, "one undo step per completed drag");
+        assert!(ed.is_dirty());
+        assert!(ed.undo());
+        assert_eq!(ed.project(), &before);
+        assert!(!ed.is_dirty());
+    }
+
+    #[test]
+    fn editor_rejects_strict_curve_validation_errors() {
+        let mut ed = Editor::new(starter_project("Starter", 128));
+        ed.mutate_project(|p| {
+            p.add_node(Node::new("ramp", "curve_gradient"));
+            Ok(())
+        })
+        .unwrap();
+        let before = ed.project().clone();
+        for bad in [
+            "0,0;1,1;0.5,0.5",
+            "0,0;0.5,0.5;0.5,0.8;1,1",
+            "0,0",
+            "0,0;0.5,1.4;1,1",
+        ] {
+            let err = ed
+                .set_param("ramp", "curve", json!(bad))
+                .expect_err("bad curve must be rejected");
+            assert!(err.message.contains("index") || err.message.contains("two points"), "{err}");
+            assert_eq!(ed.project(), &before, "invalid edit leaves the project unchanged");
+        }
+    }
 
     #[test]
     fn undo_redo_and_dirty_tracking() {

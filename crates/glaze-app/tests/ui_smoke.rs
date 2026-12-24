@@ -2317,3 +2317,64 @@ fn window_shows_v350_variations_seam_proof_and_export_presets() {
         let _ = std::fs::remove_file(&shot);
     }
 }
+
+#[test]
+fn window_shows_v360_curve_editor_and_graph_tools() {
+    if !have_display() {
+        return;
+    }
+    for theme in ["dark", "light"] {
+        for state in ["default", "edited", "empty", "invalid", "out-of-range"] {
+            let shot = temp_out(&format!("v360-curve-{state}-{theme}"));
+            let stdout = run_automated(&[
+                "--open", "examples/nodes/curve_gradient.glaze", "--view", "edit",
+                "--theme", theme, "--curve-state", state,
+                "--size", "1440x900", "--frames", "15",
+                "--screenshot", shot.to_str().unwrap(),
+            ]);
+            let f = smoke_line(&stdout);
+            assert_eq!(f.get("project").map(String::as_str), Some("Curve Gradient"));
+            match state {
+                "invalid" | "empty" | "out-of-range" => {
+                    assert!(f.get("errors").and_then(|v| v.parse::<usize>().ok()).unwrap_or(0) > 0,
+                        "state {state} should report a validation error: {stdout}");
+                }
+                _ => {
+                    assert_eq!(f.get("valid").map(String::as_str), Some("true"), "state {state}");
+                }
+            }
+            assert_real_ui_screenshot(&shot, 1440, 900);
+            let _ = std::fs::remove_file(&shot);
+        }
+    }
+    // The curve editor and graph dialog fit 1280x800.
+    for (name, extra) in [
+        ("v360-curve-1280", vec!["--curve-state", "edited"]),
+        ("v360-graph-1280", vec!["--graph-state", "collapse-confirm"]),
+    ] {
+        let shot = temp_out(name);
+        let mut args = vec![
+            "--open", "examples/nodes/curve_gradient.glaze", "--view", "edit",
+            "--theme", "dark", "--size", "1280x800", "--frames", "15",
+            "--screenshot", shot.to_str().unwrap(),
+        ];
+        args.extend(extra);
+        let stdout = run_automated(&args);
+        assert_eq!(smoke_line(&stdout).get("valid").map(String::as_str), Some("true"));
+        assert_real_ui_screenshot(&shot, 1280, 800);
+        let _ = std::fs::remove_file(&shot);
+    }
+    for state in ["tidy-confirm", "tidy-done", "unused", "collapse-confirm"] {
+        let shot = temp_out(&format!("v360-graph-{state}"));
+        let stdout = run_automated(&[
+            "--open", "examples/nodes/curve_gradient.glaze", "--view", "edit",
+            "--theme", "light", "--graph-state", state,
+            "--size", "1440x900", "--frames", "15",
+            "--screenshot", shot.to_str().unwrap(),
+        ]);
+        let f = smoke_line(&stdout);
+        assert_eq!(f.get("valid").map(String::as_str), Some("true"), "graph state {state}: {stdout}");
+        assert_real_ui_screenshot(&shot, 1440, 900);
+        let _ = std::fs::remove_file(&shot);
+    }
+}

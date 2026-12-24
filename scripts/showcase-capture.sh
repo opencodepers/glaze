@@ -475,6 +475,37 @@ PY
   ls -l assets/screenshots
 )
 
+# --- Capture v3.6.0 Primer dark and light screenshots (curve editor, graph tools) ---
+(
+  set -euo pipefail
+  mkdir -p assets/screenshots
+  SHOT36() {
+    name="$1"; shift
+    xvfb-run -a -s "-screen 0 1440x900x24" \
+      bash scripts/capture-shot.sh "assets/screenshots/${name}.png" \
+      ./target/release/glaze-app "$@" \
+        --size 1440x900 --screenshot "assets/screenshots/${name}.png"
+    test -s "assets/screenshots/${name}.png"
+  }
+  for theme in dark light; do
+    export GLAZE_INCREMENTAL_CACHE_DIR="$PWD/target/showcase-v360-cache-${theme}"
+    export GLAZE_SETTINGS_PATH="$PWD/target/showcase-v360-settings-${theme}.json"
+    rm -rf "$GLAZE_INCREMENTAL_CACHE_DIR" "$GLAZE_SETTINGS_PATH"
+    SHOT36 "curve-default-${theme}" --open examples/nodes/curve_gradient.glaze --view edit --theme "${theme}" --curve-state default --frames 16
+    SHOT36 "curve-edited-${theme}" --open examples/nodes/curve_gradient.glaze --view edit --theme "${theme}" --curve-state edited --frames 16
+    SHOT36 "curve-empty-${theme}" --open examples/nodes/curve_gradient.glaze --view edit --theme "${theme}" --curve-state empty --frames 16
+    SHOT36 "curve-invalid-${theme}" --open examples/nodes/curve_gradient.glaze --view edit --theme "${theme}" --curve-state invalid --frames 16
+    SHOT36 "curve-out-of-range-${theme}" --open examples/nodes/curve_gradient.glaze --view edit --theme "${theme}" --curve-state out-of-range --frames 16
+    SHOT36 "graph-tidy-confirm-${theme}" --open examples/nodes/curve_gradient.glaze --view edit --theme "${theme}" --graph-state tidy-confirm --frames 16
+    SHOT36 "graph-tidy-done-${theme}" --open examples/nodes/curve_gradient.glaze --view edit --theme "${theme}" --graph-state tidy-done --frames 16
+    SHOT36 "graph-unused-${theme}" --open examples/nodes/curve_gradient.glaze --view edit --theme "${theme}" --graph-state unused --frames 16
+    SHOT36 "graph-collapse-confirm-${theme}" --open examples/nodes/curve_gradient.glaze --view edit --theme "${theme}" --graph-state collapse-confirm --frames 16
+  done
+  rm -rf target/showcase-v360-cache-dark target/showcase-v360-cache-light target/showcase-v360-settings-dark.json target/showcase-v360-settings-light.json
+  unset GLAZE_INCREMENTAL_CACHE_DIR GLAZE_SETTINGS_PATH
+  ls -l assets/screenshots
+)
+
 # --- Render the animation example to PNG, MP4 and looping GIF ---
 (
   set -euo pipefail

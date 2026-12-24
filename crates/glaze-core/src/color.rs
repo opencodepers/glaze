@@ -182,22 +182,52 @@ pub fn sample_stops(stops: &[Stop], t: f32, mode: &str) -> [f32; 3] {
     last.color
 }
 
-/// Parse a curve as `x,y;x,y;...` points in 0..=1. At least two points are required.
+/// Parse one `x,y` point in 0..=1. Used for single Bezier handles.
+pub fn parse_point(text: &str) -> Result<[f32; 2]> {
+    let item = text.trim();
+    let (x, y) = item.split_once(',').ok_or_else(|| {
+        GlazeError::validation(format!("invalid point '{item}': expected x,y"))
+    })?;
+    let x: f32 = x.trim().parse().map_err(|_| {
+        GlazeError::validation(format!("invalid x value '{x}' in '{item}'"))
+    })?;
+    let y: f32 = y.trim().parse().map_err(|_| {
+        GlazeError::validation(format!("invalid y value '{y}' in '{item}'"))
+    })?;
+    if !x.is_finite() || !y.is_finite() || !(0.0..=1.0).contains(&x) || !(0.0..=1.0).contains(&y)
+    {
+        return Err(GlazeError::validation(format!(
+            "point '{item}' is outside 0..1"
+        )));
+    }
+    Ok([x, y])
+}
+
+/// Parse a curve or point list as `x,y;x,y;...`. Every point must be inside 0..=1,
+/// there must be at least two points, and x values must strictly increase. The failing
+/// point index is named in every error. Points are not silently reordered.
 pub fn parse_curve(text: &str) -> Result<Vec<[f32; 2]>> {
-    let mut pts = Vec::new();
+    let mut pts: Vec<[f32; 2]> = Vec::new();
     for raw in text.split(';') {
         let item = raw.trim();
         if item.is_empty() {
             continue;
         }
+        let index = pts.len();
         let (x, y) = item.split_once(',').ok_or_else(|| {
-            GlazeError::validation(format!("invalid curve point '{item}': expected x,y"))
+            GlazeError::validation(format!(
+                "invalid curve point at index {index} ('{item}'): expected x,y"
+            ))
         })?;
         let x: f32 = x.trim().parse().map_err(|_| {
-            GlazeError::validation(format!("invalid curve x value '{x}' in '{item}'"))
+            GlazeError::validation(format!(
+                "invalid curve x value '{x}' at index {index} in '{item}'"
+            ))
         })?;
         let y: f32 = y.trim().parse().map_err(|_| {
-            GlazeError::validation(format!("invalid curve y value '{y}' in '{item}'"))
+            GlazeError::validation(format!(
+                "invalid curve y value '{y}' at index {index} in '{item}'"
+            ))
         })?;
         if !x.is_finite()
             || !y.is_finite()
@@ -205,8 +235,21 @@ pub fn parse_curve(text: &str) -> Result<Vec<[f32; 2]>> {
             || !(0.0..=1.0).contains(&y)
         {
             return Err(GlazeError::validation(format!(
-                "curve point '{item}' is outside 0..1"
+                "curve point at index {index} is outside 0..1 (x={x}, y={y})"
             )));
+        }
+        if let Some(prev) = pts.last() {
+            if x == prev[0] {
+                return Err(GlazeError::validation(format!(
+                    "curve point at index {index} has duplicate x={x} (previous point has the same x)"
+                )));
+            }
+            if x < prev[0] {
+                return Err(GlazeError::validation(format!(
+                    "curve point at index {index} is unsorted: x={x} is less than previous x={}",
+                    prev[0]
+                )));
+            }
         }
         pts.push([x, y]);
     }
@@ -215,7 +258,6 @@ pub fn parse_curve(text: &str) -> Result<Vec<[f32; 2]>> {
             "a curve needs at least two points, for example 0,0;1,1",
         ));
     }
-    pts.sort_by(|a, b| a[0].partial_cmp(&b[0]).unwrap_or(std::cmp::Ordering::Equal));
     Ok(pts)
 }
 

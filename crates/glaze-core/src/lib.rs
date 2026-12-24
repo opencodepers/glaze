@@ -45,6 +45,7 @@ pub mod eval_cache;
 pub mod export;
 pub mod export_preset;
 pub mod graph;
+pub mod graphops;
 pub mod graphviz;
 pub mod groups;
 pub mod image;
@@ -123,6 +124,10 @@ pub use graph::{
     PortRef, Project,
 };
 pub use groups::{create_group, expand_groups, ungroup, Group, GroupParam, GroupPort};
+pub use graphops::{
+    collapse_nodes, tidy_project, unused_nodes, CollapseReport, TidyReport, UnusedNode,
+    UnusedReport,
+};
 pub use image::Image;
 pub use image_cache::{
     cached_image_bytes, clear_image_cache, default_image_cache_dir, default_image_cache_max_bytes,

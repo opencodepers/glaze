@@ -90,7 +90,7 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Show or draw the node graph (text, DOT, Mermaid, SVG or PNG)
+    /// Show or draw the node graph, tidy it, list unused nodes or collapse a selection
     Graph(GraphArgs),
     /// Browse or search the node library, or print the node reference
     Nodes(NodesArgs),
@@ -1168,15 +1168,65 @@ enum GraphFormat {
 }
 
 #[derive(Args)]
+#[command(args_conflicts_with_subcommands = true)]
 struct GraphArgs {
+    #[command(subcommand)]
+    command: Option<GraphCommand>,
+    #[command(flatten)]
+    render: GraphRenderArgs,
+}
+
+#[derive(Args)]
+struct GraphRenderArgs {
     /// Project file (.glaze)
-    file: PathBuf,
+    file: Option<PathBuf>,
     /// Output format
     #[arg(long, value_enum, default_value_t = GraphFormat::Text)]
     format: GraphFormat,
     /// Output file (required for PNG, optional for SVG)
     #[arg(long)]
     output: Option<PathBuf>,
+}
+
+#[derive(Subcommand)]
+#[command(rename_all = "kebab-case")]
+enum GraphCommand {
+    /// Lay out nodes by dependency depth with even spacing and no overlaps
+    Tidy {
+        /// Project file (.glaze)
+        file: PathBuf,
+        /// Write the tidy layout back to the input project (default)
+        #[arg(long, conflicts_with = "out")]
+        in_place: bool,
+        /// Write the tidy layout to a new project file
+        #[arg(long, conflicts_with = "in_place")]
+        out: Option<PathBuf>,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// List nodes that feed no material or channel output
+    Unused {
+        /// Project file (.glaze)
+        file: PathBuf,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Wrap selected nodes into one group with external links reconnected
+    Collapse {
+        /// Project file (.glaze)
+        file: PathBuf,
+        /// Comma separated node ids to collapse
+        #[arg(long)]
+        nodes: String,
+        /// Group name
+        #[arg(long)]
+        name: String,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Args)]
@@ -2945,7 +2995,14 @@ fn cmd_validate(file: &Path) -> Result<i32> {
 }
 
 fn cmd_graph(args: GraphArgs) -> Result<i32> {
-    let project = load_validated(&args.file)?;
+    if let Some(command) = args.command {
+        return cmd_graph_ops(command);
+    }
+    let args = args.render;
+    let file = args.file.clone().ok_or_else(|| {
+        GlazeError::usage("`glaze graph` needs a project file or a subcommand: tidy, unused or collapse")
+    })?;
+    let project = load_validated(&file)?;
     match args.format {
         GraphFormat::Text => {
             println!(
@@ -3010,6 +3067,104 @@ fn cmd_graph(args: GraphArgs) -> Result<i32> {
         }
     }
     Ok(0)
+}
+
+fn cmd_graph_ops(command: GraphCommand) -> Result<i32> {
+    match command {
+        GraphCommand::Tidy {
+            file,
+            in_place: _,
+            out,
+            json,
+        } => {
+            let mut project = load_validated(&file)?;
+            let report = glaze_core::graphops::tidy_project(&mut project)?;
+            let dest = out.unwrap_or(file);
+            save_project(&dest, &project)?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&report)
+                        .map_err(|e| GlazeError::validation(e.to_string()))?
+                );
+            } else {
+                println!(
+                    "Tidied '{}': {} nodes in {} layers, {} moved, {}x{}; wrote {}",
+                    report.project,
+                    report.nodes,
+                    report.layers,
+                    report.moved,
+                    report.width,
+                    report.height,
+                    dest.display()
+                );
+            }
+            Ok(0)
+        }
+        GraphCommand::Unused { file, json } => {
+            let project = load_validated(&file)?;
+            let report = glaze_core::graphops::unused_nodes(&project)?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&report)
+                        .map_err(|e| GlazeError::validation(e.to_string()))?
+                );
+            } else if report.nodes.is_empty() {
+                println!("No unused nodes in '{}'.", report.project);
+            } else {
+                println!(
+                    "{} unused node(s) in '{}':",
+                    report.count, report.project
+                );
+                for n in &report.nodes {
+                    println!("  {:<20} {:<22} {}", n.id, n.node_type, n.label);
+                }
+            }
+            Ok(0)
+        }
+        GraphCommand::Collapse {
+            file,
+            nodes,
+            name,
+            json,
+        } => {
+            let mut project = load_validated(&file)?;
+            let selected: Vec<String> = nodes
+                .split(',')
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
+            if selected.is_empty() {
+                return Err(GlazeError::usage(
+                    "--nodes needs at least one comma separated node id",
+                ));
+            }
+            let report = glaze_core::graphops::collapse_nodes(&mut project, &selected, &name)?;
+            save_project(&file, &project)?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&report)
+                        .map_err(|e| GlazeError::validation(e.to_string()))?
+                );
+            } else {
+                println!(
+                    "Collapsed {} node(s) into group '{}' ({}), instance '{}': {} input(s), {} output(s), {} internal link(s); {} node(s) remain in {}",
+                    report.collapsed_nodes,
+                    report.name,
+                    report.group_id,
+                    report.node_id,
+                    report.exposed_inputs,
+                    report.exposed_outputs,
+                    report.internal_connections,
+                    report.remaining_nodes,
+                    file.display()
+                );
+            }
+            Ok(0)
+        }
+    }
 }
 
 fn write_text_or_stdout(output: Option<&Path>, text: &str) -> Result<()> {

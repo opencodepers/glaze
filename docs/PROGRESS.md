@@ -2,6 +2,19 @@
 
 Status of the v3.2.0 line. Everything listed as shipped is covered by tests in the workspace suite and, where a GPU is needed, exercised on the GitHub Actions Ubuntu runner with Mesa llvmpipe (software Vulkan). `glaze_core::VERSION` and the workspace version are `3.2.0`.
 
+## Shipped in v3.6.0
+
+| Item | Status | Where |
+|---|---|---|
+| Visual curve editor in the node inspector: drag, double-click add, right-click/Delete remove, Shift snap, Reset, presets (Linear, Ease-in, Ease-out, S-curve, Spike), arrow-key nudge, exact text entry, one undo step per drag, empty/default/edited/invalid/out-of-range states; fits 1440x900 and 1280x800 | Shipped in v3.6.0 | `crates/glaze-app/src/app.rs`, `crates/glaze-app/src/lib.rs` |
+| Strict shared curve validation in CLI, MCP and editor; rejects unsorted x, duplicate x, fewer than two points and outside 0..1 with failing 0-based index; old valid projects load unchanged | Shipped in v3.6.0 | `crates/glaze-core/src/{color,nodes}.rs` |
+| CLI `glaze graph tidy|unused|collapse`, MCP `glaze_graph_tidy|glaze_graph_unused|glaze_graph_collapse` (101 tools), editor Graph menu with confirmation/result dialogs and one undo step for tidy and collapse | Shipped in v3.6.0 | `crates/glaze-core/src/graphops.rs`, `crates/glaze-cli/src/main.rs`, `crates/glaze-mcp/src/lib.rs`, `crates/glaze-app/src/app.rs` |
+| Top toolbar overflow fixed at 1440 px (Export/Design overlap) after reviewing the 130 recaptured Showcase screenshots | Shipped in v3.6.0 | `crates/glaze-app/src/app.rs`, `assets/screenshots/` |
+| Benchmarks `benchmarks/v360.json` on VM `nei3k2ikg0`: 41-node tidy 3.7 ms, unused scan 2.8 ms, 60-node collapse round trip 6.4 + 3.6 ms, curve-edited 256 px render 19.0 ms with 9 byte-identical files | Shipped in v3.6.0 | `scripts/bench_v360.py`, `benchmarks/v360.json`, `docs/BENCHMARKS.md` |
+| Nine new 1440x900 screenshot pairs in both themes: `curve-default/edited/empty/invalid/out-of-range`, `graph-tidy-confirm/tidy-done/unused/collapse-confirm` | Shipped in v3.6.0 | `assets/screenshots/`, `scripts/showcase-capture.sh`, `scripts/showcase-inventory.sh` |
+| Docs and release notes: NODES, CLI, MCP, USER_GUIDE, API, DESIGN, DECISIONS, PROGRESS, CHANGELOG, PARITY, BENCHMARKS, README, ROADMAP, `docs/releases/v3.6.0.md`; `scripts/check-docs.sh` passes | Shipped in v3.6.0 | `docs/`, `README.md` |
+| Annotated tag `v3.6.0` on final main and GitHub Release with nine checksum-verified assets | Shipped in v3.6.0 | this repository; see [releases/v3.6.0.md](releases/v3.6.0.md) |
+
 ## Shipped in v3.2.0
 
 | Item | Status | Where |

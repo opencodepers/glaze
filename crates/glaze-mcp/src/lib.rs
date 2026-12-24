@@ -40,7 +40,7 @@ pub const PROTOCOL_VERSION: &str = "2024-11-05";
 /// Server name reported in `initialize`.
 pub const SERVER_NAME: &str = "glaze";
 /// Number of tools exposed through `tools/list`.
-pub const TOOL_COUNT: usize = 98;
+pub const TOOL_COUNT: usize = 101;
 
 /// Run the stdio JSON-RPC loop until stdin closes.
 pub fn serve_stdio() -> std::io::Result<()> {
@@ -580,6 +580,28 @@ pub fn tool_definitions() -> Vec<Json> {
             "maps": {"type": "array", "items": {"type": "string", "enum": ["basecolor", "height", "normal", "roughness", "metallic", "ao", "orm", "packed"]}, "description": "Maps to check (default: all seven canonical maps, plus packed when defined)."},
             "threshold": {"type": "number", "minimum": 0.000001, "default": 0.06, "description": "Per-pixel absolute RGB difference threshold."}
         }), &["path"]),
+    );
+    add(
+        "glaze_graph_tidy",
+        "Lay out every node in a .glaze project by dependency depth with even spacing and no overlaps. The layout is deterministic; positions are saved to the project (or to out when given). Returns the layer count, moved node count, canvas size and positions.",
+        schema(json!({
+            "path": path,
+            "out": {"type": "string", "description": "Optional output .glaze path; when omitted the input project is saved in place."}
+        }), &["path"]),
+    );
+    add(
+        "glaze_graph_unused",
+        "List nodes in a .glaze project that feed no material or channel output (nodes outside every path to an output node). Returns the count and sorted node ids with type and label.",
+        schema(json!({"path": path}), &["path"]),
+    );
+    add(
+        "glaze_graph_collapse",
+        "Wrap selected top-level nodes of a .glaze project into one saved group, reconnect external links through exposed input and output ports, validate and save the project. Returns group id, instance node id, exposed port counts and remaining node count.",
+        schema(json!({
+            "path": path,
+            "nodes": {"type": "array", "items": {"type": "string"}, "description": "Node ids to collapse into one group."},
+            "name": {"type": "string", "description": "Group name (1..=128 characters)."}
+        }), &["path", "nodes", "name"]),
     );
     add(
         "glaze_list_export_presets",
@@ -3783,6 +3805,56 @@ fn call_tool_inner(name: &str, args: &Json) -> Result<Json> {
                 "maps": report.maps
             }))
         }
+        "glaze_graph_tidy" => {
+            let path = PathBuf::from(arg_str(args, "path")?);
+            let out = opt_str(args, "out").map(PathBuf::from);
+            let mut project = load_validated(&path)?;
+            let report = glaze_core::graphops::tidy_project(&mut project)?;
+            let dest = out.unwrap_or_else(|| path.clone());
+            save_project(&dest, &project)?;
+            Ok(json!({
+                "path": path.display().to_string(),
+                "written": dest.display().to_string(),
+                "report": report
+            }))
+        }
+        "glaze_graph_unused" => {
+            let path = PathBuf::from(arg_str(args, "path")?);
+            let project = load_validated(&path)?;
+            let report = glaze_core::graphops::unused_nodes(&project)?;
+            Ok(json!({
+                "path": path.display().to_string(),
+                "report": report
+            }))
+        }
+        "glaze_graph_collapse" => {
+            let path = PathBuf::from(arg_str(args, "path")?);
+            let mut project = load_validated(&path)?;
+            let name = arg_str(args, "name")?;
+            let arr = args
+                .get("nodes")
+                .and_then(|v| v.as_array())
+                .ok_or_else(|| GlazeError::usage("nodes must be an array of node ids"))?;
+            let mut selected = Vec::new();
+            for item in arr {
+                let id = item
+                    .as_str()
+                    .ok_or_else(|| GlazeError::usage("each node id must be a string"))?
+                    .trim();
+                if !id.is_empty() {
+                    selected.push(id.to_string());
+                }
+            }
+            if selected.is_empty() {
+                return Err(GlazeError::usage("nodes must name at least one node id"));
+            }
+            let report = glaze_core::graphops::collapse_nodes(&mut project, &selected, name)?;
+            save_project(&path, &project)?;
+            Ok(json!({
+                "path": path.display().to_string(),
+                "report": report
+            }))
+        }
         "glaze_list_export_presets" => {
             let path = PathBuf::from(arg_str(args, "path")?);
             let project = glaze_core::graph::load_validated(&path)?;
@@ -4486,6 +4558,9 @@ pub fn tools_markdown() -> String {
     s.push_str("- `glaze_recipe_variations` generates N deterministic recipe variations by perturbing only parameters declared in the recipe\'s optional `variations` block (`base_scale`, `scale`, `wear`, `resolution` with min/max or step). Each `variation-NN` folder holds the `.glaze` file, optional rendered maps and `variation.json` with per-file SHA-256; `variations.json` lists every variation\'s seed, changed parameters, output path and SHA-256. The same seed and count give byte-identical output; `resume=true` skips variations whose files match their recorded hashes.\n");
     s.push_str("- `glaze_check_seam` wraps each exported map and compares the last column with the first column and the last row with the first row. It reports per-map and overall mean absolute error, max absolute error and percentage of boundary pixels over the threshold (default 0.06; a map passes when mean absolute error is at or below it) with a pass/fail result.\n");
     s.push_str("- Export presets are stored in `.glaze` format v6: `glaze_list_export_presets`, `glaze_save_export_preset`, `glaze_apply_export_preset` and `glaze_remove_export_preset` manage target, format, bit depth, size, map selection and normal convention inside the project. `glaze_apply_export_preset` runs a real export through the saved target. Older v1-v5 files migrate losslessly in memory and get presets when saved as v6.\n\n");
+    s.push_str("## Curve validation, graph tidy and collapse (v3.6.0)\n\n");
+    s.push_str("- Curve and point-list parameters (`curve`, `points`, `path`, `curve_r`..`curve_a` and Bezier handles `p0`..`p3`) are validated strictly by `glaze_set_param`, `glaze_validate_project` and every save. Unsorted x, duplicate x, fewer than two points and values outside 0..1 are rejected with the failing point index named; x values are never silently reordered. Old projects with valid curves load unchanged.\n");
+    s.push_str("- `glaze_graph_tidy` places every node by dependency depth with fixed spacing and no overlaps, then saves the project. `glaze_graph_unused` lists nodes outside every path to a material or channel output. `glaze_graph_collapse` wraps selected top-level nodes into one saved group with external links reconnected and inputs exposed.\n\n");
     s.push_str("## Limits\n\n");
     s.push_str("- Paths only: there is no tool that returns an image inline; render tools write PNG files and return their paths.\n");
     s.push_str("- No undo history is kept by the MCP server; the client owns rollback.\n");

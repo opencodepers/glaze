@@ -1,5 +1,20 @@
 # Changelog
 
+## [3.6.0] - 2026-12-24
+
+### Added
+- Visual curve editor in the node inspector for curve, path point-list and Bezier-handle parameters: drag, double-click add, right-click/Delete remove, Shift snap, Reset, presets menu (Linear, Ease-in, Ease-out, S-curve, Spike), arrow-key nudge, exact text entry, empty/default/edited/invalid/out-of-range states, one undo step per completed drag; fits 1440x900 and 1280x800.
+- Strict shared curve validation in CLI, MCP and editor: rejects unsorted x, duplicate x, fewer than two points and values outside 0..1, naming the failing 0-based index.
+- CLI `glaze graph tidy PROJECT [--in-place|--out FILE]`, `glaze graph unused PROJECT [--json]` and `glaze graph collapse PROJECT --nodes ID,ID --name NAME`; MCP `glaze_graph_tidy`, `glaze_graph_unused`, `glaze_graph_collapse` (101 tools total).
+- Editor Graph menu with Tidy graph, Find unused nodes and Collapse to group, confirmation/result dialogs naming affected nodes, and one undo step for tidy and collapse.
+- Benchmarks `benchmarks/v360.json` on VM `nei3k2ikg0` (CPU only), nine new 1440x900 screenshot pairs in dark and light, core/CLI/MCP/editor tests for validation, drag undo, tidy determinism, collapse round trip and byte-identical output.
+
+### Fixed
+- Top toolbar no longer overlaps Export and Design at 1440 px.
+
+### Changed
+- Version 3.6.0 across the workspace; `.glaze` format stays v6 and old valid projects load unchanged.
+
 All notable changes to Glaze are documented here. The format follows Keep a Changelog and the project uses semantic versioning. The release workflow publishes the section for the tagged version as the GitHub release body.
 
 ## [3.5.0] - 2026-12-24

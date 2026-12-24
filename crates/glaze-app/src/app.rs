@@ -225,6 +225,10 @@ pub struct AppOptions {
     pub export_state: Option<String>,
     /// Seam status bar state for screenshots/smoke: pass, fail, details or fail-details (`--seam-state`).
     pub seam_state: Option<String>,
+    /// Curve inspector state for screenshots/smoke: default, edited, empty, invalid, out-of-range (`--curve-state`).
+    pub curve_state: Option<String>,
+    /// Graph command state for screenshots/smoke: tidy-confirm, tidy-done, unused, collapse-confirm (`--graph-state`).
+    pub graph_state: Option<String>,
 }
 
 impl Default for AppOptions {
@@ -256,6 +260,8 @@ impl Default for AppOptions {
             design_state: None,
             export_state: None,
             seam_state: None,
+            curve_state: None,
+            graph_state: None,
         }
     }
 }
@@ -1151,6 +1157,24 @@ struct CachePanelState {
     refreshed: bool,
 }
 
+/// Confirmation or result dialog for the graph commands (v3.6.0).
+#[derive(Debug, Clone)]
+enum GraphDialog {
+    Tidy {
+        layers: usize,
+        moved: usize,
+        nodes: Vec<String>,
+    },
+    Unused {
+        nodes: Vec<(String, String)>,
+    },
+    Collapse {
+        selected: Vec<String>,
+        name: String,
+        error: Option<String>,
+    },
+}
+
 struct GlazeApp {
     editor: Editor,
     path: Option<PathBuf>,
@@ -1236,6 +1260,12 @@ struct GlazeApp {
     last_autosave: Option<std::time::Instant>,
     last_autosaved_project: Option<Project>,
     curve_drag: Option<(usize, usize)>,
+    /// Active curve parameter for nodes with several curves (value_processor).
+    curve_active_param: Option<String>,
+    /// Inline error from the curve editor text entry.
+    curve_error: Option<String>,
+    /// Open graph command confirmation or result dialog (v3.6.0).
+    graph_dialog: Option<GraphDialog>,
     settings: UiSettings,
     active_theme: PrimerTheme,
     library: LibraryPanelState,
@@ -1525,6 +1555,9 @@ impl GlazeApp {
             last_autosave: None,
             last_autosaved_project: None,
             curve_drag: None,
+            curve_active_param: None,
+            curve_error: None,
+            graph_dialog: None,
             settings,
             active_theme,
             packs: PacksPanelState {
@@ -2517,7 +2550,371 @@ impl GlazeApp {
                 self.canvas.request_fit();
             }
         }
+        if let Some(state) = self.options.curve_state.clone() {
+            self.apply_curve_automation(&state);
+        }
+        if let Some(state) = self.options.graph_state.clone() {
+            self.apply_graph_automation(&state);
+        }
         self.canvas.request_fit();
+    }
+
+    /// Set up a curve inspector state for screenshots and smoke tests.
+    fn apply_curve_automation(&mut self, state: &str) {
+        let state = state.to_ascii_lowercase();
+        if state.is_empty() {
+            return;
+        }
+        let pick = self
+            .editor
+            .project()
+            .nodes
+            .iter()
+            .find(|n| n.node_type == "curve_gradient")
+            .or_else(|| {
+                self.editor
+                    .project()
+                    .nodes
+                    .iter()
+                    .find(|n| !glaze_core::nodes::node_curve_params(&n.node_type).is_empty())
+            })
+            .map(|n| n.id.clone());
+        let Some(id) = pick else {
+            return;
+        };
+        let _ = self.editor.select(Some(&id));
+        self.show_curves_center = false;
+        self.curve_point_sel = None;
+        self.curve_error = None;
+        let node_type = self
+            .editor
+            .project()
+            .node(&id)
+            .map(|n| n.node_type.clone())
+            .unwrap_or_default();
+        let param = glaze_core::nodes::node_curve_params(&node_type)
+            .first()
+            .map(|(name, _)| *name)
+            .unwrap_or("curve");
+        self.curve_active_param = Some(param.to_string());
+        let value = match state.as_str() {
+            "edited" => Some("0,0;0.25,0.08;0.75,0.92;1,1"),
+            "empty" => Some("0.5,0.5"),
+            "invalid" => Some("0,0;bad;1,1"),
+            "out-of-range" | "out_of_range" => Some("0,0;0.5,1.4;1,1"),
+            _ => None,
+        };
+        if let Some(text) = value {
+            let _ = self.editor.mutate_project(|p| {
+                if let Some(n) = p.nodes.iter_mut().find(|n| n.id == id) {
+                    n.params.insert(param.to_string(), json!(text));
+                }
+                Ok(())
+            });
+            self.param_text_buffers
+                .remove(&format!("text:{id}:{param}"));
+        } else {
+            // Default: show the declared default curve, even if the project file has a custom one.
+            if let Some(spec) = node_spec(&node_type) {
+                if let Some(default) = spec.params.iter().find(|p| p.name == param).and_then(|p| {
+                    match p.kind {
+                        ParamKind::Text { default } => Some(default),
+                        _ => None,
+                    }
+                }) {
+                    let _ = self.editor.mutate_project(|p| {
+                        if let Some(n) = p.nodes.iter_mut().find(|n| n.id == id) {
+                            n.params.insert(param.to_string(), json!(default));
+                        }
+                        Ok(())
+                    });
+                }
+            }
+        }
+        if state == "edited" {
+            self.curve_point_sel = Some(1);
+        }
+        self.status = format!("Curve editor: {id}.{param} ({state})");
+    }
+
+    /// Set up a graph command dialog for screenshots and smoke tests.
+    fn apply_graph_automation(&mut self, state: &str) {
+        let state = state.to_ascii_lowercase();
+        match state.as_str() {
+            "tidy-confirm" => self.open_tidy_dialog(),
+            "tidy-done" => match self.editor.tidy_graph() {
+                Ok(report) => {
+                    self.status = format!(
+                        "Tidied graph: {} nodes in {} layers, {} moved",
+                        report.nodes, report.layers, report.moved
+                    );
+                }
+                Err(e) => self.status = e.one_line(),
+            },
+            "unused" => {
+                // Add one orphan node so the scan always has a real result to name.
+                if self.editor.project().node("orphan_preview").is_none() {
+                    let node = Node::new("orphan_preview", "uniform")
+                        .with_param("value", 0.5)
+                        .with_position(40.0, 40.0);
+                    let _ = self.editor.add_node(node);
+                }
+                self.open_unused_dialog();
+            }
+            "collapse-confirm" => {
+                let selected: Vec<String> = self
+                    .editor
+                    .project()
+                    .nodes
+                    .iter()
+                    .filter(|n| {
+                        !glaze_core::graphops::is_output_node_type(&n.node_type)
+                            && n.node_type != GROUP_NODE_TYPE
+                    })
+                    .take(3)
+                    .map(|n| n.id.clone())
+                    .collect();
+                if !selected.is_empty() {
+                    self.editor.select_many_for_group(&selected);
+                    self.graph_dialog = Some(GraphDialog::Collapse {
+                        selected,
+                        name: "Collapsed branch".to_string(),
+                        error: None,
+                    });
+                    self.status = "Collapse to group: review the selected nodes and group name".to_string();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn open_tidy_dialog(&mut self) {
+        let mut view = self.editor.view_project();
+        match glaze_core::graphops::tidy_project(&mut view) {
+            Ok(report) => {
+                let nodes: Vec<String> = report.positions.keys().cloned().collect();
+                self.graph_dialog = Some(GraphDialog::Tidy {
+                    layers: report.layers,
+                    moved: report.moved,
+                    nodes,
+                });
+                self.status = "Tidy graph: confirm the node and layer counts before applying".to_string();
+            }
+            Err(e) => self.status = e.one_line(),
+        }
+    }
+
+    fn open_unused_dialog(&mut self) {
+        match self.editor.unused_graph_nodes() {
+            Ok(report) => {
+                let nodes: Vec<(String, String)> = report
+                    .nodes
+                    .iter()
+                    .map(|n| (n.id.clone(), n.node_type.clone()))
+                    .collect();
+                self.status = format!("Find unused nodes: {} node(s) feed no output", nodes.len());
+                self.graph_dialog = Some(GraphDialog::Unused { nodes });
+            }
+            Err(e) => self.status = e.one_line(),
+        }
+    }
+
+    fn open_collapse_dialog(&mut self) {
+        let selected = self.editor.effective_group_selection();
+        self.graph_dialog = Some(GraphDialog::Collapse {
+            selected,
+            name: if self.group_name_buffer.trim().is_empty() {
+                "Collapsed branch".to_string()
+            } else {
+                self.group_name_buffer.clone()
+            },
+            error: None,
+        });
+        self.status = "Collapse to group: review the selected nodes and group name".to_string();
+    }
+
+    /// Render the graph command confirmation/result window.
+    fn graph_dialog_ui(&mut self, ctx: &egui::Context) {
+        let Some(dialog) = self.graph_dialog.clone() else {
+            return;
+        };
+        let p = primer::palette(ctx);
+        let mut close = false;
+        let mut confirm = false;
+        let mut chosen_name = String::new();
+        egui::Window::new(match &dialog {
+            GraphDialog::Tidy { .. } => "Tidy graph",
+            GraphDialog::Unused { .. } => "Find unused nodes",
+            GraphDialog::Collapse { .. } => "Collapse to group",
+        })
+        .id(egui::Id::new("graph-command-dialog"))
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        .show(ctx, |ui| {
+            ui.set_max_width(420.0);
+            match &mut self.graph_dialog {
+                Some(GraphDialog::Tidy { layers, moved, nodes }) => {
+                    primer::notice(
+                        ui,
+                        primer::NoticeKind::Info,
+                        &format!(
+                            "Tidy graph repositions {} node(s) into {} dependency layer(s) with even spacing. {} node(s) move to a new position; no links or parameters change.",
+                            nodes.len(),
+                            layers,
+                            moved
+                        ),
+                    );
+                    ui.add_space(6.0);
+                    primer::caption(
+                        ui,
+                        format!("Nodes: {}", nodes.join(", ")),
+                    );
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        if primer::primary_button(ui, "Tidy graph", Some("check-16")).clicked() {
+                            confirm = true;
+                        }
+                        if primer::button(ui, "Cancel").clicked() {
+                            close = true;
+                        }
+                    });
+                }
+                Some(GraphDialog::Unused { nodes }) => {
+                    if nodes.is_empty() {
+                        primer::notice(
+                            ui,
+                            primer::NoticeKind::Success,
+                            "No unused nodes. Every node feeds a material or channel output, so nothing changes.",
+                        );
+                    } else {
+                        primer::notice(
+                            ui,
+                            primer::NoticeKind::Warning,
+                            &format!(
+                                "{} node(s) feed no material or channel output: {}. Use Collapse to group or remove them to tidy the graph.",
+                                nodes.len(),
+                                nodes
+                                    .iter()
+                                    .map(|(id, ty)| format!("{id} ({ty})"))
+                                    .collect::<Vec<_>>()
+                                    .join(", ")
+                            ),
+                        );
+                    }
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        if primer::primary_button(ui, "Close", Some("check-16")).clicked() {
+                            close = true;
+                        }
+                    });
+                }
+                Some(GraphDialog::Collapse {
+                    selected,
+                    name,
+                    error,
+                }) => {
+                    let ext_links = self
+                        .editor
+                        .view_project()
+                        .connections
+                        .iter()
+                        .filter(|c| selected.contains(&c.from_node) != selected.contains(&c.to_node))
+                        .count();
+                    if selected.is_empty() {
+                        primer::notice(
+                            ui,
+                            primer::NoticeKind::Warning,
+                            "Select one or more nodes in the Groups panel or on the canvas before collapsing. Nothing changes without a selection.",
+                        );
+                    } else {
+                        primer::notice(
+                            ui,
+                            primer::NoticeKind::Info,
+                            &format!(
+                                "Collapse {} node(s) into one group with {} external link(s) reconnected and its inputs exposed: {}.",
+                                selected.len(),
+                                ext_links,
+                                selected.join(", ")
+                            ),
+                        );
+                    }
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Group name").small().color(p.fg_muted));
+                        chosen_name = name.clone();
+                        let resp = primer::text_edit(ui, &mut chosen_name, "", 230.0);
+                        if resp.changed() {
+                            *name = chosen_name.clone();
+                        }
+                    });
+                    if let Some(err) = error {
+                        ui.add_space(4.0);
+                        primer::notice(ui, primer::NoticeKind::Danger, err);
+                    }
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        let enabled = !selected.is_empty() && !name.trim().is_empty();
+                        if primer::primary_button_enabled(ui, enabled, "Collapse to group", Some("stack-16")).clicked() {
+                            confirm = true;
+                            chosen_name = name.clone();
+                        }
+                        if primer::button(ui, "Cancel").clicked() {
+                            close = true;
+                        }
+                    });
+                }
+                None => {}
+            }
+        });
+        if confirm {
+            match dialog {
+                GraphDialog::Tidy { .. } => match self.editor.tidy_graph() {
+                    Ok(report) => {
+                        self.status = format!(
+                            "Tidied graph: {} nodes in {} layers, {} moved (one undo step)",
+                            report.nodes, report.layers, report.moved
+                        );
+                        self.graph_dialog = None;
+                        self.canvas.request_fit();
+                    }
+                    Err(e) => {
+                        self.status = e.one_line();
+                        self.graph_dialog = None;
+                    }
+                },
+                GraphDialog::Unused { .. } => {
+                    self.graph_dialog = None;
+                }
+                GraphDialog::Collapse { selected, .. } => {
+                    let name = chosen_name.trim().to_string();
+                    match self.editor.collapse_nodes_to_group(&selected, &name) {
+                        Ok(result) => {
+                            self.status = format!(
+                                "Collapsed {} node(s) into group '{}' ({}), instance '{}' (one undo step)",
+                                selected.len(),
+                                name,
+                                result.group_id,
+                                result.node_id
+                            );
+                            self.group_name_buffer = name;
+                            self.graph_dialog = None;
+                            self.canvas.request_fit();
+                        }
+                        Err(e) => {
+                            if let Some(GraphDialog::Collapse { error, .. }) =
+                                self.graph_dialog.as_mut()
+                            {
+                                *error = Some(e.one_line());
+                            }
+                        }
+                    }
+                }
+            }
+        } else if close {
+            self.graph_dialog = None;
+            self.canvas.request_fit();
+        }
     }
 
     fn problems(&self) -> Vec<Problem> {
@@ -3889,6 +4286,7 @@ impl GlazeApp {
         ui.add_space(6.0);
         // Row 2: file actions, history, export, view and workspace tabs.
         ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 3.0;
             if primer::primary_button(ui, "New", Some("plus-16"))
                 .on_hover_text("New project from the starter graph")
                 .clicked()
@@ -3896,8 +4294,8 @@ impl GlazeApp {
                 self.new_starter();
             }
             egui::ComboBox::from_id_salt("preset-combo")
-                .selected_text("From preset")
-                .width(112.0)
+                .selected_text("Preset")
+                .width(84.0)
                 .show_ui(ui, |ui| {
                     for preset in PRESETS {
                         if ui
@@ -3972,6 +4370,20 @@ impl GlazeApp {
                 self.export_dialog.settings.eval_device = self.settings.eval_device;
                 self.show_export = true;
             }
+            ui.menu_button("Graph", |ui| {
+                if ui.button("Tidy graph").clicked() {
+                    ui.close_menu();
+                    self.open_tidy_dialog();
+                }
+                if ui.button("Find unused nodes").clicked() {
+                    ui.close_menu();
+                    self.open_unused_dialog();
+                }
+                if ui.button("Collapse to group").clicked() {
+                    ui.close_menu();
+                    self.open_collapse_dialog();
+                }
+            });
             if primer::icon_button_medium_enabled(
                 ui,
                 true,
@@ -3982,8 +4394,12 @@ impl GlazeApp {
             {
                 self.canvas.request_fit();
             }
+            let compact_tabs = ui.available_width() < 720.0;
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if primer::tab(ui, self.show_queue_panel, "Queue", "list-unordered-16").clicked() {
+                if primer::tab(ui, self.show_queue_panel, if compact_tabs { "" } else { "Queue" }, "list-unordered-16")
+                    .on_hover_text("Queue")
+                    .clicked()
+                {
                     self.show_queue_panel = !self.show_queue_panel;
                     if self.show_queue_panel {
                         let path = self.queue.queue_file.clone();
@@ -3992,35 +4408,56 @@ impl GlazeApp {
                         }
                     }
                 }
-                if primer::tab(ui, self.show_batch_panel, "Batch", "table-16").clicked() {
+                if primer::tab(ui, self.show_batch_panel, if compact_tabs { "" } else { "Batch" }, "table-16")
+                    .on_hover_text("Batch")
+                    .clicked()
+                {
                     self.show_batch_panel = !self.show_batch_panel;
                 }
-                if primer::tab(ui, self.show_library_panel, "Library", "book-16").clicked() {
+                if primer::tab(ui, self.show_library_panel, if compact_tabs { "" } else { "Library" }, "book-16")
+                    .on_hover_text("Library")
+                    .clicked()
+                {
                     self.show_library_panel = !self.show_library_panel;
                     if self.show_library_panel {
                         self.library.worker_done = false;
                         self.library.worker_started = false;
                     }
                 }
-                if primer::tab(ui, self.show_plugins_panel, "Plugins", "plug-16").clicked() {
+                if primer::tab(ui, self.show_plugins_panel, if compact_tabs { "" } else { "Plugins" }, "plug-16")
+                    .on_hover_text("Plugins")
+                    .clicked()
+                {
                     self.show_plugins_panel = !self.show_plugins_panel;
                 }
-                if primer::tab(ui, self.show_groups_panel, "Groups", "stack-16").clicked() {
+                if primer::tab(ui, self.show_groups_panel, if compact_tabs { "" } else { "Groups" }, "stack-16")
+                    .on_hover_text("Groups")
+                    .clicked()
+                {
                     self.show_groups_panel = !self.show_groups_panel;
                 }
-                if primer::tab(ui, self.show_packs_panel, "Packs", "package-16").clicked() {
+                if primer::tab(ui, self.show_packs_panel, if compact_tabs { "" } else { "Packs" }, "package-16")
+                    .on_hover_text("Packs")
+                    .clicked()
+                {
                     self.show_packs_panel = !self.show_packs_panel;
                     if self.show_packs_panel {
                         self.refresh_packs();
                     }
                 }
-                if primer::tab(ui, self.show_reuse_panel, "Presets", "bookmark-16").clicked() {
+                if primer::tab(ui, self.show_reuse_panel, if compact_tabs { "" } else { "Presets" }, "bookmark-16")
+                    .on_hover_text("Presets")
+                    .clicked()
+                {
                     self.show_reuse_panel = !self.show_reuse_panel;
                     if self.show_reuse_panel {
                         self.refresh_reuse_presets();
                     }
                 }
-                if primer::tab(ui, self.show_design_panel, "Design", "paintbrush-16").clicked() {
+                if primer::tab(ui, self.show_design_panel, if compact_tabs { "" } else { "Design" }, "paintbrush-16")
+                    .on_hover_text("Design")
+                    .clicked()
+                {
                     self.show_design_panel = !self.show_design_panel;
                     if self.show_design_panel {
                         self.status = "Design: local recipe engine (not a language model); offline and deterministic".to_string();
@@ -4372,11 +4809,241 @@ impl GlazeApp {
         }
     }
 
+    fn apply_bezier_points(&mut self, node_id: &str, handles: [[f32; 2]; 4], status: String) {
+        let result = self.editor.mutate_project(|project| {
+            if let Some(node) = project.nodes.iter_mut().find(|n| n.id == node_id) {
+                for (i, h) in handles.iter().enumerate() {
+                    node.params
+                        .insert(format!("p{i}"), json!(encode_xy_points(&[(h[0], h[1])])));
+                }
+            }
+            Ok(())
+        });
+        match result {
+            Ok(()) => {
+                for i in 0..4 {
+                    self.param_text_buffers
+                        .remove(&format!("text:{node_id}:p{i}"));
+                }
+                self.curve_drag = None;
+                self.param_drag_before = None;
+                self.status = status;
+            }
+            Err(e) => self.status = e.one_line(),
+        }
+    }
+
+    /// Editor for the four cubic Bezier handles of a `bezier_curve` node.
+    fn bezier_curve_editor_ui(
+        &mut self,
+        ui: &mut Ui,
+        node_id: &str,
+        spec: &NodeSpec,
+        raw: &BTreeMap<String, Json>,
+        size: f32,
+    ) {
+        let p = primer::pal(ui);
+        let defaults = bezier_default_handles(spec);
+        let mut handles = defaults;
+        let mut parse_error: Option<String> = None;
+        for i in 0..4 {
+            let name = format!("p{i}");
+            let text = raw
+                .get(&name)
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+                .unwrap_or_else(|| encode_xy_points(&[(defaults[i][0], defaults[i][1])]));
+            match editor_parse_point(&text) {
+                Ok(pt) => handles[i] = [pt.0, pt.1],
+                Err(e) => {
+                    parse_error = Some(format!("{name}: {e}"));
+                    break;
+                }
+            }
+        }
+        primer::caption(
+            ui,
+            "Drag the four cubic Bezier handles (p0 start, p1 and p2 controls, p3 end). Shift snaps to 0.1; arrow keys nudge the selected handle.",
+        );
+        ui.add_space(4.0);
+        if let Some(err) = parse_error {
+            primer::notice(
+                ui,
+                primer::NoticeKind::Danger,
+                &format!("Bezier handle is invalid: {err}. Edit p0..p3 in Parameters above or press Reset."),
+            );
+            ui.add_space(4.0);
+            if primer::small_button_icon(ui, "Reset", "sync-16").clicked() {
+                self.apply_bezier_points(
+                    node_id,
+                    defaults,
+                    format!("Reset {node_id} Bezier handles to defaults"),
+                );
+            }
+            return;
+        }
+        let (resp, painter) =
+            ui.allocate_painter(egui::vec2(size, size), egui::Sense::click_and_drag());
+        let rect = resp.rect;
+        painter.rect_filled(rect, 6.0, p.bg_muted);
+        painter.rect_stroke(rect, 6.0, egui::Stroke::new(1.0_f32, p.border_muted));
+        for i in 1..10 {
+            let f = i as f32 / 10.0;
+            let x = rect.left() + rect.width() * f;
+            let y = rect.top() + rect.height() * f;
+            painter.line_segment(
+                [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
+                egui::Stroke::new(1.0_f32, p.border_muted),
+            );
+            painter.line_segment(
+                [egui::pos2(rect.left(), y), egui::pos2(rect.right(), y)],
+                egui::Stroke::new(1.0_f32, p.border_muted),
+            );
+        }
+        let to_screen = |x: f32, y: f32| {
+            egui::pos2(
+                rect.left() + x.clamp(0.0, 1.0) * rect.width(),
+                rect.top() + y.clamp(0.0, 1.0) * rect.height(),
+            )
+        };
+        let cubic = |t: f32| -> egui::Pos2 {
+            let u = 1.0 - t;
+            let w = [u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t];
+            let mut x = 0.0;
+            let mut y = 0.0;
+            for i in 0..4 {
+                x += handles[i][0] * w[i];
+                y += handles[i][1] * w[i];
+            }
+            to_screen(x, y)
+        };
+        for pair in [(0usize, 1usize), (2, 3)] {
+            painter.line_segment(
+                [to_screen(handles[pair.0][0], handles[pair.0][1]), to_screen(handles[pair.1][0], handles[pair.1][1])],
+                egui::Stroke::new(1.5_f32, p.fg_muted),
+            );
+        }
+        let mut prev = cubic(0.0);
+        for i in 1..=48 {
+            let cur = cubic(i as f32 / 48.0);
+            painter.line_segment([prev, cur], egui::Stroke::new(2.5_f32, p.fg_accent));
+            prev = cur;
+        }
+        for (i, h) in handles.iter().enumerate() {
+            let pos = to_screen(h[0], h[1]);
+            let active = self.curve_drag == Some((0, i)) || self.curve_point_sel == Some(i);
+            painter.circle_filled(
+                pos,
+                if active { 6.0 } else { 4.5 },
+                if active { p.fg_accent } else { p.bg_default },
+            );
+            painter.circle_stroke(pos, 4.5, egui::Stroke::new(1.5_f32, p.fg_accent));
+        }
+        let pointer = ui.input(|i| i.pointer.interact_pos());
+        let down = ui.input(|i| i.pointer.primary_down());
+        let shift = ui.input(|i| i.modifiers.shift);
+        if resp.is_pointer_button_down_on() || resp.clicked() {
+            resp.request_focus();
+        }
+        let nearest = |pos: egui::Pos2| -> Option<usize> {
+            let mut best: Option<(f32, usize)> = None;
+            for (i, h) in handles.iter().enumerate() {
+                let d = to_screen(h[0], h[1]).distance(pos);
+                if d <= 16.0 && best.map(|b| d < b.0).unwrap_or(true) {
+                    best = Some((d, i));
+                }
+            }
+            best.map(|b| b.1)
+        };
+        if resp.secondary_clicked() || resp.double_clicked() {
+            self.status = "A cubic Bezier segment always has four handles; drag a handle instead".to_string();
+        }
+        if resp.has_focus() && self.curve_drag.is_none() {
+            if let Some(idx) = self.curve_point_sel.filter(|i| *i < 4) {
+                let step = if shift { 0.1 } else { 0.01 };
+                let (mut dx, mut dy) = (0.0_f32, 0.0_f32);
+                ui.input(|i| {
+                    if i.key_pressed(egui::Key::ArrowLeft) { dx -= step; }
+                    if i.key_pressed(egui::Key::ArrowRight) { dx += step; }
+                    if i.key_pressed(egui::Key::ArrowUp) { dy += step; }
+                    if i.key_pressed(egui::Key::ArrowDown) { dy -= step; }
+                });
+                if dx != 0.0 || dy != 0.0 {
+                    let mut nh = handles;
+                    nh[idx][0] = ((nh[idx][0] + dx).clamp(0.0, 1.0) * 1000.0).round() / 1000.0;
+                    nh[idx][1] = ((nh[idx][1] + dy).clamp(0.0, 1.0) * 1000.0).round() / 1000.0;
+                    self.apply_bezier_points(
+                        node_id,
+                        nh,
+                        format!("Nudged {node_id}.p{idx}"),
+                    );
+                    return;
+                }
+            }
+        }
+        if resp.is_pointer_button_down_on() && down {
+            if let Some(pos) = pointer {
+                if self.curve_drag.is_none() {
+                    if let Some(i) = nearest(pos) {
+                        self.curve_drag = Some((0, i));
+                        self.curve_point_sel = Some(i);
+                        resp.request_focus();
+                        self.param_drag_before = Some((
+                            (format!("bezier:{node_id}"), "handles".to_string()),
+                            self.editor.project().clone(),
+                        ));
+                    }
+                }
+                if let Some((_, idx)) = self.curve_drag {
+                    let mut nx = ((pos.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
+                    let mut ny = ((pos.y - rect.top()) / rect.height()).clamp(0.0, 1.0);
+                    if shift {
+                        nx = snap_curve_value(nx);
+                        ny = snap_curve_value(ny);
+                    }
+                    nx = (nx * 1000.0).round() / 1000.0;
+                    ny = (ny * 1000.0).round() / 1000.0;
+                    if (handles[idx][0] - nx).abs() > 0.0005 || (handles[idx][1] - ny).abs() > 0.0005 {
+                        handles[idx] = [nx, ny];
+                        let _ = self.editor.set_param_live(
+                            node_id,
+                            &format!("p{idx}"),
+                            json!(format!("{nx:.3},{ny:.3}")),
+                        );
+                        self.param_text_buffers.remove(&format!("text:{node_id}:p{idx}"));
+                    }
+                }
+            }
+        } else if self.curve_drag.take().is_some() {
+            if let Some((key, before)) = self.param_drag_before.take() {
+                if key.0 == format!("bezier:{node_id}") && key.1 == "handles" {
+                    self.editor.commit_snapshot(before);
+                    self.status = format!("Edited Bezier handles on '{node_id}'");
+                }
+            }
+        }
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            if primer::small_button_icon(ui, "Reset", "sync-16").clicked() {
+                self.apply_bezier_points(
+                    node_id,
+                    defaults,
+                    format!("Reset {node_id} Bezier handles to defaults"),
+                );
+            }
+            let note = match self.curve_point_sel.filter(|i| *i < 4) {
+                Some(i) => format!("p{i} selected at x={:.3}, y={:.3}", handles[i][0], handles[i][1]),
+                None => "Click a handle to select it; arrow keys nudge it.".to_string(),
+            };
+            primer::caption(ui, note);
+        });
+    }
+
     /// Editable curve / path editor for the `points`, `curve` and `path` parameters of
     /// curve and path nodes. Control points are dragged directly; buttons add or remove
     /// points, reset the parameter and apply curve presets.
-    #[allow(clippy::too_many_arguments)]
-    fn curve_points_editor_ui(
+    #[allow(clippy::too_many_arguments, dead_code)]
+    fn curve_points_editor_ui_legacy(
         &mut self,
         ui: &mut Ui,
         node_id: &str,
@@ -4628,6 +5295,427 @@ impl GlazeApp {
         }
     }
 
+    /// Interactive curve or point-list editor used by the node inspector (v3.6.0).
+    /// Drag points, double-click to add, right-click or Delete to remove, Shift snaps to
+    /// 0.1, arrow keys nudge the selected point, Reset and a presets menu edit the value.
+    /// Text entry below the canvas stays available for exact values and invalid text is
+    /// shown as an inline error without changing the last valid project value.
+    #[allow(clippy::too_many_arguments)]
+    fn curve_points_editor_ui(
+        &mut self,
+        ui: &mut Ui,
+        node_id: &str,
+        param_name: &str,
+        raw: &BTreeMap<String, Json>,
+        default_text: &str,
+        is_path: bool,
+        allow_presets: bool,
+        size: f32,
+    ) {
+        let p = primer::pal(ui);
+        let key = format!("text:{node_id}:{param_name}");
+        let current = raw
+            .get(param_name)
+            .and_then(|v| v.as_str())
+            .unwrap_or(default_text)
+            .to_string();
+        self.param_text_buffers
+            .entry(key.clone())
+            .or_insert_with(|| current.clone());
+        let text = self
+            .param_text_buffers
+            .get(&key)
+            .cloned()
+            .unwrap_or_else(|| current.clone());
+        let parsed = editor_parse_points(&text);
+        let point_count = text
+            .split(';')
+            .filter(|part| !part.trim().is_empty())
+            .count();
+        if is_path {
+            primer::caption(
+                ui,
+                "Drag path control points in tile space. Double-click adds a point; right-click or Delete removes it; Shift snaps to 0.1.",
+            );
+        } else {
+            primer::caption(
+                ui,
+                "Drag curve points (x = input, y = output). Double-click adds a point; right-click or Delete removes it; Shift snaps to 0.1.",
+            );
+        }
+        ui.add_space(4.0);
+        let mut pts: Vec<(f32, f32)> = parsed.clone().unwrap_or_default();
+        let valid = parsed.is_ok() && pts.len() >= 2;
+        ui.horizontal_wrapped(|ui| {
+            let add_enabled = valid;
+            if primer::small_button_icon_enabled(ui, add_enabled, "Add point", "plus-16")
+                .on_hover_text("Add a point in the widest gap of the curve")
+                .clicked()
+            {
+                let mut best = (0usize, -1.0f32);
+                for i in 0..pts.len().saturating_sub(1) {
+                    let d = pts[i + 1].0 - pts[i].0;
+                    if d > best.1 {
+                        best = (i, d);
+                    }
+                }
+                let i = best.0;
+                let xm = ((pts[i].0 + pts[i + 1].0) * 0.5 * 1000.0).round() / 1000.0;
+                if xm > pts[i].0 && xm < pts[i + 1].0 {
+                    let curve_pts: Vec<[f32; 2]> = pts.iter().map(|(x, y)| [*x, *y]).collect();
+                    let ym = if is_path {
+                        (pts[i].1 + pts[i + 1].1) * 0.5
+                    } else {
+                        glaze_core::color::sample_curve(&curve_pts, xm)
+                    };
+                    pts.insert(i + 1, (xm, (ym * 1000.0).round() / 1000.0));
+                    self.curve_point_sel = Some(i + 1);
+                    self.apply_curve_points(node_id, param_name, encode_xy_points(&pts));
+                    return;
+                }
+            }
+            let can_remove = pts.len() > 2 && self.curve_point_sel.is_some();
+            if primer::small_button_icon_enabled(ui, can_remove, "Remove point", "trash-16")
+                .on_hover_text("Remove the selected control point (right-click or Delete also removes)")
+                .clicked()
+            {
+                if let Some(idx) = self.curve_point_sel.filter(|i| *i < pts.len()) {
+                    if pts.len() > 2 {
+                        pts.remove(idx);
+                        self.curve_point_sel = Some(idx.min(pts.len() - 1));
+                        self.apply_curve_points(node_id, param_name, encode_xy_points(&pts));
+                        return;
+                    }
+                }
+            }
+            if primer::small_button_icon(ui, "Reset", "sync-16")
+                .on_hover_text("Reset to the declared default points")
+                .clicked()
+            {
+                self.param_text_buffers.remove(&key);
+                self.param_text_before.remove(&key);
+                self.curve_error = None;
+                self.curve_point_sel = None;
+                self.apply_curve_points(node_id, param_name, default_text.to_string());
+                return;
+            }
+            if allow_presets {
+                ui.menu_button("Presets", |ui| {
+                    for (label, preset_text) in CURVE_PRESETS {
+                        if ui.button(*label).clicked() {
+                            ui.close_menu();
+                            self.param_text_buffers.remove(&key);
+                            self.param_text_before.remove(&key);
+                            self.curve_error = None;
+                            self.curve_point_sel = None;
+                            self.apply_curve_points(node_id, param_name, (*preset_text).to_string());
+                        }
+                    }
+                });
+            }
+        });
+        if !valid {
+            let msg = parsed.err().unwrap_or_else(|| {
+                "The curve needs at least two x,y points, for example 0,0;1,1".to_string()
+            });
+            if point_count < 2 && (text.trim().is_empty() || !msg.contains("index")) {
+                primer::notice(
+                    ui,
+                    primer::NoticeKind::Info,
+                    &format!(
+                        "Empty curve: {msg}. Double-click the canvas after adding two points, pick a preset, or type values below."
+                    ),
+                );
+            } else {
+                primer::notice(
+                    ui,
+                    primer::NoticeKind::Danger,
+                    &format!("Curve text is invalid: {msg}. Fix the text below or press Reset."),
+                );
+            }
+            ui.add_space(4.0);
+            self.curve_values_text_ui(ui, node_id, param_name, &key);
+            return;
+        }
+        ui.add_space(4.0);
+        let (resp, painter) =
+            ui.allocate_painter(egui::vec2(size, size), egui::Sense::click_and_drag());
+        let rect = resp.rect;
+        painter.rect_filled(rect, 6.0, p.bg_muted);
+        painter.rect_stroke(rect, 6.0, egui::Stroke::new(1.0_f32, p.border_muted));
+        for i in 1..10 {
+            let f = i as f32 / 10.0;
+            let x = rect.left() + rect.width() * f;
+            let y = rect.top() + rect.height() * f;
+            painter.line_segment(
+                [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
+                egui::Stroke::new(1.0_f32, p.border_muted),
+            );
+            painter.line_segment(
+                [egui::pos2(rect.left(), y), egui::pos2(rect.right(), y)],
+                egui::Stroke::new(1.0_f32, p.border_muted),
+            );
+        }
+        let to_screen = |x: f32, y: f32| {
+            let yy = if is_path { y } else { 1.0 - y };
+            egui::pos2(
+                rect.left() + x.clamp(0.0, 1.0) * rect.width(),
+                rect.top() + yy.clamp(0.0, 1.0) * rect.height(),
+            )
+        };
+        if !is_path {
+            for pair in pts.windows(2) {
+                painter.line_segment(
+                    [
+                        to_screen(pair[0].0, pair[0].1),
+                        to_screen(pair[1].0, pair[1].1),
+                    ],
+                    egui::Stroke::new(1.0_f32, p.border_default),
+                );
+            }
+        }
+        let line_pts: Vec<(f32, f32)> = if is_path {
+            sample_editor_path(&pts)
+        } else {
+            let cpts: Vec<[f32; 2]> = pts.iter().map(|(x, y)| [*x, *y]).collect();
+            (0..=64)
+                .map(|i| {
+                    let x = i as f32 / 64.0;
+                    (x, glaze_core::color::sample_curve(&cpts, x))
+                })
+                .collect()
+        };
+        for pair in line_pts.windows(2) {
+            painter.line_segment(
+                [
+                    to_screen(pair[0].0, pair[0].1),
+                    to_screen(pair[1].0, pair[1].1),
+                ],
+                egui::Stroke::new(2.5_f32, p.fg_accent),
+            );
+        }
+        for (i, (x, y)) in pts.iter().enumerate() {
+            let pos = to_screen(*x, *y);
+            let active = self.curve_drag == Some((0, i)) || self.curve_point_sel == Some(i);
+            painter.circle_filled(
+                pos,
+                if active { 6.0 } else { 4.5 },
+                if active { p.fg_accent } else { p.bg_default },
+            );
+            painter.circle_stroke(pos, 4.5, egui::Stroke::new(1.5_f32, p.fg_accent));
+        }
+        let pointer = ui.input(|i| i.pointer.interact_pos());
+        let down = ui.input(|i| i.pointer.primary_down());
+        let shift = ui.input(|i| i.modifiers.shift);
+        if resp.is_pointer_button_down_on() || resp.clicked() {
+            resp.request_focus();
+        }
+        let nearest = |pos: egui::Pos2| -> Option<(f32, usize)> {
+            let mut best: Option<(f32, usize)> = None;
+            for (i, (x, y)) in pts.iter().enumerate() {
+                let d = to_screen(*x, *y).distance(pos);
+                if d <= 16.0 && best.map(|b| d < b.0).unwrap_or(true) {
+                    best = Some((d, i));
+                }
+            }
+            best
+        };
+        // Right-click removes the point under the pointer.
+        if resp.secondary_clicked() {
+            if let Some(pos) = pointer {
+                if let Some((_, idx)) = nearest(pos) {
+                    if pts.len() > 2 {
+                        pts.remove(idx);
+                        self.curve_point_sel = Some(idx.min(pts.len() - 1));
+                        self.apply_curve_points(node_id, param_name, encode_xy_points(&pts));
+                        return;
+                    } else {
+                        self.status = "A curve needs at least two points".to_string();
+                    }
+                }
+            }
+        }
+        // Double-click adds a point at the clicked position.
+        if resp.double_clicked() {
+            if let Some(pos) = pointer.filter(|pos| rect.contains(*pos)) {
+                if nearest(pos).is_none() {
+                    let px = ((pos.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
+                    let py = ((pos.y - rect.top()) / rect.height()).clamp(0.0, 1.0);
+                    let (mut nx, mut ny) = if is_path { (px, py) } else { (px, 1.0 - py) };
+                    if shift {
+                        nx = snap_curve_value(nx);
+                        ny = snap_curve_value(ny);
+                    }
+                    nx = (nx * 1000.0).round() / 1000.0;
+                    ny = (ny * 1000.0).round() / 1000.0;
+                    let insert_at = pts
+                        .iter()
+                        .position(|(x, _)| *x > nx)
+                        .unwrap_or(pts.len());
+                    if insert_at > 0 && insert_at < pts.len() {
+                        let lo = pts[insert_at - 1].0 + 0.001;
+                        let hi = pts[insert_at].0 - 0.001;
+                        if lo <= hi {
+                            nx = nx.clamp(lo, hi);
+                            pts.insert(insert_at, (nx, ny.clamp(0.0, 1.0)));
+                            self.curve_point_sel = Some(insert_at);
+                            self.apply_curve_points(
+                                node_id,
+                                param_name,
+                                encode_xy_points(&pts),
+                            );
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+        // Delete and arrow keys operate on the focused point while the canvas has focus.
+        if resp.has_focus() && self.curve_drag.is_none() {
+            let delete = ui.input(|i| i.key_pressed(egui::Key::Delete));
+            if delete {
+                if let Some(idx) = self.curve_point_sel.filter(|i| *i < pts.len()) {
+                    if pts.len() > 2 {
+                        pts.remove(idx);
+                        self.curve_point_sel = Some(idx.min(pts.len() - 1));
+                        self.apply_curve_points(node_id, param_name, encode_xy_points(&pts));
+                        return;
+                    } else {
+                        self.status = "A curve needs at least two points".to_string();
+                    }
+                }
+            }
+            if let Some(idx) = self.curve_point_sel.filter(|i| *i < pts.len()) {
+                let step = if shift { 0.1 } else { 0.01 };
+                let (mut dx, mut dy) = (0.0_f32, 0.0_f32);
+                ui.input(|i| {
+                    if i.key_pressed(egui::Key::ArrowLeft) {
+                        dx -= step;
+                    }
+                    if i.key_pressed(egui::Key::ArrowRight) {
+                        dx += step;
+                    }
+                    if i.key_pressed(egui::Key::ArrowUp) {
+                        dy += step;
+                    }
+                    if i.key_pressed(egui::Key::ArrowDown) {
+                        dy -= step;
+                    }
+                });
+                if dx != 0.0 || dy != 0.0 {
+                    let (old_x, old_y) = pts[idx];
+                    let mut nx = old_x + dx;
+                    if shift {
+                        nx = snap_curve_value(nx);
+                    }
+                    nx = rounded_ordered_x(&pts, idx, nx);
+                    let ny = ((old_y + dy).clamp(0.0, 1.0) * 1000.0).round() / 1000.0;
+                    pts[idx] = (nx, ny);
+                    self.apply_curve_points(node_id, param_name, encode_xy_points(&pts));
+                    return;
+                }
+            }
+        }
+        if resp.is_pointer_button_down_on() && down {
+            if let Some(pos) = pointer {
+                if self.curve_drag.is_none() {
+                    if let Some((_, i)) = nearest(pos) {
+                        self.curve_drag = Some((0, i));
+                        self.curve_point_sel = Some(i);
+                        resp.request_focus();
+                        self.param_drag_before = Some((
+                            (format!("curvepts:{node_id}"), param_name.to_string()),
+                            self.editor.project().clone(),
+                        ));
+                    }
+                }
+                if let Some((_, idx)) = self.curve_drag {
+                    let px = ((pos.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
+                    let py = ((pos.y - rect.top()) / rect.height()).clamp(0.0, 1.0);
+                    let (mut nx, mut ny) = if is_path { (px, py) } else { (px, 1.0 - py) };
+                    if shift {
+                        nx = snap_curve_value(nx);
+                        ny = snap_curve_value(ny);
+                    }
+                    nx = rounded_ordered_x(&pts, idx, nx);
+                    ny = ((ny.clamp(0.0, 1.0)) * 1000.0).round() / 1000.0;
+                    if let Some(pt) = pts.get_mut(idx) {
+                        if (pt.0 - nx).abs() > 0.0005 || (pt.1 - ny).abs() > 0.0005 {
+                            *pt = (nx, ny);
+                            let _ = self.editor.set_param_live(
+                                node_id,
+                                param_name,
+                                json!(encode_xy_points(&pts)),
+                            );
+                            self.param_text_buffers.remove(&key);
+                        }
+                    }
+                }
+            }
+        } else if self.curve_drag.take().is_some() {
+            if let Some((before_key, before)) = self.param_drag_before.take() {
+                if before_key.0 == format!("curvepts:{node_id}") && before_key.1 == param_name {
+                    self.editor.commit_snapshot(before);
+                    self.status = format!("Edited {node_id}.{param_name}");
+                }
+            }
+        }
+        ui.add_space(4.0);
+        let selected_note = match self.curve_point_sel.filter(|i| *i < pts.len()) {
+            Some(i) => format!(
+                "Point {} selected at x={:.3}, y={:.3}. Arrow keys nudge it; Shift+arrows nudge by 0.1.",
+                i, pts[i].0, pts[i].1
+            ),
+            None => "Click a point to select it; arrow keys nudge the selected point.".to_string(),
+        };
+        primer::caption(ui, selected_note);
+        ui.add_space(2.0);
+        self.curve_values_text_ui(ui, node_id, param_name, &key);
+    }
+
+    fn curve_values_text_ui(
+        &mut self,
+        ui: &mut Ui,
+        node_id: &str,
+        param_name: &str,
+        key: &str,
+    ) {
+        let p = primer::pal(ui);
+        let mut buf = self.param_text_buffers.get(key).cloned().unwrap_or_default();
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Values").small().color(p.fg_muted));
+            let resp = primer::text_edit(ui, &mut buf, "0,0;0.5,0.5;1,1", 200.0)
+                .on_hover_text("Exact x,y points separated by semicolons");
+            self.param_text_buffers.insert(key.to_string(), buf.clone());
+            if resp.changed() {
+                self.param_text_before
+                    .entry(key.to_string())
+                    .or_insert_with(|| self.editor.project().clone());
+                match self
+                    .editor
+                    .set_param_live(node_id, param_name, json!(buf.clone()))
+                {
+                    Ok(()) => {
+                        self.curve_error = None;
+                    }
+                    Err(e) => {
+                        self.curve_error = Some(e.one_line());
+                    }
+                }
+            }
+            if resp.lost_focus() {
+                if let Some(before) = self.param_text_before.remove(key) {
+                    self.editor.commit_snapshot(before);
+                }
+            }
+        });
+        if let Some(err) = self.curve_error.clone() {
+            if editor_parse_points(&buf).is_err() {
+                primer::caption(ui, format!("Not applied: {err}"));
+            }
+        }
+    }
+
     fn curves_center_ui(&mut self, ui: &mut Ui, ctx: &egui::Context) {
         let p = primer::pal(ui);
         let project = self.editor.project().clone();
@@ -4711,6 +5799,7 @@ impl GlazeApp {
                             &node.params,
                             default_text,
                             is_path,
+                            true,
                             size,
                         );
                     });
@@ -9425,7 +10514,11 @@ impl GlazeApp {
                 p.bg_neutral_muted,
             );
         });
-        ui.label(RichText::new(spec.doc).small().color(p.fg_muted));
+        let curve_editor_node = node.node_type == "bezier_curve"
+            || !glaze_core::nodes::node_curve_params(&node.node_type).is_empty();
+        if !curve_editor_node {
+            ui.label(RichText::new(spec.doc).small().color(p.fg_muted));
+        }
         self.node_error_banner_ui(ui, &node_id);
         ui.add_space(4.0);
 
@@ -9457,6 +10550,61 @@ impl GlazeApp {
             }
         });
 
+        // Curve, path and Bezier editors sit before the parameter rows so the
+        // canvas is visible without scrolling in the inspector at 1440x900 and 1280x800.
+        if node.node_type == "bezier_curve" {
+            ui.add_space(8.0);
+            primer::subheading(ui, "Bezier curve editor");
+            self.bezier_curve_editor_ui(ui, &node_id, &spec, &node.params, 220.0);
+        }
+        let curve_params = glaze_core::nodes::node_curve_params(&node.node_type);
+        if !curve_params.is_empty() {
+            ui.add_space(8.0);
+            let is_path = matches!(
+                curve_params.first().map(|(_, k)| *k),
+                Some(glaze_core::nodes::CurveParamKind::Path)
+            );
+            primer::subheading(ui, if is_path { "Path editor" } else { "Curve editor" });
+            let mut param_name = curve_params[0].0;
+            if curve_params.len() > 1 {
+                let current = self.curve_active_param.clone().unwrap_or_default();
+                if curve_params.iter().any(|(n, _)| *n == current) {
+                    param_name = curve_params.iter().find(|(n, _)| *n == current).map(|(n, _)| *n).unwrap();
+                }
+                ui.horizontal_wrapped(|ui| {
+                    primer::caption(ui, "Channel:");
+                    for (name, _) in curve_params {
+                        let label = name.trim_start_matches("curve_").to_ascii_uppercase();
+                        if primer::small_button_enabled(ui, true, &label, None).clicked() {
+                            self.curve_active_param = Some((*name).to_string());
+                            self.curve_point_sel = None;
+                            self.curve_error = None;
+                            self.param_text_buffers.remove(&format!("text:{node_id}:{name}"));
+                        }
+                    }
+                });
+            }
+            let default_text = spec
+                .params
+                .iter()
+                .find(|param| param.name == param_name)
+                .and_then(|param| match param.kind {
+                    ParamKind::Text { default } => Some(default),
+                    _ => None,
+                })
+                .unwrap_or("");
+            self.curve_points_editor_ui(
+                ui,
+                &node_id,
+                param_name,
+                &node.params,
+                default_text,
+                is_path,
+                true,
+                220.0,
+            );
+        }
+
         // Parameters.
         ui.add_space(8.0);
         primer::subheading(ui, "Parameters");
@@ -9479,35 +10627,6 @@ impl GlazeApp {
                 })
                 .unwrap_or("");
             self.curve_editor_ui(ui, &node_id, &node.params, default_shapes);
-        }
-        if let Some((param_name, is_path)) = curve_editor_param(&node.node_type) {
-            ui.add_space(8.0);
-            primer::subheading(
-                ui,
-                if is_path {
-                    "Path editor"
-                } else {
-                    "Curve editor"
-                },
-            );
-            let default_text = spec
-                .params
-                .iter()
-                .find(|param| param.name == param_name)
-                .and_then(|param| match param.kind {
-                    ParamKind::Text { default } => Some(default),
-                    _ => None,
-                })
-                .unwrap_or("");
-            self.curve_points_editor_ui(
-                ui,
-                &node_id,
-                param_name,
-                &node.params,
-                default_text,
-                is_path,
-                264.0,
-            );
         }
 
         // Connections.
@@ -16784,12 +17903,21 @@ impl GlazeApp {
                         .map(|node| node.node_type.clone());
                     let shape_curve_selected = selected_type.as_deref() == Some("shape_curve");
                     let channel_selected = selected_type.as_deref() == Some("channel");
+                    let curve_selected = selected_type
+                        .as_deref()
+                        .map(|ty| {
+                            ty == "bezier_curve"
+                                || !glaze_core::nodes::node_curve_params(ty).is_empty()
+                        })
+                        .unwrap_or(false);
                     let node_first = shape_curve_selected
                         || channel_selected
+                        || curve_selected
                         || self.show_volume_panel
                         || self.options.view == AppView::Iterate;
-                    let skip_channels =
-                        self.show_volume_panel || self.options.view == AppView::Iterate;
+                    let skip_channels = self.show_volume_panel
+                        || self.options.view == AppView::Iterate
+                        || curve_selected;
                     egui::ScrollArea::vertical()
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
@@ -17274,6 +18402,7 @@ impl GlazeApp {
             self.export_dialog.show = true;
             self.show_export = false;
         }
+        self.graph_dialog_ui(ctx);
 
         self.update_ms_total += update_started.elapsed().as_secs_f64() * 1000.0;
         self.update_count += 1;
@@ -17651,7 +18780,8 @@ pub fn run_app(options: AppOptions) -> i32 {
 }
 
 /// Parameter that the curve editor edits for a node type: `(param name, is_path)`.
-fn curve_editor_param(node_type: &str) -> Option<(&'static str, bool)> {
+    #[allow(dead_code)]
+    fn curve_editor_param(node_type: &str) -> Option<(&'static str, bool)> {
     match node_type {
         "curve_gradient" => Some(("curve", false)),
         "curve" | "curve_remap" => Some(("points", false)),
@@ -17659,6 +18789,61 @@ fn curve_editor_param(node_type: &str) -> Option<(&'static str, bool)> {
         "spline_warp" | "shape_path" => Some(("path", true)),
         _ => None,
     }
+}
+
+const CURVE_PRESETS: &[(&str, &str)] = &[
+    ("Linear", "0,0;1,1"),
+    ("Ease-in", "0,0;0.5,0.2;1,1"),
+    ("Ease-out", "0,0;0.5,0.8;1,1"),
+    ("S-curve", "0,0;0.25,0.08;0.75,0.92;1,1"),
+    ("Spike", "0,0;0.45,0.05;0.5,1;0.55,0.05;1,0"),
+];
+
+fn editor_parse_points(text: &str) -> Result<Vec<(f32, f32)>, String> {
+    glaze_core::color::parse_curve(text)
+        .map(|pts| pts.into_iter().map(|p| (p[0], p[1])).collect())
+        .map_err(|e| e.one_line())
+}
+
+fn editor_parse_point(text: &str) -> Result<(f32, f32), String> {
+    glaze_core::color::parse_point(text)
+        .map(|p| (p[0], p[1]))
+        .map_err(|e| e.one_line())
+}
+
+fn bezier_default_handles(spec: &NodeSpec) -> [[f32; 2]; 4] {
+    let mut out = [[0.0_f32, 0.5]; 4];
+    for (i, slot) in out.iter_mut().enumerate() {
+        let name = format!("p{i}");
+        if let Some(text) = spec.params.iter().find(|p| p.name == name).and_then(|p| {
+            match p.kind {
+                ParamKind::Text { default } => Some(default),
+                _ => None,
+            }
+        }) {
+            if let Ok(pt) = editor_parse_point(text) {
+                *slot = [pt.0, pt.1];
+            }
+        }
+    }
+    out
+}
+
+fn snap_curve_value(v: f32) -> f32 {
+    (v.clamp(0.0, 1.0) * 10.0).round() / 10.0
+}
+
+fn rounded_ordered_x(pts: &[(f32, f32)], idx: usize, nx: f32) -> f32 {
+    let mut nx = (nx.clamp(0.0, 1.0) * 1000.0).round() / 1000.0;
+    let old = pts[idx].0;
+    let lo = if idx > 0 { pts[idx - 1].0 + 0.001 } else { 0.0 };
+    let hi = if idx + 1 < pts.len() { pts[idx + 1].0 - 0.001 } else { 1.0 };
+    if lo <= hi {
+        nx = nx.clamp(lo, hi);
+    } else {
+        nx = old;
+    }
+    nx
 }
 
 fn parse_xy_points(text: &str) -> Vec<(f32, f32)> {

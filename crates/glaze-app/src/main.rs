@@ -30,6 +30,8 @@ fn usage() -> String {
   --design-state <STATE>  Design panel state for screenshots/smoke: empty, loading, error, done, fallback, inserted, replaced, blend, blend-empty, blend-loading, blend-error, blend-fallback, save-recipe, variations-empty, variations-working, variations-error, variations-done, variations-saved
   --export-state <STATE>  Export dialog state for screenshots/smoke: presets, preset-apply, preset-save, preset-error, preset-saved, preset-deleted
   --seam-state <STATE>    Seam status row state for screenshots/smoke: pass, fail, details, fail-details (details opens the per-map popover)
+  --curve-state <STATE>   Curve inspector state for screenshots/smoke: default, edited, empty, invalid, out-of-range
+  --graph-state <STATE>   Graph command state for screenshots/smoke: tidy-confirm, tidy-done, unused, collapse-confirm
   --screenshot <PNG>   Save a real window screenshot to PNG and exit
   --size <WxH>         Window size in pixels (default 1280x800)
   --frames <N>         Close automatically after N frames (automation/smoke tests)
@@ -128,6 +130,8 @@ fn parse_args(args: &[String]) -> Result<Option<AppOptions>, String> {
             "--design-state" => options.design_state = Some(next("--design-state")?),
             "--export-state" => options.export_state = Some(next("--export-state")?),
             "--seam-state" => options.seam_state = Some(next("--seam-state")?),
+            "--curve-state" => options.curve_state = Some(next("--curve-state")?),
+            "--graph-state" => options.graph_state = Some(next("--graph-state")?),
             "--screenshot" => options.screenshot = Some(PathBuf::from(next("--screenshot")?)),
             "--size" => {
                 let (w, h) = parse_size(&next("--size")?)?;

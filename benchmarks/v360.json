@@ -1,0 +1,145 @@
+{
+  "version": "3.6.0",
+  "generated_at": "2026-12-24T21:33:09Z",
+  "host": {
+    "hostname": "nei3k2ikg0",
+    "vm": "nei3k2ikg0",
+    "cpu_model": "AMD Ryzen 7 3800X 8-Core Processor",
+    "cpu_count": 4,
+    "kernel": "7.0.0-38-generic",
+    "machine": "x86_64",
+    "memory_total_kb": 16371860,
+    "hardware_gpu": false,
+    "vulkan_adapter": "none used (all timings are CPU timings on this VM)",
+    "threads": 4
+  },
+  "measurements": {
+    "graph_tidy": {
+      "project": "examples/materials/painted_metal.glaze",
+      "project_nodes": 41,
+      "layers": 7,
+      "moved": 41,
+      "canvas_width": 1980.0,
+      "canvas_height": 1470.0,
+      "wall_ms_runs": [
+        3.7,
+        3.8,
+        3.7
+      ],
+      "wall_ms_median": 3.7,
+      "second_tidy_moved": 0,
+      "second_tidy_wall_ms": 3.5,
+      "fresh_file_output_byte_identical": true,
+      "all_checks_passed": true
+    },
+    "unused_scan": {
+      "project": "examples/materials/painted_metal.glaze",
+      "unused_count": 7,
+      "wall_ms_runs": [
+        2.6,
+        2.8,
+        2.8
+      ],
+      "wall_ms_median": 2.8,
+      "sixty_node_project_unused_count": 33,
+      "sixty_node_wall_ms": 2.7,
+      "all_checks_passed": true
+    },
+    "collapse_round_trip": {
+      "selected_nodes": 60,
+      "collapse_wall_ms_runs": [
+        6.3,
+        6.6
+      ],
+      "collapse_wall_ms_median": 6.4,
+      "expand_wall_ms_runs": [
+        3.1,
+        4.1
+      ],
+      "expand_wall_ms_median": 3.6,
+      "runs": [
+        {
+          "collapse_wall_ms": 6.3,
+          "expand_wall_ms": 3.1,
+          "report": {
+            "project": "Rusted Metal",
+            "group_id": "bench_60",
+            "node_id": "bench_60_node",
+            "name": "Bench 60",
+            "collapsed_nodes": 60,
+            "exposed_inputs": 0,
+            "exposed_outputs": 5,
+            "internal_connections": 36,
+            "remaining_nodes": 2
+          },
+          "expanded_nodes": 61,
+          "expanded_connections": 41,
+          "roundtrip_node_ids_equal": true,
+          "roundtrip_connections_equal": true,
+          "expanded_groups": 0
+        },
+        {
+          "collapse_wall_ms": 6.6,
+          "expand_wall_ms": 4.1,
+          "report": {
+            "project": "Rusted Metal",
+            "group_id": "bench_60",
+            "node_id": "bench_60_node",
+            "name": "Bench 60",
+            "collapsed_nodes": 60,
+            "exposed_inputs": 0,
+            "exposed_outputs": 5,
+            "internal_connections": 36,
+            "remaining_nodes": 2
+          },
+          "expanded_nodes": 61,
+          "expanded_connections": 41,
+          "roundtrip_node_ids_equal": true,
+          "roundtrip_connections_equal": true,
+          "expanded_groups": 0
+        }
+      ],
+      "all_checks_passed": true
+    },
+    "curve_edited_render": {
+      "project": "examples/nodes/curve_gradient.glaze",
+      "edited_parameter": "curve_gradient.curve",
+      "edited_curve": "0,0;0.25,0.08;0.75,0.92;1,1",
+      "size": 256,
+      "wall_ms_runs": [
+        19.5,
+        18.5
+      ],
+      "wall_ms_median": 19.0,
+      "rerun": {
+        "files_compared": 9,
+        "same_file_list": true,
+        "all_byte_identical": true,
+        "per_file_equal": {
+          "ao.png": true,
+          "basecolor.png": true,
+          "height.png": true,
+          "manifest.json": true,
+          "metallic.png": true,
+          "normal.png": true,
+          "orm.png": true,
+          "preview_tiled.png": true,
+          "roughness.png": true
+        },
+        "sha256_run_a": {
+          "ao.png": "5312148d0041a618d63fab5cea221db57cde382539c773064a536abccf3a46d0",
+          "basecolor.png": "27d5fa8357b273eafad820f0c42680f37ee61b56260f0d9f8c2e0f4e0581508c",
+          "height.png": "5312148d0041a618d63fab5cea221db57cde382539c773064a536abccf3a46d0",
+          "manifest.json": "635983063158306dce67f22b1a86518090c88b3cf0fb4f002c6ac0b09a4472e4",
+          "metallic.png": "74e71ba16008568aa759a47dc372ba15cdd8e8a723007826b7abd775156f4e1f",
+          "normal.png": "4b263e748a213eec387f479f60969577c8bd88c1aa4f40f75ead897f4dcc2fbe",
+          "orm.png": "53f0ede5ecbd663282c33fd225608827895b9cc267bace4cae31e42da5095f4e",
+          "preview_tiled.png": "7da365da0277402f4db9b2fed93bceaf3d1b0936546c28e4ba988ae254eeab5e",
+          "roughness.png": "5312148d0041a618d63fab5cea221db57cde382539c773064a536abccf3a46d0"
+        }
+      },
+      "all_checks_passed": true
+    }
+  },
+  "all_checks_passed": true
+}

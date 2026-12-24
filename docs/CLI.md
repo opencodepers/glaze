@@ -196,6 +196,19 @@ glaze graph [OPTIONS] <FILE>
 
 `text` prints nodes in evaluation order with parameters and connections. `dot` and `mermaid` are deterministic text formats. `svg` and `png` are drawn by Glaze itself with a deterministic layered layout (no Graphviz binary needed).
 
+v3.6.0 adds three graph tools as subcommands (the file still comes before or after the subcommand flags as shown):
+
+```
+glaze graph tidy PROJECT [--in-place | --out FILE] [--json]
+glaze graph unused PROJECT [--json]
+glaze graph collapse PROJECT --nodes ID,ID --name NAME [--json]
+```
+
+- `tidy` lays out every node by dependency depth (longest path from a source) with fixed 220x90 node boxes, 60 px horizontal gaps, 40 px vertical gaps and 40 px margins. Nodes in the same layer are sorted by id, so the result is deterministic; running tidy twice moves 0 nodes. It writes the project in place by default or to `--out FILE`.
+- `unused` lists nodes outside every path to a material, `baked_material` or `channel` output; if the project has no output node, literal dead ends with no outgoing links are listed. Output is sorted by node id and `--json` prints the report `{project, count, nodes}`.
+- `collapse` wraps the comma-separated node ids into one saved group, reconnects external links through exposed input/output ports, validates the result and saves the project. `--json` prints the collapse report.
+- All three reject invalid projects first, including strict curve errors that name the failing 0-based point index.
+
 ```bash
 glaze graph wall.glaze
 glaze graph wall.glaze --format png --output wall_graph.png

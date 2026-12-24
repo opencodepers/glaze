@@ -1,6 +1,6 @@
 # Glaze MCP server
 
-The `glaze-mcp` binary (also available as `glaze mcp`) is a Model Context Protocol server over stdio. It implements protocol revision `2024-11-05` and exposes **98 tools**.
+The `glaze-mcp` binary (also available as `glaze mcp`) is a Model Context Protocol server over stdio. It implements protocol revision `2024-11-05` and exposes **101 tools**.
 
 ## Transport and startup
 
@@ -508,6 +508,36 @@ Seam proof: compute real edge continuity error for every selected exported map b
 | `size` | integer | no | Square map size in pixels (default: project resolution). |
 | `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 | `threshold` | number | no | Per-pixel absolute RGB difference threshold. Default: 0.06. |
+
+### `glaze_graph_tidy`
+
+Lay out every node in a .glaze project by dependency depth with even spacing and no overlaps. The layout is deterministic; positions are saved to the project (or to out when given). Returns the layer count, moved node count, canvas size and positions.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `out` | string | no | Optional output .glaze path; when omitted the input project is saved in place. |
+| `path` | string (.glaze) | yes | Path to a .glaze project file. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
+
+### `glaze_graph_unused`
+
+List nodes in a .glaze project that feed no material or channel output (nodes outside every path to an output node). Returns the count and sorted node ids with type and label.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string (.glaze) | yes | Path to a .glaze project file. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
+
+### `glaze_graph_collapse`
+
+Wrap selected top-level nodes of a .glaze project into one saved group, reconnect external links through exposed input and output ports, validate and save the project. Returns group id, instance node id, exposed port counts and remaining node count.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | yes | Group name (1..=128 characters). |
+| `nodes` | array | yes | Node ids to collapse into one group. |
+| `path` | string (.glaze) | yes | Path to a .glaze project file. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_list_export_presets`
 
@@ -1295,6 +1325,11 @@ Bake the five standard PBR maps (basecolor, normal, roughness, metalness, ao) in
 - `glaze_check_seam` wraps each exported map and compares the last column with the first column and the last row with the first row. It reports per-map and overall mean absolute error, max absolute error and percentage of boundary pixels over the threshold (default 0.06; a map passes when mean absolute error is at or below it) with a pass/fail result.
 - Export presets are stored in `.glaze` format v6: `glaze_list_export_presets`, `glaze_save_export_preset`, `glaze_apply_export_preset` and `glaze_remove_export_preset` manage target, format, bit depth, size, map selection and normal convention inside the project. `glaze_apply_export_preset` runs a real export through the saved target. Older v1-v5 files migrate losslessly in memory and get presets when saved as v6.
 
+## Curve validation, graph tidy and collapse (v3.6.0)
+
+- Curve and point-list parameters (`curve`, `points`, `path`, `curve_r`..`curve_a` and Bezier handles `p0`..`p3`) are validated strictly by `glaze_set_param`, `glaze_validate_project` and every save. Unsorted x, duplicate x, fewer than two points and values outside 0..1 are rejected with the failing point index named; x values are never silently reordered. Old projects with valid curves load unchanged.
+- `glaze_graph_tidy` places every node by dependency depth with fixed spacing and no overlaps, then saves the project. `glaze_graph_unused` lists nodes outside every path to a material or channel output. `glaze_graph_collapse` wraps selected top-level nodes into one saved group with external links reconnected and inputs exposed.
+
 ## Limits
 
 - Paths only: there is no tool that returns an image inline; render tools write PNG files and return their paths.
@@ -1303,4 +1338,4 @@ Bake the five standard PBR maps (basecolor, normal, roughness, metalness, ao) in
 - A single server process handles one request at a time in arrival order.
 - Node reference for tool responses: see `docs/NODES.md` (generated from the same registry).
 
-<!-- Generated with `glaze mcp-docs` (122 node types, 98 tools). -->
+<!-- Generated with `glaze mcp-docs` (122 node types, 101 tools). -->

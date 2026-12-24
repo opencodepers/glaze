@@ -1173,6 +1173,24 @@ pub fn small_button_icon(ui: &mut Ui, label: &str, icon: &str) -> Response {
     )
 }
 
+pub fn small_button_icon_enabled(
+    ui: &mut Ui,
+    enabled: bool,
+    label: &str,
+    icon: &str,
+) -> Response {
+    paint_button(
+        ui,
+        label,
+        Some(icon),
+        ButtonSpec {
+            kind: ButtonKind::Default,
+            small: true,
+            enabled,
+        },
+    )
+}
+
 pub fn small_button_enabled(
     ui: &mut Ui,
     enabled: bool,

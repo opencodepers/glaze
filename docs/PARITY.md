@@ -1,8 +1,8 @@
 # Parity matrix
 
-This matrix compares **Glaze 3.4.0** with established material authoring tools using **published official documentation only**, reviewed in December 2026. `Documented` means the linked official documentation describes the capability (with the scope stated in the cell). `Unknown` means this review did not verify the capability in the published documentation; it is **not** a claim that the tool lacks it. No speed comparison is made, and no performance numbers or benchmark claims for other tools are reproduced.
+This matrix compares **Glaze 3.6.0** with established material authoring tools using **published official documentation only**, reviewed in December 2026. `Documented` means the linked official documentation describes the capability (with the scope stated in the cell). `Unknown` means this review did not verify the capability in the published documentation; it is **not** a claim that the tool lacks it. No speed comparison is made, and no performance numbers or benchmark claims for other tools are reproduced.
 
-Glaze claims are backed by this repository's docs, tests and fixtures: 122 built-in nodes ([NODES.md](NODES.md)), 41 top-level CLI commands ([CLI.md](CLI.md)), 98 MCP tools ([MCP.md](MCP.md)), `.glaze` format v6 ([FORMAT.md](FORMAT.md)), 26 built-in material presets ([LIBRARY.md](LIBRARY.md)), and the prompt-to-graph local recipe engine ([PROMPTS.md](PROMPTS.md)), custom `glaze-recipe` v1 recipes, recipe variations, Save as recipe, recipe packs and N-way (2-4 material) blends ([RECIPES.md](RECIPES.md), [PROMPTS.md](PROMPTS.md)), real edge-continuity seam proof ([EXPORT.md](EXPORT.md)) and named export presets stored inside `.glaze` ([EXPORT.md](EXPORT.md)).
+Glaze claims are backed by this repository's docs, tests and fixtures: 122 built-in nodes ([NODES.md](NODES.md)), 41 top-level CLI commands ([CLI.md](CLI.md)), 101 MCP tools ([MCP.md](MCP.md)), `.glaze` format v6 ([FORMAT.md](FORMAT.md)), 26 built-in material presets ([LIBRARY.md](LIBRARY.md)), and the prompt-to-graph local recipe engine ([PROMPTS.md](PROMPTS.md)), custom `glaze-recipe` v1 recipes, recipe variations, Save as recipe, recipe packs and N-way (2-4 material) blends ([RECIPES.md](RECIPES.md), [PROMPTS.md](PROMPTS.md)), real edge-continuity seam proof ([EXPORT.md](EXPORT.md)), named export presets stored inside `.glaze` ([EXPORT.md](EXPORT.md)), a visual curve editor with strict shared curve validation, and graph tidy, unused-node scan and collapse-to-group tools ([CLI.md](CLI.md), [USER_GUIDE.md](USER_GUIDE.md)).
 
 Sources reviewed (official documentation entry points, December 2026):
 
@@ -82,3 +82,9 @@ Compact HTML-ready table for a website (copy as-is; the same statuses as the mat
 ```
 
 `Unknown` means not verified in the official documentation reviewed, not absent. No comparison of speed, quality or price is made. See [ROADMAP.md](ROADMAP.md) for open items.
+
+## v3.6.0 additions
+
+- **Visual curve editor:** the node inspector edits `curve_gradient.curve`, `curve.points`, `curve_remap.points`, `value_processor.curve_r/g/b/a`, path point lists and `bezier_curve` handles with drag, add, remove, Shift snap, Reset, presets, arrow keys, exact text entry and one undo step per drag. Curve parameters reject unsorted x, duplicate x, fewer than two points and values outside 0..1 in CLI, MCP and editor with the failing index named.
+- **Graph tools:** CLI `glaze graph tidy|unused|collapse`, MCP `glaze_graph_tidy|glaze_graph_unused|glaze_graph_collapse` and editor **Graph** menu commands with confirmation dialogs, deterministic layered layout and one undo step for tidy and collapse.
+- **Counts:** 122 built-in nodes, 41 top-level CLI commands, 101 MCP tools, `.glaze` format v6, 26 presets. Measured benchmarks on VM `nei3k2ikg0` are in [BENCHMARKS.md](BENCHMARKS.md).

@@ -42,3 +42,6 @@ set -euo pipefail
   for name in variations-empty-dark variations-empty-light variations-working-dark variations-working-light variations-error-dark variations-error-light variations-done-dark variations-done-light variations-saved-dark variations-saved-light seam-pass-dark seam-pass-light seam-fail-dark seam-fail-light export-presets-dark export-presets-light preset-save-dark preset-save-light preset-saved-dark preset-saved-light; do
     test -s "assets/screenshots/${name}.png"
   done
+  for name in curve-default-dark curve-default-light curve-edited-dark curve-edited-light curve-empty-dark curve-empty-light curve-invalid-dark curve-invalid-light curve-out-of-range-dark curve-out-of-range-light graph-tidy-confirm-dark graph-tidy-confirm-light graph-tidy-done-dark graph-tidy-done-light graph-unused-dark graph-unused-light graph-collapse-confirm-dark graph-collapse-confirm-light; do
+    test -s "assets/screenshots/${name}.png"
+  done
