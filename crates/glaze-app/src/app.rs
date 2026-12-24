@@ -15618,10 +15618,10 @@ impl GlazeApp {
             egui::Window::new("Design")
                 .title_bar(false)
                 .frame(primer::dialog_frame(ctx))
-                .default_pos(egui::pos2(280.0, 60.0))
-                .default_size(egui::vec2(880.0, 660.0))
+                .default_pos(egui::pos2(280.0, 40.0))
+                .default_size(egui::vec2(880.0, 730.0))
                 .min_width(720.0)
-                .max_height(720.0)
+                .max_height(760.0)
                 .vscroll(true)
                 .resizable(false)
                 .show(ctx, |ui| {
