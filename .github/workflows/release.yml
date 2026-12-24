@@ -101,7 +101,7 @@ jobs:
           V="${{ needs.meta.outputs.version }}"
           NAME="glaze-v${V}-${{ matrix.target }}"
           STAGE="dist/${NAME}"
-          mkdir -p "$STAGE/docs" "$STAGE/examples/materials" "$STAGE/examples/nodes" "$STAGE/examples/presets" "$STAGE/examples/library" "$STAGE/examples/batch" "$STAGE/examples/migrations" "$STAGE/examples/textures" "$STAGE/examples/meshes" "$STAGE/plugins" "$STAGE/packs"
+          mkdir -p "$STAGE/docs" "$STAGE/examples/materials" "$STAGE/examples/nodes" "$STAGE/examples/presets" "$STAGE/examples/library" "$STAGE/examples/batch" "$STAGE/examples/migrations" "$STAGE/examples/textures" "$STAGE/examples/meshes" "$STAGE/plugins" "$STAGE/packs" "$STAGE/recipes"
           if [ "${{ runner.os }}" = "Windows" ]; then
             cp target/release/glaze.exe "$STAGE/"
             cp target/release/glaze-mcp.exe "$STAGE/"
@@ -118,6 +118,7 @@ jobs:
             cp examples/meshes/* "$STAGE/examples/meshes/"
             cp plugins/*.json "$STAGE/plugins/"
             cp -r packs/material-library "$STAGE/packs/material-library"
+            cp recipes/*.json "$STAGE/recipes/"
             7z a -tzip "dist/${NAME}.zip" "./${STAGE}" > /dev/null
           else
             cp target/release/glaze "$STAGE/"
@@ -135,11 +136,14 @@ jobs:
             cp examples/meshes/* "$STAGE/examples/meshes/"
             cp plugins/*.json "$STAGE/plugins/"
             cp -r packs/material-library "$STAGE/packs/material-library"
+            cp recipes/*.json "$STAGE/recipes/"
             if [ "${{ runner.os }}" = "Linux" ]; then
               DEB="dist/deb/glaze_${V}_amd64"
               mkdir -p "$DEB/DEBIAN" "$DEB/usr/bin" "$DEB/usr/share/applications" "$DEB/usr/share/doc/glaze"
               cp target/release/glaze target/release/glaze-mcp target/release/glaze-app "$DEB/usr/bin/"
               cp README.md LICENSE "$DEB/usr/share/doc/glaze/"
+              mkdir -p "$DEB/usr/share/glaze/recipes"
+              cp recipes/*.json "$DEB/usr/share/glaze/recipes/"
               printf 'Package: glaze\nVersion: %s\nSection: graphics\nPriority: optional\nArchitecture: amd64\nMaintainer: Cudic\nDescription: Procedural PBR material authoring studio (CLI, MCP server and editor).\n' "$V" > "$DEB/DEBIAN/control"
               printf '[Desktop Entry]\nType=Application\nName=Glaze\nExec=glaze-app %%F\nTerminal=false\nCategories=Graphics;3DGraphics;\n' > "$DEB/usr/share/applications/glaze.desktop"
               dpkg-deb --build --root-owner-group "$DEB" "dist/glaze_${V}_amd64.deb" > /dev/null
@@ -249,6 +253,9 @@ jobs:
           test -f "../smoke/glaze-v${V}-linux-x86_64/examples/meshes/v230_notched_block.obj"
           test -f "../smoke/glaze-v${V}-linux-x86_64/examples/materials/v250_channel_pack.glaze"
           test -f "../smoke/glaze-v${V}-linux-x86_64/glaze_${V}_amd64.deb"
+          test -f "../smoke/glaze-v${V}-linux-x86_64/recipes/moss.json"
+          test -f "../smoke/glaze-v${V}-macos-arm64/recipes/moss.json"
+          test -f "../smoke/glaze-v${V}-windows-x86_64/recipes/moss.json"
           "../smoke/glaze-v${V}-linux-x86_64/glaze" --version
           "../smoke/glaze-v${V}-linux-x86_64/glaze-app" --version
           "../smoke/glaze-v${V}-linux-x86_64/glaze" tile-check "../smoke/glaze-v${V}-source/examples/materials/brick_wall.glaze" --size 96 --json > /dev/null
