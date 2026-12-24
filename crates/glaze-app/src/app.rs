@@ -13689,6 +13689,8 @@ impl eframe::App for GlazeApp {
                 .default_pos(egui::pos2(470.0, 140.0))
                 .default_size(egui::vec2(420.0, 280.0))
                 .min_width(360.0)
+                .max_height(760.0)
+                .vscroll(true)
                 .resizable(false)
                 .collapsible(false)
                 .show(ctx, |ui| {
