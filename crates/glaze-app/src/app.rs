@@ -12848,9 +12848,10 @@ impl GlazeApp {
             .rounding(egui::Rounding::same(primer::RADIUS_MEDIUM))
             .inner_margin(egui::Margin::same(8.0))
             .show(ui, |ui| {
+                let jobs_height = if self.options.queue_summary { 110.0 } else { 184.0 };
                 egui::ScrollArea::vertical()
                     .id_salt("queue-jobs-scroll")
-                    .max_height(184.0)
+                    .max_height(jobs_height)
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
                         egui::Grid::new("queue-jobs-grid")
@@ -12955,7 +12956,7 @@ impl GlazeApp {
                 ui.add_space(4.0);
                 egui::ScrollArea::vertical()
                     .id_salt("queue-summary-scroll")
-                    .max_height(190.0)
+                    .max_height(215.0)
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
                         for job in &summary.jobs {
