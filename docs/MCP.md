@@ -1,6 +1,6 @@
 # Glaze MCP server
 
-The `glaze-mcp` binary (also available as `glaze mcp`) is a Model Context Protocol server over stdio. It implements protocol revision `2024-11-05` and exposes **90 tools**.
+The `glaze-mcp` binary (also available as `glaze mcp`) is a Model Context Protocol server over stdio. It implements protocol revision `2024-11-05` and exposes **92 tools**.
 
 ## Transport and startup
 
@@ -92,9 +92,30 @@ Validate one glaze-recipe v1 JSON file and install it into the active recipes fo
 | `path` | string (.glaze) | yes | Path to a glaze-recipe v1 JSON file. |
 | `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
+### `glaze_export_recipe_pack`
+
+Validate recipe JSON files and export them as one recipe pack zip with a pack.json manifest. Rejects an invalid recipe or duplicate id and names the failing entry.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `files` | array | yes | Recipe JSON file paths to include. |
+| `name` | string | no | Optional pack display name; defaults to the output file stem. |
+| `out` | string | yes | Destination pack zip path. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
+
+### `glaze_install_recipe_pack`
+
+Strictly validate a recipe pack zip (manifest plus every recipe) and install all recipes into the active recipes folder. A bad manifest or invalid recipe is rejected with the failing entry named and nothing is written.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `dir` | string | no | Optional recipe folder override; defaults to GLAZE_RECIPES_DIR or recipes/. |
+| `path` | string (.glaze) | yes | Path to the recipe pack zip. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
+
 ### `glaze_design`
 
-Turn a material prompt such as 'rusty iron plate' into a valid editable graph plus variants (default 3) using the offline deterministic local recipe engine. No network call and no API key. Unknown prompts fall back to a stated closest recipe. Saves variant-1.glaze ... and design.json into out; with render=true also renders each variant map set on CPU.
+Turn a material prompt such as 'rusty iron plate' into a valid editable graph plus variants (default 3) using the offline deterministic local recipe engine. No network call and no API key. Unknown prompts fall back to a stated closest recipe. Prompts can name two to four materials for a masked layered blend. Saves variant-1.glaze ... and design.json into out; with render=true also renders each variant map set on CPU.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -1204,4 +1225,4 @@ Bake the five standard PBR maps (basecolor, normal, roughness, metalness, ao) in
 - A single server process handles one request at a time in arrival order.
 - Node reference for tool responses: see `docs/NODES.md` (generated from the same registry).
 
-<!-- Generated with `glaze mcp-docs` (122 node types, 90 tools). -->
+<!-- Generated with `glaze mcp-docs` (122 node types, 92 tools). -->

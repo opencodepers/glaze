@@ -1,6 +1,6 @@
 # Prompt to graph
 
-Glaze v3.3.0 turns a material name or short description into a valid, editable node graph plus variants. **This is a local recipe engine, not a language model.** It makes no network call, needs no API key, and gives the same result for the same prompt, seed and variant count on every run.
+Glaze v3.4.0 turns a material name or short description into a valid, editable node graph plus variants, including three- and four-material masked blends. **This is a local recipe engine, not a language model.** It makes no network call, needs no API key, and gives the same result for the same prompt, seed and variant count on every run.
 
 The engine lives in `crates/glaze-core/src/design.rs` and is wired into the CLI, the MCP server and the editor Design panel.
 
@@ -160,3 +160,24 @@ The Design panel has four keyboard-reachable tabs (all controls use Primer token
 - **Recipes** — searchable recipe browser with built-in and **user-supplied** badges, skipped-file warnings and **Use prompt**.
 
 The CLI smoke automation exposes `--design-state browser|compare|queue|saved` for screenshot capture and tests.
+
+## N-way blends (v3.4.0)
+
+Blend prompts accept two, three or four materials in one masked layer stack. The parser finds material keywords in the prompt in order, uses the first as the base material and every later material as one layer. Generic words such as `with`, `and`, `plus`, `blend` and a bare `trim` that qualifies the preceding material do not add a material.
+
+Examples:
+
+| Prompt | Base | Layers | Layer count |
+|---|---|---|---|
+| `rusty iron with brass rivets` | iron | brass | 1 |
+| `rusty iron with brass rivets and worn leather` | iron | brass, leather | 2 |
+| `wet slate, moss and copper trim` | slate | moss, copper | 2 |
+| `rusty iron with brass rivets, wet slate and copper trim` | iron | brass, slate, copper | 3 |
+
+Each material is built as a real node graph. Layer nodes are prefixed `layer_` for the first layer, `layer2_` for the second, `layer3_` for the third, and so on; each layer gets its own material node (`layer_material`, `layer2_material`, ...). Every layer has a real per-pixel grayscale mask: a noise field (`blend_mask_noise`, `blend_mask_noise_2`, ...) wired through a `levels` node (`blend_mask`, `blend_mask_2`, ...) into the layer's mask port. Layer ids are unique (`blend_<recipe-id>`, then `blend_<recipe-id>_2` if a recipe repeats), modes are `normal` and default weights are 0.88, 0.81 and 0.74 in stack order.
+
+`ParsedPrompt.blend` still carries the legacy `base_*` and `layer_*` fields for the first two materials, plus `material_count` and `layers: [{ recipe_id, recipe_name, keyword, user_supplied }]` in stack order. Batch entries and `glaze design --json` include the full blend object. Same prompt, seed and count give byte-identical `.glaze` projects, manifests and rendered PNG maps on rerun; tests compare every file byte for byte.
+
+Unblendable prompts fall back with a plain reason in `blend_note`, for example: `Cannot blend "rusty iron with blorptastic rivets": no second material recipe matched. Using the closest single recipe Iron & Steel (iron).` The fallback graph has no layers and is still valid.
+
+The editor **Blend** tab edits the same layer stack: one row per material with a mask picker, weight slider and blend mode combo; see `docs/USER_GUIDE.md` and `docs/RECIPES.md`.

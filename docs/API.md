@@ -471,3 +471,24 @@ See [releases/v1.9.0.md](releases/v1.9.0.md), [EVALUATION.md](EVALUATION.md) and
 - **CLI:** top-level `glaze recipes list|validate|install|remove|export` and `glaze design --file <prompts.txt> --out DIR [--variants N] [--render] [--json]` (39 top-level commands).
 - **MCP:** `glaze_list_design_recipes` now returns the full catalog with user-supplied recipes and skipped files; new `glaze_validate_design_recipe` and `glaze_install_design_recipe` (server tool count 90).
 - **Editor:** Design panel tabs Generate / Compare / Queue / Recipes, 1024 px lit compare previews, save-to-library with 0–5 stars and `--design-state browser|compare|queue|saved` automation states.
+
+## v3.4.0 recipe save, round trip and recipe pack symbols
+
+`glaze_core::recipe_spec` adds:
+
+- `SaveRecipeInput { id: Option<String>, name: Option<String>, summary: Option<String>, keywords: Vec<String> }` — input for saving a graph as a recipe; `name: None` uses the project name and `Some("")` is refused.
+- `RecipeParams { base_scale, seed, scale, wear, resolution }` — the optional `params` block stored in saved recipe specs (`Default`: 6.0, 1, 1.0, 0.25, 1024).
+- `TemplateLayer` and `TemplateGraph { nodes, connections, layers }` — layers stored in a saved graph template.
+- `project_to_recipe_spec(project, input) -> Result<RecipeSpec>` — validate a project and snapshot its nodes, links, layers and params as a `glaze-recipe` v1 spec.
+- `save_project_as_recipe(project, input, dir) -> Result<(RecipeSpec, PathBuf)>` — validate and write `<dir>/<id>.json`; an empty graph, empty explicit name, shadowing/duplicate id or invalid graph returns a plain error and writes nothing.
+- `build_recipe_round_trip(spec) -> Result<Project>` — rebuild a project from a saved spec using its `params` block.
+- `RecipePackManifest { format, version, name, description, recipes: Vec<RecipePackEntry> }`, `RecipePackEntry { file, id, name }`, `RecipePackReport { pack, name, count, recipes, path, dir }`.
+- `export_recipe_pack(files, out, name) -> Result<RecipePackReport>` — validate recipe JSON files and write a deterministic stored-only zip with `pack.json` and `recipes/<id>.json`.
+- `read_recipe_pack(path) -> Result<(RecipePackManifest, Vec<(RecipePackEntry, RecipeSpec)>)>` — strictly read and validate a pack; errors name `pack.json` or the failing zip entry.
+- `install_recipe_pack(path, dir) -> Result<RecipePackReport>` — validate a whole pack, then write `<dir>/<id>.json` for every recipe; nothing is written on failure.
+
+`glaze_core::design` adds `BlendLayerInfo { recipe_id, recipe_name, keyword, user_supplied }`; `BlendInfo` now also carries `layers: Vec<BlendLayerInfo>` and `material_count` while keeping the legacy first-layer fields. `ParsedPrompt.blend` is populated for 2-4 materials and `ParsedPrompt.blend_note` carries the plain fallback reason.
+
+`glaze_core::export` adds crate-visible `zip_read_stored` for strict stored-entry zip reading with CRC verification.
+
+CLI: `glaze recipes save`, `glaze recipes pack`, `glaze recipes unpack`. MCP: `glaze_export_recipe_pack`, `glaze_install_recipe_pack` (92 tools).

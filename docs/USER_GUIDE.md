@@ -667,3 +667,34 @@ Open with the Design toolbar tab or `--view design`. Tabs:
 - **Compare** — up to three 1024 px lit previews side by side.
 - **Queue** — multi-prompt queue with queued/working/done/fallback/failed rows, **Stop** and **Open** per finished row.
 - **Recipes** — searchable browser with built-in and user-supplied badges and **Use prompt**.
+
+## v3.4.0 quick guide: Save as recipe, Blend panel and recipe packs
+
+### Save as recipe
+
+Open the Design panel (**Design** toolbar tab or `--view design`) and stay on **Generate**. The **Save as recipe** card under the quick prompts writes the current editor graph into the active recipes folder as a `glaze-recipe` v1 JSON file. Enter a name (required) and optional comma-separated keywords, then choose **Save as recipe**. The success notice names the recipe id, node/link/layer counts and written path. An empty name or an invalid graph shows a plain danger notice and writes nothing.
+
+The saved file contains name, description, keywords, every node with literal parameter values, every link, every layer and a `params` block (`seed`, `resolution`, scale and wear). Install it with `glaze recipes install path/to/<id>.json` or use **Recipes** in the Design panel; building it from the installed file gives the same graph and byte-identical rendered maps as the source graph. The same save is available as `glaze recipes save graph.glaze --name "..." [--id ...] [--keywords ...] --dir recipes --json`.
+
+### Blend panel
+
+Open the Design panel and choose the **Blend** tab (or `--view design --design-state blend --design-prompt "rusty iron with brass rivets and worn leather"`). The panel shows one row per material:
+
+- **Base row** — the unmasked bottom material with weight 1.00 and mode `normal`, marked **base**.
+- **Layer rows** — one per later material, each with a **MASK** combo (grayscale node outputs such as `blend_mask`, `blend_mask_2`, ...), a **WEIGHT** slider from 0.00 to 1.00 and a **MODE** combo with the eight layer blend modes.
+
+Each edit applies immediately to the editor graph as one undo step. Use the **Undo** and **Redo** buttons in the panel or Ctrl+Z / Ctrl+Shift+Z; the undo-depth badge shows the current stack depth. The header shows row count, material count, a **fallback row** badge when relevant and a plain warning notice for a fallback prompt. Empty, loading, error, fallback and fallback-row states are all covered. The panel fits 1440x900 and 1280x800 and uses Primer tokens and Octicons only in light and dark.
+
+Three- and four-material prompts build a masked stack: `rusty iron with brass rivets and worn leather` (3 materials), `wet slate, moss and copper trim` (3) and `rusty iron with brass rivets, wet slate and copper trim` (4).
+
+### Recipe packs
+
+```sh
+# Pack recipes into one zip with pack.json
+glaze recipes pack recipes/moss.json recipes/terracotta.json --out studio-pack.zip --name "Studio Set" --json
+
+# Validate and install every recipe from the pack
+glaze recipes unpack studio-pack.zip --dir recipes --json
+```
+
+MCP clients can call `glaze_export_recipe_pack` (`files`, `out`, optional `name`) and `glaze_install_recipe_pack` (`path`, optional `dir`). A pack with a bad manifest is rejected and names `pack.json`. A pack with a missing, duplicate or invalid recipe is rejected and names the entry. Nothing is written when validation fails.

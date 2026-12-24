@@ -414,3 +414,17 @@ Per-variant render seconds include CPU evaluation plus PNG map export (basecolor
 | Byte-identical reruns of every produced file | 80 non-report files (60 `.glaze` projects + 20 `design.json` manifests) byte-identical by SHA-256; `design-report.json` equal with only wall-time fields and the absolute output folder removed |
 
 The 20 batch prompts cover all 12 built-in recipes, both shipped user-supplied recipes (`terracotta`, `moss`), three blend prompts, one unblendable fallback prompt, scale words and wear words. `design-report.json` carries measured wall times, so its timing fields differ between runs by nature.
+
+## v3.4.0 CPU benchmark on VM `nei3k2ikg0`
+
+`python3 scripts/bench_v340.py` ran the release CLI on **VM `nei3k2ikg0`** (AMD Ryzen 7 3800X 8-Core, 4 logical CPUs, kernel 7.0.0-38-generic, x86_64, 15,988 MiB RAM, **no hardware GPU**; CPU timings only, no GPU timing and no other-tool comparison is claimed). The machine-readable results are in [`benchmarks/v340.json`](../benchmarks/v340.json). All timings are CLI wall-clock times on that VM including process start; the first run of each loop is discarded as a warmup, and the incremental cache is disabled.
+
+| Measurement | Command / workload | Runs | Result |
+|---|---|---|---|
+| Recipe save | `glaze recipes save` on a 3-material 1024 px graph (97 nodes, 134 links, 2 layers) | 8 | Median **5.5 ms**, mean 5.9 ms |
+| Round-trip install | `glaze recipes install` of the saved spec into an isolated recipes folder | 8 | Median **6.0 ms**, mean 5.9 ms; installed file byte-identical to saved; nodes/links/layers/params equal source |
+| Three-material blend build + render at 1024 px | `glaze design "rusty iron with brass rivets and worn leather" --variants 1 --seed 42 --render --size 1024 --json` | 4 | Total median **2,637.6 ms** (mean 2,648.9), render median **2,540.0 ms**; 97 nodes, 134 links, 2 layers, 3 materials; 11 produced files byte-identical on rerun |
+| Four-material blend build + render at 1024 px | `glaze design "rusty iron with brass rivets, wet slate and copper trim" --variants 1 --seed 42 --render --size 1024 --json` | 4 | Total median **3,198.6 ms** (mean 3,168.1), render median **3,100.5 ms**; 126 nodes, 171 links, 3 layers, 4 materials; 11 produced files byte-identical on rerun |
+| 20-prompt batch with N-way prompts | `glaze design --file prompts.txt --out DIR --variants 1 --seed 42 --threads 4 --render --size 256 --json` (includes 2 three-material, 1 four-material and 1 fallback prompt) | 2 independent runs | Run A **1.735 s**, run B **1.673 s**; 20 variants, 221 files, 19 done / 1 fallback, 9 blends (2 three-material, 1 four-material), 1 user-supplied recipe; all 220 non-report files including PNG maps byte-identical by SHA-256; `design-report.json` equal with timing fields and output folder removed |
+
+Recipe round-trip checks in the benchmark compare the saved JSON against the source project: node ids, types and parameter values equal, links equal, layers equal, a params block present, and the installed file byte-identical to the saved file. Saving twice is also checked for reproducible bytes. Blend reruns compare every `.glaze`, PNG map, tiled preview and manifest (all except `design.json`, which records the output folder and render seconds; its other fields are equal).

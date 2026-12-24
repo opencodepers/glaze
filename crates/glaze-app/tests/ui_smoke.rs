@@ -2045,3 +2045,88 @@ fn batch_default_log_dir(job_file: &Path) -> PathBuf {
         _ => PathBuf::from("batch-logs"),
     }
 }
+
+#[test]
+fn window_shows_v340_blend_panel_and_save_recipe() {
+    if !have_display() {
+        return;
+    }
+    for theme in ["dark", "light"] {
+        // Three-material blend: one editable row per material plus the base row.
+        let shot = temp_out(&format!("v340-blend-{theme}"));
+        let stdout = run_automated(&[
+            "--preset", "brick_wall", "--view", "design", "--design-state", "blend",
+            "--design-prompt", "rusty iron with brass rivets and worn leather",
+            "--theme", theme, "--size", "1440x900", "--frames", "20",
+            "--screenshot", shot.to_str().unwrap(),
+        ]);
+        let fields = smoke_line(&stdout);
+        assert_eq!(fields.get("design_tab").map(String::as_str), Some("blend"));
+        assert_eq!(fields.get("design_state").map(String::as_str), Some("done"));
+        assert_eq!(fields.get("design_blend_rows").map(String::as_str), Some("3"));
+        assert_eq!(fields.get("layers").map(String::as_str), Some("2"));
+        assert_eq!(fields.get("valid").map(String::as_str), Some("true"));
+        assert!(fields
+            .get("project")
+            .map(|p| p.contains("Rusty Iron With Brass Rivets"))
+            .unwrap_or(false));
+        assert_real_ui_screenshot(&shot, 1440, 900);
+        let _ = std::fs::remove_file(&shot);
+
+        // Four-material blend at 1280x800.
+        let shot = temp_out(&format!("v340-blend-four-{theme}"));
+        let stdout = run_automated(&[
+            "--preset", "brick_wall", "--view", "design", "--design-state", "blend",
+            "--design-prompt", "rusty iron with brass rivets, wet slate and copper trim",
+            "--theme", theme, "--size", "1280x800", "--frames", "20",
+            "--screenshot", shot.to_str().unwrap(),
+        ]);
+        let fields = smoke_line(&stdout);
+        assert_eq!(fields.get("design_blend_rows").map(String::as_str), Some("4"));
+        assert_eq!(fields.get("layers").map(String::as_str), Some("3"));
+        assert_eq!(fields.get("valid").map(String::as_str), Some("true"));
+        assert_real_ui_screenshot(&shot, 1280, 800);
+        let _ = std::fs::remove_file(&shot);
+
+        // Fallback state: plain reason plus a single fallback row.
+        let shot = temp_out(&format!("v340-blend-fallback-{theme}"));
+        let stdout = run_automated(&[
+            "--preset", "brick_wall", "--view", "design", "--design-state", "blend-fallback",
+            "--theme", theme, "--size", "1440x900", "--frames", "20",
+            "--screenshot", shot.to_str().unwrap(),
+        ]);
+        let fields = smoke_line(&stdout);
+        assert_eq!(fields.get("design_tab").map(String::as_str), Some("blend"));
+        assert_eq!(fields.get("design_state").map(String::as_str), Some("done"));
+        assert_eq!(fields.get("design_matched").map(String::as_str), Some("true"));
+        assert_eq!(fields.get("design_blend_rows").map(String::as_str), Some("1"));
+        assert_real_ui_screenshot(&shot, 1440, 900);
+        let _ = std::fs::remove_file(&shot);
+
+        // Save as recipe: writes a valid glaze-recipe v1 JSON file.
+        let shot = temp_out(&format!("v340-save-recipe-{theme}"));
+        let recipes = shot.parent().unwrap().join("recipes");
+        std::fs::create_dir_all(&recipes).unwrap();
+        let stdout = run_automated_env(
+            &[
+                "--preset", "brick_wall", "--view", "design", "--design-state", "save-recipe",
+                "--theme", theme, "--size", "1440x900", "--frames", "20",
+                "--screenshot", shot.to_str().unwrap(),
+            ],
+            &[("GLAZE_RECIPES_DIR", recipes.to_string_lossy().to_string())],
+        );
+        let fields = smoke_line(&stdout);
+        assert_eq!(fields.get("design_tab").map(String::as_str), Some("generate"));
+        assert_eq!(fields.get("design_recipe_saved").map(String::as_str), Some("true"));
+        let saved = recipes.join("rusty-heritage-plate.json");
+        assert!(saved.is_file(), "saved recipe missing at {}", saved.display());
+        let spec: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&saved).unwrap()).unwrap();
+        assert_eq!(spec["format"], "glaze-recipe");
+        assert_eq!(spec["name"], "Rusty Heritage Plate");
+        assert_eq!(spec["template"]["layers"].as_array().unwrap().len(), 2);
+        assert!(spec["params"]["seed"].is_number());
+        assert_real_ui_screenshot(&shot, 1440, 900);
+        let _ = std::fs::remove_dir_all(shot.parent().unwrap());
+    }
+}

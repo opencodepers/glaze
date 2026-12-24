@@ -154,7 +154,7 @@ enum Command {
     Cache(CacheArgs),
     /// Turn material prompts into valid editable graphs and variants (offline local recipe engine)
     Design(DesignArgs),
-    /// List, validate, install, remove and export declarative design recipes
+    /// List, validate, install, remove, export, save and pack declarative design recipes
     Recipes(RecipesArgs),
     /// List built-in material presets or write them to a folder
     Presets {
@@ -266,6 +266,55 @@ enum RecipesCommand {
         /// Output folder
         #[arg(long)]
         out: PathBuf,
+    },
+    /// Save a .glaze graph as a validated glaze-recipe v1 JSON file
+    Save {
+        /// Project file to save as a recipe
+        project: PathBuf,
+        /// Recipe display name (default: project name)
+        #[arg(long)]
+        name: Option<String>,
+        /// Explicit recipe id (default: derived from the name)
+        #[arg(long)]
+        id: Option<String>,
+        /// Material keywords, comma separated (default: words from the name)
+        #[arg(long)]
+        keywords: Option<String>,
+        /// One-line recipe summary
+        #[arg(long)]
+        summary: Option<String>,
+        /// Recipe folder (default: active recipes folder)
+        #[arg(long)]
+        dir: Option<PathBuf>,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Export recipe JSON files as one recipe pack zip with a pack.json manifest
+    Pack {
+        /// Recipe JSON files to include
+        #[arg(required = true)]
+        files: Vec<PathBuf>,
+        /// Destination pack zip
+        #[arg(long)]
+        out: PathBuf,
+        /// Pack display name (default: output file stem)
+        #[arg(long)]
+        name: Option<String>,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Validate and install every recipe from a recipe pack zip
+    Unpack {
+        /// Recipe pack zip
+        pack: PathBuf,
+        /// Target recipe folder (default: active recipes folder)
+        #[arg(long)]
+        dir: Option<PathBuf>,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -7182,7 +7231,105 @@ fn cmd_recipes(args: RecipesArgs) -> Result<i32> {
             );
             Ok(0)
         }
+        RecipesCommand::Save {
+            project,
+            name,
+            id,
+            keywords,
+            summary,
+            dir,
+            json,
+        } => {
+            let project = load_project(&project)?;
+            let target_dir = dir.unwrap_or_else(|| dir_default_recipes());
+            let input = glaze_core::recipe_spec::SaveRecipeInput {
+                id,
+                name,
+                summary,
+                keywords: keywords
+                    .map(|k| k.split(',').map(|s| s.trim().to_string()).collect())
+                    .unwrap_or_default(),
+            };
+            let (spec, path) =
+                glaze_core::recipe_spec::save_project_as_recipe(&project, &input, &target_dir)?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "saved": true,
+                        "id": spec.id,
+                        "name": spec.name,
+                        "path": path.display().to_string(),
+                        "recipes_dir": target_dir.display().to_string(),
+                        "node_count": spec.template.nodes.len(),
+                        "connection_count": spec.template.connections.len(),
+                        "layer_count": spec.template.layers.len(),
+                        "keywords": spec.keywords.material,
+                        "valid": true
+                    }))
+                    .unwrap()
+                );
+            } else {
+                println!(
+                    "Saved graph as recipe {} ({}) at {} - {} nodes, {} links, {} layer(s)",
+                    spec.id,
+                    spec.name,
+                    path.display(),
+                    spec.template.nodes.len(),
+                    spec.template.connections.len(),
+                    spec.template.layers.len()
+                );
+            }
+            Ok(0)
+        }
+        RecipesCommand::Pack {
+            files,
+            out,
+            name,
+            json,
+        } => {
+            let report =
+                glaze_core::recipe_spec::export_recipe_pack(&files, &out, name.as_deref())?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report).unwrap());
+            } else {
+                println!(
+                    "Exported recipe pack {} ({}) with {} recipe(s) to {}",
+                    report.name,
+                    report.pack,
+                    report.count,
+                    out.display()
+                );
+                for r in &report.recipes {
+                    println!("  {}  {}", r.id, r.file);
+                }
+            }
+            Ok(0)
+        }
+        RecipesCommand::Unpack { pack, dir, json } => {
+            let target_dir = dir.unwrap_or_else(|| dir_default_recipes());
+            let report = glaze_core::recipe_spec::install_recipe_pack(&pack, &target_dir)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report).unwrap());
+            } else {
+                println!(
+                    "Installed recipe pack {} ({}) with {} recipe(s) into {}",
+                    report.name,
+                    report.pack,
+                    report.count,
+                    target_dir.display()
+                );
+                for r in &report.recipes {
+                    println!("  {}  {}", r.id, r.name);
+                }
+            }
+            Ok(0)
+        }
     }
+}
+
+fn dir_default_recipes() -> PathBuf {
+    glaze_core::recipe_spec::recipes_dir()
 }
 
 fn cmd_design(args: DesignArgs) -> Result<i32> {

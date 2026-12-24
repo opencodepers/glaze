@@ -36,3 +36,6 @@ set -euo pipefail
   for name in design-browser-dark design-browser-light design-compare-dark design-compare-light design-queue-dark design-queue-light design-saved-dark design-saved-light; do
     test -s "assets/screenshots/${name}.png"
   done
+  for name in blend-three-dark blend-three-light blend-four-dark blend-four-light blend-empty-dark blend-empty-light blend-loading-dark blend-loading-light blend-error-dark blend-error-light blend-fallback-dark blend-fallback-light save-recipe-dark save-recipe-light; do
+    test -s "assets/screenshots/${name}.png"
+  done

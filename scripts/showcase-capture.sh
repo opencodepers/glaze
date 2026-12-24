@@ -411,6 +411,37 @@ PY
   ls -l assets/screenshots
 )
 
+# --- Capture v3.4.0 Primer dark and light screenshots (Blend panel and Save as recipe) ---
+(
+  set -euo pipefail
+  mkdir -p assets/screenshots target/showcase-v340-cache
+  SHOT34() {
+    name="$1"; shift
+    xvfb-run -a -s "-screen 0 1440x900x24" \
+      bash scripts/capture-shot.sh "assets/screenshots/${name}.png" \
+      ./target/release/glaze-app "$@" \
+        --size 1440x900 --screenshot "assets/screenshots/${name}.png"
+    test -s "assets/screenshots/${name}.png"
+  }
+  export GLAZE_INCREMENTAL_CACHE_DIR="$PWD/target/showcase-v340-cache"
+  export GLAZE_SETTINGS_PATH="$PWD/target/showcase-v340-settings.json"
+  for theme in dark light; do
+    rm -rf target/showcase-v340-cache target/showcase-v340-settings.json "target/showcase-v340-recipes-${theme}"
+    mkdir -p "target/showcase-v340-recipes-${theme}"
+    export GLAZE_RECIPES_DIR="$PWD/target/showcase-v340-recipes-${theme}"
+    SHOT34 "blend-three-${theme}" --preset brick_wall --view design --design-state blend --design-prompt "rusty iron with brass rivets and worn leather" --theme "${theme}" --frames 20
+    SHOT34 "blend-four-${theme}" --preset brick_wall --view design --design-state blend --design-prompt "rusty iron with brass rivets, wet slate and copper trim" --theme "${theme}" --frames 20
+    SHOT34 "blend-empty-${theme}" --preset brick_wall --view design --design-state blend-empty --theme "${theme}" --frames 12
+    SHOT34 "blend-loading-${theme}" --preset brick_wall --view design --design-state blend-loading --theme "${theme}" --frames 12
+    SHOT34 "blend-error-${theme}" --preset brick_wall --view design --design-state blend-error --theme "${theme}" --frames 12
+    SHOT34 "blend-fallback-${theme}" --preset brick_wall --view design --design-state blend-fallback --theme "${theme}" --frames 20
+    SHOT34 "save-recipe-${theme}" --preset brick_wall --view design --design-state save-recipe --theme "${theme}" --frames 20
+  done
+  rm -rf target/showcase-v340-cache target/showcase-v340-settings.json target/showcase-v340-recipes-dark target/showcase-v340-recipes-light
+  unset GLAZE_RECIPES_DIR
+  ls -l assets/screenshots
+)
+
 # --- Render the animation example to PNG, MP4 and looping GIF ---
 (
   set -euo pipefail

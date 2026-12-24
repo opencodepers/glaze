@@ -1417,7 +1417,7 @@ fn crc32(bytes: &[u8]) -> u32 {
     !crc
 }
 
-fn zip_stored(entries: &[(String, Vec<u8>)]) -> Vec<u8> {
+pub(crate) fn zip_stored(entries: &[(String, Vec<u8>)]) -> Vec<u8> {
     let mut out = Vec::new();
     let mut central = Vec::new();
     for (name, data) in entries {
@@ -1468,6 +1468,78 @@ fn zip_stored(entries: &[(String, Vec<u8>)]) -> Vec<u8> {
     out.extend_from_slice(&central_offset.to_le_bytes());
     out.extend_from_slice(&0u16.to_le_bytes());
     out
+}
+
+/// Read a stored-only ZIP archive (as written by [`zip_stored`]) into name/bytes
+/// pairs. Rejects truncated data, unsupported compression, CRC mismatches and
+/// duplicate names with a plain reason.
+pub(crate) fn zip_read_stored(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>> {
+    let mut out: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut pos = 0usize;
+    while pos + 4 <= bytes.len() {
+        let sig = u32::from_le_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]]);
+        if sig == 0x0201_4b50 || sig == 0x0605_4b50 {
+            break;
+        }
+        if sig != 0x0403_4b50 {
+            return Err(GlazeError::validation(
+                "invalid recipe pack: bad zip local file header",
+            ));
+        }
+        if pos + 30 > bytes.len() {
+            return Err(GlazeError::validation(
+                "invalid recipe pack: truncated zip header",
+            ));
+        }
+        let method = u16::from_le_bytes([bytes[pos + 8], bytes[pos + 9]]);
+        let crc = u32::from_le_bytes([
+            bytes[pos + 14],
+            bytes[pos + 15],
+            bytes[pos + 16],
+            bytes[pos + 17],
+        ]);
+        let comp_size = u32::from_le_bytes([
+            bytes[pos + 18],
+            bytes[pos + 19],
+            bytes[pos + 20],
+            bytes[pos + 21],
+        ]) as usize;
+        let name_len = u16::from_le_bytes([bytes[pos + 26], bytes[pos + 27]]) as usize;
+        let extra_len = u16::from_le_bytes([bytes[pos + 28], bytes[pos + 29]]) as usize;
+        let data_start = pos + 30 + name_len + extra_len;
+        let data_end = data_start + comp_size;
+        if data_end > bytes.len() {
+            return Err(GlazeError::validation(
+                "invalid recipe pack: truncated zip entry data",
+            ));
+        }
+        if method != 0 {
+            return Err(GlazeError::validation(
+                "invalid recipe pack: compressed zip entries are not supported; use a stored pack",
+            ));
+        }
+        let name = String::from_utf8_lossy(&bytes[pos + 30..pos + 30 + name_len]).to_string();
+        let data = bytes[data_start..data_end].to_vec();
+        if crc32(&data) != crc {
+            return Err(GlazeError::validation(format!(
+                "invalid recipe pack: CRC mismatch in entry \"{name}\""
+            )));
+        }
+        if !seen.insert(name.clone()) {
+            return Err(GlazeError::validation(format!(
+                "invalid recipe pack: duplicate entry \"{name}\""
+            )));
+        }
+        out.push((name, data));
+        pos = data_end;
+    }
+    if out.is_empty() {
+        return Err(GlazeError::validation(
+            "invalid recipe pack: zip archive has no entries",
+        ));
+    }
+    Ok(out)
 }
 
 /// Write the five channels plus AO and packed ORM as separate PNG files, or all

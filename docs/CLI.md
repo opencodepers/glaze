@@ -1,6 +1,6 @@
 # Glaze CLI reference
 
-Binary: `glaze` (crate `glaze-cli`). Run `glaze --help` or `glaze <command> --help` for the built-in help. `glaze --version` prints `glaze 3.3.0`.
+Binary: `glaze` (crate `glaze-cli`). Run `glaze --help` or `glaze <command> --help` for the built-in help. `glaze --version` prints `glaze 3.4.0`.
 
 The native editor binary `glaze-app` is documented in the [glaze-app section](#glaze-app-editor-binary) at the end of this file.
 
@@ -1001,3 +1001,11 @@ is not supported.
 - `glaze-app` adds Design panel tabs Generate/Compare/Queue/Recipes, `--design-state browser|compare|queue|saved`,
   and saves variants to the library (project, thumbnail, 0-5 stars).
 - `glaze nodes --markdown` still emits 122 nodes; 12 built-in recipes and 2 shipped user-supplied recipes.
+
+## v3.4.0 CLI notes
+
+- `glaze recipes save <PROJECT> [--name NAME] [--id ID] [--keywords LIST] [--summary TEXT] [--dir DIR] [--json]` validates the `.glaze` project and writes a `glaze-recipe` v1 JSON spec into the active recipes folder (or `--dir`). The spec stores name, description, keywords, every node with literal parameter values, every link, every layer and a `params` block with the project seed and resolution. An explicit empty `--name`, an empty graph, a shadowing/duplicate id or an invalid graph fails with a plain message and writes nothing. Without `--name`, the project name is used.
+- `glaze recipes pack FILE... --out PACK.zip [--name TEXT] [--json]` validates every recipe JSON file first, sorts entries by file/id and writes one deterministic stored-only zip with `pack.json` and `recipes/<id>.json`. An invalid recipe, duplicate id or built-in shadowing is rejected with `invalid recipe pack entry "<entry>": <reason>` and no pack is written.
+- `glaze recipes unpack PACK.zip [--dir DIR] [--json]` strictly validates `pack.json` and every listed recipe before writing anything to the target recipes folder. A bad manifest names `pack.json`; a missing, unlisted, unsafe, duplicate or invalid entry names that zip entry. Only then are recipes copied as `<dir>/<id>.json`.
+- `glaze design` accepts three- and four-material prompts such as `rusty iron with brass rivets and worn leather`, `wet slate, moss and copper trim` and `rusty iron with brass rivets, wet slate and copper trim`. `--json` reports the full `blend` object with `material_count` and `layers` in stack order.
+- Release archives for Linux, macOS and Windows include `recipes/` with the shipped examples.

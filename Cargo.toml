@@ -9,7 +9,7 @@ members = [
 ]
 
 [workspace.package]
-version = "3.3.0"
+version = "3.4.0"
 edition = "2021"
 license = "MIT"
 authors = ["Cudic"]
@@ -18,7 +18,7 @@ homepage = "https://opencodepers.github.io/glaze/"
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["float_roundtrip"] }
 png = "0.17"
 exr = "1.74"
 tiff = "0.11"

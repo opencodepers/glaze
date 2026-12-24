@@ -361,3 +361,18 @@ A wgpu adapter (Vulkan, Metal or DX12) is needed for `preview3d` and `preview --
 | Benchmarks `benchmarks/v330.json`: prompt and blend prompt to inserted graph, 20-prompt batch at default variants, byte-identical reruns | Shipped in v3.3.0 | `scripts/bench_v330.py`, `benchmarks/v330.json`, `docs/BENCHMARKS.md` |
 | New 1440x900 screenshots in both themes: `design-browser`, `design-compare`, `design-queue`, `design-saved` | Shipped in v3.3.0 | `assets/screenshots/`, `scripts/showcase-capture.sh`, `scripts/showcase-inventory.sh` |
 | Annotated tag `v3.3.0` and GitHub Release with nine checksum-verified assets | Shipped in v3.3.0 | this repository; see [releases/v3.3.0.md](releases/v3.3.0.md) |
+
+## Shipped in v3.4.0
+
+| Capability | Status | Where |
+|---|---|---|
+| Save as recipe (Design panel Generate tab card + CLI `glaze recipes save`) with strict validation and plain refusal for unnamed/invalid graphs | Shipped in v3.4.0 | `crates/glaze-core/src/recipe_spec.rs`, `crates/glaze-app/src/app/design_ui.rs`, `crates/glaze-cli/src/main.rs` |
+| Exact round trip: installed saved recipe rebuilds identical nodes, links, params, layers and byte-identical renders | Shipped in v3.4.0 | `crates/glaze-core/src/recipe_spec.rs`, `crates/glaze-core/tests/v340_features.rs` |
+| N-way blends (3 and 4 materials) with unique masks, material nodes and layer ids; deterministic byte-identical reruns; plain fallback reason | Shipped in v3.4.0 | `crates/glaze-core/src/design.rs`, `crates/glaze-core/tests/v340_features.rs`, `crates/glaze-cli/tests/v340_design.rs` |
+| Blend panel tab: one row per material, editable mask/weight/mode, Undo/Redo, empty/loading/error/fallback/fallback-row states, fits 1440x900 and 1280x800, Primer/Octicons light and dark | Shipped in v3.4.0 | `crates/glaze-app/src/app.rs`, `crates/glaze-app/src/app/design_ui.rs`, `crates/glaze-app/tests/ui_smoke.rs` |
+| Recipe packs: deterministic zip with `pack.json`, CLI `recipes pack`/`unpack`, MCP `glaze_export_recipe_pack`/`glaze_install_recipe_pack` (92 tools), failing entry named | Shipped in v3.4.0 | `crates/glaze-core/src/{recipe_spec,export}.rs`, `crates/glaze-cli/src/main.rs`, `crates/glaze-mcp/src/lib.rs` |
+| Release archives include `recipes/` on Linux, macOS and Windows (and Linux `.deb`) | Shipped in v3.4.0 | `.github/workflows/release.yml` |
+| Core, CLI, MCP and UI tests for save/round trip, pack validation/rejection, N-way construction/determinism, batch reports and byte-identical output | Shipped in v3.4.0 | `crates/glaze-core/tests/v340_features.rs`, `crates/glaze-cli/tests/v340_design.rs`, `crates/glaze-mcp/tests/v340_features.rs`, `crates/glaze-app/tests/ui_smoke.rs` |
+| Benchmarks `benchmarks/v340.json` on VM `nei3k2ikg0`: save/install, 3- and 4-material blend build+render 1024 px, 20-prompt N-way batch, byte-identical reruns | Shipped in v3.4.0 | `scripts/bench_v340.py`, `benchmarks/v340.json`, `docs/BENCHMARKS.md` |
+| Fourteen new 1440x900 screenshots in both themes: `blend-three`, `blend-four`, `blend-empty`, `blend-loading`, `blend-error`, `blend-fallback`, `save-recipe` | Shipped in v3.4.0 | `assets/screenshots/`, `scripts/showcase-capture.sh`, `scripts/showcase-inventory.sh` |
+| Annotated tag `v3.4.0` and GitHub Release with nine checksum-verified assets | Shipped in v3.4.0 | this repository; see [releases/v3.4.0.md](releases/v3.4.0.md) |

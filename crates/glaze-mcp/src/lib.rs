@@ -40,7 +40,7 @@ pub const PROTOCOL_VERSION: &str = "2024-11-05";
 /// Server name reported in `initialize`.
 pub const SERVER_NAME: &str = "glaze";
 /// Number of tools exposed through `tools/list`.
-pub const TOOL_COUNT: usize = 90;
+pub const TOOL_COUNT: usize = 92;
 
 /// Run the stdio JSON-RPC loop until stdin closes.
 pub fn serve_stdio() -> std::io::Result<()> {
@@ -229,8 +229,25 @@ pub fn tool_definitions() -> Vec<Json> {
         }), &["path"]),
     );
     add(
+        "glaze_export_recipe_pack",
+        "Validate recipe JSON files and export them as one recipe pack zip with a pack.json manifest. Rejects an invalid recipe or duplicate id and names the failing entry.",
+        schema(json!({
+            "files": {"type": "array", "items": {"type": "string"}, "description": "Recipe JSON file paths to include."},
+            "out": {"type": "string", "description": "Destination pack zip path."},
+            "name": {"type": "string", "description": "Optional pack display name; defaults to the output file stem."}
+        }), &["files", "out"]),
+    );
+    add(
+        "glaze_install_recipe_pack",
+        "Strictly validate a recipe pack zip (manifest plus every recipe) and install all recipes into the active recipes folder. A bad manifest or invalid recipe is rejected with the failing entry named and nothing is written.",
+        schema(json!({
+            "path": {"type": "string", "description": "Path to the recipe pack zip."},
+            "dir": {"type": "string", "description": "Optional recipe folder override; defaults to GLAZE_RECIPES_DIR or recipes/."}
+        }), &["path"]),
+    );
+    add(
         "glaze_design",
-        "Turn a material prompt such as 'rusty iron plate' into a valid editable graph plus variants (default 3) using the offline deterministic local recipe engine. No network call and no API key. Unknown prompts fall back to a stated closest recipe. Saves variant-1.glaze ... and design.json into out; with render=true also renders each variant map set on CPU.",
+        "Turn a material prompt such as 'rusty iron plate' into a valid editable graph plus variants (default 3) using the offline deterministic local recipe engine. No network call and no API key. Unknown prompts fall back to a stated closest recipe. Prompts can name two to four materials for a masked layered blend. Saves variant-1.glaze ... and design.json into out; with render=true also renders each variant map set on CPU.",
         schema(json!({
             "prompt": {"type": "string", "description": "Material name or short description, for example 'rusty iron plate', 'wet slate roof' or 'worn brass'."},
             "variants": {"type": "integer", "minimum": 1, "maximum": 8, "default": 3, "description": "Number of variants; each differs by seed, noise family and wear amount."},
@@ -3891,6 +3908,30 @@ fn call_tool_inner(name: &str, args: &Json) -> Result<Json> {
                 "recipes_dir": dir.display().to_string(),
                 "user_supplied": true
             }))
+        }
+        "glaze_export_recipe_pack" => {
+            let files: Vec<PathBuf> = match args.get("files") {
+                Some(serde_json::Value::String(v)) => vec![PathBuf::from(v)],
+                Some(serde_json::Value::Array(a)) => a
+                    .iter()
+                    .filter_map(|x| x.as_str().map(PathBuf::from))
+                    .collect(),
+                _ => Vec::new(),
+            };
+            let out = PathBuf::from(arg_str(args, "out")?);
+            let name = opt_str(args, "name");
+            let report =
+                glaze_core::recipe_spec::export_recipe_pack(&files, &out, name.as_deref())?;
+            Ok(serde_json::to_value(report).unwrap_or_else(|_| json!({"exported": true})))
+        }
+        "glaze_install_recipe_pack" => {
+            let path = PathBuf::from(arg_str(args, "path")?);
+            let dir = match opt_str(args, "dir") {
+                Some(d) => PathBuf::from(d),
+                None => glaze_core::recipe_spec::recipes_dir(),
+            };
+            let report = glaze_core::recipe_spec::install_recipe_pack(&path, &dir)?;
+            Ok(serde_json::to_value(report).unwrap_or_else(|_| json!({"installed": true})))
         }
         "glaze_design" => {
             let prompt = arg_str(args, "prompt")?;

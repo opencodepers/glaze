@@ -570,3 +570,549 @@ impl GlazeApp {
         }
     }
 }
+struct BlendRowVm {
+    is_base: bool,
+    layer_id: Option<String>,
+    name: String,
+    material: String,
+    mode: String,
+    opacity: f32,
+    mask: Option<String>,
+}
+
+enum BlendEdit {
+    Mode(String, String),
+    Opacity(String, f32),
+    Mask(String, Option<String>),
+    Undo,
+    Redo,
+}
+
+fn mask_candidates(project: &glaze_core::graph::Project) -> Vec<String> {
+    let mut out: Vec<String> = project
+        .nodes
+        .iter()
+        .filter(|n| {
+            matches!(
+                n.node_type.as_str(),
+                "fbm"
+                    | "turbulence"
+                    | "voronoi"
+                    | "cells"
+                    | "uniform"
+                    | "levels"
+                    | "blend_gray"
+                    | "perlin"
+                    | "ridged"
+                    | "wave"
+                    | "gradient"
+                    | "checker"
+                    | "bricks"
+                    | "noise"
+            )
+        })
+        .map(|n| n.id.clone())
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+impl GlazeApp {
+    /// Write the current editor graph as a validated glaze-recipe v1 JSON file
+    /// into the active recipes folder. Refuses empty or invalid graphs plainly.
+    pub(super) fn save_recipe_from_panel(&mut self) {
+        let project = self.editor.project().clone();
+        let keywords: Vec<String> = self
+            .design
+            .save_recipe_keywords
+            .split(|c| c == ',' || c == ';' || c == '\n')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        let input = glaze_core::recipe_spec::SaveRecipeInput {
+            id: None,
+            name: Some(self.design.save_recipe_name.trim().to_string()),
+            summary: None,
+            keywords,
+        };
+        let dir = glaze_core::recipe_spec::recipes_dir();
+        match glaze_core::recipe_spec::save_project_as_recipe(&project, &input, &dir) {
+            Ok((spec, path)) => {
+                let note = format!(
+                    "Saved recipe {} ({}) with {} nodes, {} links and {} layer(s) to {}",
+                    spec.id,
+                    spec.name,
+                    spec.template.nodes.len(),
+                    spec.template.connections.len(),
+                    spec.template.layers.len(),
+                    path.display()
+                );
+                self.design.save_recipe_note = Some(note.clone());
+                self.design.save_recipe_error = None;
+                self.status = format!("Save as recipe: {note}");
+            }
+            Err(e) => {
+                let msg = e.one_line();
+                self.design.save_recipe_error = Some(msg.clone());
+                self.design.save_recipe_note = None;
+                self.status = format!("Save as recipe failed: {msg}");
+            }
+        }
+        self.design.save_recipe_done = true;
+    }
+
+    pub(super) fn design_save_recipe_ui(&mut self, ui: &mut Ui) {
+        let p = primer::pal(ui);
+        let mut save_now = false;
+        ui.add_space(6.0);
+        primer::card(ui)
+            .inner_margin(egui::Margin::same(10.0))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let (rect, _) =
+                        ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+                    primer::paint_icon(ui.painter(), rect, "download-16", p.fg_muted);
+                    ui.add_space(2.0);
+                    primer::subheading(ui, "Save as recipe");
+                    primer::badge(ui, "glaze-recipe v1", p.fg_accent, p.bg_accent_muted);
+                });
+                primer::caption(
+                    ui,
+                    "Save the current editor graph as a glaze-recipe v1 JSON file in the recipes folder. It keeps the recipe name, description, keywords, every node, every link and a params block. Saving validates the graph strictly first.",
+                );
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    primer::caption(ui, "NAME");
+                    primer::text_edit(
+                        ui,
+                        &mut self.design.save_recipe_name,
+                        "Recipe name (required)",
+                        190.0,
+                    );
+                    primer::caption(ui, "KEYWORDS");
+                    primer::text_edit(
+                        ui,
+                        &mut self.design.save_recipe_keywords,
+                        "Comma separated, optional",
+                        170.0,
+                    );
+                });
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    if primer::primary_button_enabled(
+                        ui,
+                        true,
+                        "Save as recipe",
+                        Some("download-16"),
+                    )
+                    .on_hover_text(
+                        "Validate the current graph and write <id>.json into the recipes folder",
+                    )
+                    .clicked()
+                    {
+                        save_now = true;
+                    }
+                    primer::caption(
+                        ui,
+                        "An unnamed recipe or an invalid graph is refused with a plain message.",
+                    );
+                });
+                if let Some(note) = &self.design.save_recipe_note {
+                    ui.add_space(4.0);
+                    primer::notice(ui, primer::NoticeKind::Success, note);
+                }
+                if let Some(err) = &self.design.save_recipe_error {
+                    ui.add_space(4.0);
+                    primer::notice(ui, primer::NoticeKind::Danger, err);
+                }
+            });
+        if save_now {
+            self.save_recipe_from_panel();
+        }
+    }
+
+    pub(super) fn design_blend_ui(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        let p = primer::pal(ui);
+        let mut go_generate = false;
+        let mut edits: Vec<BlendEdit> = Vec::new();
+        let status = self.design.status;
+        match status {
+            DesignUiStatus::Empty => {
+                primer::card(ui)
+                    .inner_margin(egui::Margin::same(12.0))
+                    .show(ui, |ui| {
+                        primer::subheading(ui, "Blend stack is empty");
+                        primer::muted(
+                            ui,
+                            "No material is loaded for blending. Generate a prompt such as \"rusty iron with brass rivets and worn leather\", then insert it and return here to edit one row per material.",
+                        );
+                        ui.add_space(4.0);
+                        primer::caption(
+                            ui,
+                            "Rows show the mask, weight and blend mode for every material, including the base row. Every change is one undo step.",
+                        );
+                    });
+                ui.add_space(6.0);
+                if primer::small_button_icon(ui, "Go to Generate", "paintbrush-16").clicked() {
+                    go_generate = true;
+                }
+            }
+            DesignUiStatus::Loading => {
+                primer::notice(
+                    ui,
+                    primer::NoticeKind::Info,
+                    "Building the blended layer stack and validating mask wiring...",
+                );
+                ui.add_space(4.0);
+                primer::progress_bar(ui, 0.5, ui.available_width().min(480.0));
+            }
+            DesignUiStatus::Error => {
+                if let Some(err) = &self.design.error {
+                    primer::notice(ui, primer::NoticeKind::Danger, err);
+                }
+                primer::card(ui)
+                    .inner_margin(egui::Margin::same(12.0))
+                    .show(ui, |ui| {
+                        primer::subheading(ui, "No blend to edit");
+                        primer::muted(
+                            ui,
+                            "The last design request failed. Fix the prompt or seed in Generate, then return to Blend.",
+                        );
+                    });
+                ui.add_space(6.0);
+                if primer::small_button_icon(ui, "Go to Generate", "paintbrush-16").clicked() {
+                    go_generate = true;
+                }
+            }
+            DesignUiStatus::Done => {
+                let (fallback_note, material_count) = self
+                    .design
+                    .result
+                    .as_ref()
+                    .map(|r| {
+                        let note = r
+                            .parsed
+                            .blend_note
+                            .clone()
+                            .or_else(|| r.parsed.fallback.clone())
+                            .or_else(|| {
+                                if !r.parsed.matched {
+                                    Some(format!(
+                                        "No material recipe matched exactly; using the closest fallback {}.",
+                                        r.parsed.recipe_name
+                                    ))
+                                } else {
+                                    None
+                                }
+                            });
+                        let count = r
+                            .parsed
+                            .blend
+                            .as_ref()
+                            .map(|b| b.material_count)
+                            .unwrap_or(1);
+                        (note, count)
+                    })
+                    .unwrap_or((None, 0));
+                let is_fallback = fallback_note.is_some();
+                if let Some(note) = &fallback_note {
+                    primer::notice(ui, primer::NoticeKind::Warning, note);
+                    ui.add_space(4.0);
+                }
+                let project = self.editor.project();
+                let candidates = mask_candidates(project);
+                let mut rows: Vec<BlendRowVm> = Vec::new();
+                if let Some(base) = project.base_material_node() {
+                    let base_name = self
+                        .design
+                        .result
+                        .as_ref()
+                        .map(|r| r.parsed.recipe_name.clone())
+                        .unwrap_or_else(|| base.id.clone());
+                    rows.push(BlendRowVm {
+                        is_base: true,
+                        layer_id: None,
+                        name: base_name,
+                        material: base.id.clone(),
+                        mode: "normal".to_string(),
+                        opacity: 1.0,
+                        mask: None,
+                    });
+                    for layer in &project.layers {
+                        rows.push(BlendRowVm {
+                            is_base: false,
+                            layer_id: Some(layer.id.clone()),
+                            name: layer.name.clone(),
+                            material: layer.material.clone(),
+                            mode: layer.mode.clone(),
+                            opacity: layer.opacity,
+                            mask: layer.mask.as_ref().map(|m| m.from_node.clone()),
+                        });
+                    }
+                }
+                ui.horizontal_wrapped(|ui| {
+                    primer::badge(
+                        ui,
+                        &format!("{} row(s)", rows.len()),
+                        p.fg_accent,
+                        p.bg_accent_muted,
+                    );
+                    if material_count > 1 {
+                        primer::badge(
+                            ui,
+                            &format!("{material_count} materials"),
+                            p.fg_success,
+                            p.bg_success_muted,
+                        );
+                    }
+                    if is_fallback {
+                        primer::badge(ui, "fallback row", p.fg_attention, p.bg_attention_muted);
+                    }
+                    primer::caption(
+                        ui,
+                        "One row per material. Base is the unmasked bottom material; each layer row has a gray mask, weight and blend mode.",
+                    );
+                });
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    let undo_depth = self.editor.undo_depth();
+                    let redo_depth = self.editor.redo_depth();
+                    primer::badge(
+                        ui,
+                        &format!("undo depth {undo_depth}"),
+                        p.fg_muted,
+                        p.bg_neutral_muted,
+                    );
+                    if primer::small_button_enabled(ui, undo_depth > 0, "Undo", Some("undo-16"))
+                        .on_hover_text("Undo the last mask, weight or blend mode change (Ctrl+Z)")
+                        .clicked()
+                    {
+                        edits.push(BlendEdit::Undo);
+                    }
+                    if primer::small_button_enabled(ui, redo_depth > 0, "Redo", Some("redo-16"))
+                        .on_hover_text("Redo the last blend edit (Ctrl+Shift+Z)")
+                        .clicked()
+                    {
+                        edits.push(BlendEdit::Redo);
+                    }
+                    primer::caption(ui, "Each edit is one undo step.");
+                });
+                ui.add_space(4.0);
+                if rows.is_empty() {
+                    primer::card(ui)
+                        .inner_margin(egui::Margin::same(12.0))
+                        .show(ui, |ui| {
+                            primer::subheading(ui, "No blend graph in the editor");
+                            primer::muted(
+                                ui,
+                                "The design result has no material graph in the editor yet. Use Generate, then Insert as new project, to edit blend rows.",
+                            );
+                        });
+                    ui.add_space(6.0);
+                    if primer::small_button_icon(ui, "Go to Generate", "paintbrush-16").clicked() {
+                        go_generate = true;
+                    }
+                } else {
+                    egui::ScrollArea::vertical()
+                        .id_salt("design-blend-rows")
+                        .max_height(430.0)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            for (idx, row) in rows.iter().enumerate() {
+                                egui::Frame::none()
+                                    .fill(p.bg_default)
+                                    .stroke(egui::Stroke::new(1.0_f32, p.border_default))
+                                    .rounding(egui::Rounding::same(primer::RADIUS_MEDIUM))
+                                    .inner_margin(egui::Margin::same(8.0))
+                                    .show(ui, |ui| {
+                                        ui.horizontal_wrapped(|ui| {
+                                            ui.label(
+                                                RichText::new(&row.name)
+                                                    .font(primer::semibold_font(primer::TEXT_SM))
+                                                    .color(p.fg_default),
+                                            );
+                                            if row.is_base {
+                                                primer::badge(
+                                                    ui,
+                                                    "base",
+                                                    p.fg_accent,
+                                                    p.bg_accent_muted,
+                                                );
+                                            } else {
+                                                primer::badge(
+                                                    ui,
+                                                    &format!("layer {}", idx),
+                                                    p.fg_muted,
+                                                    p.bg_neutral_muted,
+                                                );
+                                            }
+                                            primer::badge(
+                                                ui,
+                                                &row.material,
+                                                p.fg_muted,
+                                                p.bg_neutral_muted,
+                                            );
+                                            if row.is_base && is_fallback {
+                                                primer::badge(
+                                                    ui,
+                                                    "fallback",
+                                                    p.fg_attention,
+                                                    p.bg_attention_muted,
+                                                );
+                                            }
+                                        });
+                                        ui.add_space(2.0);
+                                        if row.is_base {
+                                            ui.horizontal_wrapped(|ui| {
+                                                primer::caption(ui, "MASK");
+                                                primer::badge(
+                                                    ui,
+                                                    "Base - unmasked",
+                                                    p.fg_muted,
+                                                    p.bg_neutral_muted,
+                                                );
+                                                primer::caption(ui, "WEIGHT");
+                                                primer::badge(
+                                                    ui,
+                                                    &format!("{:.2}", row.opacity),
+                                                    p.fg_muted,
+                                                    p.bg_neutral_muted,
+                                                );
+                                                primer::caption(ui, "MODE");
+                                                primer::badge(
+                                                    ui,
+                                                    &row.mode,
+                                                    p.fg_muted,
+                                                    p.bg_neutral_muted,
+                                                );
+                                            });
+                                        } else if let Some(layer_id) = &row.layer_id {
+                                            let mut mask = row.mask.clone();
+                                            let extra_mask = mask
+                                                .as_ref()
+                                                .filter(|c| !candidates.contains(*c))
+                                                .cloned();
+                                            let mut mode = row.mode.clone();
+                                            let mut weight = row.opacity.clamp(0.0, 1.0);
+                                            ui.horizontal_wrapped(|ui| {
+                                                primer::caption(ui, "MASK");
+                                                let mask_label =
+                                                    mask.clone().unwrap_or_else(|| "None".to_string());
+                                                egui::ComboBox::from_id_salt(format!(
+                                                    "blend-mask-{layer_id}"
+                                                ))
+                                                .selected_text(mask_label)
+                                                .width(150.0)
+                                                .show_ui(ui, |ui| {
+                                                    ui.selectable_value(
+                                                        &mut mask,
+                                                        None,
+                                                        "None (unmasked)",
+                                                    );
+                                                    for cand in &candidates {
+                                                        ui.selectable_value(
+                                                            &mut mask,
+                                                            Some(cand.clone()),
+                                                            cand,
+                                                        );
+                                                    }
+                                                    if let Some(cur) = &extra_mask {
+                                                        ui.selectable_value(
+                                                            &mut mask,
+                                                            Some(cur.clone()),
+                                                            cur,
+                                                        );
+                                                    }
+                                                })
+                                                .response
+                                                .on_hover_text(
+                                                    "Pick a grayscale node output as this layer's mask",
+                                                );
+                                                primer::caption(ui, "WEIGHT");
+                                                ui.add(
+                                                    egui::Slider::new(&mut weight, 0.0..=1.0)
+                                                        .show_value(true)
+                                                        .fixed_decimals(2),
+                                                )
+                                                ;
+                                                primer::caption(ui, "MODE");
+                                                egui::ComboBox::from_id_salt(format!(
+                                                    "blend-mode-{layer_id}"
+                                                ))
+                                                .selected_text(mode.clone())
+                                                .width(96.0)
+                                                .show_ui(ui, |ui| {
+                                                    for m in
+                                                        glaze_core::layers::LAYER_BLEND_MODES
+                                                    {
+                                                        ui.selectable_value(
+                                                            &mut mode,
+                                                            m.to_string(),
+                                                            m,
+                                                        );
+                                                    }
+                                                })
+                                                .response
+                                                .on_hover_text("Layer blend mode");
+                                            });
+                                            if mask != row.mask {
+                                                edits.push(BlendEdit::Mask(layer_id.clone(), mask));
+                                            }
+                                            if (weight - row.opacity).abs() > 0.0001 {
+                                                edits.push(BlendEdit::Opacity(
+                                                    layer_id.clone(),
+                                                    weight,
+                                                ));
+                                            }
+                                            if mode != row.mode {
+                                                edits.push(BlendEdit::Mode(layer_id.clone(), mode));
+                                            }
+                                        }
+                                    });
+                                ui.add_space(4.0);
+                            }
+                        });
+                }
+                if let Some(note) = &self.design.blend_edit_error {
+                    ui.add_space(4.0);
+                    primer::notice(ui, primer::NoticeKind::Danger, note);
+                }
+                primer::caption(
+                    ui,
+                    "Mask, weight and blend mode edits apply to the editor graph immediately and undo with Ctrl+Z or the Undo button above.",
+                );
+            }
+        }
+        if go_generate {
+            self.design.tab = DesignTab::Generate;
+        }
+        for edit in edits {
+            let res: std::result::Result<(), glaze_core::GlazeError> = match edit {
+                BlendEdit::Mode(id, mode) => self.editor.set_layer_mode(&id, &mode),
+                BlendEdit::Opacity(id, opacity) => self.editor.set_layer_opacity(&id, opacity),
+                BlendEdit::Mask(id, node) => self.editor.set_layer_mask(
+                    &id,
+                    node.map(|n| glaze_core::graph::PortRef::new(n, "out")),
+                ),
+                BlendEdit::Undo => {
+                    self.editor.undo();
+                    Ok(())
+                }
+                BlendEdit::Redo => {
+                    self.editor.redo();
+                    Ok(())
+                }
+            };
+            match res {
+                Ok(()) => {
+                    self.design.blend_edit_error = None;
+                }
+                Err(e) => {
+                    self.design.blend_edit_error = Some(e.one_line());
+                }
+            }
+        }
+        let _ = ctx;
+    }
+}

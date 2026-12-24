@@ -291,22 +291,44 @@ pub struct ParsedPrompt {
     pub blend_note: Option<String>,
 }
 
-/// A two-material blend chosen from one prompt.
+/// One additional material layer in an N-way blend.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BlendLayerInfo {
+    /// Layer material recipe id.
+    pub recipe_id: String,
+    /// Layer material display name.
+    pub recipe_name: String,
+    /// Layer material keyword that matched in the prompt.
+    pub keyword: String,
+    /// True when the layer recipe comes from the user recipe folder.
+    #[serde(default)]
+    pub user_supplied: bool,
+}
+
+/// A two-, three- or four-material blend chosen from one prompt. The legacy
+/// `base_*` and `layer_*` fields describe the first two materials; `layers`
+/// lists every material above the base in stack order.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BlendInfo {
     /// Base material recipe id.
     pub base_recipe_id: String,
     /// Base material display name.
     pub base_recipe_name: String,
-    /// Layer material recipe id.
+    /// First layer material recipe id.
     pub layer_recipe_id: String,
-    /// Layer material display name.
+    /// First layer material display name.
     pub layer_recipe_name: String,
-    /// Layer material keyword that matched in the prompt.
+    /// First layer material keyword that matched in the prompt.
     pub layer_keyword: String,
-    /// True when the layer recipe comes from the user recipe folder.
+    /// True when the first layer recipe comes from the user recipe folder.
     #[serde(default)]
     pub layer_user_supplied: bool,
+    /// Every material above the base, in layer stack order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub layers: Vec<BlendLayerInfo>,
+    /// Material count including the base (2, 3, 4, ...).
+    #[serde(default)]
+    pub material_count: usize,
 }
 
 /// One generated variant: a complete editable project plus metadata.
@@ -582,6 +604,15 @@ pub fn parse_prompt(text: &str) -> Result<ParsedPrompt> {
         {
             continue;
         }
+        // A generic trim/finish word after a material name qualifies that
+        // material ("copper trim"), it does not add another material.
+        if matches!(
+            f.keyword.as_str(),
+            "trim" | "trimmed" | "finish" | "surface" | "accent" | "detail"
+        ) && selected.iter().any(|s| s.end == f.start)
+        {
+            continue;
+        }
         selected.push(f);
     }
     let mut groups: Vec<Found> = Vec::new();
@@ -697,6 +728,15 @@ pub fn parse_prompt(text: &str) -> Result<ParsedPrompt> {
         Some(base) => {
             let mut note: Option<String> = None;
             if let Some(layer) = groups.get(1) {
+                let layers: Vec<BlendLayerInfo> = groups[1..]
+                    .iter()
+                    .map(|g| BlendLayerInfo {
+                        recipe_id: g.id.clone(),
+                        recipe_name: g.name.clone(),
+                        keyword: g.keyword.clone(),
+                        user_supplied: g.user,
+                    })
+                    .collect();
                 blend = Some(BlendInfo {
                     base_recipe_id: base.id.clone(),
                     base_recipe_name: base.name.clone(),
@@ -704,6 +744,8 @@ pub fn parse_prompt(text: &str) -> Result<ParsedPrompt> {
                     layer_recipe_name: layer.name.clone(),
                     layer_keyword: layer.keyword.clone(),
                     layer_user_supplied: layer.user,
+                    material_count: layers.len() + 1,
+                    layers,
                 });
             } else if blend_requested {
                 note = Some(format!(
@@ -714,8 +756,12 @@ pub fn parse_prompt(text: &str) -> Result<ParsedPrompt> {
             (
                 (base.id.clone(), base.name.clone(), base.user, base.keyword.clone()),
                 true,
-                Some(if let Some(layer) = groups.get(1) {
-                    format!("{} + {}", base.keyword, layer.keyword)
+                Some(if groups.len() > 1 {
+                    groups
+                        .iter()
+                        .map(|g| g.keyword.clone())
+                        .collect::<Vec<_>>()
+                        .join(" + ")
                 } else {
                     base.keyword.clone()
                 }),
@@ -1512,16 +1558,6 @@ fn build_blended_project(
         wear,
         resolution,
     )?;
-    let layer = build_for_recipe(
-        parsed,
-        catalog,
-        &blend.layer_recipe_id,
-        variant_index,
-        variant_seed.wrapping_add(7001),
-        family,
-        wear,
-        resolution,
-    )?;
     let base_scale = recipe(&blend.base_recipe_id)
         .map(|r| r.base_scale)
         .or_else(|| {
@@ -1532,68 +1568,128 @@ fn build_blended_project(
                 .map(|s| s.base_scale)
         })
         .unwrap_or(6.0);
-    for mut n in layer.nodes {
-        n.id = format!("layer_{}", n.id);
-        n.position = None;
-        base.nodes.push(n);
-    }
-    for c in &layer.connections {
+    // Build the layer list, falling back to the legacy first-layer fields when
+    // an older serialized BlendInfo has no `layers` array.
+    let layers: Vec<BlendLayerInfo> = if blend.layers.is_empty() {
+        vec![BlendLayerInfo {
+            recipe_id: blend.layer_recipe_id.clone(),
+            recipe_name: blend.layer_recipe_name.clone(),
+            keyword: blend.layer_keyword.clone(),
+            user_supplied: blend.layer_user_supplied,
+        }]
+    } else {
+        blend.layers.clone()
+    };
+    let mut blend_lines: Vec<String> = Vec::new();
+    let mut used_layer_ids: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    for (li, layer_info) in layers.iter().enumerate() {
+        let prefix = if li == 0 {
+            "layer".to_string()
+        } else {
+            format!("layer{}", li + 1)
+        };
+        let layer_seed = variant_seed.wrapping_add(7001u64.wrapping_mul((li + 1) as u64));
+        let layer = build_for_recipe(
+            parsed,
+            catalog,
+            &layer_info.recipe_id,
+            variant_index,
+            layer_seed,
+            family,
+            wear,
+            resolution,
+        )?;
+        for mut n in layer.nodes {
+            n.id = format!("{prefix}_{}", n.id);
+            n.position = None;
+            base.nodes.push(n);
+        }
+        for c in &layer.connections {
+            base.connections.push(Connection::new(
+                format!("{prefix}_{}", c.from_node),
+                &c.from_port,
+                format!("{prefix}_{}", c.to_node),
+                &c.to_port,
+            ));
+        }
+        let suffix = if li == 0 {
+            String::new()
+        } else {
+            format!("_{}", li + 1)
+        };
+        let noise_id = format!("blend_mask_noise{suffix}");
+        let levels_id = format!("blend_mask{suffix}");
+        // A real per-pixel blend mask per layer: noise field shaped by wear,
+        // wired into the layer stack mask (same system as hand-authored layers).
+        base.nodes.push(noise_node(
+            &noise_id,
+            family,
+            base_scale * parsed.scale * (1.6 + 0.35 * li as f32),
+            layer_seed.wrapping_add(131),
+            1.45,
+        ));
+        let threshold =
+            (0.56 - 0.30 * wear + 0.06 * li as f32).clamp(0.16, 0.78);
+        base.nodes.push(
+            Node::new(&levels_id, "levels")
+                .with_param("in_low", threshold)
+                .with_param("in_high", (threshold + 0.18).min(0.97))
+                .with_param("gamma", 1.1)
+                .with_param("out_low", 0.0)
+                .with_param("out_high", 1.0),
+        );
         base.connections.push(Connection::new(
-            format!("layer_{}", c.from_node),
-            &c.from_port,
-            format!("layer_{}", c.to_node),
-            &c.to_port,
+            &noise_id,
+            "out",
+            &levels_id,
+            "in",
+        ));
+        let mut layer_id = format!("blend_{}", layer_info.recipe_id);
+        let mut dup = 2;
+        while !used_layer_ids.insert(layer_id.clone()) {
+            layer_id = format!("blend_{}_{}", layer_info.recipe_id, dup);
+            dup += 1;
+        }
+        let opacity = (0.88 - 0.07 * li as f32).clamp(0.4, 0.95);
+        let mode = "normal".to_string();
+        base.layers.push(Layer {
+            id: layer_id.clone(),
+            name: if li == 0 {
+                format!("{} accents", layer_info.recipe_name)
+            } else {
+                format!("{} accents {}", layer_info.recipe_name, li + 1)
+            },
+            material: format!("{prefix}_material"),
+            mode: mode.clone(),
+            opacity,
+            muted: false,
+            solo: false,
+            mask: Some(PortRef::new(&levels_id, "out")),
+        });
+        blend_lines.push(format!(
+            "layer '{}' = {} ({}) via mask '{}' ({} mode, weight {:.2}, seed {})",
+            layer_id,
+            layer_info.recipe_name,
+            layer_info.recipe_id,
+            levels_id,
+            mode,
+            opacity,
+            layer_seed
         ));
     }
-    // A real per-pixel blend mask: noise field shaped by wear, wired into the
-    // layer stack mask (same system as hand-authored layers).
-    base.nodes.push(noise_node(
-        "blend_mask_noise",
-        family,
-        base_scale * parsed.scale * 1.6,
-        variant_seed.wrapping_add(131),
-        1.45,
-    ));
-    let threshold = (0.56 - 0.30 * wear).clamp(0.18, 0.72);
-    base.nodes.push(
-        Node::new("blend_mask", "levels")
-            .with_param("in_low", threshold)
-            .with_param("in_high", (threshold + 0.18).min(0.97))
-            .with_param("gamma", 1.1)
-            .with_param("out_low", 0.0)
-            .with_param("out_high", 1.0),
-    );
-    base.connections.push(Connection::new(
-        "blend_mask_noise",
-        "out",
-        "blend_mask",
-        "in",
-    ));
-    base.layers.push(Layer {
-        id: format!("blend_{}", blend.layer_recipe_id),
-        name: format!("{} accents", blend.layer_recipe_name),
-        material: "layer_material".to_string(),
-        mode: "normal".to_string(),
-        opacity: 0.88,
-        muted: false,
-        solo: false,
-        mask: Some(PortRef::new("blend_mask", "out")),
-    });
     for (idx, node) in base.nodes.iter_mut().enumerate() {
         let col = (idx / 8) as f32;
         let row = (idx % 8) as f32;
         node.position = Some([40.0 + col * 250.0, 40.0 + row * 120.0]);
     }
     let blend_line = format!(
-        "Blend: {} ({}) base with {} ({}) layer over a real per-pixel gray mask (layer 'blend_{}', normal mode, opacity 0.88). Mask noise family: {}. Base seed: {}. Layer seed: {}.",
+        "Blend: {} ({}) base, then {} real per-pixel gray mask(s) over a layered stack ({} materials). Mask noise family: {}. Base seed: {}.",
+        layers.len() + 1,
         blend.base_recipe_name,
         blend.base_recipe_id,
-        blend.layer_recipe_name,
-        blend.layer_recipe_id,
-        blend.layer_recipe_id,
+        blend_lines.join("; "),
         family,
-        variant_seed,
-        variant_seed.wrapping_add(7001)
+        variant_seed
     );
     if base.description.is_empty() {
         base.description = blend_line;
@@ -1804,7 +1900,9 @@ pub fn builtin_recipe_spec(id: &str) -> Result<RecipeSpec> {
             "Exported template graph for the built-in recipe {} ({}).",
             r.name, r.id
         ),
+        description: String::new(),
         base_scale: r.base_scale,
+        params: None,
         example: r.example.to_string(),
         keywords: recipe_spec::KeywordSlots {
             material: material_keywords,
@@ -1815,6 +1913,7 @@ pub fn builtin_recipe_spec(id: &str) -> Result<RecipeSpec> {
         template: recipe_spec::TemplateGraph {
             nodes,
             connections,
+            layers: Vec::new(),
         },
     };
     recipe_spec::validate_recipe(&spec)?;

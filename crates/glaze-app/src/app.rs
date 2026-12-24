@@ -314,6 +314,7 @@ enum DesignTab {
     Compare,
     Queue,
     Recipes,
+    Blend,
 }
 
 impl DesignTab {
@@ -323,6 +324,7 @@ impl DesignTab {
             DesignTab::Compare => "compare",
             DesignTab::Queue => "queue",
             DesignTab::Recipes => "recipes",
+            DesignTab::Blend => "blend",
         }
     }
 }
@@ -409,6 +411,14 @@ struct DesignPanelState {
     auto_save: bool,
     saved_once: bool,
     saved_entry_id: Option<String>,
+    // Save current graph as a recipe (v3.4.0).
+    save_recipe_name: String,
+    save_recipe_keywords: String,
+    save_recipe_note: Option<String>,
+    save_recipe_error: Option<String>,
+    auto_save_recipe: bool,
+    save_recipe_done: bool,
+    blend_edit_error: Option<String>,
 }
 
 impl DesignPanelState {
@@ -451,6 +461,13 @@ impl DesignPanelState {
             auto_save: false,
             saved_once: false,
             saved_entry_id: None,
+            save_recipe_name: String::new(),
+            save_recipe_keywords: String::new(),
+            save_recipe_note: None,
+            save_recipe_error: None,
+            auto_save_recipe: false,
+            save_recipe_done: false,
+            blend_edit_error: None,
         }
     }
 }
@@ -2024,6 +2041,65 @@ impl GlazeApp {
                         if self.design.prompt.trim().is_empty() {
                             self.design.prompt = "rusty iron with brass rivets".to_string();
                         }
+                        self.start_design(ctx);
+                    }
+                    "blend" => {
+                        self.design.tab = DesignTab::Blend;
+                        if self.design.prompt.trim().is_empty() {
+                            self.design.prompt =
+                                "rusty iron with brass rivets and worn leather".to_string();
+                        }
+                        self.design.auto_insert = Some(DesignInsertMode::NewProject);
+                        self.start_design(ctx);
+                    }
+                    "blend-empty" => {
+                        self.design.tab = DesignTab::Blend;
+                        self.design.status = DesignUiStatus::Empty;
+                        self.design.result = None;
+                        self.design.error = None;
+                        self.design.thumbnails.clear();
+                        self.status = "Design: blend panel with no blend graph yet".to_string();
+                    }
+                    "blend-loading" => {
+                        self.design.tab = DesignTab::Blend;
+                        if self.design.prompt.trim().is_empty() {
+                            self.design.prompt =
+                                "rusty iron with brass rivets and worn leather".to_string();
+                        }
+                        self.design.status = DesignUiStatus::Loading;
+                        self.design.hold_loading = true;
+                        self.design.error = None;
+                        self.design.result = None;
+                        self.design.thumbnails.clear();
+                        self.status = "Design: building the blended layer stack".to_string();
+                    }
+                    "blend-error" => {
+                        self.design.tab = DesignTab::Blend;
+                        self.design.prompt = prompt;
+                        self.start_design(ctx);
+                    }
+                    "blend-fallback" => {
+                        self.design.tab = DesignTab::Blend;
+                        if self.design.prompt.trim().is_empty() {
+                            self.design.prompt =
+                                "rusty iron with blorptastic rivets".to_string();
+                        }
+                        self.design.auto_insert = Some(DesignInsertMode::NewProject);
+                        self.start_design(ctx);
+                    }
+                    "save-recipe" => {
+                        self.design.tab = DesignTab::Generate;
+                        if self.design.prompt.trim().is_empty() {
+                            self.design.prompt =
+                                "rusty iron with brass rivets and worn leather".to_string();
+                        }
+                        self.design.auto_insert = Some(DesignInsertMode::NewProject);
+                        self.design.auto_save_recipe = true;
+                        self.design.save_recipe_done = false;
+        self.design.blend_edit_error = None;
+                        self.design.save_recipe_name = "Rusty Heritage Plate".to_string();
+                        self.design.save_recipe_keywords =
+                            "heritageplate, layered iron".to_string();
                         self.start_design(ctx);
                     }
                     _ => {
@@ -10655,6 +10731,9 @@ impl GlazeApp {
         self.design.save_note = None;
         self.design.save_error = None;
         self.design.saved_once = false;
+        self.design.save_recipe_note = None;
+        self.design.save_recipe_error = None;
+        self.design.save_recipe_done = false;
         if prompt.is_empty() {
             self.design.auto_insert = None;
             self.design.status = DesignUiStatus::Error;
@@ -10746,6 +10825,10 @@ impl GlazeApp {
                 );
                 if let Some(mode) = self.design.auto_insert.take() {
                     self.insert_design_variant(mode == DesignInsertMode::ReplaceGraph, ctx);
+                }
+                if self.design.auto_save_recipe && !self.design.save_recipe_done {
+                    self.design.auto_save_recipe = false;
+                    self.save_recipe_from_panel();
                 }
                 if self.design.auto_save && !self.design.saved_once {
                     self.design.auto_save = false;
@@ -11234,6 +11317,7 @@ impl GlazeApp {
                 (DesignTab::Compare, "Compare", "columns-16", "Up to three variants side by side as 1024 px lit previews"),
                 (DesignTab::Queue, "Queue", "list-unordered-16", "Multi-prompt queue with row states, Stop and Open"),
                 (DesignTab::Recipes, "Recipes", "book-16", "Browse built-in and user-supplied recipes with search"),
+                (DesignTab::Blend, "Blend", "stack-16", "Edit the mask, weight and blend mode for every material row with undo"),
             ] {
                 if primer::tab(ui, self.design.tab == tab, label, icon)
                     .on_hover_text(hint)
@@ -11255,6 +11339,10 @@ impl GlazeApp {
             }
             DesignTab::Queue => {
                 self.design_queue_ui(ui, ctx);
+                return;
+            }
+            DesignTab::Blend => {
+                self.design_blend_ui(ui, ctx);
                 return;
             }
             DesignTab::Generate => {}
@@ -11318,6 +11406,7 @@ impl GlazeApp {
                 }
             }
         });
+        self.design_save_recipe_ui(ui);
         ui.add_space(6.0);
         match self.design.status {
             DesignUiStatus::Empty => {
@@ -15618,8 +15707,15 @@ impl GlazeApp {
             .count();
         let design_saved = self.design.saved_once;
         let design_stars = self.design.stars;
+        let design_blend_rows = if self.editor.project().base_material_node().is_some() {
+            1 + self.editor.project().layers.len()
+        } else {
+            0
+        };
+        let design_blend_undo = self.editor.undo_depth();
+        let design_recipe_saved = self.design.save_recipe_note.is_some();
         let line = format!(
-            "glaze-app smoke: view={} theme={} settings_theme={} frames={} avg_update_ms={:.2} project=\"{}\" nodes={} connections={} layers={} groups={} plugins={} plugin_issues={} packs={} plugin_pack_skips={} selected={} selected_layer={} edited={} dirty={} undo_depth={} redo_depth={} valid={} errors={} preview={} screenshot={} library_entries={} library_loading={} batch_jobs={} batch_status={} batch_progress={}/{} batch_resume={} batch_write_logs={} batch_log_dir=\"{}\" queue_resume={} queue_resume_plan={} queue_log_dir=\"{}\" spill_dir=\"{}\" spill_last_written={} spill_last_peak={} queue_logs_written={} cache_files={} cache_bytes={} cache_dir=\"{}\" threads_used={} settings_threads={} inc_cache_files={} inc_cache_bytes={} inc_cache_dir=\"{}\" cache_last_hits={} cache_last_misses={} batch_report_jobs={} queue_summary_jobs={} design_state={} design_prompt=\"{}\" design_recipe={} design_variants={} design_matched={} design_thumbnails={} design_inserted={} design_tab={} design_compare={} design_compare_running={} design_compare_error={} design_queue_total={} design_queue_queued={} design_queue_working={} design_queue_done={} design_queue_fallback={} design_queue_failed={} design_recipes={} design_recipes_custom={} design_saved={} design_stars={}",
+            "glaze-app smoke: view={} theme={} settings_theme={} frames={} avg_update_ms={:.2} project=\"{}\" nodes={} connections={} layers={} groups={} plugins={} plugin_issues={} packs={} plugin_pack_skips={} selected={} selected_layer={} edited={} dirty={} undo_depth={} redo_depth={} valid={} errors={} preview={} screenshot={} library_entries={} library_loading={} batch_jobs={} batch_status={} batch_progress={}/{} batch_resume={} batch_write_logs={} batch_log_dir=\"{}\" queue_resume={} queue_resume_plan={} queue_log_dir=\"{}\" spill_dir=\"{}\" spill_last_written={} spill_last_peak={} queue_logs_written={} cache_files={} cache_bytes={} cache_dir=\"{}\" threads_used={} settings_threads={} inc_cache_files={} inc_cache_bytes={} inc_cache_dir=\"{}\" cache_last_hits={} cache_last_misses={} batch_report_jobs={} queue_summary_jobs={} design_state={} design_prompt=\"{}\" design_recipe={} design_variants={} design_matched={} design_thumbnails={} design_inserted={} design_tab={} design_compare={} design_compare_running={} design_compare_error={} design_queue_total={} design_queue_queued={} design_queue_working={} design_queue_done={} design_queue_fallback={} design_queue_failed={} design_recipes={} design_recipes_custom={} design_saved={} design_stars={} design_blend_rows={} design_blend_undo={} design_recipe_saved={}",
             self.options.view.as_str(),
             self.active_theme.as_str(),
             self.settings.theme.as_str(),
@@ -15697,6 +15793,9 @@ impl GlazeApp {
             design_recipes_custom,
             design_saved,
             design_stars,
+            design_blend_rows,
+            design_blend_undo,
+            design_recipe_saved,
         );
         println!("{line}");
         self.report.lock().unwrap().smoke_line = Some(line);
@@ -15726,7 +15825,14 @@ impl GlazeApp {
             let saving = self.design.saved_once
                 && self.library.loading
                 && !self.library.worker_done;
-            if loading || compare_pending || self.design.queue_running || saving {
+            let saving_recipe = self.design.auto_save_recipe
+                && self.design.status == DesignUiStatus::Done
+                && !self.design.save_recipe_done;
+            if loading || compare_pending || self.design.queue_running || saving || saving_recipe {
+                if saving_recipe && self.design.status == DesignUiStatus::Done {
+                    self.design.auto_save_recipe = false;
+                    self.save_recipe_from_panel();
+                }
                 ctx.request_repaint_after(std::time::Duration::from_millis(40));
                 return;
             }
