@@ -89,3 +89,10 @@ change in v2.0.0.
 - **Rollback.** Older builds reject a v4 file with `E_VERSION` and the upgrade message; to
   go back to a v3 build, replace `"version": 4` with `"version": 3` only when no exposed
   parameter targets a nested group instance.
+
+
+## v4 -> v5 -> v6 (v2.5.0 to v3.5.0)
+
+- **Format v5 (v2.5.0)** adds the optional top-level `channel_pack` object and the `image` and `channel_split` nodes. v1-v4 files migrate in memory without changing nodes, parameters, links, layers, groups or exposed parameters.
+- **Format v6 (v3.5.0)** adds the optional top-level `export_presets` array for named export presets (target, format, bit depth, size, map selection, normal convention). v1-v5 files receive an empty list in memory and save as v6; graphs render identically. A file that declares `export_presets` while its `version` is below 6 is rejected by validation. Future version 7+ files fail with `E_VERSION`.
+- **CLI and API.** `glaze migrate FILE [--out FILE | --in-place] [--json]` reports `from_version` and `to_version` (6 when migrating older files). `migrate_project_str` and normal project loading upgrade in memory; `glaze validate` checks preset rules. Covered by `crates/glaze-core/tests/v350_features.rs`, `crates/glaze-core/tests/v250_features.rs` and the format tests.

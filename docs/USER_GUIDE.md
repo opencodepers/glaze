@@ -16,7 +16,7 @@ From source: install a stable Rust toolchain, then `cargo build --release -p gla
 
 ## 2. Core concepts
 
-- **Project (`.glaze`)** — UTF-8 JSON at format version 5. Contains nodes, typed connections, an optional layer stack and optional saved groups. See [FORMAT.md](FORMAT.md).
+- **Project (`.glaze`)** — UTF-8 JSON at format version 6. Contains nodes, typed connections, an optional layer stack and optional saved groups. See [FORMAT.md](FORMAT.md).
 - **Node graph** — sources (generators, noise, gradients) feed masks, filters, blend and post nodes ending in `material` or `pbr_*` output markers. Ports are `gray` or `color`; gray may feed color, color may not feed gray.
 - **Layer stack** — each layer references its own `material` node and blends over the base material with a mode, opacity and optional mask.
 - **Groups** — reusable subgraphs with exposed ports and parameters. See [GROUPS.md](GROUPS.md).
@@ -698,3 +698,32 @@ glaze recipes unpack studio-pack.zip --dir recipes --json
 ```
 
 MCP clients can call `glaze_export_recipe_pack` (`files`, `out`, optional `name`) and `glaze_install_recipe_pack` (`path`, optional `dir`). A pack with a bad manifest is rejected and names `pack.json`. A pack with a missing, duplicate or invalid recipe is rejected and names the entry. Nothing is written when validation fails.
+
+## v3.5.0 quick guide: Variations, seam proof and export presets
+
+### Recipe variations
+
+Open the Design panel and choose **Recipes**. Select a recipe, set **COUNT** and **SEED**, then choose **Run**. The **Variations** section writes four (or the chosen count of) deterministic `.glaze` variations and shows up to four 512 px previews side by side. **Save variation to library** saves the selected variation as a real library project with a thumbnail and rating. Empty, working, error and done states are explicit; `--design-state variations-empty|variations-working|variations-error|variations-done|variations-saved` drives screenshots and smoke tests.
+
+```sh
+glaze recipes vary recipes/moss.json --count 4 --seed 1 --out out/moss-variations --render --json
+glaze recipes vary recipes/moss.json --count 4 --seed 1 --out out/moss-variations --render --resume --json
+```
+
+The same seed and count produce byte-identical files in every `variation-NN` folder. `--resume` skips a variation only when every recorded file still matches its SHA-256. Only parameters declared in the recipe `variations` block are perturbed (plus the deterministic variation seed). MCP: `glaze_recipe_variations`.
+
+### Seam proof
+
+`glaze check seam PROJECT --size N [--maps basecolor,height,...] [--threshold T] [--json]` wraps each exported map, compares the last column with the first column and the last row with the first row, and reports per-map and overall mean absolute error, max absolute error, percentage of boundary pixels over the threshold and a pass/fail result. Default threshold is `0.06`; a map passes when its mean absolute wrap error is at or below the threshold. A non-tiling graph fails and exits non-zero. MCP: `glaze_check_seam`.
+
+The editor status bar has a **Seam** row with a green pass or amber warning state. Click it (or Tab to it and press Enter/Space) for per-map details and the overall result; Escape closes the popover. `--seam-state pass|fail|details|fail-details` drives screenshots and smoke tests.
+
+### Export presets
+
+The Export dialog has an **Export presets** section above the destination fields:
+
+- Choose a preset in the dropdown to load its target, format, bit depth, size, map selection and normal convention.
+- Choose **Save preset...**, enter a name and choose **Save** to store the current settings in the project. Duplicate names and invalid settings show an inline error.
+- Choose **Delete** to remove the selected preset from the project.
+
+CLI `glaze export-preset list|save|apply|remove` and MCP `glaze_list_export_presets` / `glaze_save_export_preset` / `glaze_apply_export_preset` / `glaze_remove_export_preset` manage the same presets. The project file format is now v6; `glaze migrate` and normal loading migrate v1-v5 files losslessly and `export_presets` is added when saved.

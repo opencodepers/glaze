@@ -492,3 +492,12 @@ See [releases/v1.9.0.md](releases/v1.9.0.md), [EVALUATION.md](EVALUATION.md) and
 `glaze_core::export` adds crate-visible `zip_read_stored` for strict stored-entry zip reading with CRC verification.
 
 CLI: `glaze recipes save`, `glaze recipes pack`, `glaze recipes unpack`. MCP: `glaze_export_recipe_pack`, `glaze_install_recipe_pack` (92 tools).
+
+## v3.5.0 recipe variations, seam proof and export preset symbols
+
+- `glaze_core::recipe_spec`: `RecipeVariations`, `VariationRange`, `variation_seed`, `variation_params`, `build_recipe_variation`, `load_recipe_source`, `run_recipe_variations`, `RecipeVariationChange`, `RecipeVariationFile`, `RecipeVariationOutput`, `RecipeVariationsReport`. `RecipeSpec.variations` is optional, strict and omitted from JSON when `None`.
+- `glaze_core::tile`: `SEAM_DIFF_THRESHOLD` (0.06), `seam_check_images`, `seam_check_maps`, `seam_check_selected`, `SeamReport`, `SeamOverall`, `SeamMapReport`.
+- `glaze_core::export_preset`: `NamedExportPreset`, `validate_export_preset`, `validate_export_presets`, `list_export_presets`, `find_export_preset`, `save_export_preset`, `remove_export_preset`, `apply_export_preset`, `ExportPresetApplyReport`; all re-exported from the crate root with `NamedExportPreset`.
+- `.glaze` format: `CURRENT_VERSION = 6`; `Project.export_presets: Vec<NamedExportPreset>`; v1-v5 migrate losslessly in memory and validation rejects presets on version < 6.
+- `glaze_mcp`: `TOOL_COUNT` is 98; new tools `glaze_recipe_variations`, `glaze_check_seam`, `glaze_list_export_presets`, `glaze_save_export_preset`, `glaze_apply_export_preset`, `glaze_remove_export_preset`.
+- CLI: 41 top-level commands, including `glaze check seam` and `glaze export-preset`, plus `glaze recipes vary`.

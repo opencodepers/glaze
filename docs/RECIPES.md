@@ -1,6 +1,6 @@
 # Custom design recipes (`glaze-recipe` v1)
 
-Glaze v3.4.0 makes design recipes declarative, savable from a graph and portable as packs. The 12 built-in prompt recipes can be exported as loadable JSON specs, and you can add your own specs in a `recipes/` folder. Custom recipes rank with the built-ins and are marked **user-supplied** in the CLI, MCP server and editor recipe browser.
+Glaze v3.5.0 makes design recipes declarative, savable from a graph, perturbable as deterministic variations and portable as packs. The 12 built-in prompt recipes can be exported as loadable JSON specs, and you can add your own specs in a `recipes/` folder. Custom recipes rank with the built-ins and are marked **user-supplied** in the CLI, MCP server and editor recipe browser.
 
 A recipe spec is plain JSON with real built-in node types and parameter bindings. It is strictly validated, offline and deterministic. It is not code and not a language model.
 
@@ -33,6 +33,12 @@ Two example recipes ship in `recipes/`:
   "description": "Optional longer description saved from the editor or CLI.",
   "example": "wet moss",
   "params": { "base_scale": 6.0, "seed": 1, "scale": 1.0, "wear": 0.25, "resolution": 1024 },
+  "variations": {
+    "base_scale": { "min": 0.5, "max": 2.0, "step": 0.5 },
+    "scale": { "min": 0.8, "max": 1.2, "step": 0.2 },
+    "wear": { "min": 0.1, "max": 0.6 },
+    "resolution": { "min": 384, "max": 512, "step": 128 }
+  },
   "keywords": {
     "material": ["moss", "mossy", "lichen"],
     "finish": { "wet": "wet", "dry": "fabric" },
@@ -66,6 +72,7 @@ Top-level fields, node fields and connection fields are all strict: unknown fiel
 | `description` | no | Longer description, for example the graph provenance saved by Save as recipe. |
 | `base_scale` | no | Base texture scale, `0.5..=32` (default `6.0`). |
 | `params` | no | Optional params block for exact graph round trips: `base_scale`, `seed`, `scale`, `wear`, `resolution` (defaults `6.0`, `1`, `1.0`, `0.25`, `1024`). |
+| `variations` | no | Optional block declaring which parameters recipe variations may perturb (`base_scale`, `scale`, `wear`, `resolution`), each with `min`/`max` or `step`. Omitted means seed-only variations; old recipes load unchanged. |
 | `example` | no | Example prompt used by the editor recipe browser. |
 | `keywords` | yes | Keyword slots (below). |
 | `template` | yes | Real node graph template (below). |
@@ -103,6 +110,7 @@ A spec is rejected with a specific reason when it has:
 - a missing parameter binding, a binding on a non-numeric parameter, or a bound value outside the node's real range;
 - a cycle in the template graph;
 - zero terminal nodes, a terminal node other than a `material` node, more than one `material` node when `template.layers` is empty, no unreferenced base material when layers exist, or a layer that references a missing material, invalid mode, out-of-range opacity, invalid mask node or reused layer id;
+- a `variations` range with no `min`, `max` or `step`, a non-finite or non-positive step, `min > max`, a single-value range, or bounds outside the parameter's allowed range;
 - more than 512 template nodes or 2048 links;
 - any error from the strict project validator after the template is built.
 
@@ -116,6 +124,7 @@ glaze recipes validate <path>
 glaze recipes install <path>
 glaze recipes remove <id>
 glaze recipes export <id> --out DIR
+glaze recipes vary FILE --count N --seed S --out DIR [--render] [--resume] [--json]
 ```
 
 - `list` shows built-in and user-supplied recipes, skipped files with reasons, and `[user-supplied]` badges in text mode. `--json` returns the same catalog shape as MCP `glaze_list_design_recipes`.
@@ -123,16 +132,18 @@ glaze recipes export <id> --out DIR
 - `install <path>` validates a spec, then copies it to `<active recipes folder>/<id>.json`.
 - `remove <id>` deletes a user-supplied recipe. Built-ins cannot be removed.
 - `export <id> --out DIR` writes a valid `glaze-recipe` v1 spec. A built-in exports as `<id>-template.json` so it never shadows the built-in when installed.
+- `vary FILE --count N --seed S --out DIR [--render] [--resume] [--json]` generates N deterministic variations of a recipe file, built-in id or installed recipe id and writes `variation-NN/` folders plus `variations.json`. `--resume` skips variations whose output exists and matches its recorded SHA-256 hashes.
 
 ## MCP
 
 - `glaze_list_design_recipes` returns the catalog: 12 built-ins plus user-supplied recipes, counts, skipped files with reasons, finishes, noise families and the engine note.
 - `glaze_validate_design_recipe` takes `{ "path": "..." }` and returns a structured valid/invalid result.
 - `glaze_install_design_recipe` takes `{ "path": "...", "dir"?: "..." }`, validates, installs, and returns the installed path and id.
+- `glaze_recipe_variations` takes `{ "file": "...", "count": N, "seed"?: S, "out_dir": "...", "render"?: bool, "resume"?: bool }` and returns the variations report with per-variation seed, changed parameters, output path, file list and SHA-256.
 
 ## Editor
 
-The Design panel **Recipes** tab shows all recipes with a search box (name, id, summary or material keyword), built-in and **user-supplied** badges, skipped-file warnings, and a **Use prompt** button that places the example prompt in the Generate tab and builds the recipe.
+The Design panel **Recipes** tab shows all recipes with a search box (name, id, summary or material keyword), built-in and **user-supplied** badges, skipped-file warnings, and a **Use prompt** button that places the example prompt in the Generate tab and builds the recipe. A **Variations** section below the list has count and seed fields, a **Run** button, a compare grid of up to four 512 px previews, and **Save variation to library**, with empty, working, error and done states.
 
 ## Limits
 
@@ -188,3 +199,25 @@ MCP:
 - `glaze_install_recipe_pack` takes `{ "path": "PACK.zip", "dir"?: "..." }`.
 
 Export validates every input recipe first, sorts entries by id/file for deterministic bytes, and rejects an invalid recipe, duplicate id or built-in shadowing with the failing file named in `invalid recipe pack entry "<entry>": <reason>`. Unpack/install checks the manifest and every listed recipe before writing anything. A bad manifest names `pack.json`; a missing, unlisted, duplicate, unsafe or invalid entry names that zip entry. Nothing is written when any check fails.
+
+## Recipe variations (v3.5.0)
+
+A recipe can declare an optional `variations` block. Only the parameters declared in that block are perturbed by `glaze recipes vary`; every other parameter stays at its base value. Old recipes without the block load and validate unchanged, and a variation run still varies the seed for every built-in or saved recipe.
+
+```json
+"variations": {
+  "base_scale": { "min": 4.0, "max": 6.0, "step": 0.5 },
+  "scale": { "min": 0.8, "max": 1.2, "step": 0.2 },
+  "wear": { "min": 0.1, "max": 0.6 },
+  "resolution": { "min": 384, "max": 512, "step": 128 }
+}
+```
+
+- Each range needs at least one of `min`, `max` or `step`. When only `step` is set, the range is one step below and above the base value. A step must be finite and positive. Bounds must be finite, ordered with `min < max` and inside the parameter's real range: `base_scale` 0.5..=32, `scale` 0.25..=4, `wear` 0.02..=2, `resolution` 64..=4096.
+- Unknown fields or parameter names are rejected strictly. Sampled values snap to a step lattice around the base value when `step` is present. Integer bindings still require whole values after scaling; choose a step that keeps bound integer parameters whole.
+- Variation 1 uses the base seed (reduced into 0..=1,000,000). Each later variation adds the fixed odd stride `0x9E3779B97F4A7C15` and wraps into 0..=1,000,000, which is accepted by every built-in noise node. Parameter samples use a deterministic FNV-1a/64-bit mix of the seed, index and parameter name.
+- Output layout: `OUT/variation-01/<slug>.glaze`, optional render maps, `preview_tiled.png` and `manifest.json` when `--render` is used, and `variation.json` with the variation seed, changed parameters, the hashed file list and a combined SHA-256. `variation.json` stores relative paths. `OUT/variations.json` is the complete report.
+- The same seed and count give byte-identical files in every `variation-NN` folder. Different seeds change the variation seeds, and changed parameters come only from the declared block (plus `seed` when it differs from the recipe base seed).
+- `--resume` reads each `variation.json`, checks every listed file SHA-256 and the combined hash, and skips a variation only when all match. A missing or edited file regenerates that variation and leaves the other resumed variations untouched.
+- Shipped recipes `moss` and `terracotta` declare a resolution variation (384, 512 at step 128). Exported built-in templates declare the same resource variation. Saved recipes from v3.4.0 keep working without a `variations` block.
+- Editor: Design panel **Recipes** tab > **Variations** has count (1..=8 in the panel, up to 64 in CLI/MCP), seed, Run, a 512 px preview grid for up to four variations, and **Save variation to library**. `--design-state variations-empty|variations-working|variations-error|variations-done|variations-saved` covers all states.

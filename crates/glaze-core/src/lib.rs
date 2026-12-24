@@ -43,6 +43,7 @@ pub mod error;
 pub mod eval;
 pub mod eval_cache;
 pub mod export;
+pub mod export_preset;
 pub mod graph;
 pub mod graphviz;
 pub mod groups;
@@ -90,6 +91,18 @@ pub use recipe_spec::{
     spec_json, validate_recipe, validate_recipe_file, BindingContext, KeywordSlots, RecipeCatalog,
     RecipeIssue, RecipeSpec, TemplateConnection, TemplateGraph, TemplateNode, RECIPES_DIR,
     RECIPE_FORMAT, RECIPE_VERSION,
+};
+pub use recipe_spec::{
+    build_recipe_variation, load_recipe_source, run_recipe_variations, variation_params,
+    variation_seed, RecipeVariationChange, RecipeVariationFile, RecipeVariationOutput,
+    RecipeVariations, RecipeVariationsReport, VariationRange,
+};
+pub use tile::{seam_check_images, seam_check_maps, seam_check_selected, SeamMapReport, SeamOverall, SeamReport, SEAM_DIFF_THRESHOLD};
+
+pub use export_preset::{
+    apply_export_preset, find_export_preset, list_export_presets, remove_export_preset,
+    save_export_preset, validate_export_preset, validate_export_presets, ExportPresetApplyReport,
+    NamedExportPreset,
 };
 pub use channel_pack::{
     encode_channel_pack_png, render_channel_pack, render_project_channel_pack, ChannelPack,

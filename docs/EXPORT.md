@@ -453,3 +453,23 @@ per-channel overrides.
   `memory.threads_used`, `cache_hits`, `cache_misses`, `cache_hit_ms` and `cache_store_ms`.
 - `glaze cache info` shows the incremental cache beside the image cache, `glaze cache clear` clears both, and
   `GLAZE_INCREMENTAL_CACHE=0` disables the node cache for fresh timings.
+
+## Named export presets (v3.5.0)
+
+`.glaze` format v6 stores named export presets inside the project document. Each preset records `name`, `target` (`generic`, `unity`, `unreal`, `gltf`, `usd`), `format` (`png8`, `png16`, `exr-half`, `exr-float`, `tiff8`, `tiff16`), `bit_depth`, `size` (64..=4096), `maps` (a non-empty subset of `basecolor`, `height`, `normal`, `roughness`, `metallic`, `ao`, `orm`) and `normal_convention` (`opengl`, `directx`). Naming and channel packing come from the target, exactly like `glaze export --target`.
+
+Validation is strict: names are 1..=60 characters without edge whitespace and unique (case-insensitive), target and format must be canonical names, `bit_depth` must equal the format depth, maps must be known, non-empty and unique, size must be 64..=4096, and the normal convention must be `opengl` or `directx`.
+
+```sh
+glaze export-preset list PROJECT.glaze [--json]
+glaze export-preset save PROJECT.glaze --name "Unity 2K" --target unity --format png16 --size 2048   --maps basecolor,normal,roughness --normal opengl [--bit-depth 16] [--json]
+glaze export-preset apply PROJECT.glaze --name "Unity 2K" [--out DIR] [--json]
+glaze export-preset remove PROJECT.glaze --name "Unity 2K" [--json]
+```
+
+- `save` validates and upserts a preset by name, then saves the project as format v6. `remove` deletes it and saves. `list` prints or returns every preset.
+- `apply` evaluates the project at the preset size and runs the real target export with the preset target, format, maps and normal convention (plus the portable material file for `gltf` and `usd`). The default `--out` folder is `out/export-preset/<preset-slug>`.
+- Format v6 adds `export_presets` and is a lossless migration from v1-v5: older files load in memory as v6 with an empty preset list and keep their graphs, layers, groups, animation and channel pack. A file that declares presets with version < 6 is rejected by validation.
+- MCP: `glaze_list_export_presets`, `glaze_save_export_preset`, `glaze_apply_export_preset` and `glaze_remove_export_preset`.
+- Editor: the Export dialog has an **Export presets** section with a dropdown, **Save preset...** (name entry, inline validation error, saved notice) and **Delete**. Applying a preset sets target, format, size, normal convention, map selection and bit depth in the dialog. Every state is covered and controls are keyboard reachable.
+- Tests cover round trip, migration, strict validation, apply through all five targets and byte-identical reruns.

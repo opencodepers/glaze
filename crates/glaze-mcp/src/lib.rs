@@ -40,7 +40,7 @@ pub const PROTOCOL_VERSION: &str = "2024-11-05";
 /// Server name reported in `initialize`.
 pub const SERVER_NAME: &str = "glaze";
 /// Number of tools exposed through `tools/list`.
-pub const TOOL_COUNT: usize = 92;
+pub const TOOL_COUNT: usize = 98;
 
 /// Run the stdio JSON-RPC loop until stdin closes.
 pub fn serve_stdio() -> std::io::Result<()> {
@@ -114,7 +114,7 @@ pub fn handle_request(msg: &Json) -> Json {
                 "protocolVersion": PROTOCOL_VERSION,
                 "capabilities": {"tools": {"listChanged": false}},
                 "serverInfo": {"name": SERVER_NAME, "version": env!("CARGO_PKG_VERSION")},
-                "instructions": "Glaze is a procedural PBR material studio. Use glaze_list_nodes and glaze_list_presets to explore, glaze_create_project to start, glaze_add_node / glaze_set_param / glaze_connect to edit, glaze_validate_project to check, glaze_tile_check to verify seamless tiling, glaze_preview for a lit wgpu render glaze_export for the v0.4 map set, or glaze_export_interchange for engine-ready targets (Unity, Unreal, glTF, USD, generic), glaze_read_material and glaze_import_material for portable material round trips. Use glaze_scan_library, glaze_list_library, glaze_get_library_entry and glaze_create_project_from_library to find a library material and build on it."
+                "instructions": "Glaze is a procedural PBR material studio. Use glaze_list_nodes and glaze_list_presets to explore, glaze_create_project to start, glaze_add_node / glaze_set_param / glaze_connect to edit, glaze_validate_project to check, glaze_tile_check or glaze_check_seam to verify seamless tiling, glaze_recipe_variations for recipe variations, export preset tools for saved export settings, glaze_preview for a lit wgpu render glaze_export for the v0.4 map set, or glaze_export_interchange for engine-ready targets (Unity, Unreal, glTF, USD, generic), glaze_read_material and glaze_import_material for portable material round trips. Use glaze_scan_library, glaze_list_library, glaze_get_library_entry and glaze_create_project_from_library to find a library material and build on it."
             });
             ok_response(id, result)
         }
@@ -558,6 +558,64 @@ pub fn tool_definitions() -> Vec<Json> {
         "glaze_tile_check",
         "Check seamless tiling of all PBR maps by comparing wrap-seam jumps with the worst interior neighbour jumps.",
         schema(json!({"path": path, "size": {"type": "integer", "minimum": 64, "maximum": 4096}}), &["path"]),
+    );
+    add(
+        "glaze_recipe_variations",
+        "Generate N deterministic variations of a glaze-recipe v1 by perturbing only the parameters declared in its optional variations block. Variation 0 uses the base seed; each later variation derives its seed with a fixed odd stride. Writes one variation-NN folder per variation (.glaze, optional rendered maps and variation.json with per-file SHA-256) plus variations.json. resume=true skips variations whose files exist and match their recorded hashes, giving byte-identical output for the same seed and count.",
+        schema(json!({
+            "file": {"type": "string", "description": "Recipe JSON path, built-in recipe id, or installed recipe id."},
+            "count": {"type": "integer", "minimum": 1, "maximum": 64, "description": "Number of variations."},
+            "seed": {"type": "integer", "minimum": 0, "default": 1, "description": "Base seed; each variation derives a deterministic seed from it."},
+            "out_dir": {"type": "string", "description": "Output folder for variation-NN folders and variations.json."},
+            "render": {"type": "boolean", "default": false, "description": "Also render all PBR maps and tiled preview for each variation."},
+            "resume": {"type": "boolean", "default": false, "description": "Skip variations whose output exists and matches its recorded hash."}
+        }), &["file", "count", "out_dir"]),
+    );
+    add(
+        "glaze_check_seam",
+        "Seam proof: compute real edge continuity error for every selected exported map by wrapping the map and comparing the last column with the first column and the last row with the first row. Reports per-map and overall mean absolute error, max absolute error and percentage of boundary pixels over the threshold, with pass/fail. Default threshold 0.06; a map passes when mean absolute error is at or below the threshold.",
+        schema(json!({
+            "path": path,
+            "size": {"type": "integer", "minimum": 64, "maximum": 4096, "description": "Square map size in pixels (default: project resolution)."},
+            "maps": {"type": "array", "items": {"type": "string", "enum": ["basecolor", "height", "normal", "roughness", "metallic", "ao", "orm", "packed"]}, "description": "Maps to check (default: all seven canonical maps, plus packed when defined)."},
+            "threshold": {"type": "number", "minimum": 0.000001, "default": 0.06, "description": "Per-pixel absolute RGB difference threshold."}
+        }), &["path"]),
+    );
+    add(
+        "glaze_list_export_presets",
+        "List named export presets stored inside a .glaze project (format v6). Each preset records target, format, bit depth, size, map selection and normal convention.",
+        schema(json!({"path": path}), &["path"]),
+    );
+    add(
+        "glaze_save_export_preset",
+        "Save or replace a named export preset inside a .glaze project (format v6). Validates target, format, bit depth matching the format, size 64..=4096, non-empty unique maps and normal convention, then saves the project.",
+        schema(json!({
+            "path": path,
+            "name": {"type": "string", "description": "Unique preset name, 1..=60 characters."},
+            "target": {"type": "string", "enum": ["generic", "unity", "unreal", "gltf", "usd"]},
+            "format": {"type": "string", "enum": ["png8", "png16", "exr-half", "exr-float", "tiff8", "tiff16"]},
+            "size": {"type": "integer", "minimum": 64, "maximum": 4096},
+            "maps": {"type": "array", "items": {"type": "string", "enum": ["basecolor", "height", "normal", "roughness", "metallic", "ao", "orm"]}, "description": "Selected maps (default: all seven)."},
+            "normal_convention": {"type": "string", "enum": ["opengl", "directx"], "default": "opengl"},
+            "bit_depth": {"type": "integer", "enum": [8, 16, 32], "description": "Optional; must match the format bit depth (default: format depth)."}
+        }), &["path", "name", "target", "format", "size"]),
+    );
+    add(
+        "glaze_apply_export_preset",
+        "Apply a named export preset stored in a .glaze project: evaluate at the saved size and run a real export through its target layout, image format and bit depth, selected maps and normal convention. Writes the target files and manifest.json, and returns the report.",
+        schema(json!({
+            "path": path,
+            "name": {"type": "string", "description": "Preset name."},
+            "out_dir": {"type": "string", "description": "Output folder for the target export."}
+        }), &["path", "name", "out_dir"]),
+    );
+    add(
+        "glaze_remove_export_preset",
+        "Remove a named export preset from a .glaze project and save the project. Returns the removed preset and remaining count.",
+        schema(json!({
+            "path": path,
+            "name": {"type": "string", "description": "Preset name."}
+        }), &["path", "name"]),
     );
     add(
         "glaze_export",
@@ -3645,6 +3703,175 @@ fn call_tool_inner(name: &str, args: &Json) -> Result<Json> {
                 "maps": reports
             }))
         }
+        "glaze_recipe_variations" => {
+            let file = arg_str(args, "file")?;
+            let count = args
+                .get("count")
+                .and_then(|v| v.as_u64())
+                .ok_or_else(|| GlazeError::usage("count is required (integer 1..=64)"))? as usize;
+            let seed = args.get("seed").and_then(|v| v.as_u64()).unwrap_or(1);
+            let out_dir = PathBuf::from(arg_str(args, "out_dir")?);
+            let render = opt_bool(args, "render", false)?;
+            let resume = opt_bool(args, "resume", false)?;
+            let spec = glaze_core::recipe_spec::load_recipe_source(
+                file,
+                &glaze_core::recipe_spec::recipes_dir(),
+            )?;
+            let report = glaze_core::recipe_spec::run_recipe_variations(
+                &spec, count, seed, &out_dir, render, resume,
+            )?;
+            Ok(serde_json::to_value(report)
+                .map_err(|e| GlazeError::validation(format!("cannot serialize report: {e}")))?)
+        }
+        "glaze_check_seam" => {
+            let path = PathBuf::from(arg_str(args, "path")?);
+            let (project, maps, res) = evaluate_at(&path, opt_size(args, "size")?)?;
+            let threshold = match args.get("threshold") {
+                None => glaze_core::SEAM_DIFF_THRESHOLD,
+                Some(v) => v
+                    .as_f64()
+                    .ok_or_else(|| GlazeError::usage("threshold must be a number"))? as f32,
+            };
+            if !threshold.is_finite() || threshold <= 0.0 {
+                return Err(GlazeError::usage("threshold must be a finite number > 0"));
+            }
+            let selected: Vec<String> = match args.get("maps") {
+                None => {
+                    let mut out: Vec<String> =
+                        glaze_core::MAP_KEYS.iter().map(|s| s.to_string()).collect();
+                    if project.channel_pack.is_some() {
+                        out.push("packed".to_string());
+                    }
+                    out
+                }
+                Some(v) => {
+                    let arr = v
+                        .as_array()
+                        .ok_or_else(|| GlazeError::usage("maps must be an array of map names"))?;
+                    let mut out = Vec::new();
+                    for item in arr {
+                        let key = item
+                            .as_str()
+                            .ok_or_else(|| GlazeError::usage("each map name must be a string"))?
+                            .trim()
+                            .to_string();
+                        if !glaze_core::MAP_KEYS.contains(&key.as_str()) && key != "packed" {
+                            return Err(GlazeError::usage(format!(
+                                "unknown map '{key}'; choose basecolor, height, normal, roughness, metallic, ao, orm or packed"
+                            )));
+                        }
+                        if !out.contains(&key) {
+                            out.push(key);
+                        }
+                    }
+                    if out.is_empty() {
+                        return Err(GlazeError::usage("maps must name at least one map"));
+                    }
+                    out
+                }
+            };
+            let refs: Vec<&str> = selected.iter().map(|s| s.as_str()).collect();
+            let report =
+                glaze_core::seam_check_selected(&maps, &project.name, res, &refs, threshold);
+            Ok(json!({
+                "path": path.display().to_string(),
+                "material": report.material,
+                "resolution": report.resolution,
+                "threshold": report.threshold,
+                "passed": report.passed,
+                "overall": report.overall,
+                "maps": report.maps
+            }))
+        }
+        "glaze_list_export_presets" => {
+            let path = PathBuf::from(arg_str(args, "path")?);
+            let project = glaze_core::graph::load_validated(&path)?;
+            let presets = &project.export_presets;
+            Ok(json!({
+                "path": path.display().to_string(),
+                "count": presets.len(),
+                "presets": presets
+            }))
+        }
+        "glaze_save_export_preset" => {
+            let path = PathBuf::from(arg_str(args, "path")?);
+            let mut project = glaze_core::graph::load_validated(&path)?;
+            let format_name = arg_str(args, "format")?;
+            let parsed_format = glaze_core::interchange::ImageFormat::parse(format_name)?;
+            let size = args
+                .get("size")
+                .and_then(|v| v.as_u64())
+                .ok_or_else(|| GlazeError::usage("size is required (integer 64..=4096)"))?
+                as u32;
+            let maps: Vec<String> = match args.get("maps") {
+                None => glaze_core::MAP_KEYS.iter().map(|s| s.to_string()).collect(),
+                Some(v) => {
+                    let arr = v
+                        .as_array()
+                        .ok_or_else(|| GlazeError::usage("maps must be an array of map names"))?;
+                    let mut out = Vec::new();
+                    for item in arr {
+                        let m = item
+                            .as_str()
+                            .ok_or_else(|| GlazeError::usage("each map name must be a string"))?
+                            .trim()
+                            .to_string();
+                        out.push(m);
+                    }
+                    out
+                }
+            };
+            let bit_depth = match args.get("bit_depth") {
+                None => parsed_format.bits(),
+                Some(v) => v
+                    .as_u64()
+                    .ok_or_else(|| GlazeError::usage("bit_depth must be an integer"))?
+                    as u8,
+            };
+            let normal = opt_str(args, "normal_convention")
+                .unwrap_or("opengl")
+                .to_string();
+            let preset = glaze_core::export_preset::NamedExportPreset {
+                name: arg_str(args, "name")?.trim().to_string(),
+                target: arg_str(args, "target")?.trim().to_string(),
+                format: parsed_format.as_str().to_string(),
+                bit_depth,
+                size,
+                maps,
+                normal_convention: normal.trim().to_string(),
+            };
+            let index = glaze_core::export_preset::save_export_preset(&mut project, preset)?;
+            glaze_core::graph::save_project(&path, &project)?;
+            let stored = &project.export_presets[index];
+            Ok(json!({
+                "saved": true,
+                "index": index,
+                "path": path.display().to_string(),
+                "count": project.export_presets.len(),
+                "preset": stored
+            }))
+        }
+        "glaze_apply_export_preset" => {
+            let path = PathBuf::from(arg_str(args, "path")?);
+            let name = arg_str(args, "name")?;
+            let out_dir = PathBuf::from(arg_str(args, "out_dir")?);
+            let project = glaze_core::graph::load_validated(&path)?;
+            let report = glaze_core::export_preset::apply_export_preset(&project, name, &out_dir)?;
+            Ok(serde_json::to_value(report)
+                .map_err(|e| GlazeError::validation(format!("cannot serialize report: {e}")))?)
+        }
+        "glaze_remove_export_preset" => {
+            let path = PathBuf::from(arg_str(args, "path")?);
+            let name = arg_str(args, "name")?;
+            let mut project = glaze_core::graph::load_validated(&path)?;
+            let removed = glaze_core::export_preset::remove_export_preset(&mut project, name)?;
+            glaze_core::graph::save_project(&path, &project)?;
+            Ok(json!({
+                "removed": removed,
+                "path": path.display().to_string(),
+                "remaining": project.export_presets.len()
+            }))
+        }
         "glaze_export" => {
             let path = PathBuf::from(arg_str(args, "path")?);
             let out_dir = PathBuf::from(arg_str(args, "out_dir")?);
@@ -4255,6 +4482,10 @@ pub fn tools_markdown() -> String {
     s.push_str("- `glaze_eval_device` evaluates a project on `auto`, `cpu` or `gpu` and reports the device that ran, the wgpu adapter details, any fallback reason and the wall time. `glaze_render` accepts the same `device` argument. `auto` uses the GPU path only when a hardware compute adapter exists and the graph uses GPU-supported nodes; otherwise the CPU evaluator runs.\n");
     s.push_str("- `glaze_flatten_layers` bakes a layer stack (base material, every layer with its mask, opacity and blend mode, and the nodes that feed them) into one `baked_material` node; the result renders byte-identical maps to the live stack.\n");
     s.push_str("- Reusable presets: `glaze_list_reuse_presets`, `glaze_save_reuse_preset`, `glaze_apply_reuse_preset`, `glaze_export_reuse_preset`, `glaze_import_reuse_preset` and `glaze_remove_reuse_preset` store and move `.glazepreset` material and graph presets.\n\n");
+    s.push_str("## Recipe variations, seam proof and export presets (v3.5.0)\n\n");
+    s.push_str("- `glaze_recipe_variations` generates N deterministic recipe variations by perturbing only parameters declared in the recipe\'s optional `variations` block (`base_scale`, `scale`, `wear`, `resolution` with min/max or step). Each `variation-NN` folder holds the `.glaze` file, optional rendered maps and `variation.json` with per-file SHA-256; `variations.json` lists every variation\'s seed, changed parameters, output path and SHA-256. The same seed and count give byte-identical output; `resume=true` skips variations whose files match their recorded hashes.\n");
+    s.push_str("- `glaze_check_seam` wraps each exported map and compares the last column with the first column and the last row with the first row. It reports per-map and overall mean absolute error, max absolute error and percentage of boundary pixels over the threshold (default 0.06; a map passes when mean absolute error is at or below it) with a pass/fail result.\n");
+    s.push_str("- Export presets are stored in `.glaze` format v6: `glaze_list_export_presets`, `glaze_save_export_preset`, `glaze_apply_export_preset` and `glaze_remove_export_preset` manage target, format, bit depth, size, map selection and normal convention inside the project. `glaze_apply_export_preset` runs a real export through the saved target. Older v1-v5 files migrate losslessly in memory and get presets when saved as v6.\n\n");
     s.push_str("## Limits\n\n");
     s.push_str("- Paths only: there is no tool that returns an image inline; render tools write PNG files and return their paths.\n");
     s.push_str("- No undo history is kept by the MCP server; the client owns rollback.\n");

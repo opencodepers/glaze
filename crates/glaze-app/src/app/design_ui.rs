@@ -11,6 +11,7 @@ impl GlazeApp {
         }
         let mut refresh = false;
         let mut use_prompt: Option<String> = None;
+        let mut select_recipe: Option<usize> = None;
         ui.horizontal(|ui| {
             primer::caption(ui, "SEARCH");
             primer::text_edit(
@@ -110,14 +111,18 @@ impl GlazeApp {
         } else {
             egui::ScrollArea::vertical()
                 .id_salt("design-recipes-list")
-                .max_height(430.0)
+                .max_height(96.0)
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
                     for idx in visible {
                         let r = &self.design.recipe_rows[idx];
+                        let is_selected = idx == self.design.recipe_selected;
                         egui::Frame::none()
-                            .fill(p.bg_default)
-                            .stroke(egui::Stroke::new(1.0_f32, p.border_default))
+                            .fill(if is_selected { p.bg_accent_muted } else { p.bg_default })
+                            .stroke(egui::Stroke::new(
+                                if is_selected { 2.0_f32 } else { 1.0_f32 },
+                                if is_selected { p.border_accent_emphasis } else { p.border_default },
+                            ))
                             .rounding(egui::Rounding::same(primer::RADIUS_MEDIUM))
                             .inner_margin(egui::Margin::same(8.0))
                             .show(ui, |ui| {
@@ -128,6 +133,9 @@ impl GlazeApp {
                                             .color(p.fg_default),
                                     );
                                     primer::badge(ui, &r.id, p.fg_muted, p.bg_neutral_muted);
+                                    if is_selected {
+                                        primer::badge(ui, "selected", p.fg_accent, p.bg_accent_muted);
+                                    }
                                     if r.user_supplied {
                                         primer::badge(
                                             ui,
@@ -159,6 +167,17 @@ impl GlazeApp {
                                             {
                                                 use_prompt = Some(r.example.clone());
                                             }
+                                            if primer::small_button_enabled(
+                                                ui,
+                                                !is_selected,
+                                                "Select",
+                                                Some("check-16"),
+                                            )
+                                            .on_hover_text("Select this recipe for the Variations section below")
+                                            .clicked()
+                                            {
+                                                select_recipe = Some(idx);
+                                            }
                                         },
                                     );
                                 });
@@ -170,13 +189,271 @@ impl GlazeApp {
                     }
                 });
         }
+        if let Some(idx) = select_recipe {
+            self.design.recipe_selected = idx;
+        }
         if refresh {
             self.refresh_design_recipes();
         }
+        self.design_variations_ui(ui, ctx);
         if let Some(prompt) = use_prompt {
             self.design.prompt = prompt;
             self.design.tab = DesignTab::Generate;
             self.start_design(ctx);
+        }
+    }
+
+    /// Variations section inside the Recipes tab (v3.5.0): count and seed controls,
+    /// Run button, a compare grid of up to four 512 px previews and save to library.
+    fn design_variations_ui(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        let p = primer::pal(ui);
+        ui.add_space(4.0);
+        primer::thin_rule(ui);
+        ui.add_space(6.0);
+        let recipe_name = self
+            .design
+            .recipe_rows
+            .get(self.design.recipe_selected)
+            .map(|r| format!("{} ({})", r.name, r.id))
+            .unwrap_or_else(|| "no recipe selected".to_string());
+        ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+            primer::paint_icon(ui.painter(), rect, "stack-16", p.fg_muted);
+            ui.label(
+                RichText::new("Variations")
+                    .font(primer::semibold_font(primer::TEXT_MD))
+                    .color(p.fg_default),
+            );
+            primer::badge(ui, &recipe_name, p.fg_accent, p.bg_accent_muted);
+            primer::badge(
+                ui,
+                &format!("{} deterministic", self.design.variation_count),
+                p.fg_muted,
+                p.bg_neutral_muted,
+            );
+        });
+        primer::caption(
+            ui,
+            "Generate N deterministic variations of the selected recipe. Only parameters declared in the recipe\'s variations block are perturbed; the same seed and count give byte-identical output.",
+        );
+        ui.add_space(3.0);
+        let mut run_clicked = false;
+        let mut save_clicked = false;
+        let working = self.design.variation_state == DesignVariationState::Working;
+        ui.horizontal(|ui| {
+            primer::caption(ui, "COUNT");
+            ui.add_enabled_ui(!working, |ui| {
+                ui.add(
+                    egui::DragValue::new(&mut self.design.variation_count)
+                        .range(1..=8)
+                        .speed(1),
+                )
+                .on_hover_text("Number of variations (1..=8; the grid shows up to four 512 px previews)");
+            });
+            primer::caption(ui, "SEED");
+            ui.add_enabled_ui(!working, |ui| {
+                let resp = primer::text_edit(
+                    ui,
+                    &mut self.design.variation_seed_text,
+                    "base seed",
+                    120.0,
+                );
+                if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    run_clicked = true;
+                }
+            });
+            ui.add_space(8.0);
+            if self.design.variation_state == DesignVariationState::Done
+                && primer::primary_button_enabled(ui, true, "Save variation to library", Some("star-16"))
+                    .on_hover_text("Write the selected variation project and a star rating into the material library")
+                    .clicked()
+            {
+                save_clicked = true;
+            }
+            if primer::primary_button_enabled(ui, !working && self.design.variation_rx.is_none(), "Run", Some("play-16"))
+                .on_hover_text("Generate variations, write their projects and render up to four 512 px previews")
+                .clicked()
+            {
+                run_clicked = true;
+            }
+            if working {
+                primer::badge(ui, "working", p.fg_accent, p.bg_accent_muted);
+            }
+        });
+        ui.add_space(4.0);
+        match self.design.variation_state {
+            DesignVariationState::Empty => {
+                primer::card(ui)
+                    .inner_margin(egui::Margin::same(10.0))
+                    .show(ui, |ui| {
+                        primer::subheading(ui, "No variations yet");
+                        primer::muted(
+                            ui,
+                            "Choose a recipe above, set the count and seed, then Run. Each variation gets its own folder with a .glaze project and a deterministic seed.",
+                        );
+                    });
+            }
+            DesignVariationState::Working => {
+                primer::notice(
+                    ui,
+                    primer::NoticeKind::Info,
+                    &format!(
+                        "Generating {} variation(s) of \"{}\" with seed {} and rendering up to four 512 px previews on CPU...",
+                        self.design.variation_count,
+                        self.design.recipe_rows.get(self.design.recipe_selected).map(|r| r.name.as_str()).unwrap_or("recipe"),
+                        self.design.variation_seed_text
+                    ),
+                );
+                ui.add_space(4.0);
+                primer::progress_bar(ui, 0.5, ui.available_width().min(520.0));
+                ui.add_space(6.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+                    for i in 0..self.design.variation_count.min(4) {
+                        egui::Frame::none()
+                            .fill(p.bg_default)
+                            .stroke(egui::Stroke::new(1.0_f32, p.border_default))
+                            .rounding(egui::Rounding::same(primer::RADIUS_MEDIUM))
+                            .inner_margin(egui::Margin::same(6.0))
+                            .show(ui, |ui| {
+                                ui.set_width(152.0);
+                                ui.vertical(|ui| {
+                                    let (rect, _) = ui.allocate_exact_size(
+                                        egui::vec2(136.0, 136.0),
+                                        egui::Sense::hover(),
+                                    );
+                                    ui.painter().rect_filled(rect, primer::RADIUS_MEDIUM, p.bg_neutral_muted);
+                                    primer::caption(ui, format!("Variation {:02}", i + 1));
+                                    primer::caption(ui, "rendering 512 px preview...");
+                                });
+                            });
+                    }
+                });
+            }
+            DesignVariationState::Error => {
+                if let Some(err) = &self.design.variation_error {
+                    primer::notice(ui, primer::NoticeKind::Danger, err);
+                }
+                ui.add_space(4.0);
+                primer::card(ui)
+                    .inner_margin(egui::Margin::same(10.0))
+                    .show(ui, |ui| {
+                        primer::subheading(ui, "Variations did not run");
+                        primer::muted(
+                            ui,
+                            "Fix the seed, count or recipe and choose Run again. Existing variation folders are left untouched on error.",
+                        );
+                    });
+            }
+            DesignVariationState::Done => {
+                if let Some(note) = &self.design.variation_note {
+                    primer::notice(ui, primer::NoticeKind::Success, note);
+                }
+                if let Some(err) = &self.design.variation_error {
+                    primer::notice(ui, primer::NoticeKind::Danger, err);
+                }
+                ui.add_space(5.0);
+                let entries = self
+                    .design
+                    .variation_report
+                    .as_ref()
+                    .map(|r| r.entries.clone())
+                    .unwrap_or_default();
+                let mut select: Option<usize> = None;
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+                    for (i, entry) in entries.iter().take(4).enumerate() {
+                        let selected = i == self.design.variation_selected;
+                        let hash_short: String = entry.sha256.chars().take(12).collect();
+                        let changed: String = if entry.changed_parameters.is_empty() {
+                            "no changes".to_string()
+                        } else {
+                            entry
+                                .changed_parameters
+                                .iter()
+                                .map(|c| c.name.clone())
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        };
+                        egui::Frame::none()
+                            .fill(if selected { p.bg_accent_muted } else { p.bg_default })
+                            .stroke(egui::Stroke::new(
+                                if selected { 2.0_f32 } else { 1.0_f32 },
+                                if selected { p.border_accent_emphasis } else { p.border_default },
+                            ))
+                            .rounding(egui::Rounding::same(primer::RADIUS_MEDIUM))
+                            .inner_margin(egui::Margin::same(6.0))
+                            .show(ui, |ui| {
+                                ui.set_width(152.0);
+                                ui.vertical(|ui| {
+                                    let tex = self.design.variation_thumbs.get(i).and_then(|t| t.clone());
+                                    if let Some(tex) = tex {
+                                        if ui
+                                            .add(
+                                                egui::ImageButton::new(egui::Image::new((
+                                                    tex.id(),
+                                                    egui::vec2(136.0, 136.0),
+                                                )))
+                                                .frame(false),
+                                            )
+                                            .on_hover_text("Select this variation")
+                                            .clicked()
+                                        {
+                                            select = Some(i);
+                                        }
+                                    } else {
+                                        let (rect, _) = ui.allocate_exact_size(
+                                            egui::vec2(136.0, 136.0),
+                                            egui::Sense::hover(),
+                                        );
+                                        ui.painter().rect_filled(rect, primer::RADIUS_MEDIUM, p.bg_neutral_muted);
+                                        primer::caption(ui, "preview unavailable");
+                                    }
+                                    ui.add_space(2.0);
+                                    ui.horizontal(|ui| {
+                                        primer::caption(ui, format!("Variation {:02}", entry.variation));
+                                        if selected {
+                                            primer::badge(ui, "selected", p.fg_success, p.bg_success_muted);
+                                        }
+                                    });
+                                    primer::caption(ui, format!("seed {} · changed: {changed}", entry.seed));
+                                    primer::caption(ui, format!("sha256 {hash_short}..."));
+                                });
+                            });
+                    }
+                });
+                if let Some(i) = select {
+                    self.design.variation_selected = i;
+                }
+                if entries.is_empty() {
+                    primer::muted(ui, "No variation entries were written.");
+                } else {
+                    ui.add_space(4.0);
+                    primer::caption(
+                        ui,
+                        format!(
+                            "Grid shows {} of {} variation(s) at 512 px lit. Selected: Variation {:02}.",
+                            entries.len().min(4),
+                            entries.len(),
+                            self.design.variation_selected + 1
+                        ),
+                    );
+                    if let Some(note) = &self.design.variation_save_note {
+                        ui.add_space(3.0);
+                        primer::notice(ui, primer::NoticeKind::Success, note);
+                    }
+                    if let Some(err) = &self.design.variation_save_error {
+                        ui.add_space(3.0);
+                        primer::notice(ui, primer::NoticeKind::Danger, err);
+                    }
+                }
+            }
+        }
+        if run_clicked {
+            self.start_recipe_variations(ctx);
+        }
+        if save_clicked {
+            self.save_recipe_variation();
         }
     }
 

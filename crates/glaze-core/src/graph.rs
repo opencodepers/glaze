@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 /// Format identifier stored in every project file.
 pub const FORMAT_NAME: &str = "glaze";
 /// Highest project format version understood by this build.
-pub const CURRENT_VERSION: u32 = 5;
+pub const CURRENT_VERSION: u32 = 6;
 /// Lowest allowed project resolution.
 pub const MIN_RESOLUTION: u32 = 64;
 /// Highest allowed project resolution.
@@ -219,6 +219,9 @@ pub struct Project {
     /// Optional custom packed-map output (format version 5+).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub channel_pack: Option<crate::channel_pack::ChannelPack>,
+    /// Named export presets saved inside the project (format version 6+).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub export_presets: Vec<crate::export_preset::NamedExportPreset>,
     /// Folder of the `.glaze` file this project was loaded from. Relative image
     /// node paths resolve against it (with a current-directory fallback).
     /// Runtime-only: never serialized into a project file.
@@ -242,6 +245,7 @@ impl Project {
             groups: Vec::new(),
             animation: None,
             channel_pack: None,
+            export_presets: Vec::new(),
             base_dir: None,
         }
     }
@@ -361,6 +365,20 @@ impl Project {
                 );
             }
             errors.extend(pack.validate(self));
+        }
+        // Named export presets (format v6+).
+        if !self.export_presets.is_empty() {
+            if self.version < 6 {
+                errors.push(
+                    GlazeError::validation("export_presets requires project format version 6")
+                        .with_subject("export_presets"),
+                );
+            }
+            if let Err(e) = crate::export_preset::validate_export_presets(&self.export_presets) {
+                errors.push(
+                    GlazeError::validation(e.one_line()).with_subject("export_presets"),
+                );
+            }
         }
         if self.name.trim().is_empty() {
             errors.push(GlazeError::validation("name must not be empty").with_subject("project"));
@@ -1016,17 +1034,17 @@ pub fn parse_project_str(text: &str) -> Result<Project> {
             format!("project does not match the .glaze format: {e}"),
         )
     })?;
-    // v1 to v4 are migrated losslessly in memory; saving writes v5.
+    // v1 to v5 are migrated losslessly in memory; saving writes v6.
     if project.version < CURRENT_VERSION {
         project.version = CURRENT_VERSION;
     }
     Ok(project)
 }
 
-/// Migrate project JSON from v1, v2, v3, v4 or v5 to the current stable format v5 and
+/// Migrate project JSON from v1, v2, v3, v4 or v5 to the current stable format v6 and
 /// return the migrated project plus the source format version. The migration is
 /// lossless: existing nodes, connections, layers, groups and animations are preserved;
-/// a v5 file keeps its channel pack.
+/// a v5 file keeps its channel pack; export presets are added by v6 files.
 pub fn migrate_project_str(text: &str) -> Result<(Project, u32)> {
     let value: Json = serde_json::from_str(text).map_err(|e| {
         GlazeError::parse(format!(

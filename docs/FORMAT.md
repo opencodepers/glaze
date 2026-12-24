@@ -2,12 +2,12 @@
 
 ## Project file
 
-A `.glaze` file is UTF-8 JSON. **Format version 5 is the current stable published format** (introduced in v2.5.0 for the optional top-level `channel_pack` object; see [Format version 5](#format-version-5-v250) and [Compatibility guarantee](#compatibility-guarantee)). Glaze 2.6.0 reads format versions 1, 2, 3, 4 and 5 and writes version 5 (v2.6.0 adds no serialized fields; image path rules changed, see [Image node paths (v2.6.0)](#image-node-paths-v260)). Group definitions live in format v3+, nested exposed parameters in format v4 and the channel pack in format v5; v1, v2, v3 and v4 files load losslessly and migrate to v5 in memory or explicitly with `glaze migrate` (the next save writes v5). Unknown top-level, node, group or connection fields are rejected on load (`E_FORMAT` / `E_PARSE`), while missing optional fields take their defaults. A file whose `version` is newer than the running build returns `E_VERSION` telling you to upgrade Glaze, even if the rest of the document would not parse as v5.
+A `.glaze` file is UTF-8 JSON. **Format version 6 is the current stable published format** (v3.5.0 adds the optional top-level `export_presets` array; see [Format version 6](#format-version-6-v350)). Glaze 3.5.0 reads format versions 1, 2, 3, 4, 5 and 6 and writes version 6. Group definitions live in format v3+, nested exposed parameters in format v4, the channel pack in format v5+ and export presets in format v6; v1-v5 files load losslessly and migrate to v6 in memory or explicitly with `glaze migrate` (the next save writes v6). Image path rules changed in v2.6.0, see [Image node paths (v2.6.0)](#image-node-paths-v260). Unknown top-level, node, group or connection fields are rejected on load (`E_FORMAT` / `E_PARSE`), while missing optional fields take their defaults. A file whose `version` is newer than the running build returns `E_VERSION` telling you to upgrade Glaze, even if the rest of the document would not parse as v6.
 
 ```json
 {
   "format": "glaze",
-  "version": 5,
+  "version": 6,
   "name": "Painted Metal",
   "description": "Optional notes.",
   "resolution": 1024,
@@ -47,7 +47,7 @@ A `.glaze` file is UTF-8 JSON. **Format version 5 is the current stable publishe
 | Field | Type | Required | Notes |
 |---|---|---|---|
 | `format` | string | yes | Must be exactly `"glaze"`. |
-| `version` | integer | yes | Format version. Glaze 2.6.0 supports `1..=5`; files are saved as the stable version `5`. |
+| `version` | integer | yes | Format version. Glaze 3.5.0 supports `1..=6`; files are saved as the stable version `6`. |
 | `name` | string | yes | Display name; also used in manifest and graph drawings. |
 | `description` | string | no | Notes; omitted when empty. |
 | `resolution` | integer | yes | Preferred square map size, 64..=4096. Used when `render`/`preview` have no `--size`. |
@@ -57,6 +57,7 @@ A `.glaze` file is UTF-8 JSON. **Format version 5 is the current stable publishe
 | `layers` | array | no | Layer objects (format version 2+). Omitted when empty. |
 | `groups` | array | no | Group definitions (format version 3+). Omitted when empty. See [Group object](#group-object-format-version-3). |
 | `channel_pack` | object | no | Custom packed-map output (format version 5+). Omitted when absent. See [Format version 5](#format-version-5-v250). |
+| `export_presets` | array | no | Named export presets (format version 6+). Omitted when empty. See [Format version 6](#format-version-6-v350). |
 
 ### Node object
 
@@ -243,6 +244,28 @@ effective parameters and then mapped to that definition's own exposed parameters
   parameters, internal node positions and internal connections round-trip exactly; the
   v2.0.0 tests compare every field and expand/evaluate the reopened project.
 
+## Format version 6 (v3.5.0)
+
+v6 adds one optional top-level array, `export_presets`, and no new node types. Existing nodes, parameters, connections, layers, groups, exposed parameters and `channel_pack` are unchanged, and graphs without presets serialize without the field.
+
+Each preset object is strict (`deny_unknown_fields`):
+
+| Field | Type | Required | Notes |
+|---|---|---|---|
+| `name` | string | yes | 1..=60 characters, no leading or trailing whitespace, unique in the project (case-insensitive). |
+| `target` | string | yes | `generic`, `unity`, `unreal`, `gltf` or `usd`. |
+| `format` | string | yes | `png8`, `png16`, `exr-half`, `exr-float`, `tiff8` or `tiff16`. |
+| `bit_depth` | integer | yes | Must equal the format depth: 8 for png8/tiff8, 16 for png16/exr-half/tiff16, 32 for exr-float. |
+| `size` | integer | yes | Square export size, 64..=4096. |
+| `maps` | array | yes | Non-empty, unique subset of `basecolor`, `height`, `normal`, `roughness`, `metallic`, `ao`, `orm` (stored in canonical order when saved through the API). |
+| `normal_convention` | string | yes | `opengl` or `directx`. |
+
+Validation: `export_presets` on a project with version < 6 is rejected (`export_presets requires project format version 6`). Duplicate names, unknown fields, wrong bit depth, empty or unknown maps, out-of-range size and non-canonical target/format/convention values are rejected. Unknown fields in a preset object are rejected on load.
+
+### Migration
+
+v1-v5 files load losslessly: they receive an empty `export_presets` list and version 6 in memory; the next save writes version 6. A version 7+ file fails with `E_VERSION` and an upgrade message. `glaze migrate` reports `from_version` and `to_version` 6. Saving and reloading a v6 project with presets preserves every field.
+
 ## Format version 5 (v2.5.0)
 
 v5 adds one optional top-level object, `channel_pack`, and the built-in `image` and
@@ -299,9 +322,10 @@ is `None`. The packed map exports through every export target as the extra map k
 
 ### Migration
 
-v1, v2, v3 and v4 files load losslessly: they receive `channel_pack: None` and version
-5 in memory; the next save writes version 5. A v1-v4 file that declares `channel_pack`
-fails validation. A version 6+ file fails with `E_VERSION` and an upgrade message.
+v1-v4 files load losslessly: they receive `channel_pack: None` and the current version
+in memory; the next save writes the current stable version. A v1-v4 file that declares
+`channel_pack` fails validation. A file newer than the running build fails with `E_VERSION`
+and an upgrade message.
 
 
 ## Image node paths (v2.6.0)

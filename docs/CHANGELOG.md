@@ -2,6 +2,29 @@
 
 All notable changes to Glaze are documented here. The format follows Keep a Changelog and the project uses semantic versioning. The release workflow publishes the section for the tagged version as the GitHub release body.
 
+## [3.5.0] - 2026-12-24
+
+Deterministic recipe variations, a real edge-continuity seam proof, named export presets stored in `.glaze` format v6, a Showcase commit-message fix, and measured benchmarks on the named CPU-only VM.
+
+### Added
+
+- **Recipe variations.** `glaze-recipe` v1 gains an optional strict `variations` block with `min`/`max`/`step` per perturbable parameter (`base_scale`, `scale`, `wear`, `resolution`); recipes without it load unchanged. `glaze recipes vary FILE --count N --seed S --out DIR [--render] [--resume] [--json]` writes `variation-NN` folders with `.glaze`, optional maps and preview, `variation.json` (relative paths, per-file SHA-256 and combined hash) and `variations.json`. Same seed and count give byte-identical files in every variation folder; `--resume` skips only variations whose recorded hashes match. Seeds derive deterministically inside 0..=1,000,000. MCP `glaze_recipe_variations` brings the server to **98 tools**. Editor Recipes tab gains a **Variations** section with count, seed, Run, a compare grid of up to four 512 px previews and **Save variation to library**, with empty, working, error and done states. Shipped `moss` and `terracotta` recipes and exported built-in templates declare a resolution variation.
+- **Seam proof.** `glaze check seam PROJECT --size N [--maps ...] [--threshold T] [--json]`, MCP `glaze_check_seam`, and `seam_check_images`/`seam_check_maps`/`seam_check_selected` wrap each map and compare last column to first column and last row to first row. Reports give per-map and overall mean absolute error, max absolute error, percentage of boundary pixels over threshold, sample count and pass/fail. Default threshold 0.06, pass when mean absolute error is at or below it. Editor status bar gains a Seam row with green pass or amber warning state and a keyboard-reachable details popover. Tests cover smooth periodic pass at a tight threshold, seamless render pass, non-tiling ramp image and graph fail.
+- **Export presets.** `.glaze` format bumps to **v6** with `Project.export_presets: Vec<NamedExportPreset>` (name, target, format, bit depth, size, maps, normal convention), strict validation and lossless v1-v5 migration in memory; presets on version < 6 are rejected. CLI `glaze export-preset list|save|apply|remove` (41 top-level commands), MCP `glaze_list_export_presets`, `glaze_save_export_preset`, `glaze_apply_export_preset`, `glaze_remove_export_preset`. `apply` evaluates at the saved size and runs the real target export. Editor Export dialog gains an **Export presets** dropdown with **Save preset...** (inline name and validation error) and **Delete**; every state is covered and controls are keyboard reachable.
+- **Repo hygiene.** `.github/workflows/showcase.yml` reads the version from the workspace `Cargo.toml` and commits `chore: v<version> screenshots` instead of a stale hard-coded version.
+
+### Changed
+
+- Project format `CURRENT_VERSION` is 6; v1-v5 migrate losslessly in memory and save as v6. Existing v5 files render identically.
+- Editor status bar reserves room for the seam control and right-hand cache/history/zoom cluster and truncates long status messages instead of overlapping.
+- CLI top-level commands: **41** (was 39). MCP tools: **98** (was 92). Nodes: 122 (unchanged). Recipes: 12 built-in + 2 shipped user recipes (unchanged). Presets: 26 (unchanged).
+
+### Benchmarks and screenshots
+
+- `scripts/bench_v350.py` writes `benchmarks/v350.json` on VM `nei3k2ikg0` (AMD Ryzen 7 3800X, 4 logical CPUs, kernel 7.0.0-38-generic, 16,371,860 kB RAM, no hardware GPU; CPU only): 8 rendered variations median 359.8 ms with all 88 variation-folder files byte-identical on rerun (resume pass 22.2 ms, 8/8 resumed); seam check 1024 px median 598.2 ms (mean absolute error 0.000098, max 0.001028, PASS) and 2048 px median 3,668.2 ms (mean 0.000049, max 0.000501, PASS); export preset apply through generic/unity/unreal/gltf/usd medians 43.6/40.0/38.3/37.3/33.7 ms with every produced file byte-identical on rerun.
+- Twenty new 1440x900 screenshots in both themes, captured and inspected: `variations-empty`, `variations-working`, `variations-error`, `variations-done`, `variations-saved`, `seam-pass`, `seam-fail`, `export-presets`, `preset-save`, `preset-saved`.
+- **Tests.** Core `v350_features`, CLI `v350_features`, MCP `v350_features` and UI smoke `window_shows_v350_variations_seam_proof_and_export_presets` cover variation determinism and resume, seam pass/fail, export preset round trip, validation, migration, apply through every target and byte-identical output.
+
 ## [3.4.0] - 2026-12-24
 
 Save a graph as a validated `glaze-recipe` v1 file with an exact round trip, three- and four-material N-way blends, an editable Blend panel with undo, portable recipe packs in CLI and MCP, release archives that include `recipes/`, and measured benchmarks on the named CPU-only VM.

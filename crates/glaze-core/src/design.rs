@@ -1915,6 +1915,16 @@ pub fn builtin_recipe_spec(id: &str) -> Result<RecipeSpec> {
             connections,
             layers: Vec::new(),
         },
+        variations: Some(recipe_spec::RecipeVariations {
+            base_scale: None,
+            scale: None,
+            wear: None,
+            resolution: Some(recipe_spec::VariationRange {
+                min: Some(384.0),
+                max: Some(512.0),
+                step: Some(128.0),
+            }),
+        }),
     };
     recipe_spec::validate_recipe(&spec)?;
     Ok(spec)

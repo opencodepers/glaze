@@ -100,7 +100,7 @@ fn image_node_reads_png_tiff_and_exr_with_colour_space_and_wrap() {
 #[test]
 fn image_node_example_project_and_channel_split_work() {
     let mut p = glaze_core::graph::load_validated(root().join("examples/materials/v250_image_input.glaze")).unwrap();
-    assert_eq!(p.version, 5);
+    assert_eq!(p.version, 6);
     let abs_tex = root().join("examples/textures/v250_pattern.png").display().to_string();
     for node in p.nodes.iter_mut().filter(|n| n.node_type == "image") {
         node.params.insert("path".to_string(), serde_json::json!(abs_tex));
@@ -123,23 +123,23 @@ fn image_node_example_project_and_channel_split_work() {
 }
 
 #[test]
-fn format_v4_migrates_losslessly_to_v5() {
+fn format_v4_migrates_losslessly_to_current() {
     let fixture = std::fs::read_to_string(root().join("examples/migrations/brick_wall_v3.glaze"))
         .unwrap()
         .replace("\r\n", "\n");
     let v3 = fixture.replace("\"version\": 3", "\"version\": 4");
     let (project, from) = migrate_project_str(&v3).unwrap();
     assert_eq!(from, 4);
-    assert_eq!(project.version, 5);
+    assert_eq!(project.version, 6);
     let canonical = project_to_json(&project).unwrap();
-    let expected = v3.replace("\"version\": 4", "\"version\": 5");
-    assert_eq!(canonical, expected, "v4 fixture lifts to v5 canonical form");
+    let expected = v3.replace("\"version\": 4", "\"version\": 6");
+    assert_eq!(canonical, expected, "v4 fixture lifts to current canonical form");
     let direct = parse_project_str(&v3).unwrap();
     assert_eq!(direct.nodes, project.nodes);
     assert_eq!(direct.connections, project.connections);
     assert_eq!(direct.layers, project.layers);
     assert!(direct.channel_pack.is_none());
-    let future = v3.replace("\"version\": 4", "\"version\": 6");
+    let future = v3.replace("\"version\": 4", "\"version\": 7");
     let err = parse_project_str(&future).unwrap_err();
     assert!(err.message.contains("upgrade Glaze"), "{}", err.message);
 
@@ -235,7 +235,7 @@ fn import_material_wires_image_nodes_and_evaluates() {
     assert!(gltf.is_file());
     let out = dir.join("imported.glaze");
     let imported = import_material(&gltf, &out, None).unwrap();
-    assert_eq!(imported.version, 5);
+    assert_eq!(imported.version, 6);
     assert!(imported.nodes.iter().any(|n| n.node_type == "image"), "image nodes wired");
     let image_nodes: Vec<_> = imported.nodes.iter().filter(|n| n.node_type == "image").collect();
     assert!(image_nodes.len() >= 2, "basecolor and normal/orm image nodes: {}", image_nodes.len());

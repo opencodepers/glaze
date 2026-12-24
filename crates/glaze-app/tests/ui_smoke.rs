@@ -2130,3 +2130,190 @@ fn window_shows_v340_blend_panel_and_save_recipe() {
         let _ = std::fs::remove_dir_all(shot.parent().unwrap());
     }
 }
+
+#[test]
+fn window_shows_v350_variations_seam_proof_and_export_presets() {
+    if !have_display() {
+        return;
+    }
+    let theme = "dark";
+    let fields_of = |stdout: &str| smoke_line(stdout);
+
+    // Recipe variations: empty, working, error, done, saved. Covers all four
+    // required states plus the Save variation to library action.
+    let vars_root = temp_out("v350-vars").parent().unwrap().join("variations");
+    let var_env = || ("GLAZE_RECIPE_VARIATIONS_DIR", vars_root.to_string_lossy().to_string());
+
+    for state in ["variations-empty", "variations-working", "variations-error"] {
+        let shot = temp_out(&format!("v350-{state}-{theme}"));
+        let stdout = run_automated_env(
+            &[
+                "--preset", "brick_wall", "--view", "design", "--design-state", state,
+                "--theme", theme, "--size", "1440x900", "--frames", "20",
+                "--screenshot", shot.to_str().unwrap(),
+            ],
+            &[var_env()],
+        );
+        let f = fields_of(&stdout);
+        assert_eq!(f.get("design_tab").map(String::as_str), Some("recipes"));
+        match state {
+            "variations-empty" => {
+                assert_eq!(f.get("variation_state").map(String::as_str), Some("empty"));
+                assert_eq!(f.get("variation_count").map(String::as_str), Some("4"));
+                assert_eq!(f.get("variation_thumbs").map(String::as_str), Some("0"));
+                assert_eq!(f.get("variation_report_count").map(String::as_str), Some("0"));
+            }
+            "variations-working" => {
+                assert_eq!(f.get("variation_state").map(String::as_str), Some("working"));
+                assert_eq!(f.get("variation_thumbs").map(String::as_str), Some("0"));
+            }
+            _ => {
+                assert_eq!(f.get("variation_state").map(String::as_str), Some("error"));
+                assert_eq!(f.get("variation_error").map(String::as_str), Some("true"));
+                assert_eq!(f.get("variation_thumbs").map(String::as_str), Some("0"));
+            }
+        }
+        assert_real_ui_screenshot(&shot, 1440, 900);
+        let _ = std::fs::remove_file(&shot);
+    }
+
+    let shot = temp_out(&format!("v350-variations-done-{theme}"));
+    let stdout = run_automated_env(
+        &[
+            "--preset", "brick_wall", "--view", "design", "--design-state", "variations-done",
+            "--theme", theme, "--size", "1440x900", "--frames", "20",
+            "--screenshot", shot.to_str().unwrap(),
+        ],
+        &[var_env()],
+    );
+    let f = fields_of(&stdout);
+    assert_eq!(f.get("design_tab").map(String::as_str), Some("recipes"));
+    assert_eq!(f.get("variation_state").map(String::as_str), Some("done"));
+    assert_eq!(f.get("variation_count").map(String::as_str), Some("4"));
+    assert_eq!(f.get("variation_thumbs").map(String::as_str), Some("4"));
+    assert_eq!(f.get("variation_report_count").map(String::as_str), Some("4"));
+    assert_eq!(f.get("variation_error").map(String::as_str), Some("false"));
+    let hash = f.get("variation_hash").cloned().unwrap_or_default();
+    assert_eq!(hash.len(), 64, "first variation SHA-256 must be a full hex digest: {hash}");
+    let report_path = vars_root.join("brick-1").join("variations.json");
+    assert!(report_path.is_file(), "variations report missing at {}", report_path.display());
+    let report: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&report_path).unwrap()).unwrap();
+    let entries = report["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 4);
+    assert_eq!(entries[0]["sha256"].as_str(), Some(hash.as_str()));
+    for i in 0..4 {
+        let folder = vars_root.join("brick-1").join(format!("variation-{:02}", i + 1));
+        assert!(folder.join("variation.json").is_file(), "variation report missing in {}", folder.display());
+        let glaze_count = std::fs::read_dir(&folder)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.path().extension().map(|x| x == "glaze").unwrap_or(false))
+            .count();
+        assert_eq!(glaze_count, 1, "one .glaze project per variation in {}", folder.display());
+    }
+    assert_real_ui_screenshot(&shot, 1440, 900);
+    let _ = std::fs::remove_file(&shot);
+
+    let shot = temp_out(&format!("v350-variations-saved-{theme}"));
+    let library = shot.parent().unwrap().join("library");
+    let stdout = run_automated_env(
+        &[
+            "--preset", "brick_wall", "--view", "design", "--design-state", "variations-saved",
+            "--theme", theme, "--library-dir", library.to_str().unwrap(),
+            "--size", "1440x900", "--frames", "20", "--screenshot", shot.to_str().unwrap(),
+        ],
+        &[var_env()],
+    );
+    let f = fields_of(&stdout);
+    assert_eq!(f.get("variation_state").map(String::as_str), Some("done"));
+    assert_eq!(f.get("variation_thumbs").map(String::as_str), Some("4"));
+    assert_eq!(f.get("variation_saved").map(String::as_str), Some("true"));
+    assert_eq!(f.get("variation_save_note").map(String::as_str), Some("true"));
+    assert_eq!(f.get("variation_save_error").map(String::as_str), Some("false"));
+    let entries: u64 = f.get("library_entries").and_then(|v| v.parse().ok()).unwrap_or(0);
+    assert!(entries >= 27, "library entries after saving a variation: {entries}");
+    let saved_files = std::fs::read_dir(library.join("saved"))
+        .expect("saved folder")
+        .filter_map(|e| e.ok())
+        .filter(|e| e.path().extension().map(|x| x == "glaze").unwrap_or(false))
+        .count();
+    assert_eq!(saved_files, 1, "one saved variation project");
+    assert_real_ui_screenshot(&shot, 1440, 900);
+    let _ = std::fs::remove_dir_all(shot.parent().unwrap());
+
+    // Seam proof status row: green pass with details popover and warning fail state.
+    let shot = temp_out(&format!("v350-seam-pass-{theme}"));
+    let stdout = run_automated(&[
+        "--preset", "deco_starburst", "--view", "open", "--seam-state", "details",
+        "--theme", theme, "--size", "1440x900", "--frames", "20",
+        "--screenshot", shot.to_str().unwrap(),
+    ]);
+    let f = fields_of(&stdout);
+    assert_eq!(f.get("seam_pass").map(String::as_str), Some("true"));
+    assert_eq!(f.get("seam_popover").map(String::as_str), Some("true"));
+    assert_eq!(
+        f.get("seam_maps_pass"),
+        f.get("seam_maps_total"),
+        "every map passes the tight seam threshold"
+    );
+    assert_real_ui_screenshot(&shot, 1440, 900);
+    let _ = std::fs::remove_file(&shot);
+
+    let shot = temp_out(&format!("v350-seam-fail-{theme}"));
+    let stdout = run_automated(&[
+        "--preset", "deco_starburst", "--view", "open", "--seam-state", "fail-details",
+        "--theme", theme, "--size", "1440x900", "--frames", "20",
+        "--screenshot", shot.to_str().unwrap(),
+    ]);
+    let f = fields_of(&stdout);
+    assert_eq!(f.get("seam_pass").map(String::as_str), Some("false"));
+    assert_eq!(f.get("seam_popover").map(String::as_str), Some("true"));
+    assert_eq!(f.get("seam_threshold").map(String::as_str), Some("0.0001"));
+    let passed: u32 = f.get("seam_maps_pass").and_then(|v| v.parse().ok()).unwrap_or(0);
+    let total: u32 = f.get("seam_maps_total").and_then(|v| v.parse().ok()).unwrap_or(0);
+    assert!(total >= 7, "all exported maps are listed: {total}");
+    assert!(passed < total, "tight threshold fails: {passed}/{total} pass");
+    assert_real_ui_screenshot(&shot, 1440, 900);
+    let _ = std::fs::remove_file(&shot);
+
+    // Export presets: list, apply, name entry, validation error, saved, deleted.
+    for (state, expect_count, expect_selected, expect_message, expect_error) in [
+        ("presets", "2", "Unity 2K PNG", "false", "false"),
+        ("preset-apply", "2", "Unreal 4K 16-bit", "true", "false"),
+        ("preset-save", "2", "Unity 2K PNG", "false", "false"),
+        ("preset-error", "2", "Unity 2K PNG", "false", "true"),
+        ("preset-saved", "3", "Studio 2K PNG", "true", "false"),
+        ("preset-deleted", "1", "Unreal 4K 16-bit", "true", "false"),
+    ] {
+        let shot = temp_out(&format!("v350-export-{state}-{theme}"));
+        let stdout = run_automated(&[
+            "--preset", "brick_wall", "--view", "export", "--export-state", state,
+            "--theme", theme, "--size", "1440x900", "--frames", "20",
+            "--screenshot", shot.to_str().unwrap(),
+        ]);
+        let f = fields_of(&stdout);
+        assert_eq!(
+            f.get("export_presets").map(String::as_str),
+            Some(expect_count),
+            "preset count in state {state}"
+        );
+        assert_eq!(
+            f.get("export_preset_selected").map(String::as_str),
+            Some(expect_selected),
+            "selected preset in state {state}"
+        );
+        assert_eq!(
+            f.get("export_preset_message").map(String::as_str),
+            Some(expect_message),
+            "message state in {state}"
+        );
+        assert_eq!(
+            f.get("export_preset_error").map(String::as_str),
+            Some(expect_error),
+            "error state in {state}"
+        );
+        assert_real_ui_screenshot(&shot, 1440, 900);
+        let _ = std::fs::remove_file(&shot);
+    }
+}

@@ -76,14 +76,14 @@ enum Command {
         /// Project file (.glaze)
         file: PathBuf,
     },
-    /// Migrate a v1, v2, v3 or v4 .glaze project losslessly to format v5
+    /// Migrate a v1, v2, v3, v4 or v5 .glaze project losslessly to format v6
     Migrate {
         /// Project file (.glaze)
         file: PathBuf,
-        /// Write the migrated format v5 project here
+        /// Write the migrated format v6 project here
         #[arg(long)]
         out: Option<PathBuf>,
-        /// Overwrite the input file with format v5
+        /// Overwrite the input file with format v6
         #[arg(long)]
         in_place: bool,
         /// Print JSON summary
@@ -126,6 +126,11 @@ enum Command {
     Animate(AnimateArgs),
     /// Check that all PBR maps tile seamlessly across their edges
     TileCheck(TileCheckArgs),
+    /// Seam proof: real edge continuity error for exported maps
+    Check(CheckArgs),
+    /// List, save, apply and remove named export presets stored in a .glaze project
+    #[command(name = "export-preset")]
+    ExportPresetCmd(ExportPresetArgs),
     /// Scan, list, search, render thumbnails and export material library entries
     Library(LibraryArgs),
     /// Run a batch of jobs: `batch run <jobs.json> [--jobs N]`, `batch validate <jobs.json>`, or legacy `<jobs.json>`
@@ -287,6 +292,29 @@ enum RecipesCommand {
         #[arg(long)]
         dir: Option<PathBuf>,
         /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Generate N deterministic variations of a recipe, perturbing only declared parameters
+    Vary {
+        /// Recipe JSON file, built-in id or installed recipe id
+        file: String,
+        /// Number of variations (1..=64)
+        #[arg(long)]
+        count: usize,
+        /// Base seed; each variation derives a deterministic seed from it
+        #[arg(long, default_value_t = 1)]
+        seed: u64,
+        /// Output folder for variation-NN folders and variations.json
+        #[arg(long)]
+        out: PathBuf,
+        /// Also render all PBR maps and tiled preview for each variation
+        #[arg(long)]
+        render: bool,
+        /// Skip variations whose output exists and matches its recorded hash
+        #[arg(long)]
+        resume: bool,
+        /// Print JSON report
         #[arg(long)]
         json: bool,
     },
@@ -1629,6 +1657,107 @@ struct AnimateArgs {
 }
 
 #[derive(Args)]
+struct CheckArgs {
+    #[command(subcommand)]
+    command: CheckCommand,
+}
+
+#[derive(Subcommand)]
+#[command(rename_all = "kebab-case")]
+enum CheckCommand {
+    /// Compute edge continuity error for every exported map (wrap seam proof)
+    Seam {
+        /// Project file (.glaze)
+        file: PathBuf,
+        /// Square map size in pixels (default: project resolution)
+        #[arg(long)]
+        size: Option<usize>,
+        /// Comma-separated maps to check (default: all seven canonical maps)
+        #[arg(long, value_delimiter = ',')]
+        maps: Option<Vec<String>>,
+        /// Per-pixel absolute difference threshold (default: 0.06)
+        #[arg(long)]
+        threshold: Option<f32>,
+        /// Print JSON report
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Args)]
+struct ExportPresetArgs {
+    #[command(subcommand)]
+    command: ExportPresetCommand,
+}
+
+#[derive(Subcommand)]
+#[command(rename_all = "kebab-case")]
+enum ExportPresetCommand {
+    /// List named export presets stored in a project
+    List {
+        /// Project file (.glaze)
+        project: PathBuf,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Save or replace a named export preset inside the project
+    Save {
+        /// Project file (.glaze)
+        project: PathBuf,
+        /// Preset name (1..=60 characters, unique in the project)
+        #[arg(long)]
+        name: String,
+        /// Export target: generic, unity, unreal, gltf or usd
+        #[arg(long)]
+        target: String,
+        /// Image format: png8, png16, exr-half, exr-float, tiff8 or tiff16
+        #[arg(long)]
+        format: String,
+        /// Square export size in pixels (64..=4096)
+        #[arg(long)]
+        size: u32,
+        /// Comma-separated maps (default: all seven canonical maps)
+        #[arg(long)]
+        maps: Option<String>,
+        /// Normal map convention: opengl or directx (default: opengl)
+        #[arg(long, default_value = "opengl")]
+        normal: String,
+        /// Bit depth; must match the format (optional, defaults to the format depth)
+        #[arg(long)]
+        bit_depth: Option<u8>,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Apply a named export preset to a project and run the real target export
+    Apply {
+        /// Project file (.glaze)
+        project: PathBuf,
+        /// Preset name
+        #[arg(long)]
+        name: String,
+        /// Output folder (default: out/export-preset/<preset-slug>)
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Remove a named export preset from the project
+    Remove {
+        /// Project file (.glaze)
+        project: PathBuf,
+        /// Preset name
+        #[arg(long)]
+        name: String,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Args)]
 struct TileCheckArgs {
     /// Project file (.glaze)
     file: PathBuf,
@@ -1743,6 +1872,8 @@ fn run(command: Command) -> Result<i32> {
         Command::MeshAo(args) => cmd_mesh_ao(args),
         Command::Animate(args) => cmd_animate(args),
         Command::TileCheck(args) => cmd_tile_check(args),
+        Command::Check(args) => cmd_check(args),
+        Command::ExportPresetCmd(args) => cmd_export_preset(args),
         Command::Library(args) => cmd_library(args),
         Command::Batch(args) => cmd_batch_command(&args),
         Command::Worker(args) => cmd_worker(args),
@@ -7068,6 +7199,297 @@ fn cmd_animate(args: AnimateArgs) -> Result<i32> {
     Ok(0)
 }
 
+fn cmd_check(args: CheckArgs) -> Result<i32> {
+    match args.command {
+        CheckCommand::Seam {
+            file,
+            size,
+            maps,
+            threshold,
+            json,
+        } => {
+            let project = load_validated(&file)?;
+            let threshold = threshold.unwrap_or(glaze_core::SEAM_DIFF_THRESHOLD);
+            if !threshold.is_finite() || threshold <= 0.0 {
+                return Err(GlazeError::usage("--threshold must be a finite number > 0"));
+            }
+            let ev = evaluate_auto(&project, size)?;
+            let selected: Vec<String> = match maps {
+                Some(list) => {
+                    let mut out = Vec::new();
+                    for m in list {
+                        let key = m.trim().to_string();
+                        if key.is_empty() {
+                            continue;
+                        }
+                        if !glaze_core::MAP_KEYS.contains(&key.as_str()) && key != "packed" {
+                            return Err(GlazeError::usage(format!(
+                                "unknown map '{key}'; choose basecolor, height, normal, roughness, metallic, ao, orm or packed"
+                            )));
+                        }
+                        if !out.contains(&key) {
+                            out.push(key);
+                        }
+                    }
+                    if out.is_empty() {
+                        return Err(GlazeError::usage("--maps must name at least one map"));
+                    }
+                    out
+                }
+                None => {
+                    let mut out: Vec<String> = glaze_core::MAP_KEYS.iter().map(|s| s.to_string()).collect();
+                    if project.channel_pack.is_some() {
+                        out.push("packed".to_string());
+                    }
+                    out
+                }
+            };
+            let refs: Vec<&str> = selected.iter().map(|s| s.as_str()).collect();
+            let report = glaze_core::seam_check_selected(
+                &ev.material,
+                &project.name,
+                ev.resolution,
+                &refs,
+                threshold,
+            );
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "path": file.display().to_string(),
+                        "material": report.material,
+                        "resolution": report.resolution,
+                        "threshold": report.threshold,
+                        "passed": report.passed,
+                        "overall": report.overall,
+                        "maps": report.maps
+                    }))
+                    .unwrap()
+                );
+            } else {
+                println!(
+                    "Seam proof: \"{}\" at {}x{} (threshold {:.4})",
+                    report.material, report.resolution, report.resolution, report.threshold
+                );
+                println!(
+                    "{:<10} {:>10} {:>10} {:>10} {:>9} {:>8}  {}",
+                    "map", "mean_abs", "max_abs", "%_over", "pixels", "samples", "result"
+                );
+                for m in &report.maps {
+                    println!(
+                        "{:<10} {:>10.6} {:>10.6} {:>9.3}% {:>9} {:>8}  {}",
+                        m.map,
+                        m.mean_abs_error,
+                        m.max_abs_error,
+                        m.percent_over_threshold,
+                        m.over_threshold,
+                        m.samples,
+                        if m.passed { "PASS" } else { "FAIL" }
+                    );
+                }
+                println!(
+                    "Overall: mean {:.6}, max {:.6}, over threshold {:.3}% ({} / {} pixels) -> {}",
+                    report.overall.mean_abs_error,
+                    report.overall.max_abs_error,
+                    report.overall.percent_over_threshold,
+                    report.overall.over_threshold,
+                    report.overall.samples,
+                    if report.passed { "PASS" } else { "FAIL" }
+                );
+            }
+            Ok(if report.passed { 0 } else { 1 })
+        }
+    }
+}
+
+fn preset_slug(text: &str) -> String {
+    let mut slug = String::new();
+    let mut last_dash = false;
+    for c in text.to_ascii_lowercase().chars() {
+        if c.is_ascii_alphanumeric() {
+            slug.push(c);
+            last_dash = false;
+        } else if !last_dash && !slug.is_empty() {
+            slug.push('-');
+            last_dash = true;
+        }
+        if slug.len() >= 40 {
+            break;
+        }
+    }
+    let slug = slug.trim_matches('-').to_string();
+    if slug.is_empty() {
+        "preset".to_string()
+    } else {
+        slug
+    }
+}
+
+fn cmd_export_preset(args: ExportPresetArgs) -> Result<i32> {
+    use glaze_core::export_preset::{
+        apply_export_preset, find_export_preset, list_export_presets, remove_export_preset,
+        save_export_preset, NamedExportPreset,
+    };
+    match args.command {
+        ExportPresetCommand::List { project, json } => {
+            let project = load_validated(&project)?;
+            let presets = list_export_presets(&project);
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "project": project.name,
+                        "count": presets.len(),
+                        "presets": presets
+                    }))
+                    .unwrap()
+                );
+            } else if presets.is_empty() {
+                println!("No export presets saved in \"{}\"", project.name);
+            } else {
+                println!("Export presets in \"{}\":", project.name);
+                for p in presets {
+                    println!(
+                        "  {:<20} target={:<8} format={:<9} bits={:<2} size={:<4} normal={:<7} maps={}",
+                        p.name,
+                        p.target,
+                        p.format,
+                        p.bit_depth,
+                        p.size,
+                        p.normal_convention,
+                        p.maps.join(",")
+                    );
+                }
+            }
+            Ok(0)
+        }
+        ExportPresetCommand::Save {
+            project: path,
+            name,
+            target,
+            format,
+            size,
+            maps,
+            normal,
+            bit_depth,
+            json,
+        } => {
+            let mut project = load_validated(&path)?;
+            let parsed_format = glaze_core::interchange::ImageFormat::parse(&format)?;
+            let selected: Vec<String> = match maps {
+                Some(list) => list
+                    .split(',')
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect(),
+                None => glaze_core::MAP_KEYS.iter().map(|s| s.to_string()).collect(),
+            };
+            let preset = NamedExportPreset {
+                name: name.trim().to_string(),
+                target: target.trim().to_string(),
+                format: parsed_format.as_str().to_string(),
+                bit_depth: bit_depth.unwrap_or_else(|| parsed_format.bits()),
+                size,
+                maps: selected,
+                normal_convention: normal.trim().to_string(),
+            };
+            let index = save_export_preset(&mut project, preset.clone())?;
+            glaze_core::graph::save_project(&path, &project)?;
+            let stored = find_export_preset(&project, &preset.name)?.clone();
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "saved": true,
+                        "index": index,
+                        "project": path.display().to_string(),
+                        "preset": stored
+                    }))
+                    .unwrap()
+                );
+            } else {
+                println!(
+                    "Saved export preset \"{}\" in {} (target {}, format {}, {} px, normal {}, maps {})",
+                    stored.name,
+                    path.display(),
+                    stored.target,
+                    stored.format,
+                    stored.size,
+                    stored.normal_convention,
+                    stored.maps.join(",")
+                );
+            }
+            Ok(0)
+        }
+        ExportPresetCommand::Apply {
+            project: path,
+            name,
+            out,
+            json,
+        } => {
+            let project = load_validated(&path)?;
+            let out_dir = out.unwrap_or_else(|| {
+                PathBuf::from("out/export-preset").join(preset_slug(&name))
+            });
+            let report = apply_export_preset(&project, &name, &out_dir)?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "project": path.display().to_string(),
+                        "report": report
+                    }))
+                    .unwrap()
+                );
+            } else {
+                println!(
+                    "Applied export preset \"{}\" -> {} (target {}, format {} {} bit, {} px, normal {})",
+                    report.preset,
+                    report.out_dir,
+                    report.target,
+                    report.format,
+                    report.bit_depth,
+                    report.size,
+                    report.normal_convention
+                );
+                println!("Manifest: {}", report.manifest);
+                for f in &report.files {
+                    println!("  {f}");
+                }
+            }
+            Ok(0)
+        }
+        ExportPresetCommand::Remove {
+            project: path,
+            name,
+            json,
+        } => {
+            let mut project = load_validated(&path)?;
+            let removed = remove_export_preset(&mut project, &name)?;
+            glaze_core::graph::save_project(&path, &project)?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "removed": removed.name,
+                        "project": path.display().to_string(),
+                        "remaining": project.export_presets.len()
+                    }))
+                    .unwrap()
+                );
+            } else {
+                println!(
+                    "Removed export preset \"{}\" from {} ({} remaining)",
+                    removed.name,
+                    path.display(),
+                    project.export_presets.len()
+                );
+            }
+            Ok(0)
+        }
+    }
+}
+
 fn cmd_tile_check(args: TileCheckArgs) -> Result<i32> {
     let project = load_validated(&args.file)?;
     let ev = evaluate_auto(&project, args.size)?;
@@ -7278,6 +7700,56 @@ fn cmd_recipes(args: RecipesArgs) -> Result<i32> {
                     spec.template.nodes.len(),
                     spec.template.connections.len(),
                     spec.template.layers.len()
+                );
+            }
+            Ok(0)
+        }
+        RecipesCommand::Vary {
+            file,
+            count,
+            seed,
+            out,
+            render,
+            resume,
+            json,
+        } => {
+            let spec = glaze_core::recipe_spec::load_recipe_source(&file, &dir)?;
+            let report = glaze_core::recipe_spec::run_recipe_variations(
+                &spec, count, seed, &out, render, resume,
+            )?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report).unwrap());
+            } else {
+                println!(
+                    "Recipe variations: \"{}\" ({}), {} variation(s), seed {}, out {}",
+                    report.name, report.recipe, report.count, report.seed, report.out
+                );
+                for e in &report.entries {
+                    let changed = if e.changed_parameters.is_empty() {
+                        "none".to_string()
+                    } else {
+                        e.changed_parameters
+                            .iter()
+                            .map(|c| c.name.clone())
+                            .collect::<Vec<_>>()
+                            .join(",")
+                    };
+                    println!(
+                        "  variation-{:02}  seed={:<20} resolution={:<4} changed={:<26} sha256={} {}",
+                        e.variation,
+                        e.seed,
+                        e.resolution,
+                        changed,
+                        e.sha256,
+                        if e.resumed { "[resumed]" } else { "" }
+                    );
+                }
+                println!(
+                    "Generated {}, resumed {} in {:.3}s. Report: {}",
+                    report.generated_count,
+                    report.resumed_count,
+                    report.total_wall_seconds,
+                    out.join("variations.json").display()
                 );
             }
             Ok(0)

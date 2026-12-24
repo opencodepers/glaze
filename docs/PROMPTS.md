@@ -1,6 +1,6 @@
 # Prompt to graph
 
-Glaze v3.4.0 turns a material name or short description into a valid, editable node graph plus variants, including three- and four-material masked blends. **This is a local recipe engine, not a language model.** It makes no network call, needs no API key, and gives the same result for the same prompt, seed and variant count on every run.
+Glaze v3.5.0 turns a material name or short description into a valid, editable node graph plus variants, including three- and four-material masked blends. **This is a local recipe engine, not a language model.** It makes no network call, needs no API key, and gives the same result for the same prompt, seed and variant count on every run.
 
 The engine lives in `crates/glaze-core/src/design.rs` and is wired into the CLI, the MCP server and the editor Design panel.
 
@@ -22,7 +22,7 @@ glaze design "blorptastic surface"
 
 The default output folder is `out/design/<prompt-slug>`. A run writes:
 
-- `variant-1.glaze`, `variant-2.glaze`, ... complete valid editable projects (format v5);
+- `variant-1.glaze`, `variant-2.glaze`, ... complete valid editable projects (format v6);
 - `design.json` with the parsed prompt, matched recipe, fallback note when present, variant metadata, file names and optional render records;
 - with `--render`, one folder per variant (`variant-1/`, ...) containing `basecolor.png`, `height.png`, `normal.png`, `roughness.png`, `metallic.png`, `ao.png`, `orm.png`, `preview_tiled.png` and `manifest.json` rendered on CPU.
 

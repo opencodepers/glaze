@@ -1,6 +1,6 @@
 # Glaze MCP server
 
-The `glaze-mcp` binary (also available as `glaze mcp`) is a Model Context Protocol server over stdio. It implements protocol revision `2024-11-05` and exposes **92 tools**.
+The `glaze-mcp` binary (also available as `glaze mcp`) is a Model Context Protocol server over stdio. It implements protocol revision `2024-11-05` and exposes **98 tools**.
 
 ## Transport and startup
 
@@ -481,6 +481,78 @@ Check seamless tiling of all PBR maps by comparing wrap-seam jumps with the wors
 |---|---|---|---|
 | `path` | string (.glaze) | yes | Path to a .glaze project file. |
 | `size` | integer | no |  |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
+
+### `glaze_recipe_variations`
+
+Generate N deterministic variations of a glaze-recipe v1 by perturbing only the parameters declared in its optional variations block. Variation 0 uses the base seed; each later variation derives its seed with a fixed odd stride. Writes one variation-NN folder per variation (.glaze, optional rendered maps and variation.json with per-file SHA-256) plus variations.json. resume=true skips variations whose files exist and match their recorded hashes, giving byte-identical output for the same seed and count.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `count` | integer | yes | Number of variations. |
+| `file` | string | yes | Recipe JSON path, built-in recipe id, or installed recipe id. |
+| `out_dir` | string | yes | Output folder for variation-NN folders and variations.json. |
+| `render` | boolean | no | Also render all PBR maps and tiled preview for each variation. Default: false. |
+| `resume` | boolean | no | Skip variations whose output exists and matches its recorded hash. Default: false. |
+| `seed` | integer | no | Base seed; each variation derives a deterministic seed from it. Default: 1. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
+
+### `glaze_check_seam`
+
+Seam proof: compute real edge continuity error for every selected exported map by wrapping the map and comparing the last column with the first column and the last row with the first row. Reports per-map and overall mean absolute error, max absolute error and percentage of boundary pixels over the threshold, with pass/fail. Default threshold 0.06; a map passes when mean absolute error is at or below the threshold.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `maps` | array | no | Maps to check (default: all seven canonical maps, plus packed when defined). |
+| `path` | string (.glaze) | yes | Path to a .glaze project file. |
+| `size` | integer | no | Square map size in pixels (default: project resolution). |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
+| `threshold` | number | no | Per-pixel absolute RGB difference threshold. Default: 0.06. |
+
+### `glaze_list_export_presets`
+
+List named export presets stored inside a .glaze project (format v6). Each preset records target, format, bit depth, size, map selection and normal convention.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string (.glaze) | yes | Path to a .glaze project file. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
+
+### `glaze_save_export_preset`
+
+Save or replace a named export preset inside a .glaze project (format v6). Validates target, format, bit depth matching the format, size 64..=4096, non-empty unique maps and normal convention, then saves the project.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `bit_depth` | integer | no | Optional; must match the format bit depth (default: format depth). Values: . |
+| `format` | string | yes |  Values: png8, png16, exr-half, exr-float, tiff8, tiff16. |
+| `maps` | array | no | Selected maps (default: all seven). |
+| `name` | string | yes | Unique preset name, 1..=60 characters. |
+| `normal_convention` | string | no |  Values: opengl, directx. |
+| `path` | string (.glaze) | yes | Path to a .glaze project file. |
+| `size` | integer | yes |  |
+| `target` | string | yes |  Values: generic, unity, unreal, gltf, usd. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
+
+### `glaze_apply_export_preset`
+
+Apply a named export preset stored in a .glaze project: evaluate at the saved size and run a real export through its target layout, image format and bit depth, selected maps and normal convention. Writes the target files and manifest.json, and returns the report.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | yes | Preset name. |
+| `out_dir` | string | yes | Output folder for the target export. |
+| `path` | string (.glaze) | yes | Path to a .glaze project file. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
+
+### `glaze_remove_export_preset`
+
+Remove a named export preset from a .glaze project and save the project. Returns the removed preset and remaining count.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | yes | Preset name. |
+| `path` | string (.glaze) | yes | Path to a .glaze project file. |
 | `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_export`
@@ -1217,6 +1289,12 @@ Bake the five standard PBR maps (basecolor, normal, roughness, metalness, ao) in
 - `glaze_flatten_layers` bakes a layer stack (base material, every layer with its mask, opacity and blend mode, and the nodes that feed them) into one `baked_material` node; the result renders byte-identical maps to the live stack.
 - Reusable presets: `glaze_list_reuse_presets`, `glaze_save_reuse_preset`, `glaze_apply_reuse_preset`, `glaze_export_reuse_preset`, `glaze_import_reuse_preset` and `glaze_remove_reuse_preset` store and move `.glazepreset` material and graph presets.
 
+## Recipe variations, seam proof and export presets (v3.5.0)
+
+- `glaze_recipe_variations` generates N deterministic recipe variations by perturbing only parameters declared in the recipe's optional `variations` block (`base_scale`, `scale`, `wear`, `resolution` with min/max or step). Each `variation-NN` folder holds the `.glaze` file, optional rendered maps and `variation.json` with per-file SHA-256; `variations.json` lists every variation's seed, changed parameters, output path and SHA-256. The same seed and count give byte-identical output; `resume=true` skips variations whose files match their recorded hashes.
+- `glaze_check_seam` wraps each exported map and compares the last column with the first column and the last row with the first row. It reports per-map and overall mean absolute error, max absolute error and percentage of boundary pixels over the threshold (default 0.06; a map passes when mean absolute error is at or below it) with a pass/fail result.
+- Export presets are stored in `.glaze` format v6: `glaze_list_export_presets`, `glaze_save_export_preset`, `glaze_apply_export_preset` and `glaze_remove_export_preset` manage target, format, bit depth, size, map selection and normal convention inside the project. `glaze_apply_export_preset` runs a real export through the saved target. Older v1-v5 files migrate losslessly in memory and get presets when saved as v6.
+
 ## Limits
 
 - Paths only: there is no tool that returns an image inline; render tools write PNG files and return their paths.
@@ -1225,4 +1303,4 @@ Bake the five standard PBR maps (basecolor, normal, roughness, metalness, ao) in
 - A single server process handles one request at a time in arrival order.
 - Node reference for tool responses: see `docs/NODES.md` (generated from the same registry).
 
-<!-- Generated with `glaze mcp-docs` (122 node types, 92 tools). -->
+<!-- Generated with `glaze mcp-docs` (122 node types, 98 tools). -->

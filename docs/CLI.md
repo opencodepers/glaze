@@ -1,6 +1,6 @@
 # Glaze CLI reference
 
-Binary: `glaze` (crate `glaze-cli`). Run `glaze --help` or `glaze <command> --help` for the built-in help. `glaze --version` prints `glaze 3.4.0`.
+Binary: `glaze` (crate `glaze-cli`). Run `glaze --help` or `glaze <command> --help` for the built-in help. `glaze --version` prints `glaze 3.5.0`.
 
 The native editor binary `glaze-app` is documented in the [glaze-app section](#glaze-app-editor-binary) at the end of this file.
 
@@ -19,7 +19,7 @@ glaze new [OPTIONS] <PATH>
   --force             Overwrite an existing file
 ```
 
-Creates a validated `.glaze` project (format version 5). Preset ids: `brick_wall`, `wood_planks`, `rusted_metal`, `concrete`, `fabric_weave`, `cobblestone`, `worn_pavement`, `terrazzo_tiles`, `deco_starburst`, `painted_metal`, `engine_trim`, `layered_stone_wall`, `laminated_floor`, `terrain_material`, `brushed_steel`, `cast_iron`, `copper_patina`, `sandstone`, `marble`, `oak_parquet`, `burlap`, `velvet`, `asphalt`, `mossy_ground`, `enamel_paint`, `comic_ink`.
+Creates a validated `.glaze` project (format version 6). Preset ids: `brick_wall`, `wood_planks`, `rusted_metal`, `concrete`, `fabric_weave`, `cobblestone`, `worn_pavement`, `terrazzo_tiles`, `deco_starburst`, `painted_metal`, `engine_trim`, `layered_stone_wall`, `laminated_floor`, `terrain_material`, `brushed_steel`, `cast_iron`, `copper_patina`, `sandstone`, `marble`, `oak_parquet`, `burlap`, `velvet`, `asphalt`, `mossy_ground`, `enamel_paint`, `comic_ink`.
 
 ```bash
 glaze new wall.glaze --preset brick_wall --resolution 1024
@@ -996,7 +996,7 @@ is not supported.
   build a layered project with a real blend mask. Prompts that request a blend without a matching second
   material set `parsed.blend_note` and fall back to the closest single recipe. See [RECIPES.md](RECIPES.md)
   and [PROMPTS.md](PROMPTS.md).
-- `glaze mcp-docs` emits 90 tools: `glaze_list_design_recipes` is extended with the full catalog and two
+- `glaze mcp-docs` emits 90 tools (v3.3.0 note; the current server has 98): `glaze_list_design_recipes` is extended with the full catalog and two
   tools are new: `glaze_validate_design_recipe` and `glaze_install_design_recipe`.
 - `glaze-app` adds Design panel tabs Generate/Compare/Queue/Recipes, `--design-state browser|compare|queue|saved`,
   and saves variants to the library (project, thumbnail, 0-5 stars).
@@ -1009,3 +1009,16 @@ is not supported.
 - `glaze recipes unpack PACK.zip [--dir DIR] [--json]` strictly validates `pack.json` and every listed recipe before writing anything to the target recipes folder. A bad manifest names `pack.json`; a missing, unlisted, unsafe, duplicate or invalid entry names that zip entry. Only then are recipes copied as `<dir>/<id>.json`.
 - `glaze design` accepts three- and four-material prompts such as `rusty iron with brass rivets and worn leather`, `wet slate, moss and copper trim` and `rusty iron with brass rivets, wet slate and copper trim`. `--json` reports the full `blend` object with `material_count` and `layers` in stack order.
 - Release archives for Linux, macOS and Windows include `recipes/` with the shipped examples.
+
+
+## v3.5.0 CLI notes
+
+- `glaze recipes vary FILE --count N --seed S --out DIR [--render] [--resume] [--json]` generates N deterministic variations (1..=64) of a recipe JSON file, built-in id or installed recipe id. It writes `DIR/variation-NN/<slug>.glaze`, optional maps and tiled preview with `--render`, `variation.json`, and `DIR/variations.json`. Only parameters declared in the recipe `variations` block are perturbed. `--resume` skips a variation only when every recorded file SHA-256 and the combined hash match. Same seed and count give byte-identical files in every variation folder.
+- `glaze check seam PROJECT --size N [--maps basecolor,height,...] [--threshold T] [--json]` computes the seam proof for every selected exported map. Each map is wrapped and its last column is compared with the first column and its last row with the first row. JSON has `passed`, `overall` and `maps` with `mean_abs_error`, `max_abs_error`, `percent_over_threshold`, `over_threshold`, `samples`, `threshold` and `passed`. Default threshold is 0.06; exit code is non-zero when the proof fails. Valid map names: `basecolor`, `height`, `normal`, `roughness`, `metallic`, `ao`, `orm`, `packed`.
+- `glaze export-preset list PROJECT [--json]` lists named export presets stored in the project.
+- `glaze export-preset save PROJECT --name NAME --target TARGET --format FORMAT --size N [--maps LIST] [--normal opengl|directx] [--bit-depth N] [--json]` validates and upserts a preset inside the project, then saves it as format v6. Target: `generic`, `unity`, `unreal`, `gltf`, `usd`. Format: `png8`, `png16`, `exr-half`, `exr-float`, `tiff8`, `tiff16`. Bit depth defaults to the format depth and must match it.
+- `glaze export-preset apply PROJECT --name NAME [--out DIR] [--json]` evaluates at the preset size and runs the real target export (default output `out/export-preset/<preset-slug>`).
+- `glaze export-preset remove PROJECT --name NAME [--json]` removes a preset and saves the project.
+- `glaze migrate` migrates v1-v5 projects losslessly to format v6.
+- `glaze-app` adds `--design-state variations-empty|variations-working|variations-error|variations-done|variations-saved`, `--seam-state pass|fail|details|fail-details`, and `--export-state presets|preset-apply|preset-save|preset-error|preset-saved|preset-deleted`.
+- `glaze --help` lists 41 top-level commands and `glaze mcp-docs` emits 98 tools. Node count stays at 122.

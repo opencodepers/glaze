@@ -2,7 +2,7 @@
 
 This matrix compares **Glaze 3.4.0** with established material authoring tools using **published official documentation only**, reviewed in December 2026. `Documented` means the linked official documentation describes the capability (with the scope stated in the cell). `Unknown` means this review did not verify the capability in the published documentation; it is **not** a claim that the tool lacks it. No speed comparison is made, and no performance numbers or benchmark claims for other tools are reproduced.
 
-Glaze claims are backed by this repository's docs, tests and fixtures: 122 built-in nodes ([NODES.md](NODES.md)), 39 top-level CLI commands ([CLI.md](CLI.md)), 92 MCP tools ([MCP.md](MCP.md)), `.glaze` format v5 ([FORMAT.md](FORMAT.md)), 26 built-in material presets ([LIBRARY.md](LIBRARY.md)), and the prompt-to-graph local recipe engine ([PROMPTS.md](PROMPTS.md)), custom `glaze-recipe` v1 recipes, Save as recipe, recipe packs and N-way (2-4 material) blends ([RECIPES.md](RECIPES.md), [PROMPTS.md](PROMPTS.md)) and batch design with reports ([PROMPTS.md](PROMPTS.md)).
+Glaze claims are backed by this repository's docs, tests and fixtures: 122 built-in nodes ([NODES.md](NODES.md)), 41 top-level CLI commands ([CLI.md](CLI.md)), 98 MCP tools ([MCP.md](MCP.md)), `.glaze` format v6 ([FORMAT.md](FORMAT.md)), 26 built-in material presets ([LIBRARY.md](LIBRARY.md)), and the prompt-to-graph local recipe engine ([PROMPTS.md](PROMPTS.md)), custom `glaze-recipe` v1 recipes, recipe variations, Save as recipe, recipe packs and N-way (2-4 material) blends ([RECIPES.md](RECIPES.md), [PROMPTS.md](PROMPTS.md)), real edge-continuity seam proof ([EXPORT.md](EXPORT.md)) and named export presets stored inside `.glaze` ([EXPORT.md](EXPORT.md)).
 
 Sources reviewed (official documentation entry points, December 2026):
 
@@ -51,9 +51,9 @@ Sources reviewed (official documentation entry points, December 2026):
 
 ## Glaze verified scope (what backs the "Documented" cells)
 
-- `.glaze` format v5 with strict validation, deterministic topological evaluation, groups, layers, channel packs, animation and lossless migration from v1–v4.
+- `.glaze` format v6 with strict validation, deterministic topological evaluation, groups, layers, channel packs, animation and lossless migration from v1–v4.
 - 122 built-in node types generated into [NODES.md](NODES.md), plus the example declarative plugin.
-- 39 top-level CLI commands and 92 MCP tools; the MCP reference is generated from the server definitions into [MCP.md](MCP.md).
+- 41 top-level CLI commands and 98 MCP tools; the MCP reference is generated from the server definitions into [MCP.md](MCP.md).
 - Offline prompt-to-graph: 12 built-in recipes, six finish adjectives, scale and wear parsing, three deterministic variants per prompt (different seed, noise family and wear amount), stated closest-match fallback for unknown prompts, and byte-identical rerenders. See [PROMPTS.md](PROMPTS.md) and `benchmarks/v320.json`.
 - Native editor in GitHub Primer tokens and Octicons only, light and dark modes, verified by UI smoke tests and 1440x900 Showcase screenshots.
 - Committed benchmarks and tests for deterministic output, seamless tiling, migration, batch/queue, export interchange, prompt parsing and byte-identical rerenders. CPU benchmark numbers live in [BENCHMARKS.md](BENCHMARKS.md) and `benchmarks/v320.json`.
@@ -75,7 +75,7 @@ Compact HTML-ready table for a website (copy as-is; the same statuses as the mat
     <tr><td>Engine presets (Unity, Unreal, glTF, USD)</td><td>Yes</td><td>Unknown</td><td>Unknown</td><td>Unknown</td><td>Unknown</td></tr>
     <tr><td>Material layer stacks</td><td>Yes</td><td>Unknown</td><td>Unknown</td><td>Unknown</td><td>Documented (paint layers)</td></tr>
     <tr><td>Reusable groups</td><td>Yes</td><td>Documented</td><td>Unknown</td><td>Unknown</td><td>Unknown</td></tr>
-    <tr><td>CLI and MCP server</td><td>Yes (39 CLI commands, 92 MCP tools)</td><td>Documented (CLI; MCP Unknown)</td><td>Unknown</td><td>Unknown</td><td>Unknown</td></tr>
+    <tr><td>CLI and MCP server</td><td>Yes (39 CLI commands, 98 MCP tools)</td><td>Documented (CLI; MCP Unknown)</td><td>Unknown</td><td>Unknown</td><td>Unknown</td></tr>
     <tr><td>GPU compute material evaluation</td><td>Not shipped (open item)</td><td>Documented (GPU support; compute details not reviewed here)</td><td>Documented (GPU-accelerated authoring; compute details not reviewed here)</td><td>Unknown</td><td>Unknown</td></tr>
   </tbody>
 </table>

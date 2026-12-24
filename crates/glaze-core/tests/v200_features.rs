@@ -181,7 +181,7 @@ fn bad_or_conflicting_packs_are_rejected_and_change_nothing() {
 #[test]
 fn nested_group_free_form_editing_round_trips_losslessly() {
     let mut project = glaze_core::presets::load_preset("terrain_material").unwrap();
-    assert_eq!(project.version, 5);
+    assert_eq!(project.version, 6);
     let stone = project
         .groups
         .iter()
@@ -292,12 +292,12 @@ fn nested_group_free_form_editing_round_trips_losslessly() {
     let path = dir.join("nested.glaze");
     save_project(&path, &project).unwrap();
     let reopened = load_project(&path).unwrap();
-    assert_eq!(reopened.version, 5);
+    assert_eq!(reopened.version, 6);
     assert_eq!(reopened.groups, project.groups);
     assert_eq!(reopened.nodes, project.nodes);
     assert_eq!(reopened.connections, project.connections);
     let text = std::fs::read_to_string(&path).unwrap();
-    assert!(text.contains("\"version\": 5"));
+    assert!(text.contains("\"version\": 6"));
 
     // Dissolve the nested group: instances flatten into the parent definition.
     let ids = groups::dissolve_group(&mut project, &created.group_id).unwrap();

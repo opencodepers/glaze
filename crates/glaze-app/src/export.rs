@@ -11,6 +11,7 @@ use egui::RichText;
 use glaze_core::error::{GlazeError, Result};
 use glaze_core::eval::{evaluate_auto, EvalDevice};
 use glaze_core::export::{self, ChannelExportReport, ExportPreset, NormalConvention, PresetReport};
+use glaze_core::export_preset::{validate_export_preset, NamedExportPreset};
 use glaze_core::graph::Project;
 use glaze_core::interchange::{self, ColorSpaceMode, ExportRequest, ExportTarget, ImageFormat};
 use glaze_core::MAP_KEYS;
@@ -104,6 +105,44 @@ fn slug(name: &str) -> String {
         "Material".to_string()
     } else {
         out
+    }
+}
+
+/// Apply a saved named export preset to export settings. Target, format, size,
+/// map selection and normal convention follow the preset; bit depth follows the
+/// format. The destination folder and unrelated flags stay unchanged.
+pub fn apply_preset_to_settings(settings: &mut ExportSettings, preset: &NamedExportPreset) {
+    if let Ok(target) = preset.parsed_target() {
+        settings.target = target;
+    }
+    if let Ok(format) = preset.parsed_format() {
+        settings.format = format;
+    }
+    if let Ok(convention) = preset.parsed_convention() {
+        settings.convention = convention;
+    }
+    if (64..=4096).contains(&preset.size) {
+        settings.size = preset.size;
+    }
+    settings.maps = MAP_KEYS
+        .iter()
+        .filter(|k| preset.maps.iter().any(|m| m == *k))
+        .map(|k| k.to_string())
+        .collect();
+    settings.material = matches!(settings.target, ExportTarget::Gltf | ExportTarget::Usd);
+    settings.glb = false;
+}
+
+/// Capture current export settings as a named preset for the project document.
+pub fn preset_from_settings(name: &str, settings: &ExportSettings) -> NamedExportPreset {
+    NamedExportPreset {
+        name: name.trim().to_string(),
+        target: settings.target.as_str().to_string(),
+        format: settings.format.as_str().to_string(),
+        bit_depth: settings.format.bits(),
+        size: settings.size.clamp(64, 4096),
+        maps: settings.selected_maps().iter().map(|s| s.to_string()).collect(),
+        normal_convention: settings.convention.as_str().to_string(),
     }
 }
 
@@ -411,6 +450,14 @@ pub struct ExportDialog {
     /// Background export worker state (v3.1.0).
     worker: Option<ExportBg>,
     initialized_for: Option<String>,
+    // Named export presets inside the project (v3.5.0).
+    pub preset_selected: Option<String>,
+    pub preset_show_name: bool,
+    pub preset_name_input: String,
+    pub preset_name_error: Option<String>,
+    pub preset_message: Option<(bool, String)>,
+    pub(crate) preset_pending_save: Option<NamedExportPreset>,
+    pub(crate) preset_pending_delete: Option<String>,
 }
 
 impl Default for ExportDialog {
@@ -426,6 +473,13 @@ impl Default for ExportDialog {
             cancelled_message: None,
             worker: None,
             initialized_for: None,
+            preset_selected: None,
+            preset_show_name: false,
+            preset_name_input: String::new(),
+            preset_name_error: None,
+            preset_message: None,
+            preset_pending_save: None,
+            preset_pending_delete: None,
         }
     }
 }
@@ -442,11 +496,50 @@ impl ExportDialog {
             self.settings = ExportSettings::for_project(project);
             self.out_dir_text = self.settings.out_dir.display().to_string();
             self.initialized_for = Some(project.name.clone());
+            self.preset_selected = None;
+            self.preset_show_name = false;
+            self.preset_name_input.clear();
+            self.preset_name_error = None;
+            self.preset_message = None;
+            self.preset_pending_save = None;
+            self.preset_pending_delete = None;
         }
         self.settings.size = project.resolution.clamp(64, 4096);
         self.last_result = None;
         self.quick_result = None;
         self.show = true;
+    }
+
+    /// Take a validated preset captured by the Save preset... form for the app to
+    /// persist into the project editor as one undoable edit.
+    pub(crate) fn take_pending_save(&mut self) -> Option<NamedExportPreset> {
+        self.preset_pending_save.take()
+    }
+
+    /// Take a preset name requested for deletion.
+    pub(crate) fn take_pending_delete(&mut self) -> Option<String> {
+        self.preset_pending_delete.take()
+    }
+
+    /// Report a successful save from the editor after the project was updated.
+    pub fn note_preset_saved(&mut self, name: &str) {
+        self.preset_selected = Some(name.to_string());
+        self.preset_message = Some((true, format!("Saved export preset \"{name}\" in the project.")));
+        self.preset_name_error = None;
+        self.preset_show_name = false;
+        self.preset_name_input.clear();
+    }
+
+    pub fn note_preset_deleted(&mut self, name: &str) {
+        self.preset_selected = None;
+        self.preset_message = Some((true, format!("Removed export preset \"{name}\" from the project.")));
+        self.preset_name_error = None;
+        self.preset_show_name = false;
+        self.preset_name_input.clear();
+    }
+
+    pub fn note_preset_error(&mut self, error: &str) {
+        self.preset_name_error = Some(error.to_string());
     }
 
     fn start_job(&mut self, ctx: &egui::Context, project: &Project, job: ExportJob) {
@@ -662,6 +755,8 @@ impl ExportDialog {
             .title_bar(false)
             .frame(primer::dialog_frame(ctx))
             .default_width(940.0)
+            .max_height((ctx.screen_rect().height() - 48.0).max(480.0))
+            .vscroll(true)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
                 let p = primer::pal(ui);
@@ -798,6 +893,152 @@ impl ExportDialog {
                     ui.add_space(12.0);
                     ui.vertical(|ui| {
                         ui.set_width(474.0);
+                // Named export presets stored in the project (v3.5.0).
+                primer::subheading(ui, "Export presets");
+                primer::caption(
+                    ui,
+                    "Save target, format, size, maps, normal convention and bit depth inside this .glaze project (format v6).",
+                );
+                ui.add_space(3.0);
+                let selected_name = self.preset_selected.clone();
+                let has_selected = selected_name
+                    .as_deref()
+                    .map(|n| project.export_presets.iter().any(|p| p.name == n))
+                    .unwrap_or(false);
+                let mut chosen: Option<String> = None;
+                ui.horizontal(|ui| {
+                    egui::ComboBox::from_id_salt("export-named-preset")
+                        .selected_text(if has_selected {
+                            selected_name.clone().unwrap_or_default()
+                        } else {
+                            "No preset".to_string()
+                        })
+                        .width(170.0)
+                        .show_ui(ui, |ui| {
+                            if project.export_presets.is_empty() {
+                                ui.label(RichText::new("No saved presets").small().color(p.fg_muted));
+                            }
+                            for preset in &project.export_presets {
+                                let selected = selected_name.as_deref() == Some(preset.name.as_str());
+                                if ui.selectable_label(selected, &preset.name).clicked() {
+                                    chosen = Some(preset.name.clone());
+                                }
+                            }
+                        })
+                        .response
+                        .on_hover_text("Choose a saved export preset; selecting it applies its settings below");
+                    if primer::small_button_enabled(ui, has_selected, "Delete", Some("trash-16"))
+                        .on_hover_text("Delete the selected export preset from the project")
+                        .clicked()
+                    {
+                        if let Some(name) = selected_name.clone() {
+                            self.preset_pending_delete = Some(name);
+                            self.preset_selected = None;
+                            self.preset_message = None;
+                            self.preset_name_error = None;
+                            self.preset_show_name = false;
+                        }
+                    }
+                    if primer::small_button_icon(
+                        ui,
+                        if self.preset_show_name { "Cancel preset..." } else { "Save preset..." },
+                        if self.preset_show_name { "x-16" } else { "plus-16" },
+                    )
+                    .on_hover_text("Save the current export settings as a named preset in this project")
+                    .clicked()
+                    {
+                        self.preset_show_name = !self.preset_show_name;
+                        self.preset_name_error = None;
+                        if !self.preset_show_name {
+                            self.preset_name_input.clear();
+                        }
+                    }
+                });
+                if let Some(name) = chosen {
+                    if let Some(preset) = project.export_presets.iter().find(|p| p.name == name) {
+                        apply_preset_to_settings(&mut self.settings, preset);
+                        self.preset_selected = Some(name.clone());
+                        self.preset_message = Some((
+                            true,
+                            format!(
+                                "Applied export preset \"{}\" · target {} · format {} ({} bit) · {} px · normal {}",
+                                name,
+                                preset.target,
+                                preset.format,
+                                preset.bit_depth,
+                                preset.size,
+                                preset.normal_convention
+                            ),
+                        ));
+                        self.preset_name_error = None;
+                        self.last_result = None;
+                    }
+                }
+                if project.export_presets.is_empty() && !self.preset_show_name {
+                    primer::caption(ui, "No presets yet. Set the export options below, then choose Save preset...");
+                }
+                if self.preset_show_name {
+                    ui.add_space(3.0);
+                    ui.horizontal(|ui| {
+                        primer::caption(ui, "NAME");
+                        let resp = primer::text_edit(
+                            ui,
+                            &mut self.preset_name_input,
+                            "for example Unity 2K PNG",
+                            230.0,
+                        );
+                        let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        if primer::primary_button(ui, "Save", Some("check-16")).clicked() || enter {
+                            let name = self.preset_name_input.trim().to_string();
+                            if name.is_empty() || name.chars().count() > 60 {
+                                self.preset_name_error = Some(
+                                    "Preset name must be 1..=60 characters.".to_string(),
+                                );
+                            } else if self.preset_name_input != name {
+                                self.preset_name_error = Some(
+                                    "Preset name must not start or end with whitespace.".to_string(),
+                                );
+                            } else if project
+                                .export_presets
+                                .iter()
+                                .any(|p| p.name.eq_ignore_ascii_case(&name))
+                            {
+                                self.preset_name_error = Some(format!(
+                                    "An export preset named \"{name}\" already exists. Choose a different name."
+                                ));
+                            } else if self.settings.selected_maps().is_empty() {
+                                self.preset_name_error = Some(
+                                    "Select at least one map before saving a preset.".to_string(),
+                                );
+                            } else {
+                                let preset = preset_from_settings(&name, &self.settings);
+                                match validate_export_preset(&preset) {
+                                    Ok(()) => {
+                                        self.preset_pending_save = Some(preset);
+                                        self.preset_name_error = None;
+                                        self.preset_name_input.clear();
+                                    }
+                                    Err(e) => {
+                                        self.preset_name_error = Some(e.one_line());
+                                    }
+                                }
+                            }
+                        }
+                    });
+                }
+                if let Some(err) = &self.preset_name_error {
+                    ui.add_space(3.0);
+                    primer::notice(ui, primer::NoticeKind::Danger, err);
+                }
+                if let Some((ok, msg)) = &self.preset_message {
+                    ui.add_space(3.0);
+                    primer::notice(
+                        ui,
+                        if *ok { primer::NoticeKind::Success } else { primer::NoticeKind::Danger },
+                        msg,
+                    );
+                }
+                ui.add_space(6.0);
                 primer::thin_rule(ui);
                 ui.add_space(3.0);
                 egui::Grid::new("export-grid")
@@ -1101,6 +1342,49 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("glaze-app-test-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
+    }
+
+    #[test]
+    fn export_preset_settings_round_trip_and_validation() {
+        let project = starter_project("App Preset", 64);
+        let mut settings = ExportSettings::for_project(&project);
+        settings.target = ExportTarget::Unreal;
+        settings.format = ImageFormat::Png16;
+        settings.size = 1024;
+        settings.convention = NormalConvention::DirectX;
+        settings.maps = vec!["orm".into(), "basecolor".into(), "normal".into()];
+        let preset = preset_from_settings("  Unreal 1K 16-bit  ", &settings);
+        assert_eq!(preset.name, "Unreal 1K 16-bit");
+        assert_eq!(preset.bit_depth, 16);
+        assert_eq!(preset.format, "png16");
+        assert_eq!(preset.normal_convention, "directx");
+        assert_eq!(preset.maps, vec!["basecolor", "normal", "orm"]);
+        validate_export_preset(&preset).unwrap();
+
+        let mut applied = ExportSettings::for_project(&project);
+        applied.out_dir = PathBuf::from("keep/me");
+        applied.previews = false;
+        apply_preset_to_settings(&mut applied, &preset);
+        assert_eq!(applied.target, ExportTarget::Unreal);
+        assert_eq!(applied.format, ImageFormat::Png16);
+        assert_eq!(applied.size, 1024);
+        assert_eq!(applied.convention, NormalConvention::DirectX);
+        assert_eq!(applied.selected_maps(), vec!["basecolor", "normal", "orm"]);
+        assert_eq!(applied.out_dir, PathBuf::from("keep/me"));
+        assert!(!applied.previews);
+
+        let mut bad = preset.clone();
+        bad.bit_depth = 8;
+        assert!(validate_export_preset(&bad).is_err(), "bit depth must match format");
+        let mut bad = preset.clone();
+        bad.maps.clear();
+        assert!(validate_export_preset(&bad).is_err(), "maps must not be empty");
+        let mut bad = preset.clone();
+        bad.size = 32;
+        assert!(validate_export_preset(&bad).is_err(), "size must be 64..=4096");
+        let mut bad = preset.clone();
+        bad.normal_convention = "y-up".to_string();
+        assert!(validate_export_preset(&bad).is_err());
     }
 
     #[test]

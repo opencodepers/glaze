@@ -7,29 +7,136 @@
   "base_scale": 5.0,
   "example": "wet moss",
   "keywords": {
-    "material": ["moss", "lichen", "algae", "mossy"],
-    "finish": { "damp": "wet", "overgrown": "worn" },
-    "scale": { "fine": 1.6, "coarse": 0.58 },
-    "wear": { "light": 0.5, "heavy": 1.45 }
+    "material": [
+      "moss",
+      "lichen",
+      "algae",
+      "mossy"
+    ],
+    "finish": {
+      "damp": "wet",
+      "overgrown": "worn"
+    },
+    "scale": {
+      "fine": 1.6,
+      "coarse": 0.58
+    },
+    "wear": {
+      "light": 0.5,
+      "heavy": 1.45
+    }
   },
   "template": {
     "nodes": [
-      { "id": "height", "type": "fbm", "params": { "scale": "${scale}", "octaves": 5, "gain": 0.55, "contrast": 1.35, "seed": "${seed}" } },
-      { "id": "palette", "type": "color_ramp", "params": { "stops": "0:#14210f;0.3:#2f4a1c;0.55:#4f6d28;0.78:#7c943c;1:#b4c46a", "mode": "smooth" } },
-      { "id": "roughness", "type": "levels", "params": { "in_low": 0.1, "in_high": 0.9, "gamma": 1.0, "out_low": 0.92, "out_high": 0.72 } },
-      { "id": "metallic", "type": "uniform", "params": { "value": 0.0 } },
-      { "id": "ao", "type": "ambient_occlusion", "params": { "radius": 5.0, "intensity": 2.0 } },
-      { "id": "material", "type": "material", "params": { "normal_strength": 4.5 } }
+      {
+        "id": "height",
+        "type": "fbm",
+        "params": {
+          "scale": "${scale}",
+          "octaves": 5,
+          "gain": 0.55,
+          "contrast": 1.35,
+          "seed": "${seed}"
+        }
+      },
+      {
+        "id": "palette",
+        "type": "color_ramp",
+        "params": {
+          "stops": "0:#14210f;0.3:#2f4a1c;0.55:#4f6d28;0.78:#7c943c;1:#b4c46a",
+          "mode": "smooth"
+        }
+      },
+      {
+        "id": "roughness",
+        "type": "levels",
+        "params": {
+          "in_low": 0.1,
+          "in_high": 0.9,
+          "gamma": 1.0,
+          "out_low": 0.92,
+          "out_high": 0.72
+        }
+      },
+      {
+        "id": "metallic",
+        "type": "uniform",
+        "params": {
+          "value": 0.0
+        }
+      },
+      {
+        "id": "ao",
+        "type": "ambient_occlusion",
+        "params": {
+          "radius": 5.0,
+          "intensity": 2.0
+        }
+      },
+      {
+        "id": "material",
+        "type": "material",
+        "params": {
+          "normal_strength": 4.5
+        }
+      }
     ],
     "connections": [
-      { "from": "height", "from_port": "out", "to": "palette", "to_port": "in" },
-      { "from": "height", "from_port": "out", "to": "roughness", "to_port": "in" },
-      { "from": "height", "from_port": "out", "to": "ao", "to_port": "height" },
-      { "from": "palette", "from_port": "out", "to": "material", "to_port": "base_color" },
-      { "from": "height", "from_port": "out", "to": "material", "to_port": "height" },
-      { "from": "roughness", "from_port": "out", "to": "material", "to_port": "roughness" },
-      { "from": "metallic", "from_port": "out", "to": "material", "to_port": "metallic" },
-      { "from": "ao", "from_port": "out", "to": "material", "to_port": "ao" }
+      {
+        "from": "height",
+        "from_port": "out",
+        "to": "palette",
+        "to_port": "in"
+      },
+      {
+        "from": "height",
+        "from_port": "out",
+        "to": "roughness",
+        "to_port": "in"
+      },
+      {
+        "from": "height",
+        "from_port": "out",
+        "to": "ao",
+        "to_port": "height"
+      },
+      {
+        "from": "palette",
+        "from_port": "out",
+        "to": "material",
+        "to_port": "base_color"
+      },
+      {
+        "from": "height",
+        "from_port": "out",
+        "to": "material",
+        "to_port": "height"
+      },
+      {
+        "from": "roughness",
+        "from_port": "out",
+        "to": "material",
+        "to_port": "roughness"
+      },
+      {
+        "from": "metallic",
+        "from_port": "out",
+        "to": "material",
+        "to_port": "metallic"
+      },
+      {
+        "from": "ao",
+        "from_port": "out",
+        "to": "material",
+        "to_port": "ao"
+      }
     ]
+  },
+  "variations": {
+    "resolution": {
+      "min": 384,
+      "max": 512,
+      "step": 128
+    }
   }
 }

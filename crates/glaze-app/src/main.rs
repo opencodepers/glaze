@@ -27,7 +27,9 @@ fn usage() -> String {
   --threads <N>        CPU threads for parallel evaluation inside one job (default: GLAZE_THREADS or CPU count)
   --queue-summary      Scroll the Queue panel to the Summary section
   --design-prompt <TEXT>  Prefill the Design panel prompt
-  --design-state <STATE>  Design panel state for screenshots/smoke: empty, loading, error, done, fallback, inserted or replaced
+  --design-state <STATE>  Design panel state for screenshots/smoke: empty, loading, error, done, fallback, inserted, replaced, blend, blend-empty, blend-loading, blend-error, blend-fallback, save-recipe, variations-empty, variations-working, variations-error, variations-done, variations-saved
+  --export-state <STATE>  Export dialog state for screenshots/smoke: presets, preset-apply, preset-save, preset-error, preset-saved, preset-deleted
+  --seam-state <STATE>    Seam status row state for screenshots/smoke: pass, fail, details, fail-details (details opens the per-map popover)
   --screenshot <PNG>   Save a real window screenshot to PNG and exit
   --size <WxH>         Window size in pixels (default 1280x800)
   --frames <N>         Close automatically after N frames (automation/smoke tests)
@@ -124,6 +126,8 @@ fn parse_args(args: &[String]) -> Result<Option<AppOptions>, String> {
             "--queue-summary" => options.queue_summary = true,
             "--design-prompt" => options.design_prompt = Some(next("--design-prompt")?),
             "--design-state" => options.design_state = Some(next("--design-state")?),
+            "--export-state" => options.export_state = Some(next("--export-state")?),
+            "--seam-state" => options.seam_state = Some(next("--seam-state")?),
             "--screenshot" => options.screenshot = Some(PathBuf::from(next("--screenshot")?)),
             "--size" => {
                 let (w, h) = parse_size(&next("--size")?)?;

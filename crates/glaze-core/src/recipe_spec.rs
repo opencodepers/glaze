@@ -153,6 +153,39 @@ pub struct TemplateGraph {
     pub layers: Vec<TemplateLayer>,
 }
 
+/// One perturbable numeric parameter range in a recipe `variations` block.
+/// At least one of `min`, `max` or `step` must be set. When only `step` is set,
+/// the range spans one step below and above the recipe base value.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct VariationRange {
+    /// Lower bound (inclusive). Defaults to the base value, or base - step.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min: Option<f32>,
+    /// Upper bound (inclusive). Defaults to the base value, or base + step.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<f32>,
+    /// Optional quantisation step; sampled values snap to the base value plus a
+    /// whole number of steps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<f32>,
+}
+
+/// Optional `variations` block on a recipe spec. Only listed parameters are
+/// perturbed by recipe variations; every other parameter stays at its base value.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct RecipeVariations {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_scale: Option<VariationRange>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale: Option<VariationRange>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wear: Option<VariationRange>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolution: Option<VariationRange>,
+}
+
 /// A complete `glaze-recipe` v1 specification.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -184,6 +217,9 @@ pub struct RecipeSpec {
     pub keywords: KeywordSlots,
     /// Template graph of built-in nodes.
     pub template: TemplateGraph,
+    /// Optional perturbable parameter ranges for recipe variations (v3.5.0).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub variations: Option<RecipeVariations>,
 }
 
 /// A recipe spec that failed to load or validate.
@@ -399,6 +435,13 @@ pub fn validate_recipe(spec: &RecipeSpec) -> Result<()> {
             )));
         }
     }
+    if let Some(variations) = &spec.variations {
+        let base = spec.params.clone().unwrap_or_else(|| RecipeParams {
+            base_scale: spec.base_scale,
+            ..RecipeParams::default()
+        });
+        validate_variations(variations, &base)?;
+    }
     validate_template(spec)?;
     // Build a sample project: this checks node parameters, port types, inputs,
     // cycles and the terminal material with the real project validator.
@@ -414,6 +457,77 @@ pub fn validate_recipe(spec: &RecipeSpec) -> Result<()> {
         "validation sample",
     )
     .map(|_| ())
+}
+
+fn validate_variation_range(
+    name: &str,
+    range: &VariationRange,
+    base: f32,
+    lo: f32,
+    hi: f32,
+) -> Result<()> {
+    if range.min.is_none() && range.max.is_none() && range.step.is_none() {
+        return Err(GlazeError::validation(format!(
+            "variations.{name} must set min, max or step"
+        )));
+    }
+    if let Some(step) = range.step {
+        if !step.is_finite() || step <= 0.0 {
+            return Err(GlazeError::validation(format!(
+                "variations.{name}.step must be a finite number > 0, got {step}"
+            )));
+        }
+    }
+    let (min, max) = effective_range(range, base);
+    if !min.is_finite() || !max.is_finite() {
+        return Err(GlazeError::validation(format!(
+            "variations.{name} bounds must be finite"
+        )));
+    }
+    if min > max {
+        return Err(GlazeError::validation(format!(
+            "variations.{name}.min {min} must not exceed max {max}"
+        )));
+    }
+    if min < lo || max > hi {
+        return Err(GlazeError::validation(format!(
+            "variations.{name} range {min}..={max} is outside the allowed range {lo}..={hi}"
+        )));
+    }
+    if max <= min {
+        return Err(GlazeError::validation(format!(
+            "variations.{name} range must allow at least two values (min < max or a positive step)"
+        )));
+    }
+    Ok(())
+}
+
+fn effective_range(range: &VariationRange, base: f32) -> (f32, f32) {
+    match (range.min, range.max, range.step) {
+        (Some(min), Some(max), _) => (min, max),
+        (Some(min), None, Some(_)) => (min, base),
+        (None, Some(max), Some(_)) => (base, max),
+        (Some(min), None, None) => (min, base),
+        (None, Some(max), None) => (base, max),
+        (None, None, Some(step)) => (base - step, base + step),
+        (None, None, None) => (base, base),
+    }
+}
+
+fn validate_variations(variations: &RecipeVariations, base: &RecipeParams) -> Result<()> {
+    if let Some(range) = &variations.base_scale {
+        validate_variation_range("base_scale", range, base.base_scale, 0.5, 32.0)?;
+    }
+    if let Some(range) = &variations.scale {
+        validate_variation_range("scale", range, base.scale, 0.25, 4.0)?;
+    }
+    if let Some(range) = &variations.wear {
+        validate_variation_range("wear", range, base.wear, 0.02, 2.0)?;
+    }
+    if let Some(range) = &variations.resolution {
+        validate_variation_range("resolution", range, base.resolution as f32, 64.0, 4096.0)?;
+    }
+    Ok(())
 }
 
 fn validate_template(spec: &RecipeSpec) -> Result<()> {
@@ -1113,6 +1227,7 @@ pub fn project_to_recipe_spec(project: &Project, input: &SaveRecipeInput) -> Res
             connections,
             layers,
         },
+        variations: None,
     };
     validate_recipe(&spec)?;
     Ok(spec)
@@ -1150,6 +1265,448 @@ pub fn build_recipe_round_trip(spec: &RecipeSpec) -> Result<Project> {
         resolution: p.resolution,
     };
     build_spec_project(spec, &spec.name, &ctx, &spec.description)
+}
+
+/// The deterministic seed for variation `index` (0-based) from the base seed.
+/// Variation 0 uses the base seed; each later variation adds a fixed odd stride.
+/// Seeds stay in `0..=1_000_000`, the range accepted by every built-in noise node.
+pub fn variation_seed(seed: u64, index: usize) -> u64 {
+    const SEED_RANGE: u64 = 1_000_001;
+    if index == 0 {
+        return seed % SEED_RANGE;
+    }
+    (seed % SEED_RANGE).wrapping_add((index as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)) % SEED_RANGE
+}
+
+fn variation_unit(seed: u64, index: usize, name: &str) -> f64 {
+    // FNV-1a over the parameter name, mixed with the variation seed and index.
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in name.as_bytes() {
+        h ^= *b as u64;
+        h = h.wrapping_mul(0x0000_0100_0000_01B3);
+    }
+    h ^= seed;
+    h = h.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    h ^= index as u64;
+    h ^= h >> 30;
+    h = h.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    h ^= h >> 27;
+    h = h.wrapping_mul(0x94D0_49BB_1331_11EB);
+    h ^= h >> 31;
+    // 53 bits of mantissa -> [0, 1).
+    (h >> 11) as f64 / ((1u64 << 53) as f64)
+}
+
+fn sample_variation_range(
+    name: &str,
+    range: &VariationRange,
+    base: f32,
+    seed: u64,
+    index: usize,
+) -> f32 {
+    let (min, max) = effective_range(range, base);
+    let unit = variation_unit(seed, index, name);
+    let raw = min as f64 + unit * (max - min) as f64;
+    let value = if let Some(step) = range.step {
+        let step = step as f64;
+        let snapped = base as f64 + ((raw - base as f64) / step).round() * step;
+        snapped.clamp(min as f64, max as f64)
+    } else {
+        raw
+    };
+    (value as f32).clamp(min, max)
+}
+
+/// One changed parameter in a recipe variation.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RecipeVariationChange {
+    pub name: String,
+    pub from: Json,
+    pub to: Json,
+}
+
+/// One hashed file in a variation output folder.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecipeVariationFile {
+    pub file: String,
+    pub sha256: String,
+}
+
+/// One variation report entry (also stored in each output folder as `variation.json`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RecipeVariationOutput {
+    pub variation: usize,
+    pub seed: u64,
+    pub changed_parameters: Vec<RecipeVariationChange>,
+    pub output: String,
+    pub project: String,
+    pub sha256: String,
+    pub files: Vec<RecipeVariationFile>,
+    pub render: bool,
+    pub resolution: u32,
+    #[serde(default)]
+    pub resumed: bool,
+}
+
+/// Complete report for a recipe variation run.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RecipeVariationsReport {
+    pub recipe: String,
+    pub name: String,
+    pub count: usize,
+    pub seed: u64,
+    pub out: String,
+    pub render: bool,
+    pub entries: Vec<RecipeVariationOutput>,
+    pub generated_count: usize,
+    pub resumed_count: usize,
+    pub total_wall_seconds: f64,
+}
+
+/// Build the parameters for variation `index` (0-based) of a recipe. Only the
+/// declared `variations` parameters change; the variation seed is always set.
+pub fn variation_params(
+    spec: &RecipeSpec,
+    seed: u64,
+    index: usize,
+) -> (RecipeParams, Vec<RecipeVariationChange>) {
+    let base = spec.params.clone().unwrap_or_else(|| RecipeParams {
+        base_scale: spec.base_scale,
+        ..RecipeParams::default()
+    });
+    let var_seed = variation_seed(seed, index);
+    let mut out = base.clone();
+    let mut changes: Vec<RecipeVariationChange> = Vec::new();
+    if var_seed != base.seed {
+        changes.push(RecipeVariationChange {
+            name: "seed".to_string(),
+            from: json!(base.seed),
+            to: json!(var_seed),
+        });
+    }
+    out.seed = var_seed;
+    if let Some(v) = &spec.variations {
+        if let Some(range) = &v.base_scale {
+            let value = sample_variation_range("base_scale", range, base.base_scale, seed, index);
+            if (value - base.base_scale).abs() > 1e-6 {
+                changes.push(RecipeVariationChange {
+                    name: "base_scale".to_string(),
+                    from: json!(base.base_scale),
+                    to: json!(value),
+                });
+            }
+            out.base_scale = value;
+        }
+        if let Some(range) = &v.scale {
+            let value = sample_variation_range("scale", range, base.scale, seed, index);
+            if (value - base.scale).abs() > 1e-6 {
+                changes.push(RecipeVariationChange {
+                    name: "scale".to_string(),
+                    from: json!(base.scale),
+                    to: json!(value),
+                });
+            }
+            out.scale = value;
+        }
+        if let Some(range) = &v.wear {
+            let value = sample_variation_range("wear", range, base.wear, seed, index);
+            if (value - base.wear).abs() > 1e-6 {
+                changes.push(RecipeVariationChange {
+                    name: "wear".to_string(),
+                    from: json!(base.wear),
+                    to: json!(value),
+                });
+            }
+            out.wear = value;
+        }
+        if let Some(range) = &v.resolution {
+            let base_res = base.resolution as f32;
+            let value = sample_variation_range("resolution", range, base_res, seed, index);
+            let value = (value.round() as i64).clamp(64, 4096) as u32;
+            if value != base.resolution {
+                changes.push(RecipeVariationChange {
+                    name: "resolution".to_string(),
+                    from: json!(base.resolution),
+                    to: json!(value),
+                });
+            }
+            out.resolution = value;
+        }
+    }
+    (out, changes)
+}
+
+/// Build the project for variation `index` (0-based): project name, seed,
+/// resolution and bindings come from the variation parameters.
+pub fn build_recipe_variation(
+    spec: &RecipeSpec,
+    seed: u64,
+    index: usize,
+) -> Result<(Project, RecipeVariationOutput)> {
+    validate_recipe(spec)?;
+    let (params, changes) = variation_params(spec, seed, index);
+    let name = format!("{} - Variation {:02}", spec.name, index + 1);
+    let description = format!(
+        "{}\nRecipe variation {} of {}: seed {}, changed parameters: {}.",
+        if spec.description.trim().is_empty() {
+            spec.summary.as_str()
+        } else {
+            spec.description.as_str()
+        },
+        index + 1,
+        spec.id,
+        params.seed,
+        if changes.is_empty() {
+            "none".to_string()
+        } else {
+            changes
+                .iter()
+                .map(|c| c.name.clone())
+                .collect::<Vec<_>>()
+                .join(", ")
+        }
+    );
+    let ctx = BindingContext {
+        seed: params.seed,
+        scale: params.base_scale * params.scale,
+        wear: params.wear,
+        resolution: params.resolution,
+    };
+    let mut project = build_spec_project(spec, &name, &ctx, &description)?;
+    project.seed = params.seed;
+    project.resolution = params.resolution;
+    Ok((
+        project,
+        RecipeVariationOutput {
+            variation: index + 1,
+            seed: params.seed,
+            changed_parameters: changes,
+            output: String::new(),
+            project: String::new(),
+            sha256: String::new(),
+            files: Vec::new(),
+            render: false,
+            resolution: params.resolution,
+            resumed: false,
+        },
+    ))
+}
+
+fn variation_combined_hash(files: &[RecipeVariationFile]) -> String {
+    let mut h = crate::image_cache::Sha256::new();
+    for f in files {
+        h.update(f.file.as_bytes());
+        h.update(b"\0");
+        h.update(f.sha256.as_bytes());
+        h.update(b"\n");
+    }
+    h.finalize_hex()
+}
+
+/// Load a recipe from a JSON file, or from the built-in template list when the
+/// argument is a bare built-in recipe id, or from installed user recipes.
+pub fn load_recipe_source(path_or_id: &str, recipes_dir: &Path) -> Result<RecipeSpec> {
+    let path = Path::new(path_or_id);
+    if path.is_file() {
+        return validate_recipe_file(path);
+    }
+    if let Ok(spec) = crate::design::builtin_recipe_spec(path_or_id) {
+        return Ok(spec);
+    }
+    let catalog = load_recipe_catalog(recipes_dir);
+    if let Some(spec) = catalog.recipes.into_iter().find(|r| r.id == path_or_id) {
+        return Ok(spec);
+    }
+    Err(GlazeError::not_found(format!(
+        "recipe '{}' is neither a readable JSON file nor a built-in or installed recipe id",
+        path_or_id
+    )))
+}
+
+fn variation_slug(name: &str) -> String {
+    let mut out = String::new();
+    let mut last_dash = false;
+    for c in name.trim().to_ascii_lowercase().chars() {
+        if c.is_ascii_alphanumeric() {
+            out.push(c);
+            last_dash = false;
+        } else if !last_dash && !out.is_empty() {
+            out.push('-');
+            last_dash = true;
+        }
+    }
+    let out = out.trim_matches('-').to_string();
+    if out.is_empty() {
+        "variation".to_string()
+    } else {
+        out
+    }
+}
+
+/// Run N deterministic recipe variations and write one folder per variation:
+/// `variation-NN/<slug>.glaze`, optional render maps and `variation.json`.
+/// With `resume`, a variation whose folder exists and whose recorded file hashes
+/// all still match is skipped without re-rendering. A top-level `variations.json`
+/// report is written too.
+pub fn run_recipe_variations(
+    spec: &RecipeSpec,
+    count: usize,
+    seed: u64,
+    out_dir: &Path,
+    render: bool,
+    resume: bool,
+) -> Result<RecipeVariationsReport> {
+    validate_recipe(spec)?;
+    if count == 0 || count > 64 {
+        return Err(GlazeError::usage("variation count must be between 1 and 64"));
+    }
+    std::fs::create_dir_all(out_dir).map_err(|e| {
+        GlazeError::io(format!(
+            "cannot create output folder '{}': {e}",
+            out_dir.display()
+        ))
+    })?;
+    let started = std::time::Instant::now();
+    let mut entries: Vec<RecipeVariationOutput> = Vec::with_capacity(count);
+    let mut generated = 0usize;
+    let mut resumed = 0usize;
+    for index in 0..count {
+        let folder = out_dir.join(format!("variation-{:02}", index + 1));
+        let report_path = folder.join("variation.json");
+        let (project, mut entry) = build_recipe_variation(spec, seed, index)?;
+        entry.render = render;
+        entry.output = folder.display().to_string();
+        let slug = variation_slug(&project.name);
+        let project_path = folder.join(format!("{slug}.glaze"));
+        entry.project = project_path.display().to_string();
+        if resume {
+            if let Ok(previous) = std::fs::read_to_string(&report_path) {
+                if let Ok(prev) = serde_json::from_str::<RecipeVariationOutput>(&previous) {
+                    if prev.variation == entry.variation
+                        && prev.seed == entry.seed
+                        && prev.render == render
+                        && prev.resolution == entry.resolution
+                        && !prev.files.is_empty()
+                    {
+                        let mut ok = true;
+                        for f in &prev.files {
+                            let p = folder.join(&f.file);
+                            match crate::image_cache::sha256_file_hex(&p) {
+                                Ok(h) if h == f.sha256 => {}
+                                _ => {
+                                    ok = false;
+                                    break;
+                                }
+                            }
+                        }
+                        if ok && variation_combined_hash(&prev.files) == prev.sha256 {
+                            entry.files = prev.files;
+                            entry.sha256 = prev.sha256;
+                            entry.changed_parameters = prev.changed_parameters;
+                            entry.resumed = true;
+                            entries.push(entry);
+                            resumed += 1;
+                            continue;
+                        }
+                    }
+                }
+            }
+        }
+        if folder.exists() {
+            let _ = std::fs::remove_dir_all(&folder);
+        }
+        std::fs::create_dir_all(&folder).map_err(|e| {
+            GlazeError::io(format!("cannot create '{}': {e}", folder.display()))
+        })?;
+        crate::graph::save_project(&project_path, &project)?;
+        let mut files = vec![RecipeVariationFile {
+            file: project_path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("variation.glaze")
+                .to_string(),
+            sha256: crate::image_cache::sha256_file_hex(&project_path)?,
+        }];
+        if render {
+            let ev = crate::eval::evaluate_auto(&project, Some(entry.resolution as usize))?;
+            let selected: Vec<&str> = crate::eval::MAP_KEYS.to_vec();
+            let manifest = crate::export::export_map_set_selected(
+                &ev.material,
+                &project.name,
+                project.seed,
+                &folder,
+                8,
+                crate::export::NormalConvention::OpenGl,
+                &selected,
+                true,
+            )?;
+            for m in &manifest.files {
+                let p = folder.join(&m.file);
+                files.push(RecipeVariationFile {
+                    file: m.file.clone(),
+                    sha256: crate::image_cache::sha256_file_hex(&p)?,
+                });
+            }
+            let tiled = folder.join(&manifest.preview_tiled);
+            if tiled.is_file() {
+                files.push(RecipeVariationFile {
+                    file: manifest.preview_tiled.clone(),
+                    sha256: crate::image_cache::sha256_file_hex(&tiled)?,
+                });
+            }
+            files.push(RecipeVariationFile {
+                file: "manifest.json".to_string(),
+                sha256: crate::image_cache::sha256_file_hex(&folder.join("manifest.json"))?,
+            });
+        }
+        files.sort_by(|a, b| a.file.cmp(&b.file));
+        entry.files = files;
+        entry.sha256 = variation_combined_hash(&entry.files);
+        entry.resumed = false;
+        // variation.json stores paths relative to the output root so that reruns
+        // with the same seed and count are byte-identical even in another folder.
+        let mut stored_entry = entry.clone();
+        stored_entry.output = format!("variation-{:02}", index + 1);
+        stored_entry.project = format!(
+            "variation-{:02}/{}",
+            index + 1,
+            project_path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("variation.glaze")
+        );
+        let text = serde_json::to_string_pretty(&stored_entry)
+            .map_err(|e| GlazeError::validation(format!("cannot serialize variation: {e}")))?;
+        std::fs::write(&report_path, format!("{text}\n")).map_err(|e| {
+            GlazeError::io(format!(
+                "cannot write variation report '{}': {e}",
+                report_path.display()
+            ))
+        })?;
+        entries.push(entry);
+        generated += 1;
+    }
+    let report = RecipeVariationsReport {
+        recipe: spec.id.clone(),
+        name: spec.name.clone(),
+        count,
+        seed,
+        out: out_dir.display().to_string(),
+        render,
+        entries,
+        generated_count: generated,
+        resumed_count: resumed,
+        total_wall_seconds: (started.elapsed().as_secs_f64() * 1000.0).round() / 1000.0,
+    };
+    let text = serde_json::to_string_pretty(&report)
+        .map_err(|e| GlazeError::validation(format!("cannot serialize variations report: {e}")))?;
+    std::fs::write(out_dir.join("variations.json"), format!("{text}\n")).map_err(|e| {
+        GlazeError::io(format!(
+            "cannot write variations report '{}': {e}",
+            out_dir.join("variations.json").display()
+        ))
+    })?;
+    Ok(report)
 }
 
 /// Format identifier in every recipe pack manifest.

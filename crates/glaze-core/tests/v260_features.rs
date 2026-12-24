@@ -385,7 +385,8 @@ fn migrate_rewrites_absolute_image_paths_losslessly() {
     let old_text = project_to_json(&project).unwrap();
     let old_json: serde_json::Value = serde_json::from_str(&old_text).unwrap();
     assert_eq!(old_json["nodes"][0]["params"]["path"].as_str(), Some(abs.as_str()));
-    assert_eq!(old_json["version"], 5);
+    assert_eq!(old_json["version"], 6);
+    let old_text = old_text.replacen("\"version\": 6", "\"version\": 5", 1);
     // Migration in memory keeps the project valid and unchanged in output.
     let (migrated, from) = migrate_project_str(&old_text).unwrap();
     assert_eq!(from, 5);

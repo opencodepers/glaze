@@ -258,7 +258,7 @@ fn export_includes_packed_map_and_image_project_evaluates() {
     assert!(ok, "info failed: {stderr}");
     let info: Value = serde_json::from_str(&stdout).unwrap();
     assert!(info["node_count"].as_u64().unwrap() >= 6, "{info}");
-    assert_eq!(info["version"], 5);
+    assert_eq!(info["version"], 6);
     assert_eq!(info["valid"], true);
     let (ok, stdout, stderr) = run(&[
         "eval",
@@ -274,6 +274,6 @@ fn export_includes_packed_map_and_image_project_evaluates() {
     assert_eq!(v["device"]["used"], "cpu");
     let (ok, stdout, _) = run(&["mcp-docs"]);
     assert!(ok);
-    assert_eq!(stdout.matches("### `glaze_").count(), 92);
+    assert_eq!(stdout.matches("### `glaze_").count(), 98);
     let _ = std::fs::remove_dir_all(&dir);
 }

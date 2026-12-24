@@ -221,6 +221,10 @@ pub struct AppOptions {
     pub design_prompt: Option<String>,
     /// Design panel state for screenshots/smoke: empty, loading, error, done, fallback, inserted or replaced (`--design-state`).
     pub design_state: Option<String>,
+    /// Export dialog state for screenshots/smoke: presets, preset-apply, preset-save, preset-error, preset-saved or preset-deleted (`--export-state`).
+    pub export_state: Option<String>,
+    /// Seam status bar state for screenshots/smoke: pass, fail, details or fail-details (`--seam-state`).
+    pub seam_state: Option<String>,
 }
 
 impl Default for AppOptions {
@@ -250,6 +254,8 @@ impl Default for AppOptions {
             queue_summary: false,
             design_prompt: None,
             design_state: None,
+            export_state: None,
+            seam_state: None,
         }
     }
 }
@@ -350,6 +356,25 @@ impl DesignQueueState {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DesignVariationState {
+    Empty,
+    Working,
+    Done,
+    Error,
+}
+
+impl DesignVariationState {
+    fn as_str(self) -> &'static str {
+        match self {
+            DesignVariationState::Empty => "empty",
+            DesignVariationState::Working => "working",
+            DesignVariationState::Done => "done",
+            DesignVariationState::Error => "error",
+        }
+    }
+}
+
 struct DesignQueueRow {
     prompt: String,
     state: DesignQueueState,
@@ -419,6 +444,21 @@ struct DesignPanelState {
     auto_save_recipe: bool,
     save_recipe_done: bool,
     blend_edit_error: Option<String>,
+    // Recipe variations (v3.5.0).
+    variation_count: usize,
+    variation_seed_text: String,
+    variation_state: DesignVariationState,
+    variation_rx: Option<Receiver<std::result::Result<(glaze_core::RecipeVariationsReport, Vec<Image>), String>>>,
+    variation_thumbs: Vec<Option<egui::TextureHandle>>,
+    variation_error: Option<String>,
+    variation_note: Option<String>,
+    variation_selected: usize,
+    variation_report: Option<glaze_core::RecipeVariationsReport>,
+    variation_saved: bool,
+    variation_save_note: Option<String>,
+    variation_save_error: Option<String>,
+    variation_auto_save: bool,
+    variation_source_id: String,
 }
 
 impl DesignPanelState {
@@ -468,6 +508,20 @@ impl DesignPanelState {
             auto_save_recipe: false,
             save_recipe_done: false,
             blend_edit_error: None,
+            variation_count: 4,
+            variation_seed_text: "1".to_string(),
+            variation_state: DesignVariationState::Empty,
+            variation_rx: None,
+            variation_thumbs: Vec::new(),
+            variation_error: None,
+            variation_note: None,
+            variation_selected: 0,
+            variation_report: None,
+            variation_saved: false,
+            variation_save_note: None,
+            variation_save_error: None,
+            variation_auto_save: false,
+            variation_source_id: String::new(),
         }
     }
 }
@@ -554,6 +608,8 @@ struct PreviewState {
     refine_threads: usize,
     refined_tiled: Option<egui::TextureHandle>,
     last_edit: Option<std::time::Instant>,
+    /// Seam proof for the current preview maps (v3.5.0).
+    seam: Option<glaze_core::SeamReport>,
 }
 
 impl PreviewState {
@@ -1137,6 +1193,8 @@ struct GlazeApp {
     preview_convention: NormalConvention,
     export_dialog: ExportDialog,
     show_export: bool,
+    /// Seam proof details popover open state (v3.5.0).
+    show_seam_popover: bool,
     options: AppOptions,
     report: Arc<Mutex<RunStatus>>,
     frame: u32,
@@ -1421,6 +1479,11 @@ impl GlazeApp {
             preview_convention: NormalConvention::OpenGl,
             export_dialog: ExportDialog::default(),
             show_export: false,
+            show_seam_popover: options
+                .seam_state
+                .as_deref()
+                .map(|s| s.contains("details") || s == "popover")
+                .unwrap_or(false),
             options,
             report,
             frame: 0,
@@ -1605,6 +1668,9 @@ impl GlazeApp {
                 }
                 self.export_dialog.open_for(self.editor.project());
                 self.export_dialog.settings.eval_device = self.settings.eval_device;
+                if let Some(state) = self.options.export_state.clone() {
+                    self.apply_export_automation(&state);
+                }
                 self.show_export = true;
                 self.status = "Export panel open: choose target, format, colour space, maps, destination and previews".to_string();
             }
@@ -2101,6 +2167,69 @@ impl GlazeApp {
                         self.design.save_recipe_keywords =
                             "heritageplate, layered iron".to_string();
                         self.start_design(ctx);
+                    }
+                    "variations-empty" => {
+                        self.design.tab = DesignTab::Recipes;
+                        self.design.recipe_loaded = false;
+                        self.refresh_design_recipes();
+                        self.design.variation_state = DesignVariationState::Empty;
+                        self.design.variation_error = None;
+                        self.design.variation_note = None;
+                        self.design.variation_report = None;
+                        self.design.variation_thumbs.clear();
+                        self.design.variation_saved = false;
+                        self.design.variation_save_note = None;
+                        self.design.variation_save_error = None;
+                        self.status = "Design: recipe variations empty state".to_string();
+                    }
+                    "variations-working" => {
+                        self.design.tab = DesignTab::Recipes;
+                        self.design.recipe_loaded = false;
+                        self.refresh_design_recipes();
+                        self.design.variation_state = DesignVariationState::Working;
+                        self.design.variation_count = 4;
+                        self.design.variation_seed_text = "1".to_string();
+                        self.design.variation_error = None;
+                        self.design.variation_note = None;
+                        self.design.variation_report = None;
+                        self.design.variation_thumbs = vec![None; 4];
+                        self.design.variation_saved = false;
+                        self.design.variation_auto_save = false;
+                        self.status = "Recipe variations: generating 4 variations and rendering 512 px previews...".to_string();
+                    }
+                    "variations-error" => {
+                        self.design.tab = DesignTab::Recipes;
+                        self.design.recipe_loaded = false;
+                        self.refresh_design_recipes();
+                        self.design.variation_state = DesignVariationState::Error;
+                        self.design.variation_count = 4;
+                        self.design.variation_seed_text = "-3".to_string();
+                        self.design.variation_report = None;
+                        self.design.variation_thumbs.clear();
+                        self.design.variation_saved = false;
+                        self.design.variation_error = Some("Seed must be a whole number between 0 and 18446744073709551615.".to_string());
+                        self.design.variation_note = None;
+                        self.status = "Recipe variations failed: invalid seed".to_string();
+                    }
+                    "variations-done" | "variations-saved" => {
+                        self.design.tab = DesignTab::Recipes;
+                        self.design.recipe_loaded = false;
+                        self.refresh_design_recipes();
+                        self.design.recipe_search.clear();
+                        if let Some(pos) = self
+                            .design
+                            .recipe_rows
+                            .iter()
+                            .position(|r| r.id == "brick")
+                            .or_else(|| self.design.recipe_rows.iter().position(|r| r.id.contains("brick")))
+                        {
+                            self.design.recipe_selected = pos;
+                        }
+                        self.design.variation_count = 4;
+                        self.design.variation_seed_text = "1".to_string();
+                        self.design.variation_auto_save = state == "variations-saved";
+                        self.design.variation_saved = false;
+                        self.start_recipe_variations(ctx);
                     }
                     _ => {
                         if self.design.prompt.trim().is_empty() {
@@ -2894,6 +3023,25 @@ impl GlazeApp {
                 backend,
                 eval_ms: _,
             }) => {
+                let seam_threshold = if self
+                    .options
+                    .seam_state
+                    .as_deref()
+                    .map(|s| s.starts_with("fail"))
+                    .unwrap_or(false)
+                {
+                    0.0001
+                } else {
+                    glaze_core::SEAM_DIFF_THRESHOLD
+                };
+                let seam_images: Vec<(&str, &Image)> =
+                    maps.iter().map(|(k, v)| (k.as_str(), v)).collect();
+                self.preview.seam = Some(glaze_core::seam_check_images(
+                    &self.editor.project().name,
+                    size,
+                    &seam_images,
+                    seam_threshold,
+                ));
                 let map_key = MAP_KEYS[self.preview_map];
                 let pick = |name: &str| -> Image {
                     maps.iter()
@@ -10783,6 +10931,7 @@ impl GlazeApp {
     fn poll_design_worker(&mut self, ctx: &egui::Context) {
         self.poll_design_compare(ctx);
         self.poll_design_queue(ctx);
+        self.poll_recipe_variations(ctx);
         if self.design.hold_loading {
             return;
         }
@@ -11043,6 +11192,225 @@ impl GlazeApp {
             }
         }
         ctx.request_repaint();
+    }
+
+    /// Run N deterministic recipe variations in a background thread and render up
+    /// to four 512 px lit previews for the compare grid (v3.5.0).
+    fn start_recipe_variations(&mut self, ctx: &egui::Context) {
+        if self.design.variation_state == DesignVariationState::Working {
+            return;
+        }
+        let Some(row) = self.design.recipe_rows.get(self.design.recipe_selected) else {
+            self.design.variation_state = DesignVariationState::Error;
+            self.design.variation_error =
+                Some("No recipe is selected. Choose a recipe from the list above.".to_string());
+            self.design.variation_thumbs.clear();
+            return;
+        };
+        let recipe_id = row.id.clone();
+        let count = self.design.variation_count.clamp(1, 8);
+        let seed = match self.design.variation_seed_text.trim().parse::<u64>() {
+            Ok(v) => v,
+            Err(_) => {
+                self.design.variation_state = DesignVariationState::Error;
+                self.design.variation_error =
+                    Some("Seed must be a whole number between 0 and 18446744073709551615.".to_string());
+                self.design.variation_thumbs.clear();
+                return;
+            }
+        };
+        let spec = match glaze_core::recipe_spec::load_recipe_source(
+            &recipe_id,
+            &glaze_core::recipe_spec::recipes_dir(),
+        ) {
+            Ok(s) => s,
+            Err(e) => {
+                self.design.variation_state = DesignVariationState::Error;
+                self.design.variation_error = Some(e.one_line());
+                self.design.variation_thumbs.clear();
+                return;
+            }
+        };
+        let root = std::env::var_os("GLAZE_RECIPE_VARIATIONS_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| std::env::temp_dir().join("glaze-recipe-variations"));
+        let out_dir = root.join(format!("{}-{}", recipe_id, seed));
+        let convention = self.preview_convention;
+        let shown = count.min(4);
+        self.design.variation_source_id = recipe_id.clone();
+        self.design.variation_state = DesignVariationState::Working;
+        self.design.variation_error = None;
+        self.design.variation_note = None;
+        self.design.variation_report = None;
+        self.design.variation_thumbs = vec![None; shown];
+        self.design.variation_selected = 0;
+        self.design.variation_saved = false;
+        self.design.variation_save_note = None;
+        self.design.variation_save_error = None;
+        self.status = format!(
+            "Recipe variations: generating {count} variation(s) of \"{}\" with seed {seed}...",
+            spec.name
+        );
+        let (tx, rx) = mpsc::channel();
+        let repaint = ctx.clone();
+        std::thread::spawn(move || {
+            let out = (|| -> std::result::Result<(glaze_core::RecipeVariationsReport, Vec<Image>), String> {
+                let report = glaze_core::recipe_spec::run_recipe_variations(
+                    &spec, count, seed, &out_dir, false, false,
+                )
+                .map_err(|e| e.one_line())?;
+                let mut previews = Vec::new();
+                for index in 0..shown {
+                    let (project, _) =
+                        glaze_core::recipe_spec::build_recipe_variation(&spec, seed, index)
+                            .map_err(|e| e.one_line())?;
+                    let ev = evaluate_auto(&project, Some(512)).map_err(|e| e.one_line())?;
+                    let preview = glaze_render::render_lit_preview(&ev.material, convention, 512, 512)
+                        .map_err(|e| e.one_line())?;
+                    previews.push(preview.image);
+                }
+                Ok((report, previews))
+            })();
+            let _ = tx.send(out);
+            repaint.request_repaint();
+        });
+        self.design.variation_rx = Some(rx);
+    }
+
+    fn poll_recipe_variations(&mut self, ctx: &egui::Context) {
+        let msg = self.design.variation_rx.as_ref().and_then(|rx| match rx.try_recv() {
+            Ok(v) => Some(v),
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => {
+                Some(Err("variation worker stopped before returning a result".to_string()))
+            }
+        });
+        let Some(msg) = msg else {
+            return;
+        };
+        self.design.variation_rx = None;
+        match msg {
+            Ok((report, previews)) => {
+                let generation = report.seed;
+                self.design.variation_thumbs = previews
+                    .iter()
+                    .enumerate()
+                    .map(|(i, img)| {
+                        Some(Self::preview_texture_from_image(
+                            ctx,
+                            &format!("recipe-variation-{generation}-{i}"),
+                            img,
+                        ))
+                    })
+                    .collect();
+                let out_label = std::path::Path::new(&report.out)
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or(&report.out)
+                    .to_string();
+                self.design.variation_note = Some(format!(
+                    "{} variation(s), seed {}, generated {} and resumed {} in {:.3} s. Output: …/{}",
+                    report.count,
+                    report.seed,
+                    report.generated_count,
+                    report.resumed_count,
+                    report.total_wall_seconds,
+                    out_label
+                ));
+                self.design.variation_state = DesignVariationState::Done;
+                self.design.variation_error = None;
+                self.design.variation_report = Some(report);
+                self.design.variation_saved = false;
+                let note = self.design.variation_note.clone().unwrap_or_default();
+                self.status = format!("Recipe variations ready: {note}");
+                if self.design.variation_auto_save && !self.design.variation_saved {
+                    self.design.variation_auto_save = false;
+                    self.save_recipe_variation();
+                }
+            }
+            Err(e) => {
+                self.design.variation_state = DesignVariationState::Error;
+                self.design.variation_error = Some(e.clone());
+                self.design.variation_thumbs.clear();
+                self.design.variation_report = None;
+                self.status = format!("Recipe variations failed: {e}");
+            }
+        }
+        ctx.request_repaint();
+    }
+
+    /// Save the selected generated variation to the material library (v3.5.0).
+    fn save_recipe_variation(&mut self) {
+        let Some(report) = self.design.variation_report.clone() else {
+            self.design.variation_save_error =
+                Some("Run recipe variations before saving one to the library.".to_string());
+            return;
+        };
+        let index = self.design.variation_selected;
+        if index >= report.entries.len() {
+            self.design.variation_save_error = Some("No variation is selected.".to_string());
+            return;
+        }
+        let recipes_dir = glaze_core::recipe_spec::recipes_dir();
+        let source_id = if !self.design.variation_source_id.is_empty() {
+            self.design.variation_source_id.clone()
+        } else if glaze_core::recipe_spec::load_recipe_source(&report.recipe, &recipes_dir).is_ok() {
+            report.recipe.clone()
+        } else {
+            report.recipe.clone()
+        };
+        let spec = match glaze_core::recipe_spec::load_recipe_source(&source_id, &recipes_dir) {
+            Ok(s) => s,
+            Err(e) => {
+                self.design.variation_save_error = Some(e.one_line());
+                return;
+            }
+        };
+        let mut project = match glaze_core::recipe_spec::build_recipe_variation(
+            &spec, report.seed, index,
+        ) {
+            Ok((p, _)) => p,
+            Err(e) => {
+                self.design.variation_save_error = Some(e.one_line());
+                return;
+            }
+        };
+        project.name = format!("{} - Variation {:02}", spec.name, index + 1);
+        let stars = self.design.stars.min(5);
+        let library_dir = self.library.library_dir.clone();
+        self.design.variation_save_error = None;
+        self.design.variation_save_note = None;
+        match glaze_core::save_variant_to_library(&project, &library_dir, stars) {
+            Ok(saved) => {
+                self.design.variation_saved = true;
+                self.design.saved_entry_id = Some(saved.entry_id.clone());
+                let note = format!(
+                    "Saved variation {:02} to the library as {} ({} star{}).",
+                    index + 1,
+                    saved.entry_id,
+                    saved.stars,
+                    if saved.stars == 1 { "" } else { "s" }
+                );
+                self.design.variation_save_note = Some(note.clone());
+                self.status = note;
+                match glaze_core::library::scan_library(&library_dir, &library_dir) {
+                    Ok(index) => {
+                        self.library.entries = index.entries.clone();
+                        self.library.loading = false;
+                        self.library.worker_done = true;
+                        self.library.error = None;
+                    }
+                    Err(e) => {
+                        self.design.variation_save_error = Some(e.one_line());
+                    }
+                }
+            }
+            Err(e) => {
+                let msg = e.one_line();
+                self.design.variation_save_error = Some(msg.clone());
+                self.status = format!("Save variation to library failed: {msg}");
+            }
+        }
     }
 
     fn start_design_queue(&mut self, ctx: &egui::Context) {
@@ -15498,12 +15866,293 @@ impl GlazeApp {
     }
 
     // ---- UI: status bar --------------------------------------------------------
+    fn export_demo_presets() -> Vec<glaze_core::NamedExportPreset> {
+        use glaze_core::NamedExportPreset;
+        vec![
+            NamedExportPreset {
+                name: "Unity 2K PNG".to_string(),
+                target: "unity".to_string(),
+                format: "png8".to_string(),
+                bit_depth: 8,
+                size: 2048,
+                maps: MAP_KEYS.iter().map(|s| s.to_string()).collect(),
+                normal_convention: "opengl".to_string(),
+            },
+            NamedExportPreset {
+                name: "Unreal 4K 16-bit".to_string(),
+                target: "unreal".to_string(),
+                format: "png16".to_string(),
+                bit_depth: 16,
+                size: 4096,
+                maps: vec![
+                    "basecolor".to_string(),
+                    "normal".to_string(),
+                    "roughness".to_string(),
+                    "ao".to_string(),
+                    "orm".to_string(),
+                ],
+                normal_convention: "directx".to_string(),
+            },
+        ]
+    }
+
+    /// Seed the export dialog for screenshot and smoke automation states (v3.5.0).
+    fn apply_export_automation(&mut self, state: &str) {
+        use glaze_core::NamedExportPreset;
+        let normalized = state.to_ascii_lowercase();
+        let mut demo = Self::export_demo_presets();
+        let saved_extra = NamedExportPreset {
+            name: "Studio 2K PNG".to_string(),
+            target: "generic".to_string(),
+            format: "png8".to_string(),
+            bit_depth: 8,
+            size: 2048,
+            maps: vec![
+                "basecolor".to_string(),
+                "normal".to_string(),
+                "roughness".to_string(),
+            ],
+            normal_convention: "opengl".to_string(),
+        };
+        let mut message: Option<(bool, String)> = None;
+        let selected: Option<String>;
+        let mut show_name = false;
+        let mut name_input = String::new();
+        let mut name_error: Option<String> = None;
+        let mut apply_name: Option<String> = None;
+        match normalized.as_str() {
+            "presets" | "preset-list" => {
+                selected = Some(demo[0].name.clone());
+                apply_name = selected.clone();
+            }
+            "preset-apply" => {
+                selected = Some(demo[1].name.clone());
+                apply_name = selected.clone();
+            }
+            "preset-save" => {
+                selected = Some(demo[0].name.clone());
+                show_name = true;
+                name_input = "Studio 2K PNG".to_string();
+            }
+            "preset-error" => {
+                selected = Some(demo[0].name.clone());
+                show_name = true;
+                name_input = "Unity 2K PNG".to_string();
+                name_error = Some(
+                    "An export preset named \"Unity 2K PNG\" already exists. Choose a different name.".to_string(),
+                );
+            }
+            "preset-saved" => {
+                demo.push(saved_extra.clone());
+                selected = Some(saved_extra.name.clone());
+                apply_name = selected.clone();
+                message = Some((
+                    true,
+                    format!("Saved export preset \"{}\" in the project.", saved_extra.name),
+                ));
+            }
+            "preset-deleted" => {
+                let removed = demo.remove(0);
+                selected = Some(demo[0].name.clone());
+                apply_name = selected.clone();
+                message = Some((
+                    true,
+                    format!("Removed export preset \"{}\" from the project.", removed.name),
+                ));
+            }
+            _ => {
+                selected = Some(demo[0].name.clone());
+                apply_name = selected.clone();
+            }
+        }
+        let stored = demo.clone();
+        let _ = self.editor.mutate_project(|project| {
+            project.export_presets = stored.clone();
+            project.validate_strict()?;
+            Ok(())
+        });
+        if let Some(name) = apply_name {
+            if let Some(preset) = demo.iter().find(|p| p.name == name) {
+                crate::export::apply_preset_to_settings(&mut self.export_dialog.settings, preset);
+                if normalized == "preset-apply" {
+                    message = Some((
+                        true,
+                        format!(
+                            "Applied export preset \"{}\" · target {} · format {} ({} bit) · {} px · normal {}",
+                            name,
+                            preset.target,
+                            preset.format,
+                            preset.bit_depth,
+                            preset.size,
+                            preset.normal_convention
+                        ),
+                    ));
+                }
+            }
+        }
+        self.export_dialog.preset_selected = selected;
+        self.export_dialog.preset_show_name = show_name;
+        self.export_dialog.preset_name_input = name_input;
+        self.export_dialog.preset_name_error = name_error;
+        self.export_dialog.preset_message = message;
+        self.export_dialog.preset_pending_delete = None;
+        self.export_dialog.preset_pending_save = None;
+    }
+
+    fn seam_status_row(&mut self, ui: &mut Ui) {
+        let p = primer::pal(ui);
+        let Some(report) = self.preview.seam.clone() else {
+            ui.label(RichText::new("Seam: waiting for preview").small().color(p.fg_muted));
+            return;
+        };
+        let (fg, label, icon) = if report.passed {
+            (
+                p.fg_success,
+                format!("Seam: pass · mean {:.4}", report.overall.mean_abs_error),
+                "check-circle-16",
+            )
+        } else {
+            (
+                p.fg_attention,
+                format!("Seam: warning · mean {:.4}", report.overall.mean_abs_error),
+                "alert-16",
+            )
+        };
+        let button = egui::Button::image_and_text(
+            primer::icon_image(ui.ctx(), icon, 14.0, fg),
+            RichText::new(label).small().color(fg),
+        )
+        .frame(false);
+        let resp = ui
+            .add(button)
+            .on_hover_text("Click for per-map edge continuity details (keyboard: Tab to this row and press Enter or Space)");
+        if resp.clicked() {
+            self.show_seam_popover = !self.show_seam_popover;
+        }
+    }
+
+    fn seam_popover_ui(&mut self, ui: &mut Ui) {
+        if !self.show_seam_popover {
+            return;
+        }
+        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.show_seam_popover = false;
+        }
+        let Some(report) = self.preview.seam.clone() else {
+            return;
+        };
+        let p = primer::pal(ui);
+        let screen = ui.ctx().screen_rect();
+        let mut close = false;
+        egui::Area::new(egui::Id::new("seam-proof-popover"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(egui::pos2((screen.width() - 464.0).max(12.0), (screen.height() - 348.0).max(12.0)))
+            .show(ui.ctx(), |ui| {
+                primer::dialog_frame(ui.ctx()).show(ui, |ui| {
+                    ui.set_width(436.0);
+                    ui.horizontal(|ui| {
+                        let (rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+                        primer::paint_icon(
+                            ui.painter(),
+                            rect,
+                            if report.passed { "check-circle-16" } else { "alert-16" },
+                            if report.passed { p.fg_success } else { p.fg_attention },
+                        );
+                        ui.label(
+                            RichText::new("Seam proof")
+                                .font(primer::semibold_font(primer::TEXT_MD))
+                                .color(p.fg_default),
+                        );
+                        primer::badge(
+                            ui,
+                            if report.passed { "PASS" } else { "FAIL" },
+                            if report.passed { p.fg_success } else { p.fg_attention },
+                            if report.passed { p.bg_success_muted } else { p.bg_attention_muted },
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if primer::icon_button(ui, "x-16", "Close seam details").clicked() {
+                                close = true;
+                            }
+                        });
+                    });
+                    primer::caption(
+                        ui,
+                        format!(
+                            "{} · {} px preview · threshold {:.4} · wraps last column/row against first",
+                            report.material, report.resolution, report.threshold
+                        ),
+                    );
+                    ui.add_space(4.0);
+                    primer::notice(
+                        ui,
+                        if report.passed { primer::NoticeKind::Success } else { primer::NoticeKind::Warning },
+                        &format!(
+                            "Overall: mean {:.6}, max {:.6}, {:.2}% over threshold ({} / {} boundary pixels)",
+                            report.overall.mean_abs_error,
+                            report.overall.max_abs_error,
+                            report.overall.percent_over_threshold,
+                            report.overall.over_threshold,
+                            report.overall.samples
+                        ),
+                    );
+                    ui.add_space(4.0);
+                    egui::Grid::new("seam-details-grid")
+                        .num_columns(5)
+                        .spacing([10.0, 4.0])
+                        .show(ui, |ui| {
+                            primer::caption(ui, "MAP");
+                            primer::caption(ui, "MEAN ABS");
+                            primer::caption(ui, "MAX ABS");
+                            primer::caption(ui, "% OVER");
+                            primer::caption(ui, "RESULT");
+                            ui.end_row();
+                            for m in &report.maps {
+                                ui.label(RichText::new(&m.map).small().color(p.fg_default));
+                                ui.label(RichText::new(format!("{:.6}", m.mean_abs_error)).small().monospace().color(p.fg_default));
+                                ui.label(RichText::new(format!("{:.6}", m.max_abs_error)).small().monospace().color(p.fg_default));
+                                ui.label(RichText::new(format!("{:.2}%", m.percent_over_threshold)).small().monospace().color(p.fg_default));
+                                primer::badge(
+                                    ui,
+                                    if m.passed { "PASS" } else { "FAIL" },
+                                    if m.passed { p.fg_success } else { p.fg_attention },
+                                    if m.passed { p.bg_success_muted } else { p.bg_attention_muted },
+                                );
+                                ui.end_row();
+                            }
+                        });
+                    ui.add_space(4.0);
+                    primer::caption(
+                        ui,
+                        "Pass rule: per-map mean absolute edge error must be at or below the threshold. CLI: glaze check seam PROJECT --size N --maps ...; MCP: glaze_check_seam.",
+                    );
+                });
+            });
+        if close {
+            self.show_seam_popover = false;
+        }
+    }
+
     fn status_ui(&mut self, ui: &mut Ui) {
         let p = primer::pal(ui);
         ui.horizontal(|ui| {
-            let (rect, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
-            primer::paint_icon(ui.painter(), rect, "info-16", p.fg_muted);
-            ui.label(RichText::new(&self.status).small().color(p.fg_muted));
+            // Reserve fixed room for the seam control and right-hand status cluster,
+            // and truncate the long left-hand status message so nothing overlaps.
+            let status_w = (ui.available_width() - 720.0).max(140.0);
+            ui.allocate_ui_with_layout(
+                egui::vec2(status_w, ui.available_height()),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    let (rect, _) =
+                        ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
+                    primer::paint_icon(ui.painter(), rect, "info-16", p.fg_muted);
+                    ui.add(
+                        egui::Label::new(RichText::new(&self.status).small().color(p.fg_muted))
+                            .truncate(),
+                    );
+                },
+            );
+            ui.separator();
+            self.seam_status_row(ui);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(
                     RichText::new(format!(
@@ -15534,6 +16183,7 @@ impl GlazeApp {
                 );
             });
         });
+        self.seam_popover_ui(ui);
     }
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
@@ -15714,8 +16364,40 @@ impl GlazeApp {
         };
         let design_blend_undo = self.editor.undo_depth();
         let design_recipe_saved = self.design.save_recipe_note.is_some();
+        let seam_report = self.preview.seam.as_ref();
+        let seam_pass = seam_report.map(|r| r.passed).unwrap_or(false);
+        let seam_mean = seam_report.map(|r| r.overall.mean_abs_error).unwrap_or(0.0);
+        let seam_max = seam_report.map(|r| r.overall.max_abs_error).unwrap_or(0.0);
+        let seam_threshold = seam_report.map(|r| r.threshold).unwrap_or(0.0);
+        let seam_maps_pass = seam_report.map(|r| r.maps.iter().filter(|m| m.passed).count()).unwrap_or(0);
+        let seam_maps_total = seam_report.map(|r| r.maps.len()).unwrap_or(0);
+        let seam_popover = self.show_seam_popover;
+        let variation_state = self.design.variation_state.as_str();
+        let variation_count = self.design.variation_count;
+        let variation_seed = self.design.variation_seed_text.replace('"', "'");
+        let variation_thumbs = self.design.variation_thumbs.iter().filter(|t| t.is_some()).count();
+        let variation_saved = self.design.variation_saved;
+        let variation_error = self.design.variation_error.is_some();
+        let variation_save_error = self.design.variation_save_error.is_some();
+        let variation_save_note = self.design.variation_save_note.is_some();
+        let variation_report_count = self.design.variation_report.as_ref().map(|r| r.entries.len()).unwrap_or(0);
+        let variation_hash = self
+            .design
+            .variation_report
+            .as_ref()
+            .and_then(|r| r.entries.first())
+            .map(|e| e.sha256.clone())
+            .unwrap_or_else(|| "-".to_string());
+        let export_presets = self.editor.project().export_presets.len();
+        let export_preset_selected = self
+            .export_dialog
+            .preset_selected
+            .clone()
+            .unwrap_or_else(|| "-".to_string());
+        let export_preset_message = self.export_dialog.preset_message.is_some();
+        let export_preset_error = self.export_dialog.preset_name_error.is_some();
         let line = format!(
-            "glaze-app smoke: view={} theme={} settings_theme={} frames={} avg_update_ms={:.2} project=\"{}\" nodes={} connections={} layers={} groups={} plugins={} plugin_issues={} packs={} plugin_pack_skips={} selected={} selected_layer={} edited={} dirty={} undo_depth={} redo_depth={} valid={} errors={} preview={} screenshot={} library_entries={} library_loading={} batch_jobs={} batch_status={} batch_progress={}/{} batch_resume={} batch_write_logs={} batch_log_dir=\"{}\" queue_resume={} queue_resume_plan={} queue_log_dir=\"{}\" spill_dir=\"{}\" spill_last_written={} spill_last_peak={} queue_logs_written={} cache_files={} cache_bytes={} cache_dir=\"{}\" threads_used={} settings_threads={} inc_cache_files={} inc_cache_bytes={} inc_cache_dir=\"{}\" cache_last_hits={} cache_last_misses={} batch_report_jobs={} queue_summary_jobs={} design_state={} design_prompt=\"{}\" design_recipe={} design_variants={} design_matched={} design_thumbnails={} design_inserted={} design_tab={} design_compare={} design_compare_running={} design_compare_error={} design_queue_total={} design_queue_queued={} design_queue_working={} design_queue_done={} design_queue_fallback={} design_queue_failed={} design_recipes={} design_recipes_custom={} design_saved={} design_stars={} design_blend_rows={} design_blend_undo={} design_recipe_saved={}",
+            "glaze-app smoke: view={} theme={} settings_theme={} frames={} avg_update_ms={:.2} project=\"{}\" nodes={} connections={} layers={} groups={} plugins={} plugin_issues={} packs={} plugin_pack_skips={} selected={} selected_layer={} edited={} dirty={} undo_depth={} redo_depth={} valid={} errors={} preview={} screenshot={} library_entries={} library_loading={} batch_jobs={} batch_status={} batch_progress={}/{} batch_resume={} batch_write_logs={} batch_log_dir=\"{}\" queue_resume={} queue_resume_plan={} queue_log_dir=\"{}\" spill_dir=\"{}\" spill_last_written={} spill_last_peak={} queue_logs_written={} cache_files={} cache_bytes={} cache_dir=\"{}\" threads_used={} settings_threads={} inc_cache_files={} inc_cache_bytes={} inc_cache_dir=\"{}\" cache_last_hits={} cache_last_misses={} batch_report_jobs={} queue_summary_jobs={} design_state={} design_prompt=\"{}\" design_recipe={} design_variants={} design_matched={} design_thumbnails={} design_inserted={} design_tab={} design_compare={} design_compare_running={} design_compare_error={} design_queue_total={} design_queue_queued={} design_queue_working={} design_queue_done={} design_queue_fallback={} design_queue_failed={} design_recipes={} design_recipes_custom={} design_saved={} design_stars={} design_blend_rows={} design_blend_undo={} design_recipe_saved={} seam_pass={} seam_mean={:.6} seam_max={:.6} seam_threshold={:.4} seam_maps_pass={} seam_maps_total={} seam_popover={} variation_state={} variation_count={} variation_seed={} variation_thumbs={} variation_saved={} variation_error={} variation_save_error={} variation_save_note={} variation_report_count={} variation_hash={} export_presets={} export_preset_selected=\"{}\" export_preset_message={} export_preset_error={}",
             self.options.view.as_str(),
             self.active_theme.as_str(),
             self.settings.theme.as_str(),
@@ -15796,6 +16478,27 @@ impl GlazeApp {
             design_blend_rows,
             design_blend_undo,
             design_recipe_saved,
+            seam_pass,
+            seam_mean,
+            seam_max,
+            seam_threshold,
+            seam_maps_pass,
+            seam_maps_total,
+            seam_popover,
+            variation_state,
+            variation_count,
+            variation_seed,
+            variation_thumbs,
+            variation_saved,
+            variation_error,
+            variation_save_error,
+            variation_save_note,
+            variation_report_count,
+            variation_hash,
+            export_presets,
+            export_preset_selected,
+            export_preset_message,
+            export_preset_error,
         );
         println!("{line}");
         self.report.lock().unwrap().smoke_line = Some(line);
@@ -15828,10 +16531,28 @@ impl GlazeApp {
             let saving_recipe = self.design.auto_save_recipe
                 && self.design.status == DesignUiStatus::Done
                 && !self.design.save_recipe_done;
-            if loading || compare_pending || self.design.queue_running || saving || saving_recipe {
+            let variation_working = self.design.tab == DesignTab::Recipes
+                && self.design.variation_state == DesignVariationState::Working
+                && self.design.variation_rx.is_some();
+            let saving_variation = self.design.tab == DesignTab::Recipes
+                && self.design.variation_auto_save
+                && self.design.variation_state == DesignVariationState::Done
+                && !self.design.variation_saved;
+            if loading
+                || compare_pending
+                || self.design.queue_running
+                || saving
+                || saving_recipe
+                || variation_working
+                || saving_variation
+            {
                 if saving_recipe && self.design.status == DesignUiStatus::Done {
                     self.design.auto_save_recipe = false;
                     self.save_recipe_from_panel();
+                }
+                if saving_variation {
+                    self.design.variation_auto_save = false;
+                    self.save_recipe_variation();
                 }
                 ctx.request_repaint_after(std::time::Duration::from_millis(40));
                 return;
@@ -16378,6 +17099,7 @@ impl GlazeApp {
                 .default_pos(egui::pos2(280.0, 34.0))
                 .default_size(egui::vec2(880.0, 760.0))
                 .min_width(720.0)
+                .max_width(900.0)
                 .max_height(760.0)
                 .vscroll(true)
                 .resizable(false)
@@ -16516,6 +17238,37 @@ impl GlazeApp {
         if self.export_dialog.ui(ctx, self.editor.project()) {
             self.export_dialog.show = true;
             self.status = "Export finished: see the export dialog for the file list".to_string();
+        }
+        if let Some(preset) = self.export_dialog.take_pending_save() {
+            let name = preset.name.clone();
+            match self.editor.mutate_project(|project| {
+                glaze_core::export_preset::save_export_preset(project, preset.clone())?;
+                Ok(())
+            }) {
+                Ok(()) => {
+                    self.export_dialog.note_preset_saved(&name);
+                    self.status = format!("Saved export preset \"{name}\" in the project");
+                }
+                Err(e) => {
+                    self.export_dialog.note_preset_error(&e.one_line());
+                    self.status = format!("Save export preset failed: {}", e.one_line());
+                }
+            }
+        }
+        if let Some(name) = self.export_dialog.take_pending_delete() {
+            match self.editor.mutate_project(|project| {
+                glaze_core::export_preset::remove_export_preset(project, &name)?;
+                Ok(())
+            }) {
+                Ok(()) => {
+                    self.export_dialog.note_preset_deleted(&name);
+                    self.status = format!("Removed export preset \"{name}\" from the project");
+                }
+                Err(e) => {
+                    self.export_dialog.note_preset_error(&e.one_line());
+                    self.status = format!("Remove export preset failed: {}", e.one_line());
+                }
+            }
         }
         if self.show_export {
             self.export_dialog.show = true;

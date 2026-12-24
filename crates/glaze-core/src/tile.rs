@@ -67,6 +67,191 @@ pub fn all_seamless(reports: &[TileReport]) -> bool {
     reports.iter().all(|r| r.seamless)
 }
 
+/// Default per-pixel absolute difference threshold for the seam proof (v3.5.0).
+pub const SEAM_DIFF_THRESHOLD: f32 = 0.06;
+
+/// Edge continuity error for one map: the last column is compared with the
+/// first column and the last row with the first row after wrapping.
+#[derive(Debug, Clone, Serialize)]
+pub struct SeamMapReport {
+    pub map: String,
+    pub width: usize,
+    pub height: usize,
+    pub samples: usize,
+    pub threshold: f32,
+    /// Mean absolute RGB difference across both wrap seams.
+    pub mean_abs_error: f32,
+    /// Largest absolute RGB difference across both wrap seams.
+    pub max_abs_error: f32,
+    /// Percentage of boundary pixels whose difference is over the threshold.
+    pub percent_over_threshold: f32,
+    pub over_threshold: usize,
+    pub horizontal_mean: f32,
+    pub vertical_mean: f32,
+    pub passed: bool,
+}
+
+/// Overall seam result across every checked map.
+#[derive(Debug, Clone, Serialize)]
+pub struct SeamOverall {
+    pub maps: usize,
+    pub samples: usize,
+    pub threshold: f32,
+    pub mean_abs_error: f32,
+    pub max_abs_error: f32,
+    pub percent_over_threshold: f32,
+    pub over_threshold: usize,
+    pub passed: bool,
+}
+
+/// Complete seam proof report.
+#[derive(Debug, Clone, Serialize)]
+pub struct SeamReport {
+    pub material: String,
+    pub resolution: usize,
+    pub threshold: f32,
+    pub passed: bool,
+    pub overall: SeamOverall,
+    pub maps: Vec<SeamMapReport>,
+}
+
+fn seam_diff(a: [f32; 4], b: [f32; 4]) -> f32 {
+    ((a[0] - b[0]).abs() + (a[1] - b[1]).abs() + (a[2] - b[2]).abs()) / 3.0
+}
+
+fn seam_map_report(name: &str, image: &Image, threshold: f32) -> SeamMapReport {
+    let w = image.width;
+    let h = image.height;
+    let mut sum = 0.0f64;
+    let mut max = 0.0f32;
+    let mut over = 0usize;
+    let mut samples = 0usize;
+    let mut sum_h = 0.0f64;
+    let mut sum_v = 0.0f64;
+    let mut count_h = 0usize;
+    let mut count_v = 0usize;
+    if w > 0 && h > 0 {
+        for y in 0..h {
+            let a = image.pixel(0, y as isize);
+            let b = image.pixel(w as isize - 1, y as isize);
+            let d = seam_diff(a, b);
+            sum += d as f64;
+            sum_h += d as f64;
+            count_h += 1;
+            max = max.max(d);
+            if d > threshold {
+                over += 1;
+            }
+            samples += 1;
+        }
+        for x in 0..w {
+            let a = image.pixel(x as isize, 0);
+            let b = image.pixel(x as isize, h as isize - 1);
+            let d = seam_diff(a, b);
+            sum += d as f64;
+            sum_v += d as f64;
+            count_v += 1;
+            max = max.max(d);
+            if d > threshold {
+                over += 1;
+            }
+            samples += 1;
+        }
+    }
+    let mean = (sum / samples.max(1) as f64) as f32;
+    let percent = 100.0 * over as f64 / samples.max(1) as f64;
+    SeamMapReport {
+        map: name.to_string(),
+        width: w,
+        height: h,
+        samples,
+        threshold,
+        mean_abs_error: mean,
+        max_abs_error: max,
+        percent_over_threshold: (percent as f32 * 100.0).round() / 100.0,
+        over_threshold: over,
+        horizontal_mean: (sum_h / count_h.max(1) as f64) as f32,
+        vertical_mean: (sum_v / count_v.max(1) as f64) as f32,
+        passed: mean <= threshold,
+    }
+}
+
+/// Compute the seam proof for an explicit list of named images.
+pub fn seam_check_images(
+    material: &str,
+    resolution: usize,
+    images: &[(&str, &Image)],
+    threshold: f32,
+) -> SeamReport {
+    let maps: Vec<SeamMapReport> = images
+        .iter()
+        .map(|(name, img)| seam_map_report(name, img, threshold))
+        .collect();
+    let mut total_samples = 0usize;
+    let mut total_over = 0usize;
+    let mut weighted = 0.0f64;
+    let mut max = 0.0f32;
+    for m in &maps {
+        total_samples += m.samples;
+        total_over += m.over_threshold;
+        weighted += m.mean_abs_error as f64 * m.samples as f64;
+        max = max.max(m.max_abs_error);
+    }
+    let mean = (weighted / total_samples.max(1) as f64) as f32;
+    let percent = (100.0 * total_over as f64 / total_samples.max(1) as f64) as f32;
+    let overall = SeamOverall {
+        maps: maps.len(),
+        samples: total_samples,
+        threshold,
+        mean_abs_error: mean,
+        max_abs_error: max,
+        percent_over_threshold: (percent * 100.0).round() / 100.0,
+        over_threshold: total_over,
+        passed: maps.iter().all(|m| m.passed),
+    };
+    SeamReport {
+        material: material.to_string(),
+        resolution,
+        threshold,
+        passed: overall.passed,
+        overall,
+        maps,
+    }
+}
+
+/// Compute the seam proof for every canonical exported map, plus `packed` when
+/// the project has an enabled custom channel pack.
+pub fn seam_check_maps(maps: &MaterialMaps, material: &str, resolution: usize, threshold: f32) -> SeamReport {
+    let mut images: Vec<(&str, &Image)> = maps.maps().iter().map(|(k, v)| (*k, *v)).collect();
+    if let Some(packed) = &maps.packed {
+        images.push(("packed", packed));
+    }
+    seam_check_images(material, resolution, &images, threshold)
+}
+
+/// Compute the seam proof for a selected map list. Unknown keys are ignored so
+/// callers validate the names first.
+pub fn seam_check_selected(
+    maps: &MaterialMaps,
+    material: &str,
+    resolution: usize,
+    selected: &[&str],
+    threshold: f32,
+) -> SeamReport {
+    let mut images: Vec<(&str, &Image)> = Vec::new();
+    for (key, img) in maps.maps() {
+        if selected.contains(&key) {
+            images.push((key, img));
+        }
+    }
+    if selected.contains(&"packed") {
+        if let Some(packed) = &maps.packed {
+            images.push(("packed", packed));
+        }
+    }
+    seam_check_images(material, resolution, &images, threshold)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

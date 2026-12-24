@@ -1,0 +1,976 @@
+{
+  "benchmark": "v350",
+  "version": "3.5.0",
+  "generated_at": "2026-12-24T19:49:10Z",
+  "binary": "target/release/glaze (CLI)",
+  "timing_note": "All timings are CPU wall times on the benchmark VM named in vm. No hardware GPU timing is measured or claimed, and no comparison to other tools is claimed. CLI timings include process startup.",
+  "recipe": {
+    "format": "glaze-recipe",
+    "version": 1,
+    "id": "bench_variations",
+    "name": "Bench Variations",
+    "summary": "Benchmark recipe with declared base_scale, scale, wear and resolution variations.",
+    "base_scale": 5.0,
+    "example": "moss",
+    "keywords": {
+      "material": [
+        "moss"
+      ],
+      "finish": {},
+      "scale": {},
+      "wear": {}
+    },
+    "variations": {
+      "base_scale": {
+        "min": 4.0,
+        "max": 6.0,
+        "step": 0.5
+      },
+      "scale": {
+        "min": 0.8,
+        "max": 1.2,
+        "step": 0.2
+      },
+      "wear": {
+        "min": 0.2,
+        "max": 0.8,
+        "step": 0.2
+      },
+      "resolution": {
+        "min": 256,
+        "max": 384,
+        "step": 128
+      }
+    },
+    "template": {
+      "nodes": [
+        {
+          "id": "height",
+          "type": "fbm",
+          "params": {
+            "scale": 5,
+            "octaves": 4,
+            "gain": 0.55,
+            "contrast": 1.35,
+            "seed": "${seed}"
+          }
+        },
+        {
+          "id": "palette",
+          "type": "color_ramp",
+          "params": {
+            "stops": "0:#14210f;0.3:#2f4a1c;0.55:#4f6d28;0.78:#7c943c;1:#b4c46a",
+            "mode": "smooth"
+          }
+        },
+        {
+          "id": "roughness",
+          "type": "uniform",
+          "params": {
+            "value": "${wear}"
+          }
+        },
+        {
+          "id": "metallic",
+          "type": "uniform",
+          "params": {
+            "value": 0.0
+          }
+        },
+        {
+          "id": "ao",
+          "type": "ambient_occlusion",
+          "params": {
+            "radius": 5.0,
+            "intensity": 2.0
+          }
+        },
+        {
+          "id": "material",
+          "type": "material",
+          "params": {
+            "normal_strength": "${scale}"
+          }
+        }
+      ],
+      "connections": [
+        {
+          "from": "height",
+          "from_port": "out",
+          "to": "palette",
+          "to_port": "in"
+        },
+        {
+          "from": "palette",
+          "from_port": "out",
+          "to": "material",
+          "to_port": "base_color"
+        },
+        {
+          "from": "height",
+          "from_port": "out",
+          "to": "material",
+          "to_port": "height"
+        },
+        {
+          "from": "roughness",
+          "from_port": "out",
+          "to": "material",
+          "to_port": "roughness"
+        },
+        {
+          "from": "metallic",
+          "from_port": "out",
+          "to": "material",
+          "to_port": "metallic"
+        },
+        {
+          "from": "height",
+          "from_port": "out",
+          "to": "ao",
+          "to_port": "height"
+        },
+        {
+          "from": "ao",
+          "from_port": "out",
+          "to": "material",
+          "to_port": "ao"
+        }
+      ]
+    }
+  },
+  "methodology": {
+    "recipe_variations": "glaze recipes vary 8 variations with --render --seed 42 --threads 4, run twice into separate folders. Each variation renders all PBR maps and the tiled preview at the variation resolution (256 or 384 px). Every file inside variation-NN (project, maps, manifest, variation.json) is SHA-256 hashed and compared byte for byte between the two runs. The top-level variations.json report is compared with only timing fields, output paths and resume flags removed.",
+    "seam_check": "glaze check seam on the seamless deco_starburst preset at 1024 and 2048 px with --threads 4. Each size is run twice and the JSON reports are compared; the seam check writes no files.",
+    "export_preset_apply": "For each target (generic, unity, unreal, gltf, usd), glaze export-preset save stores one named preset in the project (target, png8, 8-bit, 256 px, maps basecolor/normal/orm, OpenGL normal except DirectX for unreal), then glaze export-preset apply exports it twice into separate folders. Every produced file is SHA-256 hashed and compared byte for byte.",
+    "threads": 4,
+    "incremental_cache": "disabled (GLAZE_INCREMENTAL_CACHE=0) for every run"
+  },
+  "vm": {
+    "hostname": "nei3k2ikg0",
+    "cpu_model": "AMD Ryzen 7 3800X 8-Core Processor",
+    "cpu_count": 4,
+    "kernel": "7.0.0-38-generic",
+    "machine": "x86_64",
+    "memory_total_kb": 16371860,
+    "hardware_gpu": false,
+    "vulkan_adapter": "none used (all timings are CPU timings on this VM)"
+  },
+  "measurements": {
+    "recipe_variations": {
+      "count": 8,
+      "seed": 42,
+      "generated_count": 8,
+      "wall_ms_run_a": 363.5,
+      "wall_ms_run_b": 356.2,
+      "wall_ms_median": 359.8,
+      "resume_wall_ms": 22.2,
+      "resumed_count": 8,
+      "generated_count_on_resume": 0,
+      "validate_wall_ms": 4.4,
+      "entries": [
+        {
+          "variation": 1,
+          "seed": 42,
+          "resolution": 384,
+          "changed_parameters": [
+            {
+              "name": "seed",
+              "from": 1,
+              "to": 42
+            },
+            {
+              "name": "base_scale",
+              "from": 5.0,
+              "to": 4.0
+            },
+            {
+              "name": "wear",
+              "from": 0.25,
+              "to": 0.44999998807907104
+            },
+            {
+              "name": "resolution",
+              "from": 1024,
+              "to": 384
+            }
+          ],
+          "files": 11,
+          "sha256": "2c3a6d44e99429866bbc0ae85a85df00aff430fd3a7b74b10f2bcc1e4157b552",
+          "project_hash": "9f6370d7074d3c4661f6abbe19d057bd5d1c88b331bcc6ad0ea599f42c21279a"
+        },
+        {
+          "variation": 2,
+          "seed": 779908,
+          "resolution": 256,
+          "changed_parameters": [
+            {
+              "name": "seed",
+              "from": 1,
+              "to": 779908
+            },
+            {
+              "name": "base_scale",
+              "from": 5.0,
+              "to": 4.0
+            },
+            {
+              "name": "scale",
+              "from": 1.0,
+              "to": 1.2000000476837158
+            },
+            {
+              "name": "wear",
+              "from": 0.25,
+              "to": 0.6499999761581421
+            },
+            {
+              "name": "resolution",
+              "from": 1024,
+              "to": 256
+            }
+          ],
+          "files": 11,
+          "sha256": "1b7fadf9a6c1469eb4772e473b6d24e28a8c3f4cb19ec41930a41f9ae87e2fb2",
+          "project_hash": "bf0af0a8e3ac9d1acf4b39df36e4c25ae4ef92713f4bb4f0f688d3e0a1344708"
+        },
+        {
+          "variation": 3,
+          "seed": 635141,
+          "resolution": 256,
+          "changed_parameters": [
+            {
+              "name": "seed",
+              "from": 1,
+              "to": 635141
+            },
+            {
+              "name": "scale",
+              "from": 1.0,
+              "to": 1.2000000476837158
+            },
+            {
+              "name": "resolution",
+              "from": 1024,
+              "to": 256
+            }
+          ],
+          "files": 11,
+          "sha256": "6f969d8394a3bdd4e338a664864490a0446fafd117600c0ac7374e5c05ea91f3",
+          "project_hash": "dfc37a397e938335bcec0e49c3b45a439dc5892d4a31ccfb00412184b6815870"
+        },
+        {
+          "variation": 4,
+          "seed": 415006,
+          "resolution": 384,
+          "changed_parameters": [
+            {
+              "name": "seed",
+              "from": 1,
+              "to": 415006
+            },
+            {
+              "name": "base_scale",
+              "from": 5.0,
+              "to": 6.0
+            },
+            {
+              "name": "wear",
+              "from": 0.25,
+              "to": 0.6499999761581421
+            },
+            {
+              "name": "resolution",
+              "from": 1024,
+              "to": 384
+            }
+          ],
+          "files": 11,
+          "sha256": "200baa13e543cecdc3c9facc1b26284c732fbc7affd1d48b076501c8f21d8bc3",
+          "project_hash": "5b219a6f1b85013e9d196d62267ffacf86628a1c06f4dcae4b9dc80cbcaaa83b"
+        },
+        {
+          "variation": 5,
+          "seed": 270239,
+          "resolution": 256,
+          "changed_parameters": [
+            {
+              "name": "seed",
+              "from": 1,
+              "to": 270239
+            },
+            {
+              "name": "base_scale",
+              "from": 5.0,
+              "to": 4.0
+            },
+            {
+              "name": "scale",
+              "from": 1.0,
+              "to": 0.800000011920929
+            },
+            {
+              "name": "wear",
+              "from": 0.25,
+              "to": 0.800000011920929
+            },
+            {
+              "name": "resolution",
+              "from": 1024,
+              "to": 256
+            }
+          ],
+          "files": 11,
+          "sha256": "55ac6e63e436a0c12c14e519ea910bb9c2643de9767e52f30c2283769407a11e",
+          "project_hash": "f5ebd8b3c96a4afafb39fd3e36c01b8bf433fcf697b56832a4fb261f4909db77"
+        },
+        {
+          "variation": 6,
+          "seed": 125472,
+          "resolution": 256,
+          "changed_parameters": [
+            {
+              "name": "seed",
+              "from": 1,
+              "to": 125472
+            },
+            {
+              "name": "base_scale",
+              "from": 5.0,
+              "to": 5.5
+            },
+            {
+              "name": "wear",
+              "from": 0.25,
+              "to": 0.44999998807907104
+            },
+            {
+              "name": "resolution",
+              "from": 1024,
+              "to": 256
+            }
+          ],
+          "files": 11,
+          "sha256": "6e2422dd32e237c8970ab15da0b6a499dcb8276e48380def582325b8c3b092c1",
+          "project_hash": "c942cebf9e3a16005a14356908c3c89c261d8d04d2fbd5228d2b3672d9e9c349"
+        },
+        {
+          "variation": 7,
+          "seed": 905338,
+          "resolution": 256,
+          "changed_parameters": [
+            {
+              "name": "seed",
+              "from": 1,
+              "to": 905338
+            },
+            {
+              "name": "base_scale",
+              "from": 5.0,
+              "to": 4.5
+            },
+            {
+              "name": "wear",
+              "from": 0.25,
+              "to": 0.800000011920929
+            },
+            {
+              "name": "resolution",
+              "from": 1024,
+              "to": 256
+            }
+          ],
+          "files": 11,
+          "sha256": "038d22fbac10d9d68d00cbd4234a47ee1946bc0ef31507253c54c28cfe86dc1b",
+          "project_hash": "f42beab5c4fad9119c802e018c7e844a8696650f6874f15a2931b8357b040478"
+        },
+        {
+          "variation": 8,
+          "seed": 760571,
+          "resolution": 256,
+          "changed_parameters": [
+            {
+              "name": "seed",
+              "from": 1,
+              "to": 760571
+            },
+            {
+              "name": "base_scale",
+              "from": 5.0,
+              "to": 4.5
+            },
+            {
+              "name": "wear",
+              "from": 0.25,
+              "to": 0.44999998807907104
+            },
+            {
+              "name": "resolution",
+              "from": 1024,
+              "to": 256
+            }
+          ],
+          "files": 11,
+          "sha256": "c29bc90cd0808f6e9672aba135e2c2174c308ca76fd5c830aca57e5abb1a1c2e",
+          "project_hash": "d8c495842010a012a2ea63233e497fee467624b8d4b0ca5df61872c3f398ff64"
+        }
+      ],
+      "rerun": {
+        "files_compared": 88,
+        "same_file_list": true,
+        "all_byte_identical": true,
+        "per_file_equal": {
+          "variation-01/ao.png": true,
+          "variation-01/basecolor.png": true,
+          "variation-01/bench-variations-variation-01.glaze": true,
+          "variation-01/height.png": true,
+          "variation-01/manifest.json": true,
+          "variation-01/metallic.png": true,
+          "variation-01/normal.png": true,
+          "variation-01/orm.png": true,
+          "variation-01/preview_tiled.png": true,
+          "variation-01/roughness.png": true,
+          "variation-01/variation.json": true,
+          "variation-02/ao.png": true,
+          "variation-02/basecolor.png": true,
+          "variation-02/bench-variations-variation-02.glaze": true,
+          "variation-02/height.png": true,
+          "variation-02/manifest.json": true,
+          "variation-02/metallic.png": true,
+          "variation-02/normal.png": true,
+          "variation-02/orm.png": true,
+          "variation-02/preview_tiled.png": true,
+          "variation-02/roughness.png": true,
+          "variation-02/variation.json": true,
+          "variation-03/ao.png": true,
+          "variation-03/basecolor.png": true,
+          "variation-03/bench-variations-variation-03.glaze": true,
+          "variation-03/height.png": true,
+          "variation-03/manifest.json": true,
+          "variation-03/metallic.png": true,
+          "variation-03/normal.png": true,
+          "variation-03/orm.png": true,
+          "variation-03/preview_tiled.png": true,
+          "variation-03/roughness.png": true,
+          "variation-03/variation.json": true,
+          "variation-04/ao.png": true,
+          "variation-04/basecolor.png": true,
+          "variation-04/bench-variations-variation-04.glaze": true,
+          "variation-04/height.png": true,
+          "variation-04/manifest.json": true,
+          "variation-04/metallic.png": true,
+          "variation-04/normal.png": true,
+          "variation-04/orm.png": true,
+          "variation-04/preview_tiled.png": true,
+          "variation-04/roughness.png": true,
+          "variation-04/variation.json": true,
+          "variation-05/ao.png": true,
+          "variation-05/basecolor.png": true,
+          "variation-05/bench-variations-variation-05.glaze": true,
+          "variation-05/height.png": true,
+          "variation-05/manifest.json": true,
+          "variation-05/metallic.png": true,
+          "variation-05/normal.png": true,
+          "variation-05/orm.png": true,
+          "variation-05/preview_tiled.png": true,
+          "variation-05/roughness.png": true,
+          "variation-05/variation.json": true,
+          "variation-06/ao.png": true,
+          "variation-06/basecolor.png": true,
+          "variation-06/bench-variations-variation-06.glaze": true,
+          "variation-06/height.png": true,
+          "variation-06/manifest.json": true,
+          "variation-06/metallic.png": true,
+          "variation-06/normal.png": true,
+          "variation-06/orm.png": true,
+          "variation-06/preview_tiled.png": true,
+          "variation-06/roughness.png": true,
+          "variation-06/variation.json": true,
+          "variation-07/ao.png": true,
+          "variation-07/basecolor.png": true,
+          "variation-07/bench-variations-variation-07.glaze": true,
+          "variation-07/height.png": true,
+          "variation-07/manifest.json": true,
+          "variation-07/metallic.png": true,
+          "variation-07/normal.png": true,
+          "variation-07/orm.png": true,
+          "variation-07/preview_tiled.png": true,
+          "variation-07/roughness.png": true,
+          "variation-07/variation.json": true,
+          "variation-08/ao.png": true,
+          "variation-08/basecolor.png": true,
+          "variation-08/bench-variations-variation-08.glaze": true,
+          "variation-08/height.png": true,
+          "variation-08/manifest.json": true,
+          "variation-08/metallic.png": true,
+          "variation-08/normal.png": true,
+          "variation-08/orm.png": true,
+          "variation-08/preview_tiled.png": true,
+          "variation-08/roughness.png": true,
+          "variation-08/variation.json": true
+        },
+        "top_level_report_byte_identical": false,
+        "variation_files_sha256_run_a": {
+          "variation-01/ao.png": "1d6f152e82331559c958134908706ae262aa131f33f5ea76a9b2f5eb129c82b9",
+          "variation-01/basecolor.png": "c6ad674910586a5cbded75003d1c6ef57365b3c249483b7863fe9bc70494d787",
+          "variation-01/bench-variations-variation-01.glaze": "9f6370d7074d3c4661f6abbe19d057bd5d1c88b331bcc6ad0ea599f42c21279a",
+          "variation-01/height.png": "f13917cb65852a9777e2d4b9711c246526302f62eedffd8a6307ecb55652f58c",
+          "variation-01/manifest.json": "4606485b57ec73e499e29278583c932b5ff642b6e530aeef5aa656de17bb2d2e",
+          "variation-01/metallic.png": "d0f136a471f85d81331c3702ea2718cc1fd98d0e61c76aa6342f4b9155c2ed70",
+          "variation-01/normal.png": "61952d49f919f5bfb2473b89f948ca5d4a401e92fbf82e0348ba9deeb54f5bca",
+          "variation-01/orm.png": "86b2d20d0dd54394bb468a952b090c7f93d62ec976ef44f52b4a529920d698bb",
+          "variation-01/preview_tiled.png": "2a550f5e41f736aa8f7c02fcc6cbdef5ebfa219f816c75ef714b0222324511f2",
+          "variation-01/roughness.png": "3926951fd491495143756d4eabc6e578ad45c51adcbff47a8011b57dcb434f78",
+          "variation-01/variation.json": "4e51a2fb7df38e561e916bafa94488d54d4240eccfca781df6d0206b50561bf8",
+          "variation-02/ao.png": "5d61ae512088a83f17e404cc6e3615420246cbb3f6ffc986ae5e36bdffd6dd4b",
+          "variation-02/basecolor.png": "92c996f0ac62dbe2db2e1e855b82d1c08cd3de3b10187f66b8bcb275b09ecec1",
+          "variation-02/bench-variations-variation-02.glaze": "bf0af0a8e3ac9d1acf4b39df36e4c25ae4ef92713f4bb4f0f688d3e0a1344708",
+          "variation-02/height.png": "d4d63cb046b3f26481fe5dd5d6733d30b6a506018d839d930c84c7a5134c3117",
+          "variation-02/manifest.json": "6601325f40fa7abd3b634a3ccc57b1fb50672de0803a7d215d0a66fff03ba899",
+          "variation-02/metallic.png": "cf61bf25dd6377c06d903741ae9a66fb68cf96c17b69c37b7b030d59b182d836",
+          "variation-02/normal.png": "3739305d762a3eecdab483760274252642ba236abe6edfcc0dfdc9c8764645d8",
+          "variation-02/orm.png": "bdb13b80df0a5065acf54472f13f35f063c312877339b2deff366f9542fe030f",
+          "variation-02/preview_tiled.png": "e89ba73eecf2b5fcacc34a0aceac8a31512ffc667fd2f0ebe8156dc2d9d884f8",
+          "variation-02/roughness.png": "7539ae5790a70d2119dfb237f9a8dcd5ba24120025b0422ecec8c45828a82290",
+          "variation-02/variation.json": "0c3c1788d2486afa0b54f443039a9705aa4318a8aab3b8a4d1f02e05538fad79",
+          "variation-03/ao.png": "c24dc16d6b2d14fb9e38dc9632bd92944e51fa64d6c1958c692a390d001b0a30",
+          "variation-03/basecolor.png": "84e4bafac28e290c0a428b046f829ff40172ad814719a6d5c5ca4123e0ec8bcc",
+          "variation-03/bench-variations-variation-03.glaze": "dfc37a397e938335bcec0e49c3b45a439dc5892d4a31ccfb00412184b6815870",
+          "variation-03/height.png": "afa87fc76de578ad87b04fd77bd1abb8fa47e26a1ca3fb52f3cc4b18e25f488b",
+          "variation-03/manifest.json": "9a2fa3911b20501fa1ba5021ce8d9de4ae7e405a16c0734a4d3b11d71af422c8",
+          "variation-03/metallic.png": "cf61bf25dd6377c06d903741ae9a66fb68cf96c17b69c37b7b030d59b182d836",
+          "variation-03/normal.png": "9d933a62213fadb719d605feb4b5108d0a464d8d753d2c010f4a9e50b3f10bed",
+          "variation-03/orm.png": "402ed527094046f8f213ea02fc1531ea843223b1bc8e6bec33eece7a46a31d16",
+          "variation-03/preview_tiled.png": "dc332604d933b341716fa781b17ac5a797c524c16820a7d5a52a1cd75ad35cce",
+          "variation-03/roughness.png": "eedb594ffb6689734884a06dce8cb586025d4d1cb86165aa8422ed1cd0454ba4",
+          "variation-03/variation.json": "0de03d94f109a99c7a457627d02c6e5cf36a24307668ef1eaf8b436c26dc76f9",
+          "variation-04/ao.png": "82e31062f55e5a80d4a0ffee1bc0c5996ad7fd39236c336f4a74ac4cea5c9f4e",
+          "variation-04/basecolor.png": "836c17877d0a172cc65bdef8f8264a898b05a0f50c27464da5910f5d60090419",
+          "variation-04/bench-variations-variation-04.glaze": "5b219a6f1b85013e9d196d62267ffacf86628a1c06f4dcae4b9dc80cbcaaa83b",
+          "variation-04/height.png": "7dcd89212a186b9775dc0bd29ad44d628edfaab288757fb70d96bf13b415b77d",
+          "variation-04/manifest.json": "5225c09b90f727c5e9852d7f30dcfcbdbd6b05f251bbb70b9f619d529c72788c",
+          "variation-04/metallic.png": "d0f136a471f85d81331c3702ea2718cc1fd98d0e61c76aa6342f4b9155c2ed70",
+          "variation-04/normal.png": "e39b9756df2e266af8859bf2d88243a0a21c2bd2e891cc2fcbc29af4399e2d28",
+          "variation-04/orm.png": "ba451fcc324ca7a5ae154be30f5a5a5aaa51b637a1860fe14f76b875394dfc72",
+          "variation-04/preview_tiled.png": "02e49123aa2a00407dcee056fb1acebe8b35d65a978d25ed41a4104edd6dcd31",
+          "variation-04/roughness.png": "02a9a34206c8f5f5b467f8455b1018ea01810611653eb18d072db523337f93af",
+          "variation-04/variation.json": "8ca88ef812823617ba81aab5f7de0faf514a96e5a7b08fbbf81ee501466268d8",
+          "variation-05/ao.png": "9ead7472914e19b0378259b10aac9f82f8f3bdf5457eb14be623fabea3aa6b29",
+          "variation-05/basecolor.png": "5f9edbaa46f3ad4c2c7b9c9aa5bd1846d0b6902a19e77cda8db7779dac88d44a",
+          "variation-05/bench-variations-variation-05.glaze": "f5ebd8b3c96a4afafb39fd3e36c01b8bf433fcf697b56832a4fb261f4909db77",
+          "variation-05/height.png": "38dff576a9100ff82c884dc2b540f541307ba3d759a657c30839c671f0e23b24",
+          "variation-05/manifest.json": "da206cd2105dcb8b576556319385991a4f880ea550f1a5f5a88b9fd42706f192",
+          "variation-05/metallic.png": "cf61bf25dd6377c06d903741ae9a66fb68cf96c17b69c37b7b030d59b182d836",
+          "variation-05/normal.png": "501c3f5cc9925086bcff686e856b7d8b853c51245b9e97b5580bed5b71e4bf5d",
+          "variation-05/orm.png": "a24112e6dcc170707092a36a062083d97574276e39f3a8f661265fa6412ff7e7",
+          "variation-05/preview_tiled.png": "b7f97942acf92a23658c690f545cb8266b8f188d325cbcd5d87f73d7d76a0345",
+          "variation-05/roughness.png": "2992ff14591897b29c1e06a7cd59d81da890fc855b6ad431c764928196c9f57f",
+          "variation-05/variation.json": "23eba21130cc27f2cfd610273a2f2686c93212c28c5461c806817c7e34bad329",
+          "variation-06/ao.png": "b3f96ecc3e8422b6a0bbd8cdd30e6cd57fc12749c333d40d538a1fcaa9087c08",
+          "variation-06/basecolor.png": "9c8271f043ea157c084b99f55f4531b264545de5ac08f5de7a8fb50fde042089",
+          "variation-06/bench-variations-variation-06.glaze": "c942cebf9e3a16005a14356908c3c89c261d8d04d2fbd5228d2b3672d9e9c349",
+          "variation-06/height.png": "1686a453ae445f5bc7e9a68f0d47c5e74f768810951e2bda43ca9683a6f34dec",
+          "variation-06/manifest.json": "e734ea2f4d05b5d72537a071346464ae3086bdc8726d43579baba31f5c0db49a",
+          "variation-06/metallic.png": "cf61bf25dd6377c06d903741ae9a66fb68cf96c17b69c37b7b030d59b182d836",
+          "variation-06/normal.png": "5e4f5e1ba4a5c3d690558631ad9c8f2e5390581249d10bd917fe39cf63d484a1",
+          "variation-06/orm.png": "047da41c204da566d26b22ae571c474ea32ec02930ba4fb4abcc54a5b08308c0",
+          "variation-06/preview_tiled.png": "e50f9c6f564633c515bbd404b8a370ff53d73470bbaf18a569ce6f937a58d136",
+          "variation-06/roughness.png": "a319fd0a9fdd2422d748a48e77d6a40cbcdfbb3ec1e541f554e461dde2b8234a",
+          "variation-06/variation.json": "ba3144fb21f3138dc6ebdeae85b3e03843e52f0cf0481ce6c05813b6239b14d4",
+          "variation-07/ao.png": "be89b2d1dfc9d94df6c09b6c2c6ddce6742380037fd3bfb5197eb901846bc607",
+          "variation-07/basecolor.png": "54d3c92b5ab3c088cf88ddd7a9485fb1595ba38d7083abce66bb35ddcd28755b",
+          "variation-07/bench-variations-variation-07.glaze": "f42beab5c4fad9119c802e018c7e844a8696650f6874f15a2931b8357b040478",
+          "variation-07/height.png": "81fe8d28047d084cdabbbfba59787680f841527784ed1cbacb0efdecd966acba",
+          "variation-07/manifest.json": "fbfe564d5a221853ef94c14cb8e363fd1d76394ce44f9511dc9185e595f223e5",
+          "variation-07/metallic.png": "cf61bf25dd6377c06d903741ae9a66fb68cf96c17b69c37b7b030d59b182d836",
+          "variation-07/normal.png": "c344b2c8b7afbb1fec8b2e22e72f1d74ae51166fea1c075872a9efc939947a43",
+          "variation-07/orm.png": "a7206d4978e4eccd124c65260e44b9024d0aa55bf0a7fbcec3e35b26ff92e2fc",
+          "variation-07/preview_tiled.png": "c133d5f000dd03076aa6028eb7914a3650a7437e34aced5648bc91b3443eb163",
+          "variation-07/roughness.png": "2992ff14591897b29c1e06a7cd59d81da890fc855b6ad431c764928196c9f57f",
+          "variation-07/variation.json": "9f5626b722e91b2f161a8946c2e7c5b312d98ca62f0e14d48fd03fb6f0502ba5",
+          "variation-08/ao.png": "ed70437d2202f9a80919517632354bf57f74d0f2553f900ed473d441e07f9c38",
+          "variation-08/basecolor.png": "915546f1c483a6f5393c9537ddd1195de74aee9251871c8e0aa2f88ac084ffa5",
+          "variation-08/bench-variations-variation-08.glaze": "d8c495842010a012a2ea63233e497fee467624b8d4b0ca5df61872c3f398ff64",
+          "variation-08/height.png": "ceeac95d12a37cff68a0cb288fdeb68a7192bb474ceb7499d04c66952772fec6",
+          "variation-08/manifest.json": "2a8ee9004576d3437af2c2ed2a9627e55d8960d1c199171dde7b59d9f41beba7",
+          "variation-08/metallic.png": "cf61bf25dd6377c06d903741ae9a66fb68cf96c17b69c37b7b030d59b182d836",
+          "variation-08/normal.png": "213cdc5ab873c8e4255c6dc7a3ce88100e0e0d878f0fc5a8b8f52ebb4e240581",
+          "variation-08/orm.png": "53b5bec329d43002108e8e5627e8dffc9da8a638a98dd6fd34b2252a4d358994",
+          "variation-08/preview_tiled.png": "4e2024f60d555216476f515dd7a96f1c9ad6b67d78d0253ab01bf977bd02ddc6",
+          "variation-08/roughness.png": "a319fd0a9fdd2422d748a48e77d6a40cbcdfbb3ec1e541f554e461dde2b8234a",
+          "variation-08/variation.json": "34d676cab5a02db2c2180b2cfb6d0e2d9d1876fbb71293064353abcf208de3de"
+        },
+        "top_level_report_sha256_run_a": "8c984feaad89f4a66b23ee758b45c331e8cb0d662a8b55df7e7bb9940aec93f3"
+      },
+      "report_equal_after_timing_and_path_normalization": true,
+      "all_checks_passed": true
+    },
+    "seam_check": {
+      "1024": {
+        "wall_ms_run_a": 614.6,
+        "wall_ms_run_b": 581.8,
+        "wall_ms_median": 598.2,
+        "resolution": 1024,
+        "threshold": 0.05999999865889549,
+        "passed": true,
+        "overall": {
+          "maps": 7,
+          "max_abs_error": 0.0010278820991516113,
+          "mean_abs_error": 9.848737681750208e-05,
+          "over_threshold": 0,
+          "passed": true,
+          "percent_over_threshold": 0.0,
+          "samples": 14336,
+          "threshold": 0.05999999865889549
+        },
+        "maps": [
+          {
+            "map": "basecolor",
+            "mean_abs_error": 0.00014808005653321743,
+            "max_abs_error": 0.00038061043596826494,
+            "percent_over_threshold": 0.0,
+            "samples": 2048,
+            "passed": true
+          },
+          {
+            "map": "height",
+            "mean_abs_error": 0.0004394531424622983,
+            "max_abs_error": 0.0006591677665710449,
+            "percent_over_threshold": 0.0,
+            "samples": 2048,
+            "passed": true
+          },
+          {
+            "map": "normal",
+            "mean_abs_error": 2.0756697267643176e-05,
+            "max_abs_error": 4.114707189728506e-05,
+            "percent_over_threshold": 0.0,
+            "samples": 2048,
+            "passed": true
+          },
+          {
+            "map": "roughness",
+            "mean_abs_error": 0.0,
+            "max_abs_error": 0.0,
+            "percent_over_threshold": 0.0,
+            "samples": 2048,
+            "passed": true
+          },
+          {
+            "map": "metallic",
+            "mean_abs_error": 0.0,
+            "max_abs_error": 0.0,
+            "percent_over_threshold": 0.0,
+            "samples": 2048,
+            "passed": true
+          },
+          {
+            "map": "ao",
+            "mean_abs_error": 6.08412956353277e-05,
+            "max_abs_error": 0.0010278820991516113,
+            "percent_over_threshold": 0.0,
+            "samples": 2048,
+            "passed": true
+          },
+          {
+            "map": "orm",
+            "mean_abs_error": 2.0280431272112764e-05,
+            "max_abs_error": 0.00034262737608514726,
+            "percent_over_threshold": 0.0,
+            "samples": 2048,
+            "passed": true
+          }
+        ],
+        "json_report_byte_identical_on_rerun": true,
+        "all_checks_passed": true
+      },
+      "2048": {
+        "wall_ms_run_a": 3746.2,
+        "wall_ms_run_b": 3590.3,
+        "wall_ms_median": 3668.2,
+        "resolution": 2048,
+        "threshold": 0.05999999865889549,
+        "passed": true,
+        "overall": {
+          "maps": 7,
+          "max_abs_error": 0.0005007386207580566,
+          "mean_abs_error": 4.90460115543101e-05,
+          "over_threshold": 0,
+          "passed": true,
+          "percent_over_threshold": 0.0,
+          "samples": 28672,
+          "threshold": 0.05999999865889549
+        },
+        "maps": [
+          {
+            "map": "basecolor",
+            "mean_abs_error": 7.404002826660872e-05,
+            "max_abs_error": 0.0001903076918097213,
+            "percent_over_threshold": 0.0,
+            "samples": 4096,
+            "passed": true
+          },
+          {
+            "map": "height",
+            "mean_abs_error": 0.00021972657123114914,
+            "max_abs_error": 0.00032961368560791016,
+            "percent_over_threshold": 0.0,
+            "samples": 4096,
+            "passed": true
+          },
+          {
+            "map": "normal",
+            "mean_abs_error": 1.0378978913649917e-05,
+            "max_abs_error": 2.0742416381835938e-05,
+            "percent_over_threshold": 0.0,
+            "samples": 4096,
+            "passed": true
+          },
+          {
+            "map": "roughness",
+            "mean_abs_error": 0.0,
+            "max_abs_error": 0.0,
+            "percent_over_threshold": 0.0,
+            "samples": 4096,
+            "passed": true
+          },
+          {
+            "map": "metallic",
+            "mean_abs_error": 0.0,
+            "max_abs_error": 0.0,
+            "percent_over_threshold": 0.0,
+            "samples": 4096,
+            "passed": true
+          },
+          {
+            "map": "ao",
+            "mean_abs_error": 2.9382368666119874e-05,
+            "max_abs_error": 0.0005007386207580566,
+            "percent_over_threshold": 0.0,
+            "samples": 4096,
+            "passed": true
+          },
+          {
+            "map": "orm",
+            "mean_abs_error": 9.794122888706625e-06,
+            "max_abs_error": 0.00016691286873538047,
+            "percent_over_threshold": 0.0,
+            "samples": 4096,
+            "passed": true
+          }
+        ],
+        "json_report_byte_identical_on_rerun": true,
+        "all_checks_passed": true
+      }
+    },
+    "export_preset_apply": {
+      "generic": {
+        "preset": "Bench generic",
+        "format": "png8",
+        "bit_depth": 8,
+        "size": 256,
+        "normal_convention": "opengl",
+        "maps": [
+          "basecolor",
+          "normal",
+          "orm"
+        ],
+        "files": [
+          "basecolor.png",
+          "normal.png",
+          "orm.png",
+          "manifest.json"
+        ],
+        "save_preset_wall_ms": 2.5,
+        "apply_wall_ms_run_a": 28.8,
+        "apply_wall_ms_run_b": 58.5,
+        "apply_wall_ms_median": 43.6,
+        "rerun": {
+          "files_compared": 4,
+          "same_file_list": true,
+          "all_byte_identical": true,
+          "per_file_equal": {
+            "basecolor.png": true,
+            "manifest.json": true,
+            "normal.png": true,
+            "orm.png": true
+          },
+          "sha256_run_a": {
+            "basecolor.png": "7089ccc224d624dd9bfd2e075f2fedcfae0aba81570e11c089b7e83e578795cd",
+            "manifest.json": "9fcfb591d0a2a6991051c13da04fbcc771db0700c956fb7d67af30e64b581fe2",
+            "normal.png": "2f0e78e5163b2fa2c2fcfac2ad18b5fb4e5357f34672d9eb8c69b1f90c571468",
+            "orm.png": "5ecb3d84e2a1220807030b7bce21f8e4f9e56e6df76a061791e6f6915a70de1b"
+          }
+        },
+        "all_checks_passed": true
+      },
+      "unity": {
+        "preset": "Bench unity",
+        "format": "png8",
+        "bit_depth": 8,
+        "size": 256,
+        "normal_convention": "opengl",
+        "maps": [
+          "basecolor",
+          "normal",
+          "orm"
+        ],
+        "files": [
+          "T_Deco_Starburst_BaseColor.png",
+          "T_Deco_Starburst_Normal.png",
+          "T_Deco_Starburst_ORM.png",
+          "manifest.json"
+        ],
+        "save_preset_wall_ms": 2.4,
+        "apply_wall_ms_run_a": 45.2,
+        "apply_wall_ms_run_b": 34.8,
+        "apply_wall_ms_median": 40.0,
+        "rerun": {
+          "files_compared": 4,
+          "same_file_list": true,
+          "all_byte_identical": true,
+          "per_file_equal": {
+            "T_Deco_Starburst_BaseColor.png": true,
+            "T_Deco_Starburst_Normal.png": true,
+            "T_Deco_Starburst_ORM.png": true,
+            "manifest.json": true
+          },
+          "sha256_run_a": {
+            "T_Deco_Starburst_BaseColor.png": "7089ccc224d624dd9bfd2e075f2fedcfae0aba81570e11c089b7e83e578795cd",
+            "T_Deco_Starburst_Normal.png": "2f0e78e5163b2fa2c2fcfac2ad18b5fb4e5357f34672d9eb8c69b1f90c571468",
+            "T_Deco_Starburst_ORM.png": "5ecb3d84e2a1220807030b7bce21f8e4f9e56e6df76a061791e6f6915a70de1b",
+            "manifest.json": "632dfea93d02fb5f986d05be4c53018b2365ad14f52009076743e12b995d4dc3"
+          }
+        },
+        "all_checks_passed": true
+      },
+      "unreal": {
+        "preset": "Bench unreal",
+        "format": "png8",
+        "bit_depth": 8,
+        "size": 256,
+        "normal_convention": "directx",
+        "maps": [
+          "basecolor",
+          "normal",
+          "orm"
+        ],
+        "files": [
+          "T_Deco_Starburst_BC.png",
+          "T_Deco_Starburst_N.png",
+          "T_Deco_Starburst_ORM.png",
+          "manifest.json"
+        ],
+        "save_preset_wall_ms": 2.5,
+        "apply_wall_ms_run_a": 41.3,
+        "apply_wall_ms_run_b": 35.3,
+        "apply_wall_ms_median": 38.3,
+        "rerun": {
+          "files_compared": 4,
+          "same_file_list": true,
+          "all_byte_identical": true,
+          "per_file_equal": {
+            "T_Deco_Starburst_BC.png": true,
+            "T_Deco_Starburst_N.png": true,
+            "T_Deco_Starburst_ORM.png": true,
+            "manifest.json": true
+          },
+          "sha256_run_a": {
+            "T_Deco_Starburst_BC.png": "7089ccc224d624dd9bfd2e075f2fedcfae0aba81570e11c089b7e83e578795cd",
+            "T_Deco_Starburst_N.png": "315a2b3d7f49626af042b17f99d7c34b3ba63fce93ca817f9506984bb23e4199",
+            "T_Deco_Starburst_ORM.png": "5ecb3d84e2a1220807030b7bce21f8e4f9e56e6df76a061791e6f6915a70de1b",
+            "manifest.json": "0c423b67536f30f7e69437663ca5b26b4c4875e54c085d5ef0cb6d44ca733e20"
+          }
+        },
+        "all_checks_passed": true
+      },
+      "gltf": {
+        "preset": "Bench gltf",
+        "format": "png8",
+        "bit_depth": 8,
+        "size": 256,
+        "normal_convention": "opengl",
+        "maps": [
+          "basecolor",
+          "normal",
+          "orm"
+        ],
+        "files": [
+          "Deco_Starburst_baseColor.png",
+          "Deco_Starburst_normal.png",
+          "Deco_Starburst_orm.png",
+          "Deco_Starburst.gltf",
+          "manifest.json"
+        ],
+        "save_preset_wall_ms": 2.5,
+        "apply_wall_ms_run_a": 38.2,
+        "apply_wall_ms_run_b": 36.5,
+        "apply_wall_ms_median": 37.3,
+        "rerun": {
+          "files_compared": 5,
+          "same_file_list": true,
+          "all_byte_identical": true,
+          "per_file_equal": {
+            "Deco_Starburst.gltf": true,
+            "Deco_Starburst_baseColor.png": true,
+            "Deco_Starburst_normal.png": true,
+            "Deco_Starburst_orm.png": true,
+            "manifest.json": true
+          },
+          "sha256_run_a": {
+            "Deco_Starburst.gltf": "cff3db76fdd10e5c4bdd508fba16a80fb4f87e2b12a587e4ac2fcd06cf8d0b46",
+            "Deco_Starburst_baseColor.png": "7089ccc224d624dd9bfd2e075f2fedcfae0aba81570e11c089b7e83e578795cd",
+            "Deco_Starburst_normal.png": "2f0e78e5163b2fa2c2fcfac2ad18b5fb4e5357f34672d9eb8c69b1f90c571468",
+            "Deco_Starburst_orm.png": "5ecb3d84e2a1220807030b7bce21f8e4f9e56e6df76a061791e6f6915a70de1b",
+            "manifest.json": "36769105c5a42546cac52973fd6f6834734e4f42e821c729506f15bfd6af91a8"
+          }
+        },
+        "all_checks_passed": true
+      },
+      "usd": {
+        "preset": "Bench usd",
+        "format": "png8",
+        "bit_depth": 8,
+        "size": 256,
+        "normal_convention": "opengl",
+        "maps": [
+          "basecolor",
+          "normal",
+          "orm"
+        ],
+        "files": [
+          "Deco_Starburst_baseColor.png",
+          "Deco_Starburst_normal.png",
+          "Deco_Starburst_orm.png",
+          "Deco_Starburst.usda",
+          "manifest.json"
+        ],
+        "save_preset_wall_ms": 5.8,
+        "apply_wall_ms_run_a": 29.3,
+        "apply_wall_ms_run_b": 38.0,
+        "apply_wall_ms_median": 33.7,
+        "rerun": {
+          "files_compared": 5,
+          "same_file_list": true,
+          "all_byte_identical": true,
+          "per_file_equal": {
+            "Deco_Starburst.usda": true,
+            "Deco_Starburst_baseColor.png": true,
+            "Deco_Starburst_normal.png": true,
+            "Deco_Starburst_orm.png": true,
+            "manifest.json": true
+          },
+          "sha256_run_a": {
+            "Deco_Starburst.usda": "1e44c77039e6c204ca2283b6b9956c478ff4db60227692d2b8df9fb842fd9382",
+            "Deco_Starburst_baseColor.png": "7089ccc224d624dd9bfd2e075f2fedcfae0aba81570e11c089b7e83e578795cd",
+            "Deco_Starburst_normal.png": "2f0e78e5163b2fa2c2fcfac2ad18b5fb4e5357f34672d9eb8c69b1f90c571468",
+            "Deco_Starburst_orm.png": "5ecb3d84e2a1220807030b7bce21f8e4f9e56e6df76a061791e6f6915a70de1b",
+            "manifest.json": "e4f2ea52c0877d18782cb46abc89601bb94669570f7a52492effb15362a7cdd9"
+          }
+        },
+        "all_checks_passed": true
+      }
+    }
+  },
+  "all_checks_passed": true
+}

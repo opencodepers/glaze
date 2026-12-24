@@ -39,3 +39,6 @@ set -euo pipefail
   for name in blend-three-dark blend-three-light blend-four-dark blend-four-light blend-empty-dark blend-empty-light blend-loading-dark blend-loading-light blend-error-dark blend-error-light blend-fallback-dark blend-fallback-light save-recipe-dark save-recipe-light; do
     test -s "assets/screenshots/${name}.png"
   done
+  for name in variations-empty-dark variations-empty-light variations-working-dark variations-working-light variations-error-dark variations-error-light variations-done-dark variations-done-light variations-saved-dark variations-saved-light seam-pass-dark seam-pass-light seam-fail-dark seam-fail-light export-presets-dark export-presets-light preset-save-dark preset-save-light preset-saved-dark preset-saved-light; do
+    test -s "assets/screenshots/${name}.png"
+  done

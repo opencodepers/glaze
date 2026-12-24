@@ -442,6 +442,39 @@ PY
   ls -l assets/screenshots
 )
 
+# --- Capture v3.5.0 Primer dark and light screenshots (variations, seam proof, export presets) ---
+(
+  set -euo pipefail
+  mkdir -p assets/screenshots
+  SHOT35() {
+    name="$1"; shift
+    xvfb-run -a -s "-screen 0 1440x900x24" \
+      bash scripts/capture-shot.sh "assets/screenshots/${name}.png" \
+      ./target/release/glaze-app "$@" \
+        --size 1440x900 --screenshot "assets/screenshots/${name}.png"
+    test -s "assets/screenshots/${name}.png"
+  }
+  for theme in dark light; do
+    export GLAZE_RECIPE_VARIATIONS_DIR="$PWD/target/showcase-v350-variations-${theme}"
+    export GLAZE_INCREMENTAL_CACHE_DIR="$PWD/target/showcase-v350-cache-${theme}"
+    export GLAZE_SETTINGS_PATH="$PWD/target/showcase-v350-settings-${theme}.json"
+    rm -rf "$GLAZE_RECIPE_VARIATIONS_DIR" "$GLAZE_INCREMENTAL_CACHE_DIR" "$GLAZE_SETTINGS_PATH" "target/showcase-v350-library-${theme}"
+    SHOT35 "variations-empty-${theme}" --preset brick_wall --view design --design-state variations-empty --theme "${theme}" --frames 20
+    SHOT35 "variations-working-${theme}" --preset brick_wall --view design --design-state variations-working --theme "${theme}" --frames 20
+    SHOT35 "variations-error-${theme}" --preset brick_wall --view design --design-state variations-error --theme "${theme}" --frames 20
+    SHOT35 "variations-done-${theme}" --preset brick_wall --view design --design-state variations-done --theme "${theme}" --frames 24
+    SHOT35 "variations-saved-${theme}" --preset brick_wall --view design --design-state variations-saved --theme "${theme}" --library-dir "$PWD/target/showcase-v350-library-${theme}" --frames 24
+    SHOT35 "seam-pass-${theme}" --preset deco_starburst --view open --seam-state details --theme "${theme}" --frames 20
+    SHOT35 "seam-fail-${theme}" --preset deco_starburst --view open --seam-state fail-details --theme "${theme}" --frames 20
+    SHOT35 "export-presets-${theme}" --preset brick_wall --view export --export-state presets --theme "${theme}" --frames 16
+    SHOT35 "preset-save-${theme}" --preset brick_wall --view export --export-state preset-save --theme "${theme}" --frames 16
+    SHOT35 "preset-saved-${theme}" --preset brick_wall --view export --export-state preset-saved --theme "${theme}" --frames 16
+  done
+  rm -rf target/showcase-v350-variations-dark target/showcase-v350-variations-light target/showcase-v350-cache-dark target/showcase-v350-cache-light target/showcase-v350-settings-dark.json target/showcase-v350-settings-light.json target/showcase-v350-library-dark target/showcase-v350-library-light
+  unset GLAZE_RECIPE_VARIATIONS_DIR GLAZE_INCREMENTAL_CACHE_DIR GLAZE_SETTINGS_PATH
+  ls -l assets/screenshots
+)
+
 # --- Render the animation example to PNG, MP4 and looping GIF ---
 (
   set -euo pipefail

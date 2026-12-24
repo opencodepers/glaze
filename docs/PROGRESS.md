@@ -376,3 +376,19 @@ A wgpu adapter (Vulkan, Metal or DX12) is needed for `preview3d` and `preview --
 | Benchmarks `benchmarks/v340.json` on VM `nei3k2ikg0`: save/install, 3- and 4-material blend build+render 1024 px, 20-prompt N-way batch, byte-identical reruns | Shipped in v3.4.0 | `scripts/bench_v340.py`, `benchmarks/v340.json`, `docs/BENCHMARKS.md` |
 | Fourteen new 1440x900 screenshots in both themes: `blend-three`, `blend-four`, `blend-empty`, `blend-loading`, `blend-error`, `blend-fallback`, `save-recipe` | Shipped in v3.4.0 | `assets/screenshots/`, `scripts/showcase-capture.sh`, `scripts/showcase-inventory.sh` |
 | Annotated tag `v3.4.0` and GitHub Release with nine checksum-verified assets | Shipped in v3.4.0 | this repository; see [releases/v3.4.0.md](releases/v3.4.0.md) |
+
+## Shipped in v3.5.0
+
+| Item | Status | Where |
+|---|---|---|
+| Recipe variations: optional strict `variations` block (`base_scale`, `scale`, `wear`, `resolution` with min/max or step); old recipes load unchanged; deterministic per-variation seeds and changed-parameter report | Shipped in v3.5.0 | `crates/glaze-core/src/recipe_spec.rs`, `docs/RECIPES.md` |
+| CLI `glaze recipes vary FILE --count N --seed S --out DIR [--render] [--resume] [--json]`; `--resume` checks recorded SHA-256 hashes; byte-identical reruns | Shipped in v3.5.0 | `crates/glaze-cli/src/main.rs` |
+| MCP `glaze_recipe_variations` (98 tools total) | Shipped in v3.5.0 | `crates/glaze-mcp/src/lib.rs` |
+| Editor Design panel Recipes tab Variations section: count, seed, Run, 4 x 512 px preview grid, Save variation to library; empty/working/error/done states | Shipped in v3.5.0 | `crates/glaze-app/src/app.rs`, `crates/glaze-app/src/app/design_ui.rs` |
+| Seam proof: wrap each map and compare last/first column and row; per-map and overall mean/max/percent over threshold; CLIs `glaze check seam`, MCP `glaze_check_seam`, status bar row and details popover | Shipped in v3.5.0 | `crates/glaze-core/src/tile.rs`, `crates/glaze-cli/src/main.rs`, `crates/glaze-mcp/src/lib.rs`, `crates/glaze-app/src/app.rs` |
+| Seam pass on seamless renders and fail on a deliberately non-tiling graph, covered by tests | Shipped in v3.5.0 | `crates/glaze-core/tests/v350_features.rs`, `crates/glaze-cli/tests/v350_features.rs`, `crates/glaze-mcp/tests/v350_features.rs` |
+| Export presets stored in `.glaze` format v6 with lossless v1-v5 migration; strict validation; CLI `export-preset list|save|apply|remove`; four MCP tools; editor Export dialog dropdown, Save preset... and Delete | Shipped in v3.5.0 | `crates/glaze-core/src/{export_preset,graph}.rs`, `crates/glaze-cli/src/main.rs`, `crates/glaze-mcp/src/lib.rs`, `crates/glaze-app/src/export.rs` |
+| Showcase workflow reads version from `Cargo.toml` and commits `chore: v<version> screenshots`; no temporary workflows or helper commits in the tree | Shipped in v3.5.0 | `.github/workflows/showcase.yml` |
+| Benchmarks `benchmarks/v350.json` on VM `nei3k2ikg0`: 8 rendered variations, seam at 1024/2048 px, preset apply through every target, byte-identical reruns | Shipped in v3.5.0 | `scripts/bench_v350.py`, `benchmarks/v350.json`, `docs/BENCHMARKS.md` |
+| Twenty new 1440x900 screenshots in both themes: `variations-empty/working/error/done/saved`, `seam-pass/fail`, `export-presets`, `preset-save`, `preset-saved` | Shipped in v3.5.0 | `assets/screenshots/`, `scripts/showcase-capture.sh`, `scripts/showcase-inventory.sh` |
+| Annotated tag `v3.5.0` and GitHub Release with nine checksum-verified assets | Shipped in v3.5.0 | this repository; see [releases/v3.5.0.md](releases/v3.5.0.md) |
