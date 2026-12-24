@@ -295,3 +295,22 @@ See [PERFORMANCE.md](PERFORMANCE.md) for command details and notes.
 | `batch_resume_run` | 6.0 | 22.8 | 3 jobs, 3 ok, 3 resumed, 3 log files, report wall 1 ms, output hashes equal |
 
 Notes: the three heavy presets run at 4096 px with `GLAZE_EVAL_STREAMING=1` and `--no-previews`; the JSON records the SHA-256 of all seven maps and `preview_tiled.png` for every 4096 px case. Single-pass and tiled runs are compared file by file for brick_wall and layered_stone_wall. Batch cases use the 3-job example manifest at 64 px with per-job logs and compare exported file hashes between the first and resumed runs. The v2.6.0 benchmark remains in [`benchmarks/v260.json`](../benchmarks/v260.json).
+
+## v2.8.0 benchmarks (CPU timings, VM `nei3k2ikg0`)
+
+`bash scripts/bench_v280.sh` / `python3 scripts/bench_v280.py` writes `benchmarks/v280.json` and prints Markdown tables. Benchmark VM: `nei3k2ikg0`, AMD Ryzen 7 3800X 8-Core Processor, 4 logical CPUs, kernel 7.0.0-38-generic, x86_64, 15,988 MiB RAM, no hardware GPU. All timings are CPU wall-clock timings on this VM (release build, fresh helper process per run, peak RSS = Linux `ru_maxrss` of that process alone); no hardware-GPU timing and no comparison to other tools is claimed.
+
+| Case | Runs | Wall ms (runs) | Median wall ms | Peak RSS MB | v2.7.0 peak MB | Saved MB | Maps equal v2.7.0 |
+| --- | ---: | --- | ---: | ---: | ---: | ---: | --- |
+| `render_painted_metal_4096_streamed` | 1 | 130,480.7 | 130,480.7 | 2825.6 | 5001.9 | 2176.3 | true (8 files) |
+| `render_engine_trim_4096_streamed` | 1 | 126,306.5 | 126,306.5 | 2825.9 | 5002.0 | 2176.1 | true (8 files) |
+| `render_laminated_floor_4096_streamed` | 1 | 85,066.4 | 85,066.4 | 2122.0 | 5130.4 | 3008.4 | true (8 files) |
+
+Image decode cache on `examples/materials/v260_image_relative.glaze` at 128 px (3 runs each; fresh cache folder for cold, same folder for warm):
+
+| Case | Runs | Wall ms (runs) | Median wall ms | Disk timing median ms | Disk hits / misses |
+| --- | ---: | --- | ---: | ---: | --- |
+| `image_cache_cold_miss` | 3 | 24.886, 13.226, 21.542 | 21.5 | 5.042 (miss) | 0 / 1 |
+| `image_cache_warm_hit` | 3 | 13.426, 19.231, 22.313 | 19.2 | 1.244 (hit) | 1 / 0 |
+
+Notes: the 4096 px cases run `glaze render <preset>.glaze --size 4096 --no-previews --out <dir>` with `GLAZE_EVAL_STREAMING=1`; all 8 files per preset (`basecolor`, `height`, `normal`, `roughness`, `metallic`, `ao`, `orm`, `preview_tiled.png`) match the v2.7.0 SHA-256 values in `benchmarks/v270.json`. Saved MB is the peak difference against `benchmarks/v270.json` (painted_metal 5001.9, engine_trim 5002.0, laminated_floor 5130.4 MB). The cache cases run `glaze eval examples/materials/v260_image_relative.glaze --size 128 --json` and read the `image_disk_cache` object; cold vs warm saves 2.3 ms wall, disk timing saves 3.798 ms. JSON is committed in `benchmarks/v280.json`.

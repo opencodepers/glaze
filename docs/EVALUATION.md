@@ -295,3 +295,41 @@ path and reports it:
   pins SHA-256 of all seven maps for painted_metal, engine_trim and laminated_floor at
   4096 px in the release `heavy_4096` test. Measured timings and peak RSS are in
   [PERFORMANCE.md](PERFORMANCE.md); no hardware GPU was used.
+
+
+## v2.8.0: row-streamed final map output, image decode cache and cross-platform peak RSS
+
+- **Final maps never materialise as whole f32 buffers.** `evaluate_streamed_maps` /
+  `evaluate_streamed_maps_with_threads` return a `StreamedEvaluation` whose `maps`
+  (`StreamedMaps`) composes each canonical map (`basecolor`, `height`, `normal`,
+  `roughness`, `metallic`, `ao`, `orm`) and the custom `packed` map one scanline at a
+  time from a row generator (`map_row`, `packed_row`). For a plain material + layer stack
+  each material subgraph is evaluated on its own; its seven material node outputs are
+  spilled to temporary row files (`SpillSession`) and released before the next subgraph
+  starts, so only one material subgraph is live in RAM. Final maps and the packed map
+  are encoded directly from rows by the streamed PNG writers; final `MaterialMaps`
+  buffers are never built. The temporary row folder is removed when the plan is dropped.
+- **Output bytes stay identical.** The row blend and ORM/pack quantisation equations are
+  the same operations as `layers::blend_layer_into` and `channel_pack::render_channel_pack`.
+  The row PNG writer emits the same fdeflate stream, filter choice, zlib header and
+  single IDAT as the one-shot encoder (and `png::StreamWriter` chunked mode for the
+  tiled preview), so every map SHA-256 and `preview_tiled.png` equals the v2.7.0
+  output. `crates/glaze-core/tests/v280_features.rs` checks byte equality across presets,
+  conventions, bit depths and channel packs, and the `heavy_4096` test pins every map
+  SHA-256 against the v2.7.0 values. `glaze render` uses the streamed plan automatically
+  at 2048 px and above (`GLAZE_EVAL_STREAMING=0` keeps the legacy path).
+- **On-disk image decode cache.** Image nodes now cache decoded RGBA f32 pixels under a
+  content-hash key (SHA-256 of the source file) in a size-capped cache folder. Defaults:
+  platform cache folder `glaze/image-cache`, cap 512 MiB; `GLAZE_IMAGE_CACHE_DIR` and
+  `GLAZE_IMAGE_CACHE_MAX_MB` override them (`0` disables the disk cache). Entries are
+  evicted oldest-mtime first when the cap is exceeded, corrupt entries are removed and
+  re-decoded, and the cache is user-clearable. `glaze cache info|clear`, MCP
+  `glaze_cache`, and the editor Settings panel (entries, used MiB, folder state, Clear
+  cache) expose it. `glaze eval --json` adds top-level `image_disk_cache` with measured
+  `hits`, `misses`, `hit_ms` and `miss_ms`.
+- **Cross-platform `MemoryReport.peak_rss_kb`.** `peak_rss_kb` is the process high-water
+  RSS: Linux reads `VmHWM` from `/proc/self/status` (falling back to `getrusage` when
+  `/proc` is unavailable); macOS reports `getrusage(RUSAGE_SELF).ru_maxrss` converted from
+  bytes to KiB; Windows reports `K32GetProcessMemoryInfo(GetCurrentProcess()).PeakWorkingSetSize`
+  converted from bytes to KiB. It is `null` only on platforms where the OS gives no
+  value. It is a process-wide high-water mark, not a per-evaluation counter.

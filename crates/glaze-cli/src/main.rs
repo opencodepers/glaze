@@ -143,6 +143,8 @@ enum Command {
     Packs(PacksAltArgs),
     /// Run, inspect and validate a resumable batch render queue
     Queue(QueueArgs),
+    /// Inspect or clear the on-disk image decode cache (content-hash keyed, size-capped)
+    Cache(CacheArgs),
     /// List built-in material presets or write them to a folder
     Presets {
         /// Write every preset .glaze file into this folder
@@ -1505,6 +1507,29 @@ struct TileCheckArgs {
     json: bool,
 }
 
+#[derive(Args)]
+struct CacheArgs {
+    #[command(subcommand)]
+    command: CacheCommand,
+}
+
+#[derive(Subcommand)]
+#[command(rename_all = "kebab-case")]
+enum CacheCommand {
+    /// Show the cache folder, entry count, current size and size cap
+    Info {
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Remove every cached decoded image
+    Clear {
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
+}
+
 fn main() {
     let cli = Cli::parse();
     // Load declarative plugins from GLAZE_PLUGINS_DIR or ./plugins at startup.
@@ -1577,6 +1602,7 @@ fn run(command: Command) -> Result<i32> {
         Command::Pack(args) => cmd_packs(args),
         Command::Packs(args) => cmd_packs_alt(args),
         Command::Queue(args) => cmd_queue(args),
+        Command::Cache(args) => cmd_cache(args),
         Command::Presets { write, json } => cmd_presets(write, json),
         Command::Eval {
             file,
@@ -5103,6 +5129,45 @@ fn cmd_export(args: ExportArgs) -> Result<i32> {
     Ok(0)
 }
 
+fn cmd_cache(args: CacheArgs) -> Result<i32> {
+    match args.command {
+        CacheCommand::Info { json } => {
+            let info = glaze_core::image_cache::image_cache_info()?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&info).unwrap());
+                return Ok(0);
+            }
+            println!("Image decode cache: {}", info.dir);
+            println!(
+                "  entries: {}   size: {} ({:.1} MiB)   cap: {} ({:.0} MiB)",
+                info.files,
+                info.bytes,
+                info.bytes as f64 / (1024.0 * 1024.0),
+                info.max_bytes,
+                info.max_mb
+            );
+            println!(
+                "  key: SHA-256 of the source file content   clear: glaze cache clear   env: GLAZE_IMAGE_CACHE_DIR, GLAZE_IMAGE_CACHE_MAX_MB"
+            );
+            Ok(0)
+        }
+        CacheCommand::Clear { json } => {
+            let cleared = glaze_core::image_cache::clear_image_cache()?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&cleared).unwrap());
+                return Ok(0);
+            }
+            println!(
+                "Cleared image decode cache {} ({} file(s), {:.1} MiB removed)",
+                cleared.dir,
+                cleared.files_removed,
+                cleared.bytes_removed as f64 / (1024.0 * 1024.0)
+            );
+            Ok(0)
+        }
+    }
+}
+
 fn cmd_import(args: ImportArgs) -> Result<i32> {
     let project = interchange::import_material(&args.file, &args.out, args.name.as_deref())?;
     if args.json {
@@ -5130,14 +5195,14 @@ fn memory_report_line(m: &glaze_core::eval::MemoryReport) -> String {
         Some(kb) => format!("{:.1} MiB peak process RSS", kb as f64 / 1024.0),
         None => "peak RSS unavailable on this platform".to_string(),
     };
+    let maps = if m.streamed_maps {
+        "final maps encoded from streamed rows (no whole f32 map buffers)".to_string()
+    } else {
+        format!("final maps {}", memory_mib(m.material_map_bytes))
+    };
     format!(
-        "{} mode: {} intermediate buffer(s) released, {} retained of {} output(s), final maps {}, {}",
-        m.mode,
-        m.intermediates_released,
-        m.outputs_retained,
-        m.outputs_total,
-        memory_mib(m.material_map_bytes),
-        rss
+        "{} mode: {} intermediate buffer(s) released, {} retained of {} output(s), {}, {}",
+        m.mode, m.intermediates_released, m.outputs_retained, m.outputs_total, maps, rss
     )
 }
 
@@ -5146,6 +5211,81 @@ fn cmd_render(args: RenderArgs) -> Result<i32> {
     let conv = NormalConvention::parse(&args.normal)?;
     let device = eval_device_arg(args.device.as_deref())?;
     let project = load_validated(&args.file)?;
+    let output_size = args.size.unwrap_or(project.resolution as usize);
+    let streamed = device != EvalDevice::Gpu
+        && glaze_core::eval::streaming_for_resolution(output_size);
+    if streamed {
+        let t0 = Instant::now();
+        let ev = glaze_core::eval::evaluate_streamed_maps(&project, args.size)?;
+        let t_eval = t0.elapsed();
+        let depth = if depth == 16 { 16 } else { 8 };
+        let manifest = export::export_streamed_map_set(
+            &ev.maps,
+            &project.name,
+            project.seed,
+            &args.out,
+            depth,
+            conv,
+        )?;
+        let mut lit_info = None;
+        if !args.no_previews {
+            let t1 = Instant::now();
+            let preview_eval_size = output_size.min(args.preview_size as usize).max(1);
+            let preview_ev = evaluate_auto(&project, Some(preview_eval_size))?;
+            let preview = glaze_render::write_preview_png(
+                &args.out.join("preview_lit.png"),
+                &preview_ev.material,
+                conv,
+                args.preview_size,
+                args.preview_size,
+            )?;
+            lit_info = Some((preview.info, t1.elapsed()));
+        }
+        println!(
+            "Rendered \"{}\" at {}x{} in {:.2}s (eval).",
+            project.name,
+            ev.resolution,
+            ev.resolution,
+            t_eval.as_secs_f32()
+        );
+        println!("Output: {}", args.out.display());
+        println!(
+            "Evaluation: CPU (row-streamed map output; final maps never materialised as whole f32 buffers)"
+        );
+        println!(
+            "Normal convention: {}   data bit depth: {}",
+            conv.as_str(),
+            depth
+        );
+        println!("Memory: {}", memory_report_line(&ev.memory));
+        for m in &manifest.files {
+            println!(
+                "  {:<12} {:<10} {}-bit {:<6} {}x{}",
+                m.file, m.color_space, m.bit_depth, m.channels, m.width, m.height
+            );
+        }
+        println!(
+            "  preview_tiled.png  2x2 tiled base colour ({}x{})",
+            ev.resolution * 2,
+            ev.resolution * 2
+        );
+        if let Some((info, dt)) = lit_info {
+            println!(
+                "  preview_lit.png    {}x{} lit PBR preview via wgpu in {:.2}s ({})",
+                args.preview_size,
+                args.preview_size,
+                dt.as_secs_f32(),
+                info.summary()
+            );
+            if info.is_software() {
+                println!(
+                    "  note: the wgpu adapter is a software rasteriser; no hardware GPU acceleration was used."
+                );
+            }
+        }
+        println!("  manifest.json");
+        return Ok(0);
+    }
     let t0 = Instant::now();
     let out = glaze_render::evaluate_project(&project, args.size, device)?;
     let backend = &out.backend;
@@ -5219,7 +5359,9 @@ fn cmd_render(args: RenderArgs) -> Result<i32> {
             info.summary()
         );
         if info.is_software() {
-            println!("  note: the wgpu adapter is a software rasteriser; no hardware GPU acceleration was used.");
+            println!(
+                "  note: the wgpu adapter is a software rasteriser; no hardware GPU acceleration was used."
+            );
         }
     }
     println!("  manifest.json");
@@ -6855,6 +6997,7 @@ fn cmd_eval(
     let requested = eval_device_arg(device)?;
     let project = load_validated(file)?;
     let passes = repeat.clamp(1, 50);
+    glaze_core::image_input::reset_image_disk_cache_counters();
     let mut rows = Vec::new();
     let mut memory_report: Option<glaze_core::eval::MemoryReport> = None;
     let mut backend = glaze_render::EvaluationBackend::cpu(requested, None);
@@ -6906,11 +7049,20 @@ fn cmd_eval(
             "image_cache_hits": image_cache_hits
         }));
     }
+    let (disk_hits, disk_misses, disk_hit_ns, disk_miss_ns) =
+        glaze_core::image_input::image_disk_cache_counters();
+    let disk_cache = serde_json::json!({
+        "hits": disk_hits,
+        "misses": disk_misses,
+        "hit_ms": disk_hit_ns as f64 / 1_000_000.0,
+        "miss_ms": disk_miss_ns as f64 / 1_000_000.0
+    });
     let out = serde_json::json!({
         "file": file.display().to_string(),
         "project": project.name,
         "mode": if incremental { "incremental" } else { "full" },
         "size": size,
+        "image_disk_cache": disk_cache,
         "device": if incremental {
             serde_json::json!({"requested": EvalDevice::Cpu.as_str(), "used": "cpu", "adapter": null, "backend": null, "device_type": null, "driver": null, "driver_info": null, "software": false, "fallback_reason": null})
         } else {

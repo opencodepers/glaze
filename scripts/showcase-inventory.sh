@@ -21,3 +21,6 @@ set -euo pipefail
   for name in timeline-dark timeline-light material-library-dark material-library-light displaced-preview-dark displaced-preview-light curve-editor-dark curve-editor-light map-set-preview-dark map-set-preview-light presets-dark presets-light settings-evaluation-dark settings-evaluation-light layers-flatten-dark layers-flatten-light packs-plugins-dark packs-plugins-light queue-dark queue-light groups-nested-dark groups-nested-light packs-verify-dark packs-verify-light queue-workers-dark queue-workers-light script-dark script-light volume-dark volume-light iterate-dark iterate-light bake-dark bake-light queue-auth-dark queue-auth-light image-dark image-light channel-pack-dark channel-pack-light meshbake-dark meshbake-light plugins-packs-dark plugins-packs-light image-relative-dark image-relative-light batch-resume-dark batch-resume-light image-help-dark image-help-light settings-memory-dark settings-memory-light; do
     test -s "assets/screenshots/${name}.png"
   done
+  for name in settings-cache-dark settings-cache-light queue-resume-dark queue-resume-light queue-resume-default-dark queue-resume-default-light; do
+    test -s "assets/screenshots/${name}.png"
+  done

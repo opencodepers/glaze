@@ -476,3 +476,45 @@ Mona Sans bundle and curve/path gaps stay open and are listed in ROADMAP.
   resolve from the working directory, the v2.5.0 entry is a historical record, and the
   v2.6.0 changelog, NODES, CLI and image_input doc already describe project-folder-first
   resolution.
+
+
+## v2.8.0 decisions
+
+- **Final maps are composed from rows; material subgraphs are evaluated one at a time.**
+  Keeping every pinned material output in RAM made peak RSS at 4096 px depend on the
+  number of materials, not on the final maps. v2.8.0 evaluates each material node's
+  ancestor subgraph separately (`evaluate_focused_material`) and immediately spills its
+  seven outputs to temporary row files (`SpillSession`), so only one material subgraph is
+  live at a time. `StreamedMaps` reads rows from those files or from memory and builds
+  each canonical and packed row with the exact `layers::blend_layer_into` /
+  `channel_pack::render_channel_pack` arithmetic. The shared upstream nodes are
+  recomputed per subgraph when present; outputs are deterministic for the same seed and
+  resolution. Graphs with channel nodes, output markers or an enabled channel pack keep
+  the single-pass spilled-output path. Output bytes are unchanged and pinned by SHA-256
+  against the v2.7.0 goldens.
+- **The streamed PNG writer mirrors the one-shot encoder byte for byte.** `png` 0.17.16
+  uses `fdeflate` (`Compression::Fast`), the `Sub` filter, the `78 01` zlib header and one
+  IDAT for the one-shot data maps. The row writer feeds filtered rows into
+  `fdeflate::Compressor` one at a time, adds `crc32fast` CRCs and writes a single IDAT,
+  while the tiled preview keeps `png::StreamWriter` to preserve its chunked bytes. This
+  makes streamed PNG output identical to v2.7.0 without holding whole f32 maps.
+- **The image cache is content-addressed and storage-safe.** Keys are SHA-256 of the
+  source file bytes, so renames or path changes reuse entries and edits miss. Entries are
+  simple `GZIC` files of raw RGBA f32 rows; corrupt or truncated entries are deleted on
+  load; writes evict oldest-mtime entries to stay under the cap; `GLAZE_IMAGE_CACHE_MAX_MB=0`
+  disables the cache. Clearing never touches source images. The editor and MCP expose the
+  same `image_cache` functions as the CLI.
+- **Cross-platform peak RSS uses the OS high-water counter.** Linux `VmHWM` (with unix
+  `getrusage` fallback), macOS `getrusage` bytes converted to KiB, and Windows
+  `K32GetProcessMemoryInfo` `PeakWorkingSetSize` converted to KiB are real process
+  high-water values; the field stays optional and is `null` only where no OS value exists.
+- **Queue resume mirrors Batch without inventing a queue log writer.** The Queue panel
+  shows the resume plan state from `queue::default_state_path`, the resolved log folder
+  (custom field or `batch-logs/` next to the job file), a Resume toggle and the same
+  Browse/Default folder controls as Batch. The log folder is a resolved display/field;
+  v2.8.0 does not add per-job queue log files.
+- **Screenshots keep the established Showcase path.** Six new 1440x900 screenshots in
+  both themes (`settings-cache`, `queue-resume` with a real queue state, and
+  `queue-resume-default` with no previous plan) are produced by the v2.8.0 UI smoke test
+  and Showcase capture block; the cache folder is populated by a real image-node eval and
+  the queue state by a real queue run.

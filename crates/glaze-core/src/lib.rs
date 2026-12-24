@@ -45,6 +45,7 @@ pub mod graph;
 pub mod graphviz;
 pub mod groups;
 pub mod image;
+pub mod image_cache;
 pub mod image_input;
 pub mod layers;
 pub mod library;
@@ -59,6 +60,7 @@ pub mod queue;
 pub mod queue_dist;
 pub mod reuse;
 pub mod script;
+pub mod stream_maps;
 pub mod tile;
 
 /// Glaze version.
@@ -78,10 +80,14 @@ pub use channel_pack::{
     ChannelPackResult, ChannelSource, PackedChannelInfo, CHANNEL_PACK_CHANNELS, CHANNEL_PACK_MAPS,
 };
 pub use error::{ErrorKind, GlazeError, Result};
-pub use eval::{evaluate, ChannelInfo, Evaluation, MaterialMaps, CHANNEL_NAMES, MAP_KEYS};
+pub use eval::{
+    evaluate, evaluate_streamed_maps, ChannelInfo, Evaluation, MaterialMaps, StreamedEvaluation,
+    CHANNEL_NAMES, MAP_KEYS,
+};
 pub use export::{
-    export_channel_set, export_preset, preset_file_names, ChannelExportReport, ChannelFile,
-    ExportPreset, PresetFile, PresetReport,
+    export_channel_set, export_preset, export_streamed_map_set, preset_file_names,
+    write_streamed_packed_png, ChannelExportReport, ChannelFile, ExportPreset, PresetFile,
+    PresetReport,
 };
 pub use graph::{
     load_project, load_validated, parse_project_str, save_project, Connection, Layer, Node,
@@ -89,6 +95,11 @@ pub use graph::{
 };
 pub use groups::{create_group, expand_groups, ungroup, Group, GroupParam, GroupPort};
 pub use image::Image;
+pub use image_cache::{
+    cached_image_bytes, clear_image_cache, default_image_cache_dir, default_image_cache_max_bytes,
+    image_cache_info, load_cached_image, sha256_file_hex, store_cached_image, ImageCacheCleared,
+    ImageCacheConfig, ImageCacheInfo,
+};
 pub use mesh_bake::{
     bake_mesh_ao, bake_mesh_ao_with_stats, compute_vertex_ao, load_obj, parse_obj,
     validate_ao_params, ImportedMesh, MeshAoStats,

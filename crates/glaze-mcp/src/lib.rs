@@ -40,7 +40,7 @@ pub const PROTOCOL_VERSION: &str = "2024-11-05";
 /// Server name reported in `initialize`.
 pub const SERVER_NAME: &str = "glaze";
 /// Number of tools exposed through `tools/list`.
-pub const TOOL_COUNT: usize = 82;
+pub const TOOL_COUNT: usize = 83;
 
 /// Run the stdio JSON-RPC loop until stdin closes.
 pub fn serve_stdio() -> std::io::Result<()> {
@@ -887,6 +887,13 @@ pub fn tool_definitions() -> Vec<Json> {
             "path": {"type": "string", "description": "Queue file (.json)."},
             "state_path": {"type": "string", "description": "Optional state file path."}
         }), &["path"]),
+    );
+    add(
+        "glaze_cache",
+        "Inspect or clear the on-disk image decode cache for image nodes. The cache is keyed by the SHA-256 of the source file content, size-capped and clearable. action=info returns the cache folder, entry count, current bytes and cap; action=clear removes every cached entry and returns the removed count/bytes plus the empty cache state.",
+        schema(json!({
+            "action": {"type": "string", "enum": ["info", "clear"], "default": "info", "description": "info shows the cache folder, entries, size and cap; clear removes all cached decoded images."}
+        }), &[]),
     );
     add(
         "glaze_queue_drain",
@@ -2402,6 +2409,23 @@ pub fn call_tool(name: &str, args: &Json) -> Result<Json> {
             };
             filter_preview(args, node_type)
         }
+        "glaze_cache" => {
+            let action = opt_str(args, "action").unwrap_or("info").to_string();
+            match action.trim().to_ascii_lowercase().as_str() {
+                "info" => {
+                    let info = glaze_core::image_cache::image_cache_info()?;
+                    Ok(serde_json::to_value(info).unwrap_or(Json::Null))
+                }
+                "clear" => {
+                    let cleared = glaze_core::image_cache::clear_image_cache()?;
+                    let info = glaze_core::image_cache::image_cache_info()?;
+                    Ok(json!({"action": "clear", "cleared": cleared, "info": info}))
+                }
+                other => Err(GlazeError::usage(format!(
+                    "unknown cache action '{other}': use 'info' or 'clear'"
+                ))),
+            }
+        }
         "glaze_queue_status" => {
             let path = PathBuf::from(arg_str(args, "path")?);
             let state = opt_str(args, "state_path").map(PathBuf::from);
@@ -3863,6 +3887,7 @@ pub fn tools_markdown() -> String {
     s.push_str("- `glaze_export_channels` exports the resolved channel set (base color, roughness, metallic, height, normal plus ao and orm) as separate PNGs with `channels.json`, or as one `<name>_channels.zip` with `packed=true`. Channel nodes in the graph override the material node per channel; a missing normal is generated from height.\n");
     s.push_str("- `glaze_export_preset` writes the one-click Unity, Unreal or glTF preset at 1024, 2048 or 4096: base colour (sRGB), normal (OpenGL for Unity/glTF, DirectX for Unreal) and packed ORM (R=AO, G=roughness, B=metallic) plus `preset.json`. The material name is used for file names (`--name` equivalent: `name`).\n");
     s.push_str("- `glaze_bake_texture_set` bakes basecolor, normal, roughness, metalness and ao at 256, 512, 1024 or 2048 px as lossless PNG and half-float tiled OpenEXR (64x64 tile blocks) plus `bake.json` with real byte sizes and measured eval/encode/total ms; presets draft/game/hero/film select the four sizes.\n");
+    s.push_str("- `glaze_cache` reports the on-disk content-hash image decode cache (folder, entries, bytes, size cap) and clears it on demand; the same cache is controlled by `glaze cache info|clear` and the editor Settings panel.\n");
     s.push_str("- `glaze_queue_run` and `glaze_queue_drain` accept `secret` and `auth_token` (constant-time checks), TLS certificate/key/CA paths, worker `retry_attempts`/`retry_base_ms` with exponential backoff and resume after a coordinator restart; workers reconnect to a restarted coordinator and reuse intact ok jobs.\n");
     s.push_str("- `glaze_render_3d` rasterises the channel set on a sphere, plane or cube with the wgpu PBR shader (GGX, normal mapping, AO, studio or outdoor environment) and a light direction set by `light_yaw` and `light_pitch`. Displacement uses the height channel with `displacement`, `midlevel` and `density`.\n");
     s.push_str("- `glaze_export_mesh` writes a displaced mesh as OBJ + MTL or glTF 2.0 + BIN together with `basecolor.png`, `normal.png` and `orm.png`; mesh, displacement strength, midlevel and density are arguments.\n");

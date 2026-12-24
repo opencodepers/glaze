@@ -2,9 +2,12 @@
 //! SHA-256 map proofs, and the memory report.
 
 use glaze_core::eval::{
-    evaluate_streaming, evaluate_with_threads, material_map_bytes, MemoryReport,
+    evaluate_streamed_maps, evaluate_streaming, evaluate_with_threads, material_map_bytes,
+    MemoryReport,
 };
-use glaze_core::export::{encode_png, export_map_set, write_tiled_preview_png, NormalConvention};
+use glaze_core::export::{
+    encode_png, export_map_set, export_streamed_map_set, write_tiled_preview_png, NormalConvention,
+};
 use glaze_core::image::Image;
 use glaze_core::presets::{load_preset, PRESETS};
 
@@ -265,14 +268,18 @@ fn heavy_4096_presets_tiled_streaming_match_single_pass_and_golden_sha256() {
     let dir = temp_dir("sha4096");
     for id in ["painted_metal", "engine_trim", "laminated_floor"] {
         let project = load_preset(id).unwrap();
-        let streamed = evaluate_streaming(&project, Some(4096)).unwrap();
+        // v2.8.0 row-streamed output: pinned material/layer outputs, no whole f32
+        // final map buffers; PNG rows are encoded straight from the row generator.
+        let streamed = evaluate_streamed_maps(&project, Some(4096)).unwrap();
         assert_eq!(streamed.memory.mode, "streaming+tiled");
         assert!(streamed.memory.streaming);
         assert!(streamed.memory.tiled_output);
+        assert!(streamed.memory.streamed_maps);
+        assert_eq!(streamed.memory.material_map_bytes, 0);
         assert_eq!(streamed.memory.outputs_retained, 0);
         let out = dir.join(id);
-        export_map_set(
-            &streamed.material,
+        export_streamed_map_set(
+            &streamed.maps,
             id,
             project.seed,
             &out,
@@ -298,7 +305,8 @@ fn heavy_4096_presets_tiled_streaming_match_single_pass_and_golden_sha256() {
     // map SHA-256 and the streamed tiled preview must be identical.
     let project = load_preset("brick_wall").unwrap();
     let full = evaluate_with_threads(&project, Some(4096), 4).unwrap();
-    let streamed = evaluate_streaming(&project, Some(4096)).unwrap();
+    let streamed = evaluate_streamed_maps(&project, Some(4096)).unwrap();
+    assert!(streamed.memory.streamed_maps);
     let full_dir = dir.join("brick-full");
     let stream_dir = dir.join("brick-stream");
     export_map_set(
@@ -310,8 +318,8 @@ fn heavy_4096_presets_tiled_streaming_match_single_pass_and_golden_sha256() {
         NormalConvention::OpenGl,
     )
     .unwrap();
-    export_map_set(
-        &streamed.material,
+    export_streamed_map_set(
+        &streamed.maps,
         "brick_wall",
         project.seed,
         &stream_dir,

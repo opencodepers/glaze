@@ -3,6 +3,7 @@
 use crate::error::{GlazeError, Result};
 use crate::eval::{MaterialMaps, MAP_KEYS};
 use crate::image::{to_u16, to_u8, Image};
+use crate::stream_maps::{MapRow, StreamedMaps};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -261,6 +262,475 @@ pub fn write_tiled_preview_png(path: &Path, base_color: &Image) -> Result<()> {
         .finish()
         .map_err(|e| GlazeError::io(format!("PNG encoding failed: {e}")))?;
     Ok(())
+}
+
+fn fnv1a64_file(path: &Path) -> Result<u64> {
+    use std::io::Read as _;
+    let mut file = std::fs::File::open(path)
+        .map_err(|e| GlazeError::io(format!("cannot read '{}': {e}", path.display())))?;
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = file
+            .read(&mut buf)
+            .map_err(|e| GlazeError::io(format!("cannot read '{}': {e}", path.display())))?;
+        if n == 0 {
+            break;
+        }
+        for &b in &buf[..n] {
+            h ^= b as u64;
+            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+    Ok(h)
+}
+
+/// How compressed PNG data is produced. `WholeZlib` matches `png`'s
+/// `write_image_data` byte for byte (one zlib stream, Sub filter, one IDAT)
+/// while rows are generated on the fly; `ChunkedStream` matches the existing
+/// row-streamed tiled preview writer.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RowPngMode {
+    WholeZlib,
+    ChunkedStream,
+}
+
+fn png_color_number(color: png::ColorType) -> u8 {
+    match color {
+        png::ColorType::Grayscale => 0,
+        png::ColorType::Rgb => 2,
+        png::ColorType::Indexed => 3,
+        png::ColorType::GrayscaleAlpha => 4,
+        png::ColorType::Rgba => 6,
+    }
+}
+
+fn png_channels(color: png::ColorType) -> usize {
+    match color {
+        png::ColorType::Grayscale => 1,
+        png::ColorType::Rgb => 3,
+        png::ColorType::Indexed => 1,
+        png::ColorType::GrayscaleAlpha => 2,
+        png::ColorType::Rgba => 4,
+    }
+}
+
+fn png_bit_depth_number(depth: png::BitDepth) -> u8 {
+    match depth {
+        png::BitDepth::One => 1,
+        png::BitDepth::Two => 2,
+        png::BitDepth::Four => 4,
+        png::BitDepth::Eight => 8,
+        png::BitDepth::Sixteen => 16,
+    }
+}
+
+fn fnv1a64_update(mut h: u64, bytes: &[u8]) -> u64 {
+    for &b in bytes {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
+}
+
+fn write_chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
+    out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+    let start = out.len();
+    out.extend_from_slice(kind);
+    out.extend_from_slice(data);
+    let mut hasher = crc32fast::Hasher::new();
+    hasher.update(&out[start..]);
+    out.extend_from_slice(&hasher.finalize().to_be_bytes());
+}
+
+fn write_row_stream<F>(
+    path: &Path,
+    width: usize,
+    height: usize,
+    color: png::ColorType,
+    depth: png::BitDepth,
+    mut fill: F,
+) -> Result<u64>
+where
+    F: FnMut(usize, &mut Vec<u8>) -> Result<()>,
+{
+    write_row_stream_mode(path, width, height, color, depth, RowPngMode::WholeZlib, &mut fill)
+}
+
+fn write_row_stream_mode<F>(
+    path: &Path,
+    width: usize,
+    height: usize,
+    color: png::ColorType,
+    depth: png::BitDepth,
+    mode: RowPngMode,
+    fill: &mut F,
+) -> Result<u64>
+where
+    F: FnMut(usize, &mut Vec<u8>) -> Result<()>,
+{
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent).map_err(|e| {
+                GlazeError::io(format!("cannot create '{}': {e}", parent.display()))
+            })?;
+        }
+    }
+    if mode == RowPngMode::ChunkedStream {
+        let file = std::fs::File::create(path)
+            .map_err(|e| GlazeError::io(format!("cannot create '{}': {e}", path.display())))?;
+        let mut encoder =
+            png::Encoder::new(std::io::BufWriter::new(file), width as u32, height as u32);
+        encoder.set_color(color);
+        encoder.set_depth(depth);
+        let mut writer = encoder
+            .write_header()
+            .map_err(|e| GlazeError::io(format!("PNG header failed: {e}")))?;
+        let mut stream = writer
+            .stream_writer()
+            .map_err(|e| GlazeError::io(format!("PNG header failed: {e}")))?;
+        use std::io::Write as _;
+        let mut row: Vec<u8> = Vec::new();
+        for y in 0..height {
+            row.clear();
+            fill(y, &mut row)?;
+            stream
+                .write_all(&row)
+                .map_err(|e| GlazeError::io(format!("PNG encoding failed: {e}")))?;
+        }
+        stream
+            .finish()
+            .map_err(|e| GlazeError::io(format!("PNG encoding failed: {e}")))?;
+        return fnv1a64_file(path);
+    }
+    let bytes_per_sample = if depth == png::BitDepth::Sixteen { 2 } else { 1 };
+    let channels = png_channels(color);
+    let row_len = width * channels * bytes_per_sample;
+    let bpp = channels * bytes_per_sample;
+    // png 0.17 defaults to Compression::Fast, which feeds each filtered row to
+    // fdeflate (with a stored-only fallback when that would be smaller).
+    let mut compressor = fdeflate::Compressor::new(std::io::Cursor::new(Vec::new()))
+        .map_err(|e| GlazeError::io(format!("PNG encoding failed: {e}")))?;
+    let mut row: Vec<u8> = Vec::new();
+    let mut current = vec![0u8; row_len + 1];
+    for y in 0..height {
+        row.clear();
+        fill(y, &mut row)?;
+        if row.len() != row_len {
+            return Err(GlazeError::evaluation(format!(
+                "PNG row {y} has {} bytes, expected {row_len}",
+                row.len()
+            )));
+        }
+        current[0] = 1; // Sub filter
+        for i in 0..row_len {
+            current[1 + i] = if i >= bpp {
+                row[i].wrapping_sub(row[i - bpp])
+            } else {
+                row[i]
+            };
+        }
+        compressor
+            .write_data(&current)
+            .map_err(|e| GlazeError::io(format!("PNG encoding failed: {e}")))?;
+    }
+    let mut compressed = compressor
+        .finish()
+        .map_err(|e| GlazeError::io(format!("PNG encoding failed: {e}")))?
+        .into_inner();
+    if compressed.len()
+        > fdeflate::StoredOnlyCompressor::<()>::compressed_size((row_len + 1) * height)
+    {
+        let mut stored = fdeflate::StoredOnlyCompressor::new(std::io::Cursor::new(Vec::new()))
+            .map_err(|e| GlazeError::io(format!("PNG encoding failed: {e}")))?;
+        for y in 0..height {
+            row.clear();
+            fill(y, &mut row)?;
+            stored
+                .write_data(&[0u8])
+                .map_err(|e| GlazeError::io(format!("PNG encoding failed: {e}")))?;
+            stored
+                .write_data(&row)
+                .map_err(|e| GlazeError::io(format!("PNG encoding failed: {e}")))?;
+        }
+        compressed = stored
+            .finish()
+            .map_err(|e| GlazeError::io(format!("PNG encoding failed: {e}")))?
+            .into_inner();
+    }
+    let mut ihdr = Vec::with_capacity(13);
+    ihdr.extend_from_slice(&(width as u32).to_be_bytes());
+    ihdr.extend_from_slice(&(height as u32).to_be_bytes());
+    ihdr.push(png_bit_depth_number(depth));
+    ihdr.push(png_color_number(color));
+    ihdr.push(0);
+    ihdr.push(0);
+    ihdr.push(0);
+    let mut out = Vec::with_capacity(compressed.len() + 64);
+    out.extend_from_slice(b"\x89PNG\r\n\x1a\n");
+    write_chunk(&mut out, b"IHDR", &ihdr);
+    // png's write_zlib_encoded_idat splits only above u32::MAX / 2 bytes.
+    const MAX_IDAT: usize = (u32::MAX >> 1) as usize;
+    for chunk in compressed.chunks(MAX_IDAT) {
+        write_chunk(&mut out, b"IDAT", chunk);
+    }
+    write_chunk(&mut out, b"IEND", &[]);
+    std::fs::write(path, &out)
+        .map_err(|e| GlazeError::io(format!("cannot write '{}': {e}", path.display())))?;
+    Ok(fnv1a64_update(0xcbf2_9ce4_8422_2325, &out))
+}
+
+fn push_rgb_row(row: &MapRow, depth: u8, flip_green: bool, out: &mut Vec<u8>) {
+    if depth == 16 {
+        for p in &row.pixels {
+            let g = if flip_green { 1.0 - p[1] } else { p[1] };
+            out.extend_from_slice(&to_u16(p[0]).to_be_bytes());
+            out.extend_from_slice(&to_u16(g).to_be_bytes());
+            out.extend_from_slice(&to_u16(p[2]).to_be_bytes());
+        }
+    } else {
+        for p in &row.pixels {
+            let g = if flip_green { 1.0 - p[1] } else { p[1] };
+            out.extend_from_slice(&[to_u8(p[0]), to_u8(g), to_u8(p[2])]);
+        }
+    }
+}
+
+fn push_gray_row(row: &MapRow, depth: u8, out: &mut Vec<u8>) {
+    if depth == 16 {
+        for p in &row.pixels {
+            out.extend_from_slice(&to_u16(p[0]).to_be_bytes());
+        }
+    } else {
+        for p in &row.pixels {
+            out.push(to_u8(p[0]));
+        }
+    }
+}
+
+fn write_streamed_map_row(
+    maps: &StreamedMaps,
+    key: &str,
+    path: &Path,
+    bit_depth: u8,
+    convention: NormalConvention,
+) -> Result<(usize, usize, u8, &'static str, &'static str, u64)> {
+    let (color_space, channels, depth, force_rgb8, is_normal) = match key {
+        "basecolor" => ("srgb", "rgb", 8u8, true, false),
+        "height" => ("linear", "gray", bit_depth, false, false),
+        "normal" => ("linear", "rgb", bit_depth, false, true),
+        "roughness" => ("linear", "gray", bit_depth, false, false),
+        "metallic" => ("linear", "gray", bit_depth, false, false),
+        "ao" => ("linear", "gray", bit_depth, false, false),
+        _ => ("linear", "rgb", bit_depth, false, false),
+    };
+    let flip_green = is_normal && convention == NormalConvention::DirectX;
+    let rgb = force_rgb8 || maps.map_row(key, 0)?.color;
+    let (color_type, png_depth) = if rgb {
+        (
+            png::ColorType::Rgb,
+            if depth == 16 {
+                png::BitDepth::Sixteen
+            } else {
+                png::BitDepth::Eight
+            },
+        )
+    } else {
+        (
+            png::ColorType::Grayscale,
+            if depth == 16 {
+                png::BitDepth::Sixteen
+            } else {
+                png::BitDepth::Eight
+            },
+        )
+    };
+    let hash = write_row_stream(
+        path,
+        maps.width,
+        maps.height,
+        color_type,
+        png_depth,
+        |y, out| {
+            let row = maps.map_row(key, y)?;
+            if rgb {
+                push_rgb_row(&row, depth, flip_green, out);
+            } else {
+                push_gray_row(&row, depth, out);
+            }
+            Ok(())
+        },
+    )?;
+    Ok((maps.width, maps.height, depth, color_space, channels, hash))
+}
+
+/// Write the custom packed RGBA map by streaming rows from the plan (v2.8.0).
+/// Returns `(width, height, bit_depth, fnv1a64)`.
+pub fn write_streamed_packed_png(
+    path: &Path,
+    maps: &StreamedMaps,
+) -> Result<(usize, usize, u8, u64)> {
+    let pack = maps.channel_pack.as_ref().ok_or_else(|| {
+        GlazeError::usage(
+            "map 'packed' selected but the project has no enabled channel_pack; enable or add one first",
+        )
+    })?;
+    let depth = if pack.bit_depth == 16 { 16u8 } else { 8u8 };
+    let png_depth = if depth == 16 {
+        png::BitDepth::Sixteen
+    } else {
+        png::BitDepth::Eight
+    };
+    let hash = write_row_stream(
+        path,
+        maps.width,
+        maps.height,
+        png::ColorType::Rgba,
+        png_depth,
+        |y, out| {
+            let row = maps.packed_row(y, depth)?;
+            if depth == 16 {
+                for p in &row.pixels {
+                    for c in 0..4 {
+                        out.extend_from_slice(&to_u16(p[c].clamp(0.0, 1.0)).to_be_bytes());
+                    }
+                }
+            } else {
+                for p in &row.pixels {
+                    for c in 0..4 {
+                        out.push(to_u8(p[c].clamp(0.0, 1.0)));
+                    }
+                }
+            }
+            Ok(())
+        },
+    )?;
+    Ok((maps.width, maps.height, depth, hash))
+}
+
+/// Write the 2x2 tiled base colour preview PNG row by row from the streamed plan.
+pub fn write_tiled_preview_streamed_png(path: &Path, maps: &StreamedMaps) -> Result<()> {
+    let w = maps.width;
+    let h = maps.height;
+    let mut fill = |y: usize, out: &mut Vec<u8>| -> Result<()> {
+        let src_y = y % h;
+        let row = maps.map_row("basecolor", src_y)?;
+        let start = out.len();
+        push_rgb_row(&row, 8, false, out);
+        let half = out[start..].to_vec();
+        out.extend_from_slice(&half);
+        Ok(())
+    };
+    write_row_stream_mode(
+        path,
+        w * 2,
+        h * 2,
+        png::ColorType::Rgb,
+        png::BitDepth::Eight,
+        RowPngMode::ChunkedStream,
+        &mut fill,
+    )?;
+    Ok(())
+}
+
+/// Write all seven PBR maps from a row-streamed plan, plus a 2x2 tiled base
+/// colour preview and `manifest.json`. No whole final f32 map or whole PNG byte
+/// buffer exists; every PNG row is encoded directly from the row generator and
+/// the FNV-1a manifest hash is computed over the written file (v2.8.0).
+pub fn export_streamed_map_set(
+    maps: &StreamedMaps,
+    name: &str,
+    seed: u64,
+    out_dir: &Path,
+    bit_depth: u8,
+    convention: NormalConvention,
+) -> Result<ExportManifest> {
+    export_streamed_map_set_selected(
+        maps, name, seed, out_dir, bit_depth, convention, &MAP_KEYS, true,
+    )
+}
+
+/// Write a selected subset of the PBR maps from a row-streamed plan.
+pub fn export_streamed_map_set_selected(
+    maps: &StreamedMaps,
+    name: &str,
+    seed: u64,
+    out_dir: &Path,
+    bit_depth: u8,
+    convention: NormalConvention,
+    selected: &[&str],
+    write_tiled_preview: bool,
+) -> Result<ExportManifest> {
+    if bit_depth != 8 && bit_depth != 16 {
+        return Err(GlazeError::usage(format!(
+            "bit depth must be 8 or 16, got {bit_depth}"
+        )));
+    }
+    if selected.is_empty() {
+        return Err(GlazeError::usage("select at least one map to export"));
+    }
+    let mut keys: Vec<&str> = Vec::new();
+    for key in MAP_KEYS {
+        if selected.contains(&key) {
+            keys.push(key);
+        }
+    }
+    for key in selected {
+        if !MAP_KEYS.contains(key) {
+            return Err(GlazeError::usage(format!(
+                "unknown map '{key}'; choose basecolor, height, normal, roughness, metallic, ao or orm"
+            )));
+        }
+    }
+    std::fs::create_dir_all(out_dir)
+        .map_err(|e| GlazeError::io(format!("cannot create '{}': {e}", out_dir.display())))?;
+    let mut files = Vec::new();
+    for key in keys {
+        let file = format!("{key}.png");
+        let (width, height, depth, color_space, channels, hash) = write_streamed_map_row(
+            maps,
+            key,
+            &out_dir.join(&file),
+            bit_depth,
+            convention,
+        )?;
+        files.push(MapEntry {
+            name: key.to_string(),
+            file,
+            channels: channels.to_string(),
+            bit_depth: depth,
+            color_space: color_space.to_string(),
+            width,
+            height,
+            fnv1a64: format!("{hash:016x}"),
+        });
+    }
+    let preview_tiled = if write_tiled_preview {
+        write_tiled_preview_streamed_png(&out_dir.join("preview_tiled.png"), maps)?;
+        "preview_tiled.png".to_string()
+    } else {
+        String::new()
+    };
+    let manifest = ExportManifest {
+        format: "glaze-maps".to_string(),
+        version: 1,
+        generator: format!("glaze {}", env!("CARGO_PKG_VERSION")),
+        material: name.to_string(),
+        resolution: maps.height,
+        seed,
+        normal_convention: convention,
+        data_bit_depth: bit_depth,
+        files,
+        preview_tiled,
+        notes: "basecolor is 8-bit sRGB RGB. Data maps are linear 8/16-bit PNG (grayscale for height/roughness/metallic/ao, RGB for normal/orm). normal follows normal_convention. orm packs R=AO, G=roughness, B=metallic. preview_lit.png is a wgpu lit preview written alongside this manifest when previews are enabled.".to_string(),
+    };
+    let json = serde_json::to_string_pretty(&manifest)
+        .map_err(|e| GlazeError::io(format!("cannot serialize manifest: {e}")))?;
+    write_bytes(
+        &out_dir.join("manifest.json"),
+        format!("{json}\n").as_bytes(),
+    )?;
+    Ok(manifest)
 }
 
 /// Write all seven PBR maps (PNG), a 2x2 tiled preview of the base colour and

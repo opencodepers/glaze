@@ -558,3 +558,25 @@ See [EXPORT.md](EXPORT.md), [BATCH.md](BATCH.md), [CLI.md](CLI.md), [API.md](API
 - **Screenshots and benchmark.** Showcase captures `batch-resume-{dark,light}`,
   `image-help-{dark,light}` and `settings-memory-{dark,light}` at 1440x900;
   `scripts/bench_v270.sh` writes `benchmarks/v270.json` (see [PERFORMANCE.md](PERFORMANCE.md)).
+
+
+## v2.8.0 quick guide
+
+- **Streamed map output.** `glaze render` at 2048 px and above (CPU device) composes every
+  canonical and packed map row by row from spilled material rows and streams PNG rows
+  directly to disk. No whole final f32 map buffer is allocated; output bytes stay
+  identical to v2.7.0 (SHA-256 pinned in the `heavy_4096` test).
+- **Image decode cache.** Image nodes reuse decoded pixels from an on-disk, content-hash
+  keyed cache (default 512 MiB, `GLAZE_IMAGE_CACHE_DIR`, `GLAZE_IMAGE_CACHE_MAX_MB`).
+  Run `glaze cache info` to see entries, size and folder, and `glaze cache clear` to
+  remove entries. MCP clients use `glaze_cache` (`info` or `clear`). In the editor open
+  **Settings** and use the **Image decode cache** section to see entries, used MiB,
+  folder state, current size and cap, and **Clear cache**.
+- **Queue resume.** In the editor **Queue** panel set **Log folder** (text field,
+  **Browse**, **Default**), see the resolved `Logs:` path and the resume plan line
+  (existing state file with ok job count, or no previous plan), and toggle **Resume ok
+  jobs** just like the Batch panel. CLI flags `--queue-resume` and `--queue-log-dir DIR`
+  open the panel in that state.
+- **Cross-platform memory report.** `MemoryReport.peak_rss_kb` now reports real process
+  high-water RSS on Linux (`VmHWM`), macOS (`getrusage` bytes to KiB) and Windows
+  (`PeakWorkingSetSize` bytes to KiB); `null` only where the OS gives no value.

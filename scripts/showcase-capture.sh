@@ -216,6 +216,36 @@ set -euo pipefail
   ls -l assets/screenshots
 )
 
+# --- Capture v2.8.0 Primer dark and light screenshots (settings image cache, queue resume plan and log folder) ---
+(
+  set -euo pipefail
+  mkdir -p assets/screenshots target/showcase-image-cache
+  SHOT28() {
+    name="$1"; shift
+    xvfb-run -a -s "-screen 0 1440x900x24" \
+      bash scripts/capture-shot.sh "assets/screenshots/${name}.png" \
+      ./target/release/glaze-app "$@" \
+        --size 1440x900 --screenshot "assets/screenshots/${name}.png"
+    test -s "assets/screenshots/${name}.png"
+  }
+  rm -rf target/showcase-image-cache target/showcase-queue-logs examples/queue/out examples/queue/jobs.state.json
+  mkdir -p target/showcase-image-cache
+  GLAZE_IMAGE_CACHE_DIR="$PWD/target/showcase-image-cache" \
+    ./target/release/glaze eval examples/materials/v260_image_relative.glaze --size 64 --json >/dev/null
+  ./target/release/glaze queue run examples/queue/jobs.json --json >/dev/null
+  cp examples/queue/jobs.state.json target/showcase-queue.state.json
+  export GLAZE_IMAGE_CACHE_DIR="$PWD/target/showcase-image-cache"
+  for theme in dark light; do
+    SHOT28 "settings-cache-${theme}" --preset painted_metal --view settings --theme "${theme}"
+    cp target/showcase-queue.state.json examples/queue/jobs.state.json
+    SHOT28 "queue-resume-${theme}" --preset brick_wall --view queue --queue-file examples/queue/jobs.json --queue-resume --queue-log-dir target/showcase-queue-logs --theme "${theme}"
+    rm -f examples/queue/jobs.state.json
+    SHOT28 "queue-resume-default-${theme}" --preset brick_wall --view queue --queue-file examples/queue/jobs.json --queue-resume --theme "${theme}"
+  done
+  rm -rf examples/queue/out examples/queue/jobs.state.json target/showcase-queue.state.json target/showcase-queue-logs target/showcase-image-cache
+  ls -l assets/screenshots
+)
+
 # --- Render the animation example to PNG, MP4 and looping GIF ---
 (
   set -euo pipefail

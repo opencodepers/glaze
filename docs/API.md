@@ -361,3 +361,39 @@ See [releases/v1.9.0.md](releases/v1.9.0.md), [EVALUATION.md](EVALUATION.md) and
   and log folder, reset the log folder to the default, validates that the log folder is
   not a file, and shows the resolved log folder and resume plan. The Settings panel has
   a Memory-aware evaluation section with the live process peak RSS on Linux.
+
+
+## v2.8.0 API additions
+
+- **Row-streamed final maps (`glaze_core::stream_maps`):** `StreamedMaps { width, height,
+  base, layers, extra_outputs, channel_pack, prebuilt }` with `resolution()`,
+  `is_row_streamed()`, `map_row(key, y) -> Result<MapRow>` and
+  `packed_row(y, bit_depth) -> Result<MapRow>`; `StreamedLayer` (`new`, `from_source`),
+  `MapRow { color, pixels }`; `StreamedSource::{Memory, Spilled}`,
+  `SpillSession::new()`, `SpillSession::spill_material(maps, tag)`, `SpilledMaps`,
+  `SpillDir`. Spilled material rows live in a temporary folder that is deleted when the
+  last plan is dropped.
+- **Streamed evaluation and export (`glaze_core::eval`, `glaze_core::export`):**
+  `evaluate_streamed_maps(project, resolution)`,
+  `evaluate_streamed_maps_with_threads(project, resolution, threads)`,
+  `StreamedEvaluation { resolution, maps, channels, order, memory }`,
+  `MemoryReport.streamed_maps`; `export_streamed_map_set`,
+  `export_streamed_map_set_selected`, `write_streamed_packed_png`,
+  `write_tiled_preview_streamed_png`, `write_row_stream`, `write_row_stream_mode`.
+  `MemoryReport.peak_rss_kb` is now a real high-water value on Linux, macOS and Windows
+  (`process_peak_rss_kb`).
+- **On-disk image cache (`glaze_core::image_cache`, `glaze_core::image_input`):**
+  `ImageCacheConfig { dir, max_bytes }` with `from_env`, `default_image_cache_dir`,
+  `default_image_cache_max_bytes`, `load_cached_image`, `store_cached_image`,
+  `prune_to_cap`, `image_cache_info`, `image_cache_info_for`, `clear_image_cache`,
+  `clear_image_cache_for`, `cached_image_bytes`, `ImageCacheInfo`, `ImageCacheCleared`,
+  `Sha256`, `sha256_file_hex`; `load_image_cached` now checks and fills the disk cache;
+  `image_disk_cache_counters() -> (hits, misses, hit_ns, miss_ns)` and
+  `reset_image_disk_cache_counters()`.
+- **CLI:** `glaze cache info|clear [--json]`; `glaze render` uses the streamed plan;
+  `glaze eval --json` adds `image_disk_cache`.
+- **MCP:** new `glaze_cache` tool (`action`: `info` default or `clear`; 83 tools total).
+- **Editor:** Settings panel adds an Image decode cache section (entries, used MiB, folder
+  ready badge, current size and cap, Clear cache action). Queue panel adds Log folder
+  text/Browse/Default, resolved Logs line, resume plan caption and a Resume ok jobs
+  toggle; `glaze-app --queue-resume` and `--queue-log-dir <DIR>` set the initial state.

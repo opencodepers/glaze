@@ -93,14 +93,18 @@ impl MaterialMaps {
     }
 }
 
-/// Memory report for one evaluation (v2.7.0).
+/// Memory report for one evaluation (v2.7.0, extended in v2.8.0).
 ///
 /// `mode` is `streaming+tiled` for the memory-aware path (intermediates released
 /// after their last consumer and the 2x2 tiled preview written row by row),
 /// `standard` for the retained-output path, or `gpu-compute` for the optional GPU
-/// node path. `peak_rss_kb` is the process high-water RSS read from
-/// `/proc/self/status` on Linux (null on other systems); it is a process-wide
-/// high-water mark, not a per-evaluation allocation counter.
+/// node path. `streamed_maps` is true when the final maps and packed map are
+/// composed one row at a time and no whole final f32 map buffers exist.
+/// `peak_rss_kb` is the process high-water RSS: `VmHWM` from `/proc/self/status`
+/// on Linux (falling back to `getrusage` when `/proc` is unavailable),
+/// `getrusage(RUSAGE_SELF).ru_maxrss` on macOS (bytes converted to KiB), and
+/// `PeakWorkingSetSize` from `GetProcessMemoryInfo` on Windows (bytes converted
+/// to KiB). It is a process-wide high-water mark, not per-evaluation counter.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct MemoryReport {
     /// Evaluation memory mode: `streaming+tiled`, `standard` or `gpu-compute`.
@@ -109,15 +113,19 @@ pub struct MemoryReport {
     pub streaming: bool,
     /// True when output maps are encoded with row-streamed tiled preview output.
     pub tiled_output: bool,
+    /// True when final maps and the packed map are encoded from streamed rows and
+    /// never materialise as whole f32 buffers (v2.8.0).
+    #[serde(default)]
+    pub streamed_maps: bool,
     /// Number of node output buffers released before the material was resolved.
     pub intermediates_released: u64,
     /// Node output buffers kept in `Evaluation::outputs` when evaluation returned.
     pub outputs_retained: usize,
     /// Node output buffers produced in this run (released plus retained).
     pub outputs_total: usize,
-    /// Sum of the final material map sample buffers in bytes.
+    /// Sum of the final material map sample buffers in bytes (0 for streamed maps).
     pub material_map_bytes: u64,
-    /// Process high-water RSS in KiB from `/proc/self/status` on Linux.
+    /// Process high-water RSS in KiB (OS specific; see the struct docs).
     pub peak_rss_kb: Option<u64>,
 }
 
@@ -128,6 +136,7 @@ impl MemoryReport {
             mode: "gpu-compute".to_string(),
             streaming: false,
             tiled_output: false,
+            streamed_maps: false,
             intermediates_released: 0,
             outputs_retained,
             outputs_total: outputs_retained,
@@ -137,22 +146,114 @@ impl MemoryReport {
     }
 }
 
-/// Process high-water RSS in KiB on Linux (`VmHWM`), `None` elsewhere.
+/// Process high-water RSS in KiB.
+///
+/// Linux reads `VmHWM` from `/proc/self/status` and falls back to
+/// `getrusage(RUSAGE_SELF)` (`ru_maxrss`, already KiB) when `/proc` is not
+/// readable. macOS reads `getrusage(RUSAGE_SELF).ru_maxrss` (bytes, converted to
+/// KiB). Windows reads `PeakWorkingSetSize` from `GetProcessMemoryInfo` on the
+/// current process (bytes, converted to KiB). `None` is returned only when the
+/// OS call fails or reports no value.
 pub fn process_peak_rss_kb() -> Option<u64> {
-    let text = std::fs::read_to_string("/proc/self/status").ok()?;
-    for line in text.lines() {
-        if let Some(rest) = line.strip_prefix("VmHWM:") {
-            let kb = rest.split_whitespace().next()?.parse::<u64>().ok()?;
-            return Some(kb);
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(text) = std::fs::read_to_string("/proc/self/status") {
+            for line in text.lines() {
+                if let Some(rest) = line.strip_prefix("VmHWM:") {
+                    if let Some(kb) = rest
+                        .split_whitespace()
+                        .next()
+                        .and_then(|v| v.parse::<u64>().ok())
+                    {
+                        return Some(kb);
+                    }
+                }
+            }
         }
     }
+    #[cfg(unix)]
+    {
+        return unix_peak_rss_kb();
+    }
+    #[cfg(windows)]
+    {
+        return windows_peak_rss_kb();
+    }
+    #[allow(unreachable_code)]
     None
+}
+
+#[cfg(unix)]
+fn unix_peak_rss_kb() -> Option<u64> {
+    let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
+    let rc = unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut usage) };
+    if rc != 0 || usage.ru_maxrss <= 0 {
+        return None;
+    }
+    let raw = usage.ru_maxrss as u64;
+    // macOS reports bytes; Linux and the BSDs report KiB.
+    Some(if cfg!(target_os = "macos") { raw / 1024 } else { raw })
+}
+
+#[cfg(windows)]
+fn windows_peak_rss_kb() -> Option<u64> {
+    use core::ffi::c_void;
+    #[repr(C)]
+    struct ProcessMemoryCounters {
+        cb: u32,
+        page_fault_count: u32,
+        peak_working_set_size: usize,
+        working_set_size: usize,
+        quota_peak_paged_pool_usage: usize,
+        quota_paged_pool_usage: usize,
+        quota_peak_non_paged_pool_usage: usize,
+        quota_non_paged_pool_usage: usize,
+        pagefile_usage: usize,
+        peak_pagefile_usage: usize,
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentProcess() -> *mut c_void;
+        fn K32GetProcessMemoryInfo(
+            process: *mut c_void,
+            counters: *mut ProcessMemoryCounters,
+            cb: u32,
+        ) -> i32;
+    }
+    let mut counters: ProcessMemoryCounters = unsafe { std::mem::zeroed() };
+    counters.cb = std::mem::size_of::<ProcessMemoryCounters>() as u32;
+    let ok = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, counters.cb) };
+    if ok == 0 || counters.peak_working_set_size == 0 {
+        return None;
+    }
+    Some((counters.peak_working_set_size / 1024) as u64)
 }
 
 /// Sum of the final material map sample buffers in bytes.
 pub fn material_map_bytes(maps: &MaterialMaps) -> u64 {
     maps.maps().iter().map(|(_, img)| img.byte_len()).sum::<u64>()
         + maps.packed.as_ref().map(|img| img.byte_len()).unwrap_or(0)
+}
+
+/// Result of the row-streamed map evaluation (v2.8.0).
+///
+/// `maps` holds the pinned material and layer node outputs and composes final
+/// canonical maps and the packed map one row at a time. No whole final map
+/// buffer exists; use [`crate::export::export_streamed_map_set`] or
+/// [`crate::export::export_streamed_map_set_selected`] to write PNGs directly
+/// from the row generator.
+#[derive(Debug, Clone)]
+pub struct StreamedEvaluation {
+    /// Size of the square maps in pixels.
+    pub resolution: usize,
+    /// Row-streamed map composer holding pinned node outputs.
+    pub maps: crate::stream_maps::StreamedMaps,
+    /// Resolved channel list in canonical order, with the source of each channel.
+    pub channels: Vec<ChannelInfo>,
+    /// Node ids in the deterministic order they were evaluated.
+    pub order: Vec<String>,
+    /// Memory report for this evaluation.
+    pub memory: MemoryReport,
 }
 
 /// Result of evaluating a project at a given resolution.
@@ -464,6 +565,328 @@ fn evaluate_with_threads_mode(
     )
 }
 
+/// Evaluate a validated project and return a row-streamed map plan. Pinned
+/// material and layer node outputs are moved (not cloned); final canonical maps
+/// and the packed map are composed one row at a time by the returned plan, so
+/// no whole final f32 map buffer is allocated. Use the streamed export writers
+/// in [`crate::export`] to encode PNG rows directly from the plan.
+pub fn evaluate_streamed_maps(
+    project: &Project,
+    resolution: Option<usize>,
+) -> Result<StreamedEvaluation> {
+    evaluate_streamed_maps_with_threads(project, resolution, default_eval_threads())
+}
+
+/// Row-streamed map evaluation with an explicit CPU thread count.
+pub fn evaluate_streamed_maps_with_threads(
+    project: &Project,
+    resolution: Option<usize>,
+    threads: usize,
+) -> Result<StreamedEvaluation> {
+    let reg = crate::plugins::active_registry();
+    project.validate_strict_with_registry(&reg)?;
+    let grouped = crate::groups::expand_groups_with_registry(project, &reg)?;
+    let flat = crate::plugins::expand_plugins(&grouped, &reg)?;
+    flat.validate_strict_with_registry(&reg)?;
+    let mut stats = EvalStats::default();
+    let pack_enabled = flat
+        .channel_pack
+        .as_ref()
+        .map(|p| p.enabled)
+        .unwrap_or(false);
+    let base_material_node = flat.base_material_node().or_else(|| {
+        flat.nodes
+            .iter()
+            .find(|n| crate::nodes::is_material_node_type(&n.node_type))
+    });
+    let has_channel_nodes = flat.nodes.iter().any(|n| n.node_type == "channel");
+    let has_markers = flat.nodes.iter().any(|n| {
+        [
+            "pbr_base_color",
+            "pbr_height",
+            "pbr_roughness",
+            "pbr_metallic",
+            "pbr_ao",
+        ]
+        .contains(&n.node_type.as_str())
+    });
+    let mut spill_session = crate::stream_maps::SpillSession::new()?;
+    let any_solo = flat.layers.iter().any(|l| l.solo);
+    // v2.8.0: when the graph is a plain material + layer stack, evaluate each
+    // material subgraph on its own and spill its outputs to row files before
+    // the next one starts. This keeps only one material subgraph live in RAM.
+    let masks_ok = flat.layers.iter().all(|l| {
+        l.mask
+            .as_ref()
+            .map(|m| {
+                flat.nodes.iter().any(|n| {
+                    n.id == m.from_node && !crate::nodes::is_material_node_type(&n.node_type)
+                })
+            })
+            .unwrap_or(true)
+    });
+    let layered_materials_ok = flat.layers.iter().all(|l| {
+        flat.nodes
+            .iter()
+            .any(|n| n.id == l.material && crate::nodes::is_material_node_type(&n.node_type))
+    });
+    let fast = !pack_enabled
+        && !has_channel_nodes
+        && !has_markers
+        && base_material_node.is_some()
+        && layered_materials_ok
+        && masks_ok;
+    let (base, mut channels, prebuilt, order, released_outputs);
+    if fast {
+        let bm = base_material_node.as_ref().unwrap();
+        let (base_src, _extra, base_order, rel) = evaluate_focused_material(
+            &flat,
+            &bm.id,
+            &[],
+            resolution,
+            threads.max(1),
+            &mut stats,
+            &mut spill_session,
+            &[],
+        )?;
+        let mut rel_total = rel;
+        let mut order_all = base_order;
+        let mut layers_fast = Vec::new();
+        for layer in &flat.layers {
+            if layer.muted || (any_solo && !layer.solo) {
+                continue;
+            }
+            let mut extras: Vec<String> = Vec::new();
+            let mut keep_out: Vec<(String, String)> = Vec::new();
+            if let Some(m) = &layer.mask {
+                extras.push(m.from_node.clone());
+                keep_out.push((m.from_node.clone(), m.from_port.clone()));
+            }
+            let (top, extra_out, layer_order, rel_layer) = evaluate_focused_material(
+                &flat,
+                &layer.material,
+                &extras,
+                resolution,
+                threads.max(1),
+                &mut stats,
+                &mut spill_session,
+                &keep_out,
+            )?;
+            rel_total += rel_layer;
+            for id in layer_order {
+                if !order_all.contains(&id) {
+                    order_all.push(id);
+                }
+            }
+            let mask = match &layer.mask {
+                Some(m) => Some(
+                    extra_out
+                        .get(&(m.from_node.clone(), m.from_port.clone()))
+                        .cloned()
+                        .ok_or_else(|| {
+                            GlazeError::evaluation(format!(
+                                "missing evaluated mask output '{}.{}'",
+                                m.from_node, m.from_port
+                            ))
+                            .with_node(m.from_node.clone())
+                            .with_port(m.from_port.clone())
+                        })?,
+                ),
+                None => None,
+            };
+            layers_fast.push(crate::stream_maps::StreamedLayer::from_source(
+                top,
+                layer.mode.clone(),
+                layer.opacity,
+                mask,
+            ));
+        }
+        let source = format!("material node '{}'", bm.id);
+        let infos = CHANNEL_NAMES
+            .iter()
+            .map(|name| channel_info(name, source.clone(), false))
+            .collect::<Vec<_>>();
+        base = base_src;
+        channels = infos;
+        prebuilt = false;
+        order = order_all;
+        released_outputs = rel_total;
+        let layers = layers_fast;
+        if !layers.is_empty() {
+            for info in &mut channels {
+                if info.name != "normal" {
+                    info.source = "layers over base material".to_string();
+                    info.explicit = false;
+                }
+            }
+        }
+        let size = resolution.unwrap_or(flat.resolution as usize);
+        let memory = MemoryReport {
+            mode: "streaming+tiled".to_string(),
+            streaming: true,
+            tiled_output: true,
+            streamed_maps: true,
+            intermediates_released: released_outputs,
+            outputs_retained: 0,
+            outputs_total: released_outputs as usize,
+            material_map_bytes: 0,
+            peak_rss_kb: process_peak_rss_kb(),
+        };
+        let maps = crate::stream_maps::StreamedMaps {
+            width: size,
+            height: size,
+            base,
+            layers,
+            extra_outputs: BTreeMap::new(),
+            channel_pack: None,
+            prebuilt,
+        };
+        return Ok(StreamedEvaluation {
+            resolution: size,
+            maps,
+            channels,
+            order,
+            memory,
+        });
+    }
+    let GraphEvalOutputs {
+        size,
+        mut outputs,
+        order: order_full,
+        released_outputs: rel_full,
+        mut spilled_materials,
+    } = evaluate_graph_outputs(
+        &flat,
+        resolution,
+        threads.max(1),
+        true,
+        None,
+        None,
+        &mut stats,
+        None,
+        &[],
+        Some(&mut spill_session),
+    )?;
+    order = order_full;
+    released_outputs = rel_full;
+    let base_res = if !has_channel_nodes && !has_markers {
+        if let Some(m) = base_material_node {
+            let source = format!("material node '{}'", m.id);
+            let infos = CHANNEL_NAMES
+                .iter()
+                .map(|name| channel_info(name, source.clone(), false))
+                .collect::<Vec<_>>();
+            let base = match spilled_materials.remove(&m.id) {
+                Some(src) => src,
+                None => crate::stream_maps::StreamedSource::from_maps(
+                    resolve_material_node_take(&mut outputs, &m.id)?,
+                ),
+            };
+            (base, infos, false)
+        } else {
+            let (maps, infos) = resolve_material(&flat, &outputs)?;
+            (crate::stream_maps::StreamedSource::from_maps(maps), infos, true)
+        }
+    } else {
+        let (maps, infos) = resolve_material(&flat, &outputs)?;
+        (crate::stream_maps::StreamedSource::from_maps(maps), infos, true)
+    };
+    base = base_res.0;
+    channels = base_res.1;
+    prebuilt = base_res.2;
+    let mut layers = Vec::new();
+    for layer in &flat.layers {
+        if layer.muted || (any_solo && !layer.solo) {
+            continue;
+        }
+        let top = match spilled_materials.remove(&layer.material) {
+            Some(src) => src,
+            None => crate::stream_maps::StreamedSource::from_maps(
+                resolve_material_node_take(&mut outputs, &layer.material)?,
+            ),
+        };
+        let mask = match &layer.mask {
+            Some(m) => Some(
+                outputs
+                    .get(&(m.from_node.clone(), m.from_port.clone()))
+                    .cloned()
+                    .ok_or_else(|| {
+                        GlazeError::evaluation(format!(
+                            "missing evaluated mask output '{}.{}'",
+                            m.from_node, m.from_port
+                        ))
+                        .with_node(m.from_node.clone())
+                        .with_port(m.from_port.clone())
+                    })?,
+            ),
+            None => None,
+        };
+        layers.push(crate::stream_maps::StreamedLayer::from_source(
+            top,
+            layer.mode.clone(),
+            layer.opacity,
+            mask,
+        ));
+    }
+    if !layers.is_empty() {
+        for info in &mut channels {
+            if info.name != "normal" {
+                info.source = "layers over base material".to_string();
+                info.explicit = false;
+            }
+        }
+    }
+    let mut extra_outputs: BTreeMap<(String, String), Image> = BTreeMap::new();
+    if let Some(pack) = &flat.channel_pack {
+        if pack.enabled {
+            for entry in pack.channels() {
+                if let Some((node_id, port)) = entry.source.trim().split_once(':') {
+                    let key = (node_id.trim().to_string(), port.trim().to_string());
+                    if !extra_outputs.contains_key(&key) {
+                        if let Some(img) = outputs.remove(&key) {
+                            extra_outputs.insert(key, img);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    outputs.clear();
+    let outputs_retained = 0usize;
+    let memory = MemoryReport {
+        mode: "streaming+tiled".to_string(),
+        streaming: true,
+        tiled_output: true,
+        streamed_maps: true,
+        intermediates_released: released_outputs,
+        outputs_retained,
+        outputs_total: released_outputs as usize + outputs_retained,
+        material_map_bytes: 0,
+        peak_rss_kb: process_peak_rss_kb(),
+    };
+    let width = size;
+    let maps = crate::stream_maps::StreamedMaps {
+        width,
+        height: size,
+        base,
+        layers,
+        extra_outputs,
+        channel_pack: if pack_enabled {
+            flat.channel_pack.clone()
+        } else {
+            None
+        },
+        prebuilt,
+    };
+    Ok(StreamedEvaluation {
+        resolution: size,
+        maps,
+        channels,
+        order,
+        memory,
+    })
+}
+
 struct ReadyJob<'a> {
     node_id: &'a str,
     spec: &'a NodeSpec,
@@ -506,7 +929,84 @@ fn eval_ready_job(
     Ok(produced)
 }
 
-fn evaluate_flat(
+/// Evaluate one material node's ancestor subgraph (plus optional extra source
+/// nodes such as a layer mask), spill the material outputs to row files, and
+/// return the spilled source and any extra kept outputs.
+fn evaluate_focused_material(
+    flat: &Project,
+    target: &str,
+    extra_nodes: &[String],
+    resolution: Option<usize>,
+    threads: usize,
+    stats: &mut EvalStats,
+    spill: &mut crate::stream_maps::SpillSession,
+    keep_outputs: &[(String, String)],
+) -> Result<(
+    crate::stream_maps::StreamedSource,
+    BTreeMap<(String, String), Image>,
+    Vec<String>,
+    u64,
+)> {
+    let mut keep: BTreeSet<String> = BTreeSet::new();
+    let mut stack: Vec<String> = Vec::new();
+    stack.push(target.to_string());
+    stack.extend(extra_nodes.iter().cloned());
+    while let Some(id) = stack.pop() {
+        if !keep.insert(id.clone()) {
+            continue;
+        }
+        for c in &flat.connections {
+            if c.to_node == id && flat.nodes.iter().any(|n| n.id == c.from_node) {
+                stack.push(c.from_node.clone());
+            }
+        }
+    }
+    let mut sub = flat.clone();
+    sub.nodes.retain(|n| keep.contains(&n.id));
+    sub.connections
+        .retain(|c| keep.contains(&c.from_node) && keep.contains(&c.to_node));
+    sub.layers.clear();
+    sub.groups.clear();
+    sub.channel_pack = None;
+    let GraphEvalOutputs {
+        mut outputs,
+        order,
+        released_outputs,
+        mut spilled_materials,
+        ..
+    } = evaluate_graph_outputs(
+        &sub,
+        resolution,
+        threads,
+        true,
+        None,
+        None,
+        stats,
+        None,
+        keep_outputs,
+        Some(spill),
+    )?;
+    let source = match spilled_materials.remove(target) {
+        Some(src) => src,
+        None => crate::stream_maps::StreamedSource::from_maps(resolve_material_node_take(
+            &mut outputs,
+            target,
+        )?),
+    };
+    // Drop outputs of the material node itself if any remain.
+    outputs.retain(|(node, _), _| node != target);
+    Ok((source, outputs, order, released_outputs))
+}
+
+struct GraphEvalOutputs {
+    size: usize,
+    outputs: BTreeMap<(String, String), Image>,
+    order: Vec<String>,
+    released_outputs: u64,
+    spilled_materials: BTreeMap<String, crate::stream_maps::StreamedSource>,
+}
+
+fn evaluate_graph_outputs(
     project: &Project,
     resolution: Option<usize>,
     threads: usize,
@@ -515,7 +1015,9 @@ fn evaluate_flat(
     mut cache_order: Option<&mut Vec<u64>>,
     stats: &mut EvalStats,
     image_cache: Option<&crate::image_input::SharedImageCache>,
-) -> Result<Evaluation> {
+    keep_outputs: &[(String, String)],
+    mut spill: Option<&mut crate::stream_maps::SpillSession>,
+) -> Result<GraphEvalOutputs> {
     // One decode cache per evaluation run: every image node in this run (including
     // nodes inside baked material stacks and graph_iterate subgraphs) shares it.
     let decode_cache = image_cache
@@ -605,6 +1107,7 @@ fn evaluate_flat(
     // dropped after the wave that consumes them last.
     let mut consumers: BTreeMap<(String, String), usize> = BTreeMap::new();
     let mut pinned_nodes: BTreeSet<String> = BTreeSet::new();
+    let mut spilled_materials: BTreeMap<String, crate::stream_maps::StreamedSource> = BTreeMap::new();
     if release_intermediates {
         for c in &project.connections {
             if order.contains(&c.from_node) && order.contains(&c.to_node) {
@@ -783,8 +1286,48 @@ fn evaluate_flat(
                     let key = (c.from_node.clone(), c.from_port.clone());
                     let remaining = consumers.entry(key.clone()).or_insert(0);
                     *remaining = remaining.saturating_sub(1);
-                    if *remaining == 0 && outputs.remove(&key).is_some() {
+                    let keep = keep_outputs
+                        .iter()
+                        .any(|(n, p)| n == &key.0 && p == &key.1);
+                    if *remaining == 0 && !keep && outputs.remove(&key).is_some() {
                         released_outputs += 1;
+                    }
+                }
+            }
+            // v2.8.0: pinned material node outputs that have no remaining graph
+            // consumers are spilled to temporary row files right away, so the
+            // streamed plan does not keep several whole f32 material sets in RAM.
+            if let Some(session) = spill.as_deref_mut() {
+                let material_nodes: Vec<String> = pinned_nodes
+                    .iter()
+                    .filter(|id| {
+                        !spilled_materials.contains_key(*id)
+                            && project
+                                .nodes
+                                .iter()
+                                .any(|n| &n.id == *id && crate::nodes::is_material_node_type(&n.node_type))
+                    })
+                    .cloned()
+                    .collect();
+                for id in material_nodes {
+                    let ports = [
+                        "base_color",
+                        "height",
+                        "normal",
+                        "roughness",
+                        "metallic",
+                        "ao",
+                        "packed_orm",
+                    ];
+                    let ready = ports.iter().all(|port| {
+                        let key = (id.clone(), port.to_string());
+                        outputs.contains_key(&key)
+                            && consumers.get(&key).copied().unwrap_or(0) == 0
+                    });
+                    if ready {
+                        let maps = resolve_material_node_take(&mut outputs, &id)?;
+                        let source = session.spill_material(maps, &id)?;
+                        spilled_materials.insert(id, source);
                     }
                 }
             }
@@ -795,6 +1338,43 @@ fn evaluate_flat(
     }
     stats.evaluated = order.len().saturating_sub(stats.cached);
 
+    Ok(GraphEvalOutputs {
+        size,
+        outputs,
+        order,
+        released_outputs,
+        spilled_materials,
+    })
+}
+
+fn evaluate_flat(
+    project: &Project,
+    resolution: Option<usize>,
+    threads: usize,
+    release_intermediates: bool,
+    cache: Option<&mut HashMap<u64, Vec<Image>>>,
+    cache_order: Option<&mut Vec<u64>>,
+    stats: &mut EvalStats,
+    image_cache: Option<&crate::image_input::SharedImageCache>,
+) -> Result<Evaluation> {
+    let GraphEvalOutputs {
+        size,
+        mut outputs,
+        order,
+        mut released_outputs,
+        spilled_materials: _,
+    } = evaluate_graph_outputs(
+        project,
+        resolution,
+        threads,
+        release_intermediates,
+        cache,
+        cache_order,
+        stats,
+        image_cache,
+        &[],
+        None,
+    )?;
     let pack_enabled = project
         .channel_pack
         .as_ref()
@@ -906,6 +1486,7 @@ fn evaluate_flat(
         },
         streaming: release_intermediates,
         tiled_output: release_intermediates,
+        streamed_maps: false,
         intermediates_released: released_outputs,
         outputs_retained,
         outputs_total: released_outputs as usize + outputs_retained,

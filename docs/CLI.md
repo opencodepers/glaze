@@ -879,3 +879,21 @@ is not supported.
   `--help` shows both flags; `--view`, `--jobs-file` and the other flags are unchanged.
 - MCP `glaze_batch` accepts `log_dir` (and documented `resume`, `report_path`); the tool
   count stays 82.
+
+
+## v2.8.0 CLI notes
+
+- `glaze cache info [--json]` prints the on-disk image decode cache folder, entry count,
+  current bytes and cap. `glaze cache clear [--json]` removes all cache entries and
+  reports `files_removed` and `bytes_removed`. `GLAZE_IMAGE_CACHE_DIR` sets the folder and
+  `GLAZE_IMAGE_CACHE_MAX_MB` sets the cap in MiB (`0` disables the disk cache).
+- `glaze render` streams final maps from rows for CPU renders at 2048 px and above; the
+  `Memory:` line says `final maps encoded from streamed rows (no whole f32 map buffers)`.
+  `GLAZE_EVAL_STREAMING=0` keeps the legacy path, `1` forces the streamed plan at any
+  size, and `--device gpu` keeps the GPU/legacy path.
+- `glaze eval --json` adds top-level `image_disk_cache` with measured `hits`, `misses`,
+  `hit_ms` and `miss_ms` for the run's image nodes.
+- `glaze-app` gains `--queue-resume` and `--queue-log-dir <DIR>` to start the Queue panel
+  with the Resume toggle on and a custom log folder. `--help` lists both flags.
+- `glaze mcp-docs` emits 83 tools (new `glaze_cache` with `action=info|clear`);
+  `glaze nodes --markdown` still emits 122 nodes.

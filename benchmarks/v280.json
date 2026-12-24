@@ -1,0 +1,381 @@
+{
+  "benchmark": "v280",
+  "version": "2.8.0",
+  "generated_at": "2026-12-24T01:45:19Z",
+  "binary": "target/release/glaze",
+  "timing_note": "All timings are CPU wall times and peak RSS on the benchmark VM named in vm. No hardware GPU timing is measured or claimed, and no comparison to other tools is claimed.",
+  "baseline": "benchmarks/v270.json (same VM class; v2.7.0 streaming/tiled renders)",
+  "runs_per_case": {
+    "render_painted_metal_4096_streamed": 1,
+    "render_engine_trim_4096_streamed": 1,
+    "render_laminated_floor_4096_streamed": 1,
+    "image_cache_cold_miss_1": 1,
+    "image_cache_warm_hit_1": 1,
+    "image_cache_cold_miss_2": 1,
+    "image_cache_warm_hit_2": 1,
+    "image_cache_cold_miss_3": 1,
+    "image_cache_warm_hit_3": 1
+  },
+  "vm": {
+    "hostname": "nei3k2ikg0",
+    "cpu_count": 4,
+    "cpu_model": "AMD Ryzen 7 3800X 8-Core Processor",
+    "kernel": "7.0.0-38-generic",
+    "machine": "x86_64",
+    "memory_total_kb": 16371860,
+    "hardware_gpu": false,
+    "vulkan_adapter": "none used (all timings are CPU timings on this VM)"
+  },
+  "cases": [
+    {
+      "id": "render_painted_metal_4096_streamed",
+      "category": "render",
+      "description": "Render painted_metal.glaze at 4096 px with the v2.8.0 row-streamed map output plan (GLAZE_EVAL_STREAMING=1), no whole final f32 maps, no lit preview",
+      "command": "GLAZE_EVAL_STREAMING=1 target/release/glaze render examples/materials/painted_metal.glaze --size 4096 --no-previews --out /tmp/glaze-bench-v280/painted_metal-4096",
+      "runs": 1,
+      "wall_ms_runs": [
+        130480.693
+      ],
+      "median_wall_ms": 130480.693,
+      "peak_rss_kb": 2893456,
+      "peak_rss_mb": 2825.6,
+      "peak_rss_kb_runs": [
+        2893456
+      ],
+      "timing": "CPU wall time on the benchmark VM; no hardware GPU used",
+      "memory_mode": "streaming+tiled",
+      "intermediates_released": 51,
+      "outputs_retained": 0,
+      "outputs_total": 51,
+      "final_maps_streamed": true,
+      "cli_reported_peak_rss_mb": 2825.6,
+      "eval_seconds": 125.32,
+      "maps_sha256": {
+        "basecolor.png": "51ec47478bf104b5bbd8c11b8f1a70954c101d46bbad938470ef53a27bdcd864",
+        "height.png": "dd08a1f7e3abe5cdc32a7651eabe98225f2d6f3cbd4282b2fcfbf627f151e0bc",
+        "normal.png": "5e33b7f1ea42de4bd6afa1f1997a68a24ec20f9a43bc6c27f31a334104eefb53",
+        "roughness.png": "d08c281fa6e4bc60b439fe8624650415fc98ba430018975a68f2b64d52695d19",
+        "metallic.png": "4d5a91dcc49c64b1529d574e1642a273a223a70be852c762cbc0b6243bbffa1d",
+        "ao.png": "8f0c7c68401e177f753d190f60da7f9dd78a9ae2e667264919117c163cbb66e2",
+        "orm.png": "24282ceeae9a628c687833aa86d339d861c7437cb75d169bf943cabb39bcf114",
+        "preview_tiled.png": "4bccdfb986a821db4046fefc520ebe9092db7eb0a868432ef72c6a96dbcd1d92"
+      },
+      "baseline_v270_peak_rss_mb": 5001.9,
+      "baseline_v270_peak_rss_kb": 5121904,
+      "maps_equal_v270": true,
+      "maps_compared": 8,
+      "peak_rss_saved_mb": 2176.3,
+      "peak_rss_reduction_percent": 43.5
+    },
+    {
+      "id": "render_engine_trim_4096_streamed",
+      "category": "render",
+      "description": "Render engine_trim.glaze at 4096 px with the v2.8.0 row-streamed map output plan (GLAZE_EVAL_STREAMING=1), no whole final f32 maps, no lit preview",
+      "command": "GLAZE_EVAL_STREAMING=1 target/release/glaze render examples/materials/engine_trim.glaze --size 4096 --no-previews --out /tmp/glaze-bench-v280/engine_trim-4096",
+      "runs": 1,
+      "wall_ms_runs": [
+        126306.522
+      ],
+      "median_wall_ms": 126306.522,
+      "peak_rss_kb": 2893716,
+      "peak_rss_mb": 2825.9,
+      "peak_rss_kb_runs": [
+        2893716
+      ],
+      "timing": "CPU wall time on the benchmark VM; no hardware GPU used",
+      "memory_mode": "streaming+tiled",
+      "intermediates_released": 51,
+      "outputs_retained": 0,
+      "outputs_total": 51,
+      "final_maps_streamed": true,
+      "cli_reported_peak_rss_mb": 2825.9,
+      "eval_seconds": 121.06,
+      "maps_sha256": {
+        "basecolor.png": "9a69c3f629c9941b5f5a680d580d98bade63dfa5f9a0787d6ea644055878d53b",
+        "height.png": "23af6450480e483c99c142a2fcae4522104806afa250182562a4801dd1c2c0d2",
+        "normal.png": "45c23c3d5d2ebefcb75a40ad1ca216751b353ebac65d077ab500c361d1de4d65",
+        "roughness.png": "ab57e588d254b79abdab191c9399bbb1bfa4911a1e3410dec987ba4044c9bd48",
+        "metallic.png": "7c391678a81f4dd2057be6b6dcfe44c35242abd2902b518f36680a7412b9f784",
+        "ao.png": "04549d53b875fbc31a2008919001ec6caf54c4f878733d3c92455461f088098c",
+        "orm.png": "4e9cbbb0aefc948ee7d7fd1697a8b653a01ed0b5b1fb743d164b284a4e987e16",
+        "preview_tiled.png": "95b2a8563f5eae231e2b756edc367d7e2c587ce47acde9e9c79110cba1e4bd37"
+      },
+      "baseline_v270_peak_rss_mb": 5002.0,
+      "baseline_v270_peak_rss_kb": 5122064,
+      "maps_equal_v270": true,
+      "maps_compared": 8,
+      "peak_rss_saved_mb": 2176.1,
+      "peak_rss_reduction_percent": 43.5
+    },
+    {
+      "id": "render_laminated_floor_4096_streamed",
+      "category": "render",
+      "description": "Render laminated_floor.glaze at 4096 px with the v2.8.0 row-streamed map output plan (GLAZE_EVAL_STREAMING=1), no whole final f32 maps, no lit preview",
+      "command": "GLAZE_EVAL_STREAMING=1 target/release/glaze render examples/materials/laminated_floor.glaze --size 4096 --no-previews --out /tmp/glaze-bench-v280/laminated_floor-4096",
+      "runs": 1,
+      "wall_ms_runs": [
+        85066.395
+      ],
+      "median_wall_ms": 85066.395,
+      "peak_rss_kb": 2172960,
+      "peak_rss_mb": 2122.0,
+      "peak_rss_kb_runs": [
+        2172960
+      ],
+      "timing": "CPU wall time on the benchmark VM; no hardware GPU used",
+      "memory_mode": "streaming+tiled",
+      "intermediates_released": 49,
+      "outputs_retained": 0,
+      "outputs_total": 49,
+      "final_maps_streamed": true,
+      "cli_reported_peak_rss_mb": 2122.0,
+      "eval_seconds": 77.02,
+      "maps_sha256": {
+        "basecolor.png": "03ef6ce1c146a8b90ca347decd011b9b44b13cb200f95e0dffb2511ecb5ab204",
+        "height.png": "218739ebddb2f0392cf4411ab39b7e982de46a76a06b180c9d4f7de39fe5ab80",
+        "normal.png": "2e7fc0a91ddaac9a17a47e79c255d0ce2934cc50058d82eca4111f6900b2550b",
+        "roughness.png": "224cb6a60522a76f08a35f40a00cffffa09b4342f917035e613f8d86b2a90a45",
+        "metallic.png": "40c9eab80b823abca4e07594f40dedd227f4ce2292bc9da8db2761e6b1f3d72a",
+        "ao.png": "317f44fb32333f8230aca0c6d78e29717e0d4f490b8b53126d696bb140b58bb5",
+        "orm.png": "dce6891b711684ea3c3af1a72436a33642fde78eb740d10c63d31d7102c45d85",
+        "preview_tiled.png": "2ea972ec750be53931d26050d792d4092da70ee0d0d7f43536661fcfac17851b"
+      },
+      "baseline_v270_peak_rss_mb": 5130.4,
+      "baseline_v270_peak_rss_kb": 5253540,
+      "maps_equal_v270": true,
+      "maps_compared": 8,
+      "peak_rss_saved_mb": 3008.4,
+      "peak_rss_reduction_percent": 58.6
+    },
+    {
+      "id": "image_cache_cold_miss_1",
+      "category": "image_cache",
+      "description": "Evaluate the image-node project with an empty image decode cache (cold decode miss)",
+      "command": "GLAZE_IMAGE_CACHE_DIR=/tmp/glaze-bench-v280/image-cache target/release/glaze eval examples/materials/v260_image_relative.glaze --size 128 --json",
+      "runs": 1,
+      "wall_ms_runs": [
+        24.886
+      ],
+      "median_wall_ms": 24.886,
+      "peak_rss_kb": 23584,
+      "peak_rss_mb": 23.0,
+      "peak_rss_kb_runs": [
+        23584
+      ],
+      "timing": "CPU wall time on the benchmark VM; no hardware GPU used",
+      "image_disk_cache_hits": 0,
+      "image_disk_cache_misses": 1,
+      "disk_hit_ms": 0.0,
+      "disk_miss_ms": 5.042079,
+      "image_decodes": 1,
+      "image_cache_hits_memory": 0,
+      "eval_ms": 14.072
+    },
+    {
+      "id": "image_cache_warm_hit_1",
+      "category": "image_cache",
+      "description": "Evaluate the same image-node project again with the populated on-disk image decode cache (warm hit)",
+      "command": "GLAZE_IMAGE_CACHE_DIR=/tmp/glaze-bench-v280/image-cache target/release/glaze eval examples/materials/v260_image_relative.glaze --size 128 --json",
+      "runs": 1,
+      "wall_ms_runs": [
+        13.426
+      ],
+      "median_wall_ms": 13.426,
+      "peak_rss_kb": 23488,
+      "peak_rss_mb": 22.9,
+      "peak_rss_kb_runs": [
+        23488
+      ],
+      "timing": "CPU wall time on the benchmark VM; no hardware GPU used",
+      "image_disk_cache_hits": 1,
+      "image_disk_cache_misses": 0,
+      "disk_hit_ms": 0.950004,
+      "disk_miss_ms": 0.0,
+      "image_decodes": 1,
+      "image_cache_hits_memory": 0,
+      "eval_ms": 7.119
+    },
+    {
+      "id": "image_cache_cold_miss_2",
+      "category": "image_cache",
+      "description": "Evaluate the image-node project with an empty image decode cache (cold decode miss)",
+      "command": "GLAZE_IMAGE_CACHE_DIR=/tmp/glaze-bench-v280/image-cache target/release/glaze eval examples/materials/v260_image_relative.glaze --size 128 --json",
+      "runs": 1,
+      "wall_ms_runs": [
+        13.226
+      ],
+      "median_wall_ms": 13.226,
+      "peak_rss_kb": 23484,
+      "peak_rss_mb": 22.9,
+      "peak_rss_kb_runs": [
+        23484
+      ],
+      "timing": "CPU wall time on the benchmark VM; no hardware GPU used",
+      "image_disk_cache_hits": 0,
+      "image_disk_cache_misses": 1,
+      "disk_hit_ms": 0.0,
+      "disk_miss_ms": 6.356383,
+      "image_decodes": 1,
+      "image_cache_hits_memory": 0,
+      "eval_ms": 10.062
+    },
+    {
+      "id": "image_cache_warm_hit_2",
+      "category": "image_cache",
+      "description": "Evaluate the same image-node project again with the populated on-disk image decode cache (warm hit)",
+      "command": "GLAZE_IMAGE_CACHE_DIR=/tmp/glaze-bench-v280/image-cache target/release/glaze eval examples/materials/v260_image_relative.glaze --size 128 --json",
+      "runs": 1,
+      "wall_ms_runs": [
+        19.231
+      ],
+      "median_wall_ms": 19.231,
+      "peak_rss_kb": 23584,
+      "peak_rss_mb": 23.0,
+      "peak_rss_kb_runs": [
+        23584
+      ],
+      "timing": "CPU wall time on the benchmark VM; no hardware GPU used",
+      "image_disk_cache_hits": 1,
+      "image_disk_cache_misses": 0,
+      "disk_hit_ms": 3.219742,
+      "disk_miss_ms": 0.0,
+      "image_decodes": 1,
+      "image_cache_hits_memory": 0,
+      "eval_ms": 12.496
+    },
+    {
+      "id": "image_cache_cold_miss_3",
+      "category": "image_cache",
+      "description": "Evaluate the image-node project with an empty image decode cache (cold decode miss)",
+      "command": "GLAZE_IMAGE_CACHE_DIR=/tmp/glaze-bench-v280/image-cache target/release/glaze eval examples/materials/v260_image_relative.glaze --size 128 --json",
+      "runs": 1,
+      "wall_ms_runs": [
+        21.542
+      ],
+      "median_wall_ms": 21.542,
+      "peak_rss_kb": 23488,
+      "peak_rss_mb": 22.9,
+      "peak_rss_kb_runs": [
+        23488
+      ],
+      "timing": "CPU wall time on the benchmark VM; no hardware GPU used",
+      "image_disk_cache_hits": 0,
+      "image_disk_cache_misses": 1,
+      "disk_hit_ms": 0.0,
+      "disk_miss_ms": 3.772084,
+      "image_decodes": 1,
+      "image_cache_hits_memory": 0,
+      "eval_ms": 14.991
+    },
+    {
+      "id": "image_cache_warm_hit_3",
+      "category": "image_cache",
+      "description": "Evaluate the same image-node project again with the populated on-disk image decode cache (warm hit)",
+      "command": "GLAZE_IMAGE_CACHE_DIR=/tmp/glaze-bench-v280/image-cache target/release/glaze eval examples/materials/v260_image_relative.glaze --size 128 --json",
+      "runs": 1,
+      "wall_ms_runs": [
+        22.313
+      ],
+      "median_wall_ms": 22.313,
+      "peak_rss_kb": 23688,
+      "peak_rss_mb": 23.1,
+      "peak_rss_kb_runs": [
+        23688
+      ],
+      "timing": "CPU wall time on the benchmark VM; no hardware GPU used",
+      "image_disk_cache_hits": 1,
+      "image_disk_cache_misses": 0,
+      "disk_hit_ms": 1.244064,
+      "disk_miss_ms": 0.0,
+      "image_decodes": 1,
+      "image_cache_hits_memory": 0,
+      "eval_ms": 11.202
+    }
+  ],
+  "render_summary": [
+    {
+      "id": "render_painted_metal_4096_streamed",
+      "median_wall_ms": 130480.693,
+      "eval_seconds": 125.32,
+      "peak_rss_mb": 2825.6,
+      "peak_rss_kb": 2893456,
+      "baseline_v270_peak_rss_mb": 5001.9,
+      "peak_rss_saved_mb": 2176.3,
+      "peak_rss_reduction_percent": 43.5,
+      "maps_equal_v270": true,
+      "maps_compared": 8,
+      "final_maps_streamed": true,
+      "outputs_retained": 0
+    },
+    {
+      "id": "render_engine_trim_4096_streamed",
+      "median_wall_ms": 126306.522,
+      "eval_seconds": 121.06,
+      "peak_rss_mb": 2825.9,
+      "peak_rss_kb": 2893716,
+      "baseline_v270_peak_rss_mb": 5002.0,
+      "peak_rss_saved_mb": 2176.1,
+      "peak_rss_reduction_percent": 43.5,
+      "maps_equal_v270": true,
+      "maps_compared": 8,
+      "final_maps_streamed": true,
+      "outputs_retained": 0
+    },
+    {
+      "id": "render_laminated_floor_4096_streamed",
+      "median_wall_ms": 85066.395,
+      "eval_seconds": 77.02,
+      "peak_rss_mb": 2122.0,
+      "peak_rss_kb": 2172960,
+      "baseline_v270_peak_rss_mb": 5130.4,
+      "peak_rss_saved_mb": 3008.4,
+      "peak_rss_reduction_percent": 58.6,
+      "maps_equal_v270": true,
+      "maps_compared": 8,
+      "final_maps_streamed": true,
+      "outputs_retained": 0
+    }
+  ],
+  "image_cache": {
+    "project": "examples/materials/v260_image_relative.glaze",
+    "size": 128,
+    "runs_each": 3,
+    "cache_dir": "/tmp/glaze-bench-v280/image-cache",
+    "cache_info_after": {
+      "dir": "/tmp/glaze-bench-v280/image-cache",
+      "exists": true,
+      "files": 1,
+      "bytes": 1048610,
+      "max_bytes": 536870912,
+      "max_mb": 512
+    },
+    "cold_wall_ms_runs": [
+      24.886,
+      13.226,
+      21.542
+    ],
+    "warm_wall_ms_runs": [
+      13.426,
+      19.231,
+      22.313
+    ],
+    "median_cold_wall_ms": 21.542,
+    "median_warm_wall_ms": 19.231,
+    "wall_time_saved_ms": 2.311,
+    "wall_time_speedup": 1.12,
+    "cold_disk_miss_ms_runs": [
+      5.042079,
+      6.356383,
+      3.772084
+    ],
+    "warm_disk_hit_ms_runs": [
+      0.950004,
+      3.219742,
+      1.244064
+    ],
+    "median_cold_disk_miss_ms": 5.0421,
+    "median_warm_disk_hit_ms": 1.2441,
+    "disk_time_saved_ms": 3.798,
+    "note": "disk_miss_ms and disk_hit_ms are the CLI's measured time for the on-disk cache lookup plus decode on a miss or row decode on a hit; cold and warm wall times include graph evaluation and process start."
+  }
+}

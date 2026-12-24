@@ -1,5 +1,19 @@
 # Glaze progress
 
+Status of the v2.8.0 line. Everything listed as shipped is covered by tests in the workspace suite and, where a GPU is needed, exercised on the GitHub Actions Ubuntu runner with Mesa llvmpipe (software Vulkan). `glaze_core::VERSION` and the workspace version are `2.8.0`.
+
+## Shipped in v2.8.0
+
+| Item | Status | Where |
+| --- | --- | --- |
+| Fully streamed final map output: per-material subgraph evaluation, spilled material rows, row-composed canonical and packed maps, row-streamed PNG writers with byte-identical output | Shipped in v2.8.0 | `crates/glaze-core/src/{stream_maps,eval,export}.rs`, `crates/glaze-cli/src/main.rs` |
+| On-disk content-hash image decode cache (size cap, clear, prune, corrupt-entry recovery), CLI `glaze cache info|clear`, MCP `glaze_cache`, editor Settings cache section | Shipped in v2.8.0 | `crates/glaze-core/src/{image_cache,image_input}.rs`, `crates/glaze-cli/src/main.rs`, `crates/glaze-mcp/src/lib.rs`, `crates/glaze-app/src/app.rs` |
+| Cross-platform `MemoryReport.peak_rss_kb` (Linux `VmHWM`, macOS `getrusage`, Windows `PeakWorkingSetSize`) | Shipped in v2.8.0 | `crates/glaze-core/src/eval.rs` |
+| Queue panel batch resume: plan existence caption, resolved Log folder, Resume toggle, Log folder Browse/Default, `--queue-resume`/`--queue-log-dir` | Shipped in v2.8.0 | `crates/glaze-app/src/{app,main}.rs` |
+| UI screenshots `settings-cache-{dark,light}`, `queue-resume-{dark,light}`, `queue-resume-default-{dark,light}` at 1440x900 | Shipped in v2.8.0 | `assets/screenshots/`, `tests/ui_smoke.rs`, `scripts/showcase-capture.sh`, `scripts/showcase-inventory.sh` |
+| Benchmark `benchmarks/v280.json` from `scripts/bench_v280.{sh,py}`: 4096 px streamed peak RSS/wall time against v2.7.0 and image cache hit/miss timings | Shipped in v2.8.0 | `scripts/bench_v280.{sh,py}`, `benchmarks/v280.json` |
+| Docs, regenerated MCP (83 tools), annotated tag and GitHub Release | Shipped in v2.8.0 | this repo; see [releases/v2.8.0.md](releases/v2.8.0.md) |
+
 Status of the v2.7.0 line. Everything listed as shipped is covered by tests in the workspace suite and, where a GPU is needed, exercised on the GitHub Actions Ubuntu runner with Mesa llvmpipe (software Vulkan). `glaze_core::VERSION` and the workspace version are `2.7.0`.
 
 ## Shipped in v2.7.0

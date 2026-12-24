@@ -13,7 +13,7 @@ Start here, then follow the links. Every document is checked in CI for required 
 - [Batch farm](BATCH.md) — job schema, validation, workers, resume, logs, progress, reports and the headless `glaze worker run`.
 - [Shape nodes and incremental evaluation](EVALUATION.md) — Curve shape, Flood Fill and Flood Fill Random, tile offset, incremental cache, preview caching and the measured benchmark, plus v1.6.0 channel resolution, 3D preview worker and new node semantics.
 - [Animated materials](ANIMATION.md) — timeline keyframes, interpolation, editor playback and PNG/MP4/GIF rendering.
-- [Progress](PROGRESS.md) and [v2.7.0 release notes](releases/v2.7.0.md) — shipped v2.2.0 areas, verification steps, known limits and the release summary.
+- [Progress](PROGRESS.md) and [v2.8.0 release notes](releases/v2.8.0.md) — shipped v2.2.0 areas, verification steps, known limits and the release summary.
 - [Reusable presets](REUSE.md) — `glaze-preset` v1 format, `glaze reuse`, MCP tools and the editor Presets panel.
 
 ## Format, API and migration
@@ -32,7 +32,7 @@ Start here, then follow the links. Every document is checked in CI for required 
 ## Reference
 
 - [Node reference](NODES.md) — generated full reference for all 122 built-in nodes, example plugin nodes and remaining Substance Designer gaps.
-- [MCP tool reference](MCP.md) — generated reference for the 82 MCP tools.
+- [MCP tool reference](MCP.md) — generated reference for the 83 MCP tools.
 - [Performance](PERFORMANCE.md) — evaluation model, measured timings, memory notes and limits.
 - [Benchmarks](BENCHMARKS.md) — public benchmark suite, committed baseline, CI regression gate and measured 4K target.
 - [Parity matrix](PARITY.md) — feature comparison against established tools from published documentation, plus a site-ready table.
@@ -57,3 +57,5 @@ Start here, then follow the links. Every document is checked in CI for required 
 | check measured speed and limits | [BENCHMARKS.md](BENCHMARKS.md), [PERFORMANCE.md](PERFORMANCE.md) |
 
 v2.3.0 adds [releases/v2.3.0.md](releases/v2.3.0.md), the 120-node reference, the 74-tool MCP reference and the measured v2.3.0 benchmark in [BENCHMARKS.md](BENCHMARKS.md). v2.4.0 adds [releases/v2.4.0.md](releases/v2.4.0.md), the 75-tool MCP reference (nodes stay at 120), texture-set bake docs and the measured v2.4.0 benchmark in [BENCHMARKS.md](BENCHMARKS.md). v2.5.0 adds [releases/v2.5.0.md](releases/v2.5.0.md), the 122-node reference, the 79-tool MCP reference, format v5 channel pack docs, image input and bake-to-mesh UV docs and the measured v2.5.0 benchmark in [BENCHMARKS.md](BENCHMARKS.md). v2.6.0 adds [releases/v2.6.0.md](releases/v2.6.0.md), plugin pack registry docs ([PLUGINS.md](PLUGINS.md), [PACKS.md](PACKS.md)), image path portability rules in [FORMAT.md](FORMAT.md), the 82-tool MCP reference (nodes stay at 122) and the measured v2.6.0 benchmark in [BENCHMARKS.md](BENCHMARKS.md).
+
+v2.7.0 adds [releases/v2.7.0.md](releases/v2.7.0.md) and the measured v2.7.0 benchmark in [BENCHMARKS.md](BENCHMARKS.md) (nodes stay at 122, MCP tools 82 in v2.7.0). v2.8.0 adds [releases/v2.8.0.md](releases/v2.8.0.md), the 83-tool MCP reference with `glaze_cache` (nodes stay at 122), streamed map output and image decode cache docs in [EVALUATION.md](EVALUATION.md), queue resume notes in [USER_GUIDE.md](USER_GUIDE.md), and the measured v2.8.0 benchmark in [BENCHMARKS.md](BENCHMARKS.md).

@@ -1345,3 +1345,173 @@ fn window_shows_v270_batch_resume_logs_image_help_and_memory_settings() {
     }
     let _ = std::fs::remove_dir_all(&work);
 }
+
+#[test]
+fn window_shows_v280_settings_cache_and_queue_resume() {
+    if !have_display() {
+        return;
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let work = std::env::temp_dir().join(format!("glaze-app-v280-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&work);
+    std::fs::create_dir_all(&work).unwrap();
+    let cache = work.join("image-cache");
+    let logs = work.join("queue-logs");
+    // Populate one real cache entry so the Settings panel shows a non-zero size.
+    let source = root.join("examples/renders/brick_wall/metallic.png");
+    let loaded = glaze_core::image_input::load_image_file(&source).unwrap();
+    let hash = glaze_core::image_cache::sha256_file_hex(&source).unwrap();
+    let cache_config = glaze_core::image_cache::ImageCacheConfig {
+        dir: cache.clone(),
+        max_bytes: 64 * 1024 * 1024,
+    };
+    assert!(glaze_core::image_cache::store_cached_image(&hash, &loaded, &cache_config).unwrap());
+    let cache_env = [("GLAZE_IMAGE_CACHE_DIR", cache.display().to_string())];
+
+    // A real queue run writes <stem>.state.json so the Queue panel has a resume plan.
+    let queue_file = work.join("queue.json");
+    let out = work.join("queue-out");
+    let project = root.join("examples/materials/brick_wall.glaze");
+    std::fs::write(
+        &queue_file,
+        serde_json::json!({
+            "format": "glaze-queue",
+            "version": 1,
+            "jobs": [{
+                "id": "brick",
+                "document": project.display().to_string(),
+                "out": out.display().to_string(),
+                "target": "generic",
+                "format": "png8",
+                "size": 64
+            }]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    glaze_core::queue::run_queue_file(&queue_file, None, false, None, None).unwrap();
+    let empty_queue_file = work.join("queue-empty.json");
+    std::fs::write(
+        &empty_queue_file,
+        serde_json::json!({
+            "format": "glaze-queue",
+            "version": 1,
+            "jobs": [{
+                "id": "brick2",
+                "document": project.display().to_string(),
+                "out": out.display().to_string(),
+                "target": "generic",
+                "format": "png8",
+                "size": 64
+            }]
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    for theme in ["dark", "light"] {
+        // v2.8.0 Settings panel with the image decode cache size and Clear cache action.
+        let (shot, keep) = showcase_or_temp(&format!("settings-cache-{theme}"));
+        let stdout = run_automated_env(
+            &[
+                "--preset",
+                "painted_metal",
+                "--view",
+                "settings",
+                "--theme",
+                theme,
+                "--size",
+                "1440x900",
+                "--frames",
+                "20",
+                "--screenshot",
+                shot.to_str().unwrap(),
+            ],
+            &cache_env,
+        );
+        let fields = smoke_line(&stdout);
+        assert_eq!(fields.get("view").map(String::as_str), Some("settings"));
+        assert_eq!(fields.get("cache_files").map(String::as_str), Some("1"));
+        assert!(fields.get("cache_bytes").and_then(|v| v.parse::<u64>().ok()).unwrap_or(0) > 0);
+        assert_eq!(fields.get("cache_dir").map(String::as_str), Some(cache.display().to_string().as_str()));
+        assert_real_ui_screenshot(&shot, 1440, 900);
+        if !keep {
+            let _ = std::fs::remove_file(&shot);
+        }
+
+        // v2.8.0 Queue panel: resume plan exists, resolved log folder, Resume on.
+        let (shot, keep) = showcase_or_temp(&format!("queue-resume-{theme}"));
+        let stdout = run_automated_env(
+            &[
+                "--preset",
+                "brick_wall",
+                "--view",
+                "queue",
+                "--queue-file",
+                queue_file.to_str().unwrap(),
+                "--queue-resume",
+                "--queue-log-dir",
+                logs.to_str().unwrap(),
+                "--theme",
+                theme,
+                "--size",
+                "1440x900",
+                "--frames",
+                "20",
+                "--screenshot",
+                shot.to_str().unwrap(),
+            ],
+            &cache_env,
+        );
+        let fields = smoke_line(&stdout);
+        assert_eq!(fields.get("view").map(String::as_str), Some("queue"));
+        assert_eq!(fields.get("queue_resume").map(String::as_str), Some("true"));
+        assert_eq!(fields.get("queue_resume_plan").map(String::as_str), Some("true"));
+        assert_eq!(fields.get("queue_log_dir").map(String::as_str), Some(logs.display().to_string().as_str()));
+        assert_real_ui_screenshot(&shot, 1440, 900);
+        if !keep {
+            let _ = std::fs::remove_file(&shot);
+        }
+
+        // v2.8.0 Queue panel: Resume on with no previous plan yet, default log folder resolved.
+        let (shot, keep) = showcase_or_temp(&format!("queue-resume-default-{theme}"));
+        let default_logs = batch_default_log_dir(&empty_queue_file);
+        let stdout = run_automated_env(
+            &[
+                "--preset",
+                "brick_wall",
+                "--view",
+                "queue",
+                "--queue-file",
+                empty_queue_file.to_str().unwrap(),
+                "--queue-resume",
+                "--theme",
+                theme,
+                "--size",
+                "1440x900",
+                "--frames",
+                "20",
+                "--screenshot",
+                shot.to_str().unwrap(),
+            ],
+            &cache_env,
+        );
+        let fields = smoke_line(&stdout);
+        assert_eq!(fields.get("view").map(String::as_str), Some("queue"));
+        assert_eq!(fields.get("queue_resume").map(String::as_str), Some("true"));
+        assert_eq!(fields.get("queue_resume_plan").map(String::as_str), Some("false"));
+        assert_eq!(fields.get("queue_log_dir").map(String::as_str), Some(default_logs.display().to_string().as_str()));
+        assert_real_ui_screenshot(&shot, 1440, 900);
+        if !keep {
+            let _ = std::fs::remove_file(&shot);
+        }
+    }
+    let _ = std::fs::remove_dir_all(&work);
+}
+
+fn batch_default_log_dir(job_file: &Path) -> PathBuf {
+    match job_file.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent.join("batch-logs"),
+        _ => PathBuf::from("batch-logs"),
+    }
+}

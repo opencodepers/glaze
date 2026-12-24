@@ -18,6 +18,8 @@ fn usage() -> String {
   --batch-resume       Start the Batch panel with Resume finished jobs enabled
   --batch-log-dir <DIR>   Use DIR as the Batch log folder and enable per-job logs
   --queue-file <FILE>     Queue file for the Queue panel (default: GLAZE_QUEUE_FILE or examples/queue/jobs.json)
+  --queue-resume       Start the Queue panel with Resume enabled
+  --queue-log-dir <DIR>   Use DIR as the Queue log folder
   --screenshot <PNG>   Save a real window screenshot to PNG and exit
   --size <WxH>         Window size in pixels (default 1280x800)
   --frames <N>         Close automatically after N frames (automation/smoke tests)
@@ -93,6 +95,10 @@ fn parse_args(args: &[String]) -> Result<Option<AppOptions>, String> {
                 options.batch_log_dir = Some(next("--batch-log-dir")?);
             }
             "--queue-file" => options.queue_file = Some(PathBuf::from(next("--queue-file")?)),
+            "--queue-resume" => options.queue_resume = true,
+            "--queue-log-dir" => {
+                options.queue_log_dir = Some(next("--queue-log-dir")?);
+            }
             "--screenshot" => options.screenshot = Some(PathBuf::from(next("--screenshot")?)),
             "--size" => {
                 let (w, h) = parse_size(&next("--size")?)?;

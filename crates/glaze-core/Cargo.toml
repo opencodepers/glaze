@@ -18,3 +18,8 @@ font8x8.workspace = true
 rustls.workspace = true
 rustls-pemfile.workspace = true
 rcgen.workspace = true
+fdeflate = "0.3"
+crc32fast = "1"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

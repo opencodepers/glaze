@@ -1,6 +1,6 @@
 # Glaze MCP server
 
-The `glaze-mcp` binary (also available as `glaze mcp`) is a Model Context Protocol server over stdio. It implements protocol revision `2024-11-05` and exposes **82 tools**.
+The `glaze-mcp` binary (also available as `glaze mcp`) is a Model Context Protocol server over stdio. It implements protocol revision `2024-11-05` and exposes **83 tools**.
 
 ## Transport and startup
 
@@ -808,6 +808,14 @@ Show recorded job states of a render queue file without rendering anything. Retu
 | `path` | string (.glaze) | yes | Queue file (.json). |
 | `state_path` | string | no | Optional state file path. |
 
+### `glaze_cache`
+
+Inspect or clear the on-disk image decode cache for image nodes. The cache is keyed by the SHA-256 of the source file content, size-capped and clearable. action=info returns the cache folder, entry count, current bytes and cap; action=clear removes every cached entry and returns the removed count/bytes plus the empty cache state.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `action` | string | no | info shows the cache folder, entries, size and cap; clear removes all cached decoded images. Values: info, clear. |
+
 ### `glaze_queue_drain`
 
 Drain a render queue: finish every remaining job (reusing intact ok jobs), write the state file, and stop workers when the queue is empty. Set workers to run local worker threads over loopback sockets; omitted runs sequentially. Returns the queue summary with stopped workers.
@@ -1019,6 +1027,7 @@ Bake the five standard PBR maps (basecolor, normal, roughness, metalness, ao) in
 - `glaze_export_channels` exports the resolved channel set (base color, roughness, metallic, height, normal plus ao and orm) as separate PNGs with `channels.json`, or as one `<name>_channels.zip` with `packed=true`. Channel nodes in the graph override the material node per channel; a missing normal is generated from height.
 - `glaze_export_preset` writes the one-click Unity, Unreal or glTF preset at 1024, 2048 or 4096: base colour (sRGB), normal (OpenGL for Unity/glTF, DirectX for Unreal) and packed ORM (R=AO, G=roughness, B=metallic) plus `preset.json`. The material name is used for file names (`--name` equivalent: `name`).
 - `glaze_bake_texture_set` bakes basecolor, normal, roughness, metalness and ao at 256, 512, 1024 or 2048 px as lossless PNG and half-float tiled OpenEXR (64x64 tile blocks) plus `bake.json` with real byte sizes and measured eval/encode/total ms; presets draft/game/hero/film select the four sizes.
+- `glaze_cache` reports the on-disk content-hash image decode cache (folder, entries, bytes, size cap) and clears it on demand; the same cache is controlled by `glaze cache info|clear` and the editor Settings panel.
 - `glaze_queue_run` and `glaze_queue_drain` accept `secret` and `auth_token` (constant-time checks), TLS certificate/key/CA paths, worker `retry_attempts`/`retry_base_ms` with exponential backoff and resume after a coordinator restart; workers reconnect to a restarted coordinator and reuse intact ok jobs.
 - `glaze_render_3d` rasterises the channel set on a sphere, plane or cube with the wgpu PBR shader (GGX, normal mapping, AO, studio or outdoor environment) and a light direction set by `light_yaw` and `light_pitch`. Displacement uses the height channel with `displacement`, `midlevel` and `density`.
 - `glaze_export_mesh` writes a displaced mesh as OBJ + MTL or glTF 2.0 + BIN together with `basecolor.png`, `normal.png` and `orm.png`; mesh, displacement strength, midlevel and density are arguments.
@@ -1040,4 +1049,4 @@ Bake the five standard PBR maps (basecolor, normal, roughness, metalness, ao) in
 - A single server process handles one request at a time in arrival order.
 - Node reference for tool responses: see `docs/NODES.md` (generated from the same registry).
 
-<!-- Generated with `glaze mcp-docs` (122 node types, 82 tools). -->
+<!-- Generated with `glaze mcp-docs` (122 node types, 83 tools). -->

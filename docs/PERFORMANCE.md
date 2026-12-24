@@ -543,3 +543,35 @@ Notes:
 - Relative to the v2.6.0 binary on the same VM, painted_metal at 4096 px (`--no-previews`) went from 148.23 s wall and 7088.5 MB peak RSS to 95.60 s and 5001.9 MB; the v2.6.0 number was measured with a helper loop on the same host during development, not stored in `benchmarks/v260.json`.
 - The batch cases use the 3-job example manifest at 64 px with a custom log folder; the resume run reuses all three ok jobs and the exported file hashes match the first run.
 - Peak RSS includes evaluation and encoding. Final f32 maps total 1024.0 MiB at 4096 px (three RGBA maps at 256 MiB plus four gray maps at 64 MiB). `MemoryReport.peak_rss_kb` is the process high-water mark (Linux `VmHWM`), not a per-evaluation allocation counter, and is `null` elsewhere.
+
+## v2.8.0: streamed final map output and image decode cache (CPU timings on VM `nei3k2ikg0`)
+
+Measured with `scripts/bench_v280.sh` / `scripts/bench_v280.py` (JSON: [benchmarks/v280.json](../benchmarks/v280.json)) on VM `nei3k2ikg0`: AMD Ryzen 7 3800X 8-Core Processor, 4 logical CPUs, kernel 7.0.0-38-generic, x86_64, 15,988 MiB RAM, no hardware GPU. Release build; every measured command is a fresh helper process, peak RSS is that process alone (Linux `ru_maxrss`), including evaluation, spill files, PNG encoding and writing every output. One run per 4096 px case (no lit previews), 3 runs each for the cold/warm image cache cases. All timings are CPU timings on this VM; no hardware GPU timing or comparison to other tools is claimed.
+
+| Case | Wall ms | Eval s | Peak RSS MB | v2.7.0 peak MB | Saved MB | Output |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| `render_painted_metal_4096_streamed` | 130,480.7 | 125.3 | 2825.6 | 5001.9 | 2176.3 | 8 files SHA-256 equal to v2.7.0 |
+| `render_engine_trim_4096_streamed` | 126,306.5 | 121.1 | 2825.9 | 5002.0 | 2176.1 | 8 files SHA-256 equal to v2.7.0 |
+| `render_laminated_floor_4096_streamed` | 85,066.4 | 77.0 | 2122.0 | 5130.4 | 3008.4 | 8 files SHA-256 equal to v2.7.0 |
+
+- `render_*_4096_streamed` runs `glaze render <preset>.glaze --size 4096 --no-previews --out <dir>` with `GLAZE_EVAL_STREAMING=1`. Each preset evaluates one material subgraph at a time, spills its material rows to temporary files and encodes every canonical map plus the packed/ORM map and `preview_tiled.png` from row generators; no whole final f32 map buffer is allocated (`outputs_retained=0`, `material_map_bytes=0`). All 8 files per preset match the v2.7.0 `benchmarks/v270.json` SHA-256 values, including `preview_tiled.png`.
+- Peak RSS saved against v2.7.0: 2176.3 MB (43.5%) for painted_metal, 2176.1 MB (43.5%) for engine_trim and 3008.4 MB (58.6%) for laminated_floor. Wall time includes writing the temporary spill files; the benchmark measures wall time and memory as observed, not a speed claim.
+- JSON details, including per-run arrays, memory line fields and map hashes, are in `benchmarks/v280.json`.
+
+### Image decode cache timings
+
+`examples/materials/v260_image_relative.glaze` at 128 px with `glaze eval ... --json` and a fresh cache folder; 3 cold runs (cache folder removed before each) and 3 warm runs (same populated folder):
+
+| State | Median wall ms | Disk cache timing ms (median) | Disk hits / misses per run | Cache entries after |
+| --- | ---: | ---: | --- | --- |
+| Cold (decode miss) | 21.5 | 5.042 (miss) | 0 hits / 1 miss | 1 entry, 1,048,610 bytes |
+| Warm (on-disk hit) | 19.2 | 1.244 (hit) | 1 hit / 0 misses | 1 entry, 1,048,610 bytes |
+
+Cold vs warm saves 2.3 ms wall time in this tiny 128 px evaluation; the disk timing difference (miss 5.042 ms vs hit 1.244 ms, 3.798 ms saved) is the CLI's measured cache lookup plus decode vs cached row read. `glaze eval --json` exposes the per-run `image_disk_cache` object (`hits`, `misses`, `hit_ms`, `miss_ms`). Default cache folder is the platform cache `glaze/image-cache`, default cap 512 MiB, overridable with `GLAZE_IMAGE_CACHE_DIR` and `GLAZE_IMAGE_CACHE_MAX_MB`.
+
+### Peak RSS platform definitions
+
+- Linux: `VmHWM` from `/proc/self/status`; if `/proc` is unavailable, unix `getrusage(RUSAGE_SELF).ru_maxrss` (KiB).
+- macOS: `getrusage(RUSAGE_SELF).ru_maxrss` (bytes) converted to KiB.
+- Windows: `K32GetProcessMemoryInfo(GetCurrentProcess()).PeakWorkingSetSize` (bytes) converted to KiB.
+- `MemoryReport.peak_rss_kb` is `null` only where the OS gives no value; it is a process-wide high-water mark.

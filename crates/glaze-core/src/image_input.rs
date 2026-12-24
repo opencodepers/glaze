@@ -18,9 +18,14 @@ use std::io::{BufReader, Read};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 static IMAGE_DECODES: AtomicU64 = AtomicU64::new(0);
 static IMAGE_CACHE_HITS: AtomicU64 = AtomicU64::new(0);
+static IMAGE_DISK_HITS: AtomicU64 = AtomicU64::new(0);
+static IMAGE_DISK_MISSES: AtomicU64 = AtomicU64::new(0);
+static IMAGE_DISK_HIT_NS: AtomicU64 = AtomicU64::new(0);
+static IMAGE_DISK_MISS_NS: AtomicU64 = AtomicU64::new(0);
 
 /// Process-wide image decode counters since the last [`reset_image_decode_counters`].
 /// `decodes` counts real file decodes; `hits` counts image nodes that reused a
@@ -36,6 +41,26 @@ pub fn image_decode_counters() -> (u64, u64) {
 pub fn reset_image_decode_counters() {
     IMAGE_DECODES.store(0, Ordering::Relaxed);
     IMAGE_CACHE_HITS.store(0, Ordering::Relaxed);
+}
+
+/// Process-wide on-disk image cache counters since the last reset:
+/// `(hits, misses, hit_nanos, miss_nanos)`. `misses` counts cache lookups that
+/// had to decode the file; `miss_nanos` covers decode plus cache store.
+pub fn image_disk_cache_counters() -> (u64, u64, u64, u64) {
+    (
+        IMAGE_DISK_HITS.load(Ordering::Relaxed),
+        IMAGE_DISK_MISSES.load(Ordering::Relaxed),
+        IMAGE_DISK_HIT_NS.load(Ordering::Relaxed),
+        IMAGE_DISK_MISS_NS.load(Ordering::Relaxed),
+    )
+}
+
+/// Reset the process-wide on-disk image cache hit/miss counters and timings.
+pub fn reset_image_disk_cache_counters() {
+    IMAGE_DISK_HITS.store(0, Ordering::Relaxed);
+    IMAGE_DISK_MISSES.store(0, Ordering::Relaxed);
+    IMAGE_DISK_HIT_NS.store(0, Ordering::Relaxed);
+    IMAGE_DISK_MISS_NS.store(0, Ordering::Relaxed);
 }
 
 /// Resolve an image node path against the project folder.
@@ -140,7 +165,28 @@ pub fn load_image_cached(
     }
     guard.decodes += 1;
     IMAGE_DECODES.fetch_add(1, Ordering::Relaxed);
-    let loaded = Arc::new(load_image_file(&resolved)?);
+    let config = crate::image_cache::ImageCacheConfig::from_env();
+    let loaded = if config.max_bytes == 0 {
+        load_image_file(&resolved)?
+    } else {
+        let hash = crate::image_cache::sha256_file_hex(&resolved)?;
+        let started = Instant::now();
+        if let Some(cached) = crate::image_cache::load_cached_image(&hash, &config) {
+            let elapsed = started.elapsed().as_nanos().min(u64::MAX as u128) as u64;
+            IMAGE_DISK_HITS.fetch_add(1, Ordering::Relaxed);
+            IMAGE_DISK_HIT_NS.fetch_add(elapsed, Ordering::Relaxed);
+            cached
+        } else {
+            let decoded = load_image_file(&resolved)?;
+            // Cache writes are best effort: a read-only cache folder must not fail evaluation.
+            let _ = crate::image_cache::store_cached_image(&hash, &decoded, &config);
+            let elapsed = started.elapsed().as_nanos().min(u64::MAX as u128) as u64;
+            IMAGE_DISK_MISSES.fetch_add(1, Ordering::Relaxed);
+            IMAGE_DISK_MISS_NS.fetch_add(elapsed, Ordering::Relaxed);
+            decoded
+        }
+    };
+    let loaded = Arc::new(loaded);
     guard.entries.insert(key, loaded.clone());
     Ok((loaded, resolved))
 }

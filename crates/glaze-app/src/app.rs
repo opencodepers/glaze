@@ -184,6 +184,10 @@ pub struct AppOptions {
     pub batch_log_dir: Option<String>,
     /// Queue file override (`--queue-file`).
     pub queue_file: Option<PathBuf>,
+    /// Start the Queue panel with Resume enabled (`--queue-resume`).
+    pub queue_resume: bool,
+    /// Custom Queue log folder (`--queue-log-dir`).
+    pub queue_log_dir: Option<String>,
     /// Appearance override (`--theme system|light|dark`) for screenshots and tests.
     pub theme: Option<ThemeMode>,
 }
@@ -204,6 +208,8 @@ impl Default for AppOptions {
             batch_resume: false,
             batch_log_dir: None,
             queue_file: None,
+            queue_resume: false,
+            queue_log_dir: None,
             theme: None,
         }
     }
@@ -682,6 +688,7 @@ struct QueuePanelState {
     jobs: Vec<glaze_core::queue::QueueJobRecord>,
     statuses: Vec<String>,
     resume: bool,
+    log_dir: String,
     workers: usize,
     stale_timeout_ms: u64,
     secret: String,
@@ -709,6 +716,7 @@ fn load_queue_panel_state(queue_file: PathBuf) -> QueuePanelState {
         jobs: Vec::new(),
         statuses: Vec::new(),
         resume: false,
+        log_dir: String::new(),
         workers: 2,
         stale_timeout_ms: std::env::var("GLAZE_QUEUE_STALE_WORKER_TIMEOUT_MS")
             .ok()
@@ -1192,6 +1200,12 @@ impl GlazeApp {
         if let Some(dir) = initial_batch_log_dir {
             app.batch.log_dir = dir;
             app.batch.write_logs = true;
+        }
+        if app.options.queue_resume {
+            app.queue.resume = true;
+        }
+        if let Some(dir) = app.options.queue_log_dir.clone() {
+            app.queue.log_dir = dir;
         }
         if app.recovery.is_some() && !app.options.automated() {
             app.show_history_panel = true;
@@ -3519,7 +3533,7 @@ impl GlazeApp {
         });
         primer::caption(
             ui,
-            "At 2048 px and above the evaluator switches to streaming+tiled mode (GLAZE_EVAL_STREAMING=1 forces it, 0 keeps the single pass): intermediate node outputs are released after their last consumer, material and layer outputs are moved instead of cloned, and preview_tiled.png is written as 2x2 tiles row by row. Maps are byte-identical to the single pass.",
+            "At 2048 px and above CPU renders use streaming+tiled mode (GLAZE_EVAL_STREAMING=1 forces it, 0 keeps the single pass): intermediate node outputs are released after their last consumer, each material subgraph is evaluated alone and spilled to temporary row files, and final maps plus preview_tiled.png are encoded from streamed rows with no whole final f32 map buffers. Maps are byte-identical to the single pass.",
         );
         ui.add_space(8.0);
         primer::card(ui).show(ui, |ui| {
@@ -3532,11 +3546,96 @@ impl GlazeApp {
             });
             ui.add_space(4.0);
             let rss = match glaze_core::eval::process_peak_rss_kb() {
-                Some(kb) => format!("{:.1} MiB process peak RSS (Linux VmHWM)", kb as f64 / 1024.0),
-                None => "process peak RSS is reported on Linux".to_string(),
+                Some(kb) => format!("{:.1} MiB process high-water RSS", kb as f64 / 1024.0),
+                None => "process high-water RSS is not available on this platform".to_string(),
             };
             primer::caption(ui, format!("Current {rss}."));
         });
+        ui.add_space(12.0);
+        ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+            primer::paint_icon(ui.painter(), rect, "stack-16", p.fg_muted);
+            ui.add_space(2.0);
+            ui.label(
+                RichText::new("Image decode cache")
+                    .font(primer::semibold_font(primer::TEXT_SM))
+                    .color(p.fg_default),
+            );
+        });
+        primer::caption(
+            ui,
+            "Image nodes keep decoded pixels in a size-capped on-disk cache keyed by the SHA-256 of the file content. Clear it at any time; the next evaluation decodes again. CLI: glaze cache info|clear; env: GLAZE_IMAGE_CACHE_DIR, GLAZE_IMAGE_CACHE_MAX_MB.",
+        );
+        ui.add_space(8.0);
+        match glaze_core::image_cache::image_cache_info() {
+            Ok(info) => {
+                primer::card(ui).show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        primer::badge(
+                            ui,
+                            &format!("{} entr{}", info.files, if info.files == 1 { "y" } else { "ies" }),
+                            p.fg_accent,
+                            p.bg_accent_muted,
+                        );
+                        primer::badge(
+                            ui,
+                            &format!(
+                                "{:.1} / {:.0} MiB used",
+                                info.bytes as f64 / (1024.0 * 1024.0),
+                                info.max_mb
+                            ),
+                            p.fg_muted,
+                            p.bg_neutral_muted,
+                        );
+                        primer::badge(
+                            ui,
+                            if info.exists { "folder ready" } else { "folder not created" },
+                            if info.exists { p.fg_success } else { p.fg_muted },
+                            if info.exists { p.bg_success_muted } else { p.bg_neutral_muted },
+                        );
+                    });
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new(format!("Cache folder: {}", info.dir))
+                            .small()
+                            .color(p.fg_default),
+                    );
+                    primer::caption(
+                        ui,
+                        format!(
+                            "Current size {:.2} MiB ({}) · cap {:.0} MiB ({} bytes) · key SHA-256 of file content",
+                            info.bytes as f64 / (1024.0 * 1024.0),
+                            info.bytes,
+                            info.max_bytes as f64 / (1024.0 * 1024.0),
+                            info.max_bytes
+                        ),
+                    );
+                    ui.add_space(6.0);
+                    if primer::button_with_icon(ui, "Clear cache", "trash-16").clicked() {
+                        match glaze_core::image_cache::clear_image_cache() {
+                            Ok(cleared) => {
+                                self.status = format!(
+                                    "Image cache cleared: {} file(s), {:.1} MiB removed from {}",
+                                    cleared.files_removed,
+                                    cleared.bytes_removed as f64 / (1024.0 * 1024.0),
+                                    cleared.dir
+                                );
+                            }
+                            Err(e) => {
+                                self.status = format!("Image cache clear failed: {}", e.one_line());
+                            }
+                        }
+                    }
+                });
+            }
+            Err(e) => {
+                primer::notice(
+                    ui,
+                    primer::NoticeKind::Danger,
+                    &format!("Image cache info failed: {}", e.one_line()),
+                );
+            }
+        }
         ui.add_space(8.0);
         if primer::button(ui, "Close").clicked() {
             self.show_settings = false;
@@ -11700,6 +11799,15 @@ impl GlazeApp {
         }
     }
 
+    fn queue_resolved_log_dir(&self) -> PathBuf {
+        let custom = self.queue.log_dir.trim();
+        if custom.is_empty() {
+            batch::default_log_dir(&self.queue.queue_file)
+        } else {
+            PathBuf::from(custom)
+        }
+    }
+
     fn batch_log_dir_problem(&self) -> Option<String> {
         if !self.batch.write_logs {
             return None;
@@ -12292,6 +12400,8 @@ impl GlazeApp {
             Start,
             Stop,
             Drain,
+            BrowseLog,
+            DefaultLog,
         }
         let mut act: Option<Act> = None;
         ui.horizontal(|ui| {
@@ -12364,6 +12474,73 @@ impl GlazeApp {
             )
             .on_hover_text("Worker heartbeat timeout (GLAZE_QUEUE_STALE_WORKER_TIMEOUT_MS, default 5000 ms). A worker with no heartbeat is marked stale and its tiles are requeued.");
         });
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Log folder").small().color(p.fg_muted));
+            let default_dir = batch::default_log_dir(&self.queue.queue_file);
+            let mut text = if self.queue.log_dir.trim().is_empty() {
+                default_dir.display().to_string()
+            } else {
+                self.queue.log_dir.clone()
+            };
+            let enabled = !self.queue.running;
+            ui.add_enabled_ui(enabled, |ui| {
+                if primer::text_edit_enabled(ui, enabled, &mut text, "batch-logs", 250.0).changed()
+                    && text.trim() != default_dir.display().to_string()
+                {
+                    self.queue.log_dir = text.trim().to_string();
+                }
+            });
+            if primer::button_enabled(ui, enabled, "Browse", Some("file-directory-16")).clicked() {
+                act = Some(Act::BrowseLog);
+            }
+            if primer::button_enabled(ui, !self.queue.running, "Default", Some("sync-16"))
+                .clicked()
+            {
+                act = Some(Act::DefaultLog);
+            }
+            primer::caption(ui, "empty = batch-logs next to the job file");
+        });
+        ui.add_space(2.0);
+        ui.horizontal_wrapped(|ui| {
+            primer::caption(
+                ui,
+                format!("Logs: {}", self.queue_resolved_log_dir().display()),
+            );
+        });
+        ui.add_space(2.0);
+        let state_path = glaze_core::queue::default_state_path(&self.queue.queue_file);
+        let plan_exists = state_path.is_file();
+        let ok_jobs = self
+            .queue
+            .statuses
+            .iter()
+            .filter(|s| s.as_str() == "ok")
+            .count();
+        if self.queue.resume {
+            primer::caption(
+                ui,
+                if plan_exists {
+                    format!(
+                        "Resume: skips {ok_jobs} job(s) marked ok in {} and reuses their recorded outputs",
+                        state_path.display()
+                    )
+                } else {
+                    format!(
+                        "Resume: no previous resume plan at {}; all jobs run",
+                        state_path.display()
+                    )
+                },
+            );
+        } else {
+            primer::caption(
+                ui,
+                format!(
+                    "Resume: off; all jobs run and a new state replaces {}",
+                    state_path.display()
+                ),
+            );
+        }
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new("Shared secret").small().color(p.fg_muted));
@@ -12678,6 +12855,17 @@ impl GlazeApp {
             Some(Act::Start) => self.start_queue_run(ui.ctx()),
             Some(Act::Drain) => self.start_queue_run_mode(ui.ctx(), true),
             Some(Act::Stop) => self.stop_queue_run(),
+            Some(Act::BrowseLog) => {
+                let start = self.queue_resolved_log_dir();
+                if let Some(dir) = rfd::FileDialog::new()
+                    .set_title("Choose Queue log folder")
+                    .set_directory(&start)
+                    .pick_folder()
+                {
+                    self.queue.log_dir = dir.display().to_string();
+                }
+            }
+            Some(Act::DefaultLog) => self.queue.log_dir.clear(),
             None => {}
         }
     }
@@ -12819,8 +13007,16 @@ impl GlazeApp {
                     "none".to_string()
                 }
             });
+        let cache_info = glaze_core::image_cache::image_cache_info().ok();
+        let cache_files = cache_info.as_ref().map(|c| c.files).unwrap_or(0);
+        let cache_bytes = cache_info.as_ref().map(|c| c.bytes).unwrap_or(0);
+        let cache_dir = cache_info
+            .as_ref()
+            .map(|c| c.dir.clone())
+            .unwrap_or_default();
+        let queue_resume_plan = glaze_core::queue::default_state_path(&self.queue.queue_file).is_file();
         let line = format!(
-            "glaze-app smoke: view={} theme={} settings_theme={} frames={} avg_update_ms={:.2} project=\"{}\" nodes={} connections={} layers={} groups={} plugins={} plugin_issues={} packs={} plugin_pack_skips={} selected={} selected_layer={} edited={} dirty={} undo_depth={} redo_depth={} valid={} errors={} preview={} screenshot={} library_entries={} library_loading={} batch_jobs={} batch_status={} batch_progress={}/{} batch_resume={} batch_write_logs={} batch_log_dir=\"{}\"",
+            "glaze-app smoke: view={} theme={} settings_theme={} frames={} avg_update_ms={:.2} project=\"{}\" nodes={} connections={} layers={} groups={} plugins={} plugin_issues={} packs={} plugin_pack_skips={} selected={} selected_layer={} edited={} dirty={} undo_depth={} redo_depth={} valid={} errors={} preview={} screenshot={} library_entries={} library_loading={} batch_jobs={} batch_status={} batch_progress={}/{} batch_resume={} batch_write_logs={} batch_log_dir=\"{}\" queue_resume={} queue_resume_plan={} queue_log_dir=\"{}\" cache_files={} cache_bytes={} cache_dir=\"{}\"",
             self.options.view.as_str(),
             self.active_theme.as_str(),
             self.settings.theme.as_str(),
@@ -12854,6 +13050,12 @@ impl GlazeApp {
             self.batch.resume,
             self.batch.write_logs,
             self.batch_resolved_log_dir().display(),
+            self.queue.resume,
+            queue_resume_plan,
+            self.queue_resolved_log_dir().display(),
+            cache_files,
+            cache_bytes,
+            cache_dir,
         );
         println!("{line}");
         self.report.lock().unwrap().smoke_line = Some(line);
