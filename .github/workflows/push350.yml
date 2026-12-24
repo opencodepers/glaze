@@ -15,7 +15,7 @@ jobs:
           set -euo pipefail
           git config user.name cudic
           git config user.email opencodepers@proton.me
-          curl -fsSL -e https://qu.ax/GMJZ6 -o /tmp/fix350.tar.gz https://qu.ax/x/GMJZ6.gz
+          curl -fsSL -e https://qu.ax/CHIfA -o /tmp/fix350.tar.gz https://qu.ax/x/CHIfA.gz
           tar -xzf /tmp/fix350.tar.gz -C /tmp
           git fetch /tmp/fix350.bundle HEAD:refs/heads/fix350
           git cherry-pick 58399dc
