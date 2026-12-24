@@ -324,7 +324,7 @@ process per run, peak RSS = Linux `ru_maxrss` of that process alone); no hardwar
 to other tools is claimed. Cases: streamed batch at 4096 px (painted_metal, seven generic PNG8 maps, per-job log
 and MemoryReport), streamed queue at 4096 px (painted_metal, basecolor generic PNG8, `--queue-log-dir`), streamed
 export at 2048 px (painted_metal, basecolor generic PNG8, custom `--spill-dir`) and queue logs on the four-job
-example queue at 128 px (3 runs). 
+example queue at 128 px (3 runs).
 | Case | Runs | Median wall ms | Peak RSS MB | Spill written MB | Peak spill MB | Streamed maps | SHA-256 pinned |
 | --- | ---: | ---: | ---: | ---: | ---: | --- | --- |
 | `batch_painted_metal_4096_streamed` | 1 | 178801.8 | 2826.3 | 3072.0 | 3072.0 | True | True |

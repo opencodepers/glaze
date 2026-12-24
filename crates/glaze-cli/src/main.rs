@@ -7109,9 +7109,8 @@ fn cmd_eval(
             }));
         }
     } else if requested != EvalDevice::Gpu
-        && glaze_core::eval::streaming_for_resolution(
-            size.unwrap_or(project.resolution as usize) as usize,
-        )
+        && size.unwrap_or(project.resolution as usize) as usize
+            >= glaze_core::eval::STREAMING_RESOLUTION_THRESHOLD
     {
         // v2.9.0: CPU evaluations at 2048 px and above use the streamed map path
         // and report spill bytes written and peak spill size.
