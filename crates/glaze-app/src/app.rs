@@ -14355,11 +14355,20 @@ impl GlazeApp {
             return;
         }
         self.frame += 1;
-        let max_frames = if self.options.frames == 0 {
+        let mut max_frames = if self.options.frames == 0 {
             60
         } else {
             self.options.frames
         };
+        if self.options.screenshot.is_some()
+            && matches!(self.options.view, AppView::Render | AppView::Ladder)
+        {
+            // The live views wait for the background refine worker to report
+            // progress and then for the first preview frame. A cold 4096
+            // render can take several seconds before the first wave reports,
+            // so a fixed short frame budget closes the window too early.
+            max_frames = max_frames.max(3600);
+        }
 
         if let Some(path) = self.options.screenshot.clone() {
             let p3d_ready = !matches!(
