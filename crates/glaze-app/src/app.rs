@@ -11415,7 +11415,7 @@ impl GlazeApp {
                                 .rounding(egui::Rounding::same(primer::RADIUS_MEDIUM))
                                 .inner_margin(egui::Margin::same(8.0))
                                 .show(ui, |ui| {
-                                    ui.set_width(240.0);
+                                    ui.set_width(224.0);
                                     ui.vertical(|ui| {
                                         let tex = self
                                             .design
@@ -11427,7 +11427,7 @@ impl GlazeApp {
                                                 .add(
                                                     egui::ImageButton::new(egui::Image::new((
                                                         tex.id(),
-                                                        egui::vec2(208.0, 208.0),
+                                                        egui::vec2(192.0, 192.0),
                                                     )))
                                                     .frame(false),
                                                 )
@@ -16269,10 +16269,10 @@ impl GlazeApp {
             egui::Window::new("Design")
                 .title_bar(false)
                 .frame(primer::dialog_frame(ctx))
-                .default_pos(egui::pos2(280.0, 36.0))
-                .default_size(egui::vec2(880.0, 710.0))
+                .default_pos(egui::pos2(280.0, 34.0))
+                .default_size(egui::vec2(880.0, 760.0))
                 .min_width(720.0)
-                .max_height(740.0)
+                .max_height(760.0)
                 .vscroll(true)
                 .resizable(false)
                 .show(ctx, |ui| {

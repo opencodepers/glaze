@@ -70,7 +70,7 @@ impl GlazeApp {
             primer::notice(ui, primer::NoticeKind::Warning, &msg);
         }
         let query = self.design.recipe_search.trim().to_ascii_lowercase();
-        let visible: Vec<usize> = self
+        let mut visible: Vec<usize> = self
             .design
             .recipe_rows
             .iter()
@@ -84,6 +84,8 @@ impl GlazeApp {
             })
             .map(|(i, _)| i)
             .collect();
+        // User-supplied recipes come first so their badge is visible without scrolling.
+        visible.sort_by_key(|&i| !self.design.recipe_rows[i].user_supplied);
         ui.add_space(4.0);
         if self.design.recipe_rows.is_empty() {
             primer::card(ui)
@@ -322,7 +324,6 @@ impl GlazeApp {
                                                 )))
                                                 .frame(false),
                                             )
-                                            .on_hover_text("Select this variant; the preview is a 1024 px lit render shown scaled")
                                             .clicked()
                                         {
                                             self.design.selected = i;
