@@ -21,6 +21,8 @@ fn usage() -> String {
   --queue-resume       Start the Queue panel with Resume enabled
   --queue-log-dir <DIR>   Use DIR as the Queue log folder
   --settings-cache     Scroll the Settings panel to the Image decode cache section
+  --spill-dir <DIR>    Use DIR as the streamed evaluation spill folder
+  --settings-spill     Scroll the Settings panel to the streamed spill folder section
   --screenshot <PNG>   Save a real window screenshot to PNG and exit
   --size <WxH>         Window size in pixels (default 1280x800)
   --frames <N>         Close automatically after N frames (automation/smoke tests)
@@ -101,6 +103,8 @@ fn parse_args(args: &[String]) -> Result<Option<AppOptions>, String> {
                 options.queue_log_dir = Some(next("--queue-log-dir")?);
             }
             "--settings-cache" => options.settings_cache = true,
+            "--spill-dir" => options.spill_dir = Some(next("--spill-dir")?),
+            "--settings-spill" => options.settings_spill = true,
             "--screenshot" => options.screenshot = Some(PathBuf::from(next("--screenshot")?)),
             "--size" => {
                 let (w, h) = parse_size(&next("--size")?)?;

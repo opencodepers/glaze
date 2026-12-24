@@ -127,6 +127,12 @@ pub struct MemoryReport {
     pub material_map_bytes: u64,
     /// Process high-water RSS in KiB (OS specific; see the struct docs).
     pub peak_rss_kb: Option<u64>,
+    /// Total bytes written to streamed spill files in this evaluation (v2.9.0).
+    #[serde(default)]
+    pub spill_bytes_written: u64,
+    /// Peak live spill file size in bytes during this evaluation (v2.9.0).
+    #[serde(default)]
+    pub peak_spill_bytes: u64,
 }
 
 impl MemoryReport {
@@ -142,6 +148,8 @@ impl MemoryReport {
             outputs_total: outputs_retained,
             material_map_bytes,
             peak_rss_kb: process_peak_rss_kb(),
+            spill_bytes_written: 0,
+            peak_spill_bytes: 0,
         }
     }
 }
@@ -721,6 +729,7 @@ pub fn evaluate_streamed_maps_with_threads(
             }
         }
         let size = resolution.unwrap_or(flat.resolution as usize);
+        let (spill_bytes_written, peak_spill_bytes) = spill_session.spill_totals();
         let memory = MemoryReport {
             mode: "streaming+tiled".to_string(),
             streaming: true,
@@ -731,6 +740,8 @@ pub fn evaluate_streamed_maps_with_threads(
             outputs_total: released_outputs as usize,
             material_map_bytes: 0,
             peak_rss_kb: process_peak_rss_kb(),
+            spill_bytes_written,
+            peak_spill_bytes,
         };
         let maps = crate::stream_maps::StreamedMaps {
             width: size,
@@ -853,6 +864,7 @@ pub fn evaluate_streamed_maps_with_threads(
     }
     outputs.clear();
     let outputs_retained = 0usize;
+    let (spill_bytes_written, peak_spill_bytes) = spill_session.spill_totals();
     let memory = MemoryReport {
         mode: "streaming+tiled".to_string(),
         streaming: true,
@@ -863,6 +875,8 @@ pub fn evaluate_streamed_maps_with_threads(
         outputs_total: released_outputs as usize + outputs_retained,
         material_map_bytes: 0,
         peak_rss_kb: process_peak_rss_kb(),
+        spill_bytes_written,
+        peak_spill_bytes,
     };
     let width = size;
     let maps = crate::stream_maps::StreamedMaps {
@@ -1492,6 +1506,8 @@ fn evaluate_flat(
         outputs_total: released_outputs as usize + outputs_retained,
         material_map_bytes: material_map_bytes(&material),
         peak_rss_kb: process_peak_rss_kb(),
+        spill_bytes_written: 0,
+        peak_spill_bytes: 0,
     };
     Ok(Evaluation {
         resolution: size,

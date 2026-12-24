@@ -471,3 +471,14 @@ Tests: `crates/glaze-cli/tests/v240_bake.rs`.
 - MCP `glaze_queue_run` and `glaze_queue_drain` accept `auth_token`, `retry_attempts` and `retry_base_ms`. The editor Queue panel has the matching shared secret, auth token, retry and backoff fields.
 - **Limits:** queue files, state and job inputs/outputs at rest are not encrypted; plain TCP sends the shared secret and auth token unencrypted; there is no certificate rotation/revocation or TLS client certificates.
 - Tests: `crates/glaze-core/tests/v240_queue_hardening.rs` (auth token, backoff/cap, reconnect after socket loss, retry until the coordinator starts, resume after restart, local TLS + auth token), `crates/glaze-cli/tests/v240_bake.rs`, `crates/glaze-mcp/tests/v240_bake.rs`.
+
+## v2.9.0: streamed jobs, queue logs and spill reporting
+
+- Batch jobs at 2048 px and above on CPU run through the streamed map path; `batch-report.json` per job adds
+  `peak_rss_kb`, `memory` (`MemoryReport` with `spill_bytes_written` and `peak_spill_bytes`) and `log`.
+- Queue runs (`glaze queue run|drain`, distributed coordinator and the editor Queue panel) write one real log
+  file per job into the resolved log folder (`--queue-log-dir`, `GLAZE_QUEUE_LOG_DIR`, Queue panel field with
+  Browse/Default; default `batch-logs/` next to the queue file). Logs use the batch log content class and the
+  queue report/state names each path in `jobs[].log`.
+- `--spill-dir` / `GLAZE_SPILL_DIR` select the streamed spill folder; a file path is refused and the per-run
+  `glaze-stream-*` subfolder is always removed after the job.

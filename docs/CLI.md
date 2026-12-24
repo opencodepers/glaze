@@ -899,3 +899,17 @@ is not supported.
   lists these flags.
 - `glaze mcp-docs` emits 83 tools (new `glaze_cache` with `action=info|clear`);
   `glaze nodes --markdown` still emits 122 nodes.
+
+## v2.9.0 CLI notes
+
+- Global flag `--spill-dir DIR` sets the streamed evaluation spill folder for any command (fallback:
+  `GLAZE_SPILL_DIR`, then the system temp folder). A path that is a file is refused before work starts; the
+  active run uses a unique `glaze-stream-<pid>-<stamp>` subfolder removed on drop and on error. `glaze eval --json`,
+  `glaze export --json` and CLI memory lines report spill bytes written and peak spill size.
+- `glaze export` at 2048 px and above on CPU uses streamed evaluation and row-streamed generic PNG export.
+- `glaze queue run` and `glaze queue drain` accept `--queue-log-dir DIR`; the default folder is `batch-logs/`
+  next to the queue file (or `GLAZE_QUEUE_LOG_DIR`). Each job writes one `<id>.log` and the JSON summary/state
+  names it in `jobs[].log`, with `peak_rss_kb` and a per-job `memory` report.
+- `glaze-app` gains `--spill-dir DIR` and `--settings-spill`; the Settings panel **Spill folder** card has
+  Browse, Default, the active root and last-session spill written/peak badges. `--queue-log-dir` is now used
+  for real logs written by the Queue panel.

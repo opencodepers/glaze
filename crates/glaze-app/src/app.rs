@@ -192,6 +192,10 @@ pub struct AppOptions {
     pub theme: Option<ThemeMode>,
     /// Scroll the Settings panel to the Image decode cache section (`--settings-cache`).
     pub settings_cache: bool,
+    /// Streamed spill folder override for this run (`--spill-dir`).
+    pub spill_dir: Option<String>,
+    /// Scroll the Settings panel to the spill folder section (`--settings-spill`).
+    pub settings_spill: bool,
 }
 
 impl Default for AppOptions {
@@ -214,6 +218,8 @@ impl Default for AppOptions {
             queue_log_dir: None,
             theme: None,
             settings_cache: false,
+            spill_dir: None,
+            settings_spill: false,
         }
     }
 }
@@ -1058,6 +1064,15 @@ impl GlazeApp {
         if let Some(mode) = options.theme {
             settings.theme = mode;
         }
+        if let Some(dir) = &options.spill_dir {
+            settings.spill_dir = dir.trim().to_string();
+        }
+        let initial_spill = settings.spill_dir.trim().to_string();
+        glaze_core::stream_maps::set_spill_dir_override(if initial_spill.is_empty() {
+            None
+        } else {
+            Some(PathBuf::from(&initial_spill))
+        });
         let active_theme = settings.theme.resolve(primer::system_is_dark(&cc.egui_ctx));
         primer::apply(&cc.egui_ctx, active_theme);
 
@@ -3554,6 +3569,121 @@ impl GlazeApp {
             };
             primer::caption(ui, format!("Current {rss}."));
         });
+        ui.add_space(8.0);
+        let spill_top = ui.cursor().min.y;
+        primer::card(ui).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                primer::badge(ui, "Spill folder", p.fg_accent, p.bg_muted);
+                primer::caption(
+                    ui,
+                    "streamed rows spill here at 2048 px and above · cleaned on drop and error",
+                );
+            });
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Folder").small().color(p.fg_muted));
+                let mut text = self.settings.spill_dir.clone();
+                let changed = primer::text_edit(ui, &mut text, "settings-spill-dir", 300.0).changed();
+                if primer::button_with_icon(ui, "Browse", "file-directory-16").clicked() {
+                    let start = if text.trim().is_empty() {
+                        std::env::temp_dir()
+                    } else {
+                        PathBuf::from(text.trim())
+                    };
+                    if let Some(picked) = rfd::FileDialog::new()
+                        .set_directory(&start)
+                        .pick_folder()
+                    {
+                        text = picked.display().to_string();
+                        self.settings.spill_dir = text.clone();
+                        if let Err(e) = glaze_core::stream_maps::check_spill_dir(&picked) {
+                            self.status = format!("Spill folder: {}", e.one_line());
+                        } else {
+                            glaze_core::stream_maps::set_spill_dir_override(Some(picked));
+                            if !self.options.automated() {
+                                let _ = primer::save_settings(&self.settings);
+                            }
+                            self.status = format!(
+                                "Spill folder: {}",
+                                glaze_core::stream_maps::spill_root().display()
+                            );
+                        }
+                    }
+                }
+                if primer::button_with_icon(ui, "Default", "sync-16").clicked() {
+                    self.settings.spill_dir.clear();
+                    glaze_core::stream_maps::set_spill_dir_override(None);
+                    if !self.options.automated() {
+                        let _ = primer::save_settings(&self.settings);
+                    }
+                    self.status = format!(
+                        "Spill folder: default ({})",
+                        glaze_core::stream_maps::spill_root().display()
+                    );
+                }
+                if changed {
+                    let trimmed = text.trim().to_string();
+                    if trimmed.is_empty() {
+                        self.settings.spill_dir.clear();
+                        glaze_core::stream_maps::set_spill_dir_override(None);
+                        if !self.options.automated() {
+                            let _ = primer::save_settings(&self.settings);
+                        }
+                    } else {
+                        let path = PathBuf::from(&trimmed);
+                        if path.exists() && !path.is_dir() {
+                            // Refuse a path that is a file and keep the active setting.
+                            self.status = format!(
+                                "Spill folder refused: '{}' is a file; choose a folder or press Default",
+                                path.display()
+                            );
+                        } else {
+                            self.settings.spill_dir = trimmed;
+                            glaze_core::stream_maps::set_spill_dir_override(Some(path));
+                            if !self.options.automated() {
+                                let _ = primer::save_settings(&self.settings);
+                            }
+                        }
+                    }
+                }
+            });
+            let typed = PathBuf::from(self.settings.spill_dir.trim());
+            if !self.settings.spill_dir.trim().is_empty() && typed.exists() && !typed.is_dir() {
+                primer::notice(
+                    ui,
+                    primer::NoticeKind::Danger,
+                    &format!(
+                        "Spill directory check refused '{}': it is a file. Press Default or Browse to pick a folder.",
+                        typed.display()
+                    ),
+                );
+            }
+            let resolved = glaze_core::stream_maps::spill_root();
+            primer::caption(
+                ui,
+                format!(
+                    "Active spill root: {} · checked before each streamed run; each run uses a unique glaze-stream-* subfolder that is removed on drop and on error. CLI: --spill-dir DIR; env: GLAZE_SPILL_DIR.",
+                    resolved.display()
+                ),
+            );
+            let (written, peak) = glaze_core::stream_maps::last_spill_stats();
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                primer::badge(
+                    ui,
+                    &format!("written {:.1} MiB", written as f64 / (1024.0 * 1024.0)),
+                    p.fg_accent,
+                    p.bg_accent_muted,
+                );
+                primer::badge(
+                    ui,
+                    &format!("peak spill {:.1} MiB", peak as f64 / (1024.0 * 1024.0)),
+                    p.fg_muted,
+                    p.bg_neutral_muted,
+                );
+                primer::caption(ui, "last streamed evaluation in this window · MemoryReport spill_bytes_written and peak_spill_bytes");
+            });
+        });
         ui.add_space(12.0);
         let cache_top = ui.cursor().min.y;
         ui.horizontal(|ui| {
@@ -3644,6 +3774,14 @@ impl GlazeApp {
             let bottom = ui.cursor().min.y;
             let rect = egui::Rect::from_min_max(
                 egui::pos2(ui.max_rect().left(), cache_top),
+                egui::pos2(ui.max_rect().right(), bottom),
+            );
+            ui.scroll_to_rect(rect, Some(egui::Align::Center));
+        }
+        if self.options.settings_spill {
+            let bottom = ui.cursor().min.y;
+            let rect = egui::Rect::from_min_max(
+                egui::pos2(ui.max_rect().left(), spill_top),
                 egui::pos2(ui.max_rect().right(), bottom),
             );
             ui.scroll_to_rect(rect, Some(egui::Align::Center));
@@ -12340,6 +12478,13 @@ impl GlazeApp {
             retry_base_ms: self.queue.retry_base_ms.clamp(1, 60_000),
             ..glaze_core::queue_dist::QueueSecurity::default()
         };
+        // v2.9.0: the queue writes one real log file per job into the resolved folder.
+        let custom_log = self.queue.log_dir.trim().to_string();
+        glaze_core::queue::set_queue_log_dir_override(if custom_log.is_empty() {
+            None
+        } else {
+            Some(PathBuf::from(custom_log))
+        });
         let (tx, rx) = mpsc::channel::<QueueWorkerMsg>();
         let cancel = Arc::new(AtomicBool::new(false));
         self.queue.cancel = Some(cancel.clone());
@@ -12839,6 +12984,23 @@ impl GlazeApp {
                                         .color(p.fg_danger),
                                 );
                             }
+                            if let Some(log) = &job.log {
+                                primer::caption(ui, format!("log: {log}"));
+                            }
+                            if let Some(m) = &job.memory {
+                                primer::caption(
+                                    ui,
+                                    format!(
+                                        "memory: {} · spill {:.1} MiB written, {:.1} MiB peak{}",
+                                        m.mode,
+                                        m.spill_bytes_written as f64 / (1024.0 * 1024.0),
+                                        m.peak_spill_bytes as f64 / (1024.0 * 1024.0),
+                                        job.peak_rss_kb
+                                            .map(|kb| format!(" · peak RSS {:.1} MiB", kb as f64 / 1024.0))
+                                            .unwrap_or_default()
+                                    ),
+                                );
+                            }
                         }
                     });
             });
@@ -13028,7 +13190,7 @@ impl GlazeApp {
             .unwrap_or_default();
         let queue_resume_plan = glaze_core::queue::default_state_path(&self.queue.queue_file).is_file();
         let line = format!(
-            "glaze-app smoke: view={} theme={} settings_theme={} frames={} avg_update_ms={:.2} project=\"{}\" nodes={} connections={} layers={} groups={} plugins={} plugin_issues={} packs={} plugin_pack_skips={} selected={} selected_layer={} edited={} dirty={} undo_depth={} redo_depth={} valid={} errors={} preview={} screenshot={} library_entries={} library_loading={} batch_jobs={} batch_status={} batch_progress={}/{} batch_resume={} batch_write_logs={} batch_log_dir=\"{}\" queue_resume={} queue_resume_plan={} queue_log_dir=\"{}\" cache_files={} cache_bytes={} cache_dir=\"{}\"",
+            "glaze-app smoke: view={} theme={} settings_theme={} frames={} avg_update_ms={:.2} project=\"{}\" nodes={} connections={} layers={} groups={} plugins={} plugin_issues={} packs={} plugin_pack_skips={} selected={} selected_layer={} edited={} dirty={} undo_depth={} redo_depth={} valid={} errors={} preview={} screenshot={} library_entries={} library_loading={} batch_jobs={} batch_status={} batch_progress={}/{} batch_resume={} batch_write_logs={} batch_log_dir=\"{}\" queue_resume={} queue_resume_plan={} queue_log_dir=\"{}\" spill_dir=\"{}\" spill_last_written={} spill_last_peak={} queue_logs_written={} cache_files={} cache_bytes={} cache_dir=\"{}\"",
             self.options.view.as_str(),
             self.active_theme.as_str(),
             self.settings.theme.as_str(),
@@ -13065,6 +13227,14 @@ impl GlazeApp {
             self.queue.resume,
             queue_resume_plan,
             self.queue_resolved_log_dir().display(),
+            glaze_core::stream_maps::spill_root().display(),
+            glaze_core::stream_maps::last_spill_stats().0,
+            glaze_core::stream_maps::last_spill_stats().1,
+            self.queue
+                .summary
+                .as_ref()
+                .map(|s| s.jobs.iter().filter(|j| j.log.is_some()).count())
+                .unwrap_or(0),
             cache_files,
             cache_bytes,
             cache_dir,

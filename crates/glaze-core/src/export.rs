@@ -608,6 +608,65 @@ pub fn write_streamed_packed_png(
     Ok((maps.width, maps.height, depth, hash))
 }
 
+/// Write a PNG row by row for a selected map from a streamed plan using the
+/// same single-zlib encoder as `encode_png` (v2.9.0).
+pub fn write_streamed_map_png(
+    maps: &StreamedMaps,
+    key: &str,
+    path: &Path,
+    bit_depth: u8,
+    convention: NormalConvention,
+) -> Result<(usize, usize, u8, &'static str, &'static str, u64)> {
+    write_streamed_map_row(maps, key, path, bit_depth, convention)
+}
+
+/// Row-streamed RGBA/RGB/gray PNG writer that produces the same bytes as
+/// `encode_png` for an in-memory `Image` with the same samples (v2.9.0).
+pub fn write_streamed_png_rows<F>(
+    path: &Path,
+    width: usize,
+    height: usize,
+    color: png::ColorType,
+    bit_depth: u8,
+    mut fill: F,
+) -> Result<u64>
+where
+    F: FnMut(usize, &mut Vec<u8>) -> Result<()>,
+{
+    if bit_depth != 8 && bit_depth != 16 {
+        return Err(GlazeError::usage(format!(
+            "bit depth must be 8 or 16, got {bit_depth}"
+        )));
+    }
+    let depth = if bit_depth == 16 {
+        png::BitDepth::Sixteen
+    } else {
+        png::BitDepth::Eight
+    };
+    write_row_stream(path, width, height, color, depth, &mut fill)
+}
+
+/// Write one 8-bit RGBA/BGRA preset helper PNG row by row (v2.9.0).
+pub fn write_streamed_preset_png<F>(
+    path: &Path,
+    width: usize,
+    height: usize,
+    color: png::ColorType,
+    mut fill: F,
+) -> Result<u64>
+where
+    F: FnMut(usize, &mut Vec<u8>) -> Result<()>,
+{
+    write_row_stream(
+        path,
+        width,
+        height,
+        color,
+        png::BitDepth::Eight,
+        &mut fill,
+    )
+}
+
 /// Write the 2x2 tiled base colour preview PNG row by row from the streamed plan.
 pub fn write_tiled_preview_streamed_png(path: &Path, maps: &StreamedMaps) -> Result<()> {
     let w = maps.width;
@@ -1082,6 +1141,136 @@ fn unity_metallic_smoothness(maps: &MaterialMaps) -> Image {
         }
     }
     img
+}
+
+/// Streamed preset export (v2.9.0): writes the same files and bytes as
+/// [`export_preset`] directly from a row-streamed plan.
+pub fn export_preset_streamed(
+    maps: &StreamedMaps,
+    name: &str,
+    preset: ExportPreset,
+    out_dir: &Path,
+) -> Result<PresetReport> {
+    std::fs::create_dir_all(out_dir)
+        .map_err(|e| GlazeError::io(format!("cannot create '{}': {e}", out_dir.display())))?;
+    let s = preset_slug(name);
+    let size = maps.width;
+    let conv = preset.normal_convention();
+    let mut files = Vec::new();
+    let (base_name, normal_name) = match preset {
+        ExportPreset::Unity => (
+            format!("T_{s}_BaseColor.png"),
+            format!("T_{s}_Normal.png"),
+        ),
+        ExportPreset::Unreal => (format!("T_{s}_BC.png"), format!("T_{s}_N.png")),
+        ExportPreset::Gltf => (format!("{s}_baseColor.png"), format!("{s}_normal.png")),
+    };
+    let write_map = |key: &str, file: &str, depth: u8| -> Result<()> {
+        let (_, _, _, _, _, _) =
+            write_streamed_map_row(maps, key, &out_dir.join(file), depth, conv)?;
+        Ok(())
+    };
+    write_map("basecolor", &base_name, 8)?;
+    files.push(PresetFile {
+        file: base_name,
+        role: "basecolor".to_string(),
+        channels: "rgb".to_string(),
+        color_space: "srgb".to_string(),
+        size,
+    });
+    write_map("normal", &normal_name, 8)?;
+    files.push(PresetFile {
+        file: normal_name,
+        role: "normal".to_string(),
+        channels: "rgb".to_string(),
+        color_space: "linear".to_string(),
+        size,
+    });
+    match preset {
+        ExportPreset::Unity => {
+            let ms_name = format!("T_{s}_MetallicSmoothness.png");
+            write_streamed_preset_png(
+                &out_dir.join(&ms_name),
+                size,
+                size,
+                png::ColorType::Rgba,
+                |y, out| {
+                    let metallic = maps.map_row("metallic", y)?;
+                    let ao = maps.map_row("ao", y)?;
+                    let roughness = maps.map_row("roughness", y)?;
+                    for x in 0..size {
+                        out.extend_from_slice(&[
+                            to_u8(metallic.pixels[x][0].clamp(0.0, 1.0)),
+                            to_u8(ao.pixels[x][0].clamp(0.0, 1.0)),
+                            to_u8(0.5),
+                            to_u8(1.0 - roughness.pixels[x][0].clamp(0.0, 1.0)),
+                        ]);
+                    }
+                    Ok(())
+                },
+            )?;
+            files.push(PresetFile {
+                file: ms_name,
+                role: "metallic_smoothness".to_string(),
+                channels: "R=metallic,G=AO,B=detail,A=smoothness".to_string(),
+                color_space: "linear".to_string(),
+                size,
+            });
+            let ao_name = format!("T_{s}_AO.png");
+            write_map("ao", &ao_name, 8)?;
+            files.push(PresetFile {
+                file: ao_name,
+                role: "ao".to_string(),
+                channels: "gray".to_string(),
+                color_space: "linear".to_string(),
+                size,
+            });
+        }
+        ExportPreset::Unreal => {
+            let orm_name = format!("T_{s}_ORM.png");
+            write_map("orm", &orm_name, 8)?;
+            files.push(PresetFile {
+                file: orm_name,
+                role: "orm".to_string(),
+                channels: "R=AO,G=roughness,B=metallic".to_string(),
+                color_space: "linear".to_string(),
+                size,
+            });
+        }
+        ExportPreset::Gltf => {
+            let orm_name = format!("{s}_orm.png");
+            write_map("orm", &orm_name, 8)?;
+            files.push(PresetFile {
+                file: orm_name,
+                role: "orm".to_string(),
+                channels: "R=occlusion,G=roughness,B=metallic".to_string(),
+                color_space: "linear".to_string(),
+                size,
+            });
+        }
+    }
+    let report = PresetReport {
+        preset: preset.as_str().to_string(),
+        engine: preset.engine().to_string(),
+        material: name.to_string(),
+        resolution: size,
+        normal_convention: preset.normal_convention(),
+        normal_flips_green: preset.flips_green(),
+        packing: preset.packing().to_string(),
+        files,
+        notes: preset.notes().to_string(),
+        memory_path: if size >= 2048 {
+            "streaming evaluation (intermediates released)".to_string()
+        } else {
+            "standard evaluation".to_string()
+        },
+        manifest: default_preset_manifest(),
+        mesh: None,
+    };
+    let json = serde_json::to_string_pretty(&report)
+        .map_err(|e| GlazeError::io(format!("cannot serialize preset report: {e}")))?;
+    write_bytes(&out_dir.join("preset.json"), format!("{json}\n").as_bytes())?;
+    Ok(report)
 }
 
 /// Write base colour (sRGB), normal in the preset convention and packed ORM.

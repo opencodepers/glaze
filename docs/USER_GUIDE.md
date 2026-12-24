@@ -580,3 +580,17 @@ See [EXPORT.md](EXPORT.md), [BATCH.md](BATCH.md), [CLI.md](CLI.md), [API.md](API
 - **Cross-platform memory report.** `MemoryReport.peak_rss_kb` now reports real process
   high-water RSS on Linux (`VmHWM`), macOS (`getrusage` bytes to KiB) and Windows
   (`PeakWorkingSetSize` bytes to KiB); `null` only where the OS gives no value.
+
+## v2.9.0 queue logs and spill folder
+
+- Queue runs (`glaze queue run|drain`, distributed workers and the Queue panel) write one real log file per job
+  into the log folder: `batch-logs/` next to the queue file by default, `--queue-log-dir DIR`,
+  `GLAZE_QUEUE_LOG_DIR`, or the Queue panel field with Browse and Default. Each job record names its `log` path,
+  `peak_rss_kb` and `memory` report; the Queue summary shows the log path and memory line beneath each job.
+- Streamed spill files at 2048 px and above use `--spill-dir DIR`, `GLAZE_SPILL_DIR`, or Settings **Spill
+  folder** (Browse, Default; empty means the environment variable, then the system temp folder). A path that is
+  a file is refused. The run's `glaze-stream-*` subfolder is removed on drop and on error.
+- Settings shows the active spill root and written/peak spill badges from the last streamed evaluation;
+  `glaze eval --json` and batch/queue reports include `spill_bytes_written` and `peak_spill_bytes`.
+- `glaze-app --spill-dir DIR` and `--settings-spill` set the spill folder and scroll Settings for screenshots;
+  `--queue-log-dir DIR` sets the Queue panel log folder.

@@ -7,6 +7,7 @@
 use crate::error::{GlazeError, Result};
 use crate::eval::{MaterialMaps, MAP_KEYS};
 use crate::export::{fnv1a64, normal_for_convention, write_bytes, NormalConvention};
+use crate::stream_maps::StreamedMaps;
 use crate::graph::{save_project, Node, Project};
 use crate::image::{to_u16, to_u8, Image};
 use exr::prelude::Image as ExrImage;
@@ -1450,6 +1451,179 @@ pub fn export_target(
         .map_err(|e| GlazeError::io(format!("cannot serialize export manifest: {e}")))?;
     write_bytes(&out_dir.join("manifest.json"), json.as_bytes())?;
     Ok(report)
+}
+
+/// True when [`export_target_streamed`] can write this request directly from
+/// streamed map rows (generic target, PNG 8/16-bit). Other targets and formats
+/// use the in-memory target writer.
+pub fn can_stream_target(req: &ExportRequest) -> bool {
+    req.target == ExportTarget::Generic
+        && matches!(req.format, ImageFormat::Png8 | ImageFormat::Png16)
+        && !req.glb
+        && req.selected.iter().all(|k| MAP_KEYS.contains(k) || *k == "packed")
+}
+
+fn stream_convert(v: f32, source_srgb: bool, target_srgb: bool) -> f32 {
+    if source_srgb && !target_srgb {
+        srgb_to_linear(v)
+    } else if !source_srgb && target_srgb {
+        linear_to_srgb(v)
+    } else {
+        v
+    }
+}
+
+/// Generic-target PNG export streamed row by row from a v2.9.0 plan. No whole
+/// final map or PNG byte buffer exists; output bytes match [`export_target`].
+pub fn export_target_streamed(
+    maps: &StreamedMaps,
+    name: &str,
+    seed: u64,
+    out_dir: &Path,
+    req: &ExportRequest,
+) -> Result<Option<ExportReport>> {
+    if !can_stream_target(req) {
+        return Ok(None);
+    }
+    if req.selected.is_empty() {
+        return Err(GlazeError::usage("select at least one map to export"));
+    }
+    for key in req.selected {
+        if !is_export_key(key) {
+            return Err(GlazeError::usage(format!(
+                "unknown map '{key}'; choose basecolor, height, normal, roughness, metallic, ao, orm or packed"
+            )));
+        }
+    }
+    if req.selected.contains(&"packed") && maps.channel_pack.is_none() {
+        return Err(GlazeError::usage(
+            "map 'packed' selected but the project has no enabled channel_pack; enable or add one first",
+        ));
+    }
+    let conv = req.normal_convention;
+    std::fs::create_dir_all(out_dir)
+        .map_err(|e| GlazeError::io(format!("cannot create '{}': {e}", out_dir.display())))?;
+    let depth = req.format.bits();
+    let ext = req.format.extension();
+    let mut files = Vec::new();
+    for key in MAP_KEYS {
+        if !req.selected.contains(&key) {
+            continue;
+        }
+        let enc = resolve_encoding(key, req.color_space);
+        let target_srgb = enc == MapEncoding::Srgb;
+        let source_srgb = key == "basecolor";
+        let row_color = maps.map_row(key, 0)?.color;
+        let color_type = if row_color {
+            png::ColorType::Rgb
+        } else {
+            png::ColorType::Grayscale
+        };
+        let file = format!("{key}.{ext}");
+        let path = out_dir.join(&file);
+        let hash = crate::export::write_streamed_png_rows(
+            &path,
+            maps.width,
+            maps.height,
+            color_type,
+            depth,
+            |y, out| {
+                let mut row = maps.map_row(key, y)?;
+                if key == "normal" && conv == NormalConvention::DirectX {
+                    for p in &mut row.pixels {
+                        p[1] = 1.0 - p[1];
+                    }
+                }
+                if row_color {
+                    for p in &row.pixels {
+                        for c in 0..3 {
+                            let v = stream_convert(p[c], source_srgb, target_srgb);
+                            if depth == 16 {
+                                out.extend_from_slice(&to_u16(v).to_be_bytes());
+                            } else {
+                                out.push(to_u8(v));
+                            }
+                        }
+                    }
+                } else {
+                    for p in &row.pixels {
+                        let v = stream_convert(p[0], source_srgb, target_srgb);
+                        if depth == 16 {
+                            out.extend_from_slice(&to_u16(v).to_be_bytes());
+                        } else {
+                            out.push(to_u8(v));
+                        }
+                    }
+                }
+                Ok(())
+            },
+        )?;
+        files.push(ExportedFile {
+            role: key.to_string(),
+            file,
+            channels: if row_color { "rgb" } else { "gray" }.to_string(),
+            bit_depth: depth,
+            color_space: enc.as_str().to_string(),
+            width: maps.width,
+            height: maps.height,
+            fnv1a64: format!("{hash:016x}"),
+        });
+    }
+    if req.selected.contains(&"packed") {
+        let pack = maps.channel_pack.as_ref().unwrap();
+        let file = format!("packed.{ext}");
+        let path = out_dir.join(&file);
+        let hash = crate::export::write_streamed_png_rows(
+            &path,
+            maps.width,
+            maps.height,
+            png::ColorType::Rgba,
+            depth,
+            |y, out| {
+                let row = maps.packed_row(y, pack.bit_depth)?;
+                for p in &row.pixels {
+                    for c in 0..4 {
+                        if depth == 16 {
+                            out.extend_from_slice(&to_u16(p[c]).to_be_bytes());
+                        } else {
+                            out.push(to_u8(p[c]));
+                        }
+                    }
+                }
+                Ok(())
+            },
+        )?;
+        files.push(ExportedFile {
+            role: "packed".to_string(),
+            file,
+            channels: "rgba".to_string(),
+            bit_depth: depth,
+            color_space: MapEncoding::Linear.as_str().to_string(),
+            width: maps.width,
+            height: maps.height,
+            fnv1a64: format!("{hash:016x}"),
+        });
+    }
+    let report = ExportReport {
+        format: "glaze-export".to_string(),
+        version: 1,
+        generator: format!("glaze {}", env!("CARGO_PKG_VERSION")),
+        target: req.target.as_str().to_string(),
+        material: name.to_string(),
+        material_file: String::new(),
+        resolution: maps.width,
+        seed,
+        normal_convention: conv.as_str().to_string(),
+        color_space: req.color_space.as_str().to_string(),
+        image_format: req.format.as_str().to_string(),
+        sample_type: req.format.sample_type().to_string(),
+        files,
+        assumptions: target_assumptions(req.target, req.format, req.color_space),
+    };
+    let json = serde_json::to_string_pretty(&report)
+        .map_err(|e| GlazeError::io(format!("cannot serialize export manifest: {e}")))?;
+    write_bytes(&out_dir.join("manifest.json"), json.as_bytes())?;
+    Ok(Some(report))
 }
 
 fn target_assumptions(

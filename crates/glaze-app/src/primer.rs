@@ -698,12 +698,16 @@ pub fn system_is_dark(ctx: &Context) -> bool {
 
 // ---- Settings persistence ---------------------------------------------------
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct UiSettings {
     pub theme: ThemeMode,
     /// Evaluation device preference: Auto, CPU or GPU.
     #[serde(default)]
     pub eval_device: glaze_core::eval::EvalDevice,
+    /// Streamed evaluation spill folder. Empty uses GLAZE_SPILL_DIR, then the
+    /// system temp folder (v2.9.0).
+    #[serde(default)]
+    pub spill_dir: String,
 }
 
 impl Default for UiSettings {
@@ -711,12 +715,13 @@ impl Default for UiSettings {
         Self {
             theme: ThemeMode::System,
             eval_device: glaze_core::eval::EvalDevice::Auto,
+            spill_dir: String::new(),
         }
     }
 }
 
 fn theme_serde() -> serde_json::Value {
-    serde_json::json!({ "theme": "system", "eval_device": "auto" })
+    serde_json::json!({ "theme": "system", "eval_device": "auto", "spill_dir": "" })
 }
 
 pub fn settings_path() -> PathBuf {
@@ -765,7 +770,17 @@ pub(crate) fn parse_settings(value: &serde_json::Value) -> UiSettings {
         .and_then(|v| v.as_str())
         .and_then(glaze_core::eval::EvalDevice::parse)
         .unwrap_or(glaze_core::eval::EvalDevice::Auto);
-    UiSettings { theme, eval_device }
+    let spill_dir = value
+        .get("spill_dir")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    UiSettings {
+        theme,
+        eval_device,
+        spill_dir,
+    }
 }
 
 pub fn save_settings(settings: &UiSettings) -> Result<(), String> {
@@ -786,6 +801,10 @@ pub fn save_settings(settings: &UiSettings) -> Result<(), String> {
             m.insert(
                 "eval_device".to_string(),
                 serde_json::Value::String(settings.eval_device.as_str().to_string()),
+            );
+            m.insert(
+                "spill_dir".to_string(),
+                serde_json::Value::String(settings.spill_dir.clone()),
             );
             serde_json::Value::Object(m)
         })
@@ -1876,7 +1895,8 @@ mod tests {
         assert_eq!(bad.eval_device, EvalDevice::Auto);
         let saved = serde_json::json!(UiSettings {
             theme: ThemeMode::Light,
-            eval_device: EvalDevice::Gpu
+            eval_device: EvalDevice::Gpu,
+            spill_dir: String::new(),
         });
         assert_eq!(saved["eval_device"], "gpu");
     }

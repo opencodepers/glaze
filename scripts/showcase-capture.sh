@@ -246,6 +246,35 @@ set -euo pipefail
   ls -l assets/screenshots
 )
 
+# --- Capture v2.9.0 Primer dark and light screenshots (spill folder settings, real queue logs) ---
+(
+  set -euo pipefail
+  mkdir -p assets/screenshots target/showcase-v290-spill target/showcase-v290-queue-logs
+  SHOT29() {
+    name="$1"; shift
+    xvfb-run -a -s "-screen 0 1440x900x24" \
+      bash scripts/capture-shot.sh "assets/screenshots/${name}.png" \
+      ./target/release/glaze-app "$@" \
+        --size 1440x900 --screenshot "assets/screenshots/${name}.png"
+    test -s "assets/screenshots/${name}.png"
+  }
+  rm -rf target/showcase-v290-spill target/showcase-v290-queue-logs examples/queue/out examples/queue/jobs.state.json examples/queue/batch-logs target/showcase-v290-settings.json
+  export GLAZE_SETTINGS_PATH="$PWD/target/showcase-v290-settings.json"
+  ./target/release/glaze queue run examples/queue/jobs.json --queue-log-dir target/showcase-v290-queue-logs --json >/dev/null
+  cp examples/queue/jobs.state.json target/showcase-v290-custom.state.json
+  for theme in dark light; do
+    SHOT29 "settings-spill-${theme}" --preset painted_metal --view settings --settings-spill --spill-dir target/showcase-v290-spill --theme "${theme}"
+    cp target/showcase-v290-custom.state.json examples/queue/jobs.state.json
+    SHOT29 "queue-logs-${theme}" --preset brick_wall --view queue --queue-file examples/queue/jobs.json --queue-resume --queue-log-dir target/showcase-v290-queue-logs --theme "${theme}"
+    rm -f examples/queue/jobs.state.json
+    ./target/release/glaze queue run examples/queue/jobs.json --json >/dev/null
+    SHOT29 "queue-logs-default-${theme}" --preset brick_wall --view queue --queue-file examples/queue/jobs.json --queue-resume --theme "${theme}"
+    rm -f examples/queue/jobs.state.json
+  done
+  rm -rf examples/queue/out examples/queue/jobs.state.json examples/queue/batch-logs target/showcase-v290-custom.state.json target/showcase-v290-queue-logs target/showcase-v290-spill target/showcase-v290-settings.json
+  ls -l assets/screenshots
+)
+
 # --- Render the animation example to PNG, MP4 and looping GIF ---
 (
   set -euo pipefail

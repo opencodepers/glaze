@@ -12,7 +12,7 @@
 
 use crate::error::{GlazeError, Result};
 use crate::eval::MAP_KEYS;
-use crate::export::{export_preset, fnv1a64, ExportPreset};
+use crate::export::{export_preset, export_preset_streamed, fnv1a64, ExportPreset};
 use crate::graph::{load_project, MAX_RESOLUTION, MIN_RESOLUTION};
 use crate::interchange::{export_target, ColorSpaceMode, ExportRequest, ExportTarget, ImageFormat};
 use serde::{Deserialize, Serialize};
@@ -248,6 +248,15 @@ pub struct BatchJobResult {
     /// True when the result was reused from a previous report by --resume.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub resumed: bool,
+    /// Measured process high-water RSS for this job in KiB (v2.9.0).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peak_rss_kb: Option<u64>,
+    /// Memory report for this job, including streamed spill statistics (v2.9.0).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory: Option<crate::eval::MemoryReport>,
+    /// Log file written for this job when logging is enabled (v2.9.0).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log: Option<String>,
 }
 
 /// Progress event reported while a batch runs.
@@ -310,6 +319,38 @@ pub fn default_log_dir(job_file: &Path) -> PathBuf {
         Some(parent) if !parent.as_os_str().is_empty() => parent.join("batch-logs"),
         _ => PathBuf::from("batch-logs"),
     }
+}
+
+/// Write one job log file into `log_dir` (`<safe id>.log`) and return its path.
+/// Used by batch and queue runs so both write the same content class (v2.9.0).
+pub fn write_job_log(log_dir: &Path, id: &str, text: &str) -> Result<PathBuf> {
+    std::fs::create_dir_all(log_dir).map_err(|e| {
+        GlazeError::io(format!(
+            "cannot create log folder '{}': {e}",
+            log_dir.display()
+        ))
+    })?;
+    let mut safe: String = id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if safe.is_empty() {
+        safe.push_str("job");
+    }
+    let log_path = log_dir.join(format!("{safe}.log"));
+    std::fs::write(&log_path, text).map_err(|e| {
+        GlazeError::io(format!(
+            "cannot write job log '{}': {e}",
+            log_path.display()
+        ))
+    })?;
+    Ok(log_path)
 }
 
 /// Standard report path next to a job file.
@@ -1026,6 +1067,9 @@ fn failed_result(
         files: Vec::new(),
         error: Some(error),
         resumed: false,
+        peak_rss_kb: None,
+        memory: None,
+        log: None,
     }
 }
 
@@ -1081,6 +1125,9 @@ fn collect_result_files(
         files,
         error: None,
         resumed: false,
+        peak_rss_kb: None,
+        memory: None,
+        log: None,
     }
 }
 
@@ -1137,30 +1184,15 @@ pub(crate) fn execute_job(
         names.insert("bake.json".to_string());
         return collect_result_files(job, id, started, export_started, export_ms, &out_dir, names);
     }
-    let evaluation = match crate::eval::evaluate_auto_with_threads(
-        &project,
-        Some(size as usize),
-        eval_threads,
-    ) {
-        Ok(evaluation) => evaluation,
-        Err(e) => {
-            return failed_result(
-                job,
-                id.to_string(),
-                started.elapsed().as_millis() as u64,
-                0,
-                e.one_line(),
-            );
-        }
-    };
-    if let Some(preset_text) = job
-        .preset
-        .as_deref()
-        .map(str::trim)
-        .filter(|p| !p.is_empty())
-    {
-        let preset = match ExportPreset::parse(preset_text) {
-            Ok(preset) => preset,
+    // v2.9.0: route CPU jobs at 2048 px and above through the streamed map path.
+    let streamed = crate::eval::streaming_for_resolution(size as usize);
+    let (evaluation_memory, export_result) = if streamed {
+        let ev = match crate::eval::evaluate_streamed_maps_with_threads(
+            &project,
+            Some(size as usize),
+            eval_threads,
+        ) {
+            Ok(ev) => ev,
             Err(e) => {
                 return failed_result(
                     job,
@@ -1171,97 +1203,190 @@ pub(crate) fn execute_job(
                 );
             }
         };
-        let export_started = Instant::now();
-        let report = match export_preset(&evaluation.material, &project.name, preset, &out_dir) {
-            Ok(report) => report,
+        let memory = ev.memory.clone();
+        let result: Result<()> = (|| {
+            if let Some(preset_text) = job
+                .preset
+                .as_deref()
+                .map(str::trim)
+                .filter(|p| !p.is_empty())
+            {
+                let preset = ExportPreset::parse(preset_text)?;
+                export_preset_streamed(&ev.maps, &project.name, preset, &out_dir)?;
+                return Ok(());
+            }
+            let mut maps = job.effective_maps();
+            if project
+                .channel_pack
+                .as_ref()
+                .map(|p| p.enabled)
+                .unwrap_or(false)
+                && !maps.iter().any(|m| m == "packed")
+            {
+                maps.push("packed".to_string());
+            }
+            let selected: Vec<&str> = maps.iter().map(|s| s.as_str()).collect();
+            let target = ExportTarget::parse(&job.target)?;
+            let format = ImageFormat::parse(&job.format)?;
+            let request = ExportRequest {
+                target,
+                format,
+                color_space: ColorSpaceMode::Auto,
+                normal_convention: crate::export::NormalConvention::OpenGl,
+                selected: &selected,
+                material: job.material,
+                glb: false,
+            };
+            if crate::interchange::can_stream_target(&request) {
+                let _ = crate::interchange::export_target_streamed(
+                    &ev.maps,
+                    &project.name,
+                    project.seed,
+                    &out_dir,
+                    &request,
+                )?;
+            } else {
+                // Targets/formats without a row-streamed writer use the same
+                // in-memory target exporter after streamed evaluation.
+                let material = ev.maps.materialize()?;
+                export_target(&material, &project.name, project.seed, &out_dir, &request)?;
+            }
+            Ok(())
+        })();
+        match result {
+            Ok(()) => (Some(memory), Ok(())),
+            Err(e) => (Some(memory), Err(e)),
+        }
+    } else {
+        let ev = match crate::eval::evaluate_auto_with_threads(
+            &project,
+            Some(size as usize),
+            eval_threads,
+        ) {
+            Ok(ev) => ev,
             Err(e) => {
                 return failed_result(
                     job,
                     id.to_string(),
                     started.elapsed().as_millis() as u64,
-                    export_started.elapsed().as_millis() as u64,
+                    0,
                     e.one_line(),
                 );
             }
         };
-        let export_ms = export_started.elapsed().as_millis() as u64;
-        let mut names: BTreeSet<String> = report.files.iter().map(|f| f.file.clone()).collect();
-        names.insert("preset.json".to_string());
-        return collect_result_files(job, id, started, export_started, export_ms, &out_dir, names);
-    }
-    let mut maps = job.effective_maps();
-    if project
-        .channel_pack
-        .as_ref()
-        .map(|p| p.enabled)
-        .unwrap_or(false)
-        && !maps.iter().any(|m| m == "packed")
-    {
-        maps.push("packed".to_string());
-    }
-    let selected: Vec<&str> = maps.iter().map(|s| s.as_str()).collect();
-    let target = match ExportTarget::parse(&job.target) {
-        Ok(target) => target,
-        Err(e) => {
-            return failed_result(
-                job,
-                id.to_string(),
-                started.elapsed().as_millis() as u64,
-                0,
-                e.one_line(),
-            );
+        let memory = ev.memory.clone();
+        let result: Result<()> = (|| {
+            if let Some(preset_text) = job
+                .preset
+                .as_deref()
+                .map(str::trim)
+                .filter(|p| !p.is_empty())
+            {
+                let preset = ExportPreset::parse(preset_text)?;
+                export_preset(&ev.material, &project.name, preset, &out_dir)?;
+                return Ok(());
+            }
+            let mut maps = job.effective_maps();
+            if project
+                .channel_pack
+                .as_ref()
+                .map(|p| p.enabled)
+                .unwrap_or(false)
+                && !maps.iter().any(|m| m == "packed")
+            {
+                maps.push("packed".to_string());
+            }
+            let selected: Vec<&str> = maps.iter().map(|s| s.as_str()).collect();
+            let target = ExportTarget::parse(&job.target)?;
+            let format = ImageFormat::parse(&job.format)?;
+            let request = ExportRequest {
+                target,
+                format,
+                color_space: ColorSpaceMode::Auto,
+                normal_convention: crate::export::NormalConvention::OpenGl,
+                selected: &selected,
+                material: job.material,
+                glb: false,
+            };
+            export_target(
+                &ev.material,
+                &project.name,
+                project.seed,
+                &out_dir,
+                &request,
+            )?;
+            Ok(())
+        })();
+        match result {
+            Ok(()) => (Some(memory), Ok(())),
+            Err(e) => (Some(memory), Err(e)),
         }
     };
-    let format = match ImageFormat::parse(&job.format) {
-        Ok(format) => format,
-        Err(e) => {
-            return failed_result(
-                job,
-                id.to_string(),
-                started.elapsed().as_millis() as u64,
-                0,
-                e.one_line(),
-            );
-        }
-    };
-    let request = ExportRequest {
-        target,
-        format,
-        color_space: ColorSpaceMode::Auto,
-        normal_convention: crate::export::NormalConvention::OpenGl,
-        selected: &selected,
-        material: job.material,
-        glb: false,
-    };
-    let export_started = Instant::now();
-    let report = match export_target(
-        &evaluation.material,
-        &project.name,
-        project.seed,
-        &out_dir,
-        &request,
-    ) {
-        Ok(report) => report,
-        Err(e) => {
-            return failed_result(
-                job,
-                id.to_string(),
-                started.elapsed().as_millis() as u64,
-                export_started.elapsed().as_millis() as u64,
-                e.one_line(),
-            );
-        }
-    };
-    let export_ms = export_started.elapsed().as_millis() as u64;
-
-    // Record every exported file, including the manifest and the optional
-    // material description, in sorted name order.
-    let mut names: BTreeSet<String> = report.files.iter().map(|f| f.file.clone()).collect();
-    names.insert("manifest.json".to_string());
-    if !report.material_file.is_empty() {
-        names.insert(report.material_file.clone());
+    if let Err(e) = export_result {
+        let mut failed = failed_result(
+            job,
+            id.to_string(),
+            started.elapsed().as_millis() as u64,
+            0,
+            e.one_line(),
+        );
+        failed.memory = evaluation_memory;
+        failed.peak_rss_kb = failed.memory.as_ref().and_then(|m| m.peak_rss_kb);
+        return failed;
     }
-    collect_result_files(job, id, started, export_started, export_ms, &out_dir, names)
+    let mut names: BTreeSet<String> = BTreeSet::new();
+    if job.is_preset() {
+        let preset = match ExportPreset::parse(job.preset.as_deref().unwrap_or("")) {
+            Ok(p) => p,
+            Err(e) => {
+                return failed_result(
+                    job,
+                    id.to_string(),
+                    started.elapsed().as_millis() as u64,
+                    0,
+                    e.one_line(),
+                )
+            }
+        };
+        for f in crate::export::preset_file_names(&project.name, preset) {
+            names.insert(f);
+        }
+    } else {
+        let manifest_path = out_dir.join("manifest.json");
+        match std::fs::read_to_string(&manifest_path)
+            .ok()
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        {
+            Some(v) => {
+                if let Some(files) = v.get("files").and_then(|f| f.as_array()) {
+                    for f in files {
+                        if let Some(name) = f.get("file").and_then(|n| n.as_str()) {
+                            names.insert(name.to_string());
+                        }
+                    }
+                }
+                names.insert("manifest.json".to_string());
+                if let Some(mf) = v.get("material_file").and_then(|n| n.as_str()) {
+                    if !mf.is_empty() {
+                        names.insert(mf.to_string());
+                    }
+                }
+            }
+            None => {
+                return failed_result(
+                    job,
+                    id.to_string(),
+                    started.elapsed().as_millis() as u64,
+                    0,
+                    format!("cannot read export manifest '{}'", manifest_path.display()),
+                )
+            }
+        }
+    }
+    let mut result = collect_result_files(job, id, started, Instant::now(), 0, &out_dir, names);
+    result.memory = evaluation_memory;
+    result.peak_rss_kb = result.memory.as_ref().and_then(|m| m.peak_rss_kb);
+    result
 }
 
 /// Run every job in a batch job file and write `batch-report.json` next to it.
@@ -1441,6 +1566,9 @@ pub fn run_batch_file_with_options(
                 files: Vec::new(),
                 error: Some("cancelled before start".to_string()),
                 resumed: false,
+                peak_rss_kb: None,
+                memory: None,
+                log: None,
             });
         }
     }
@@ -1457,7 +1585,7 @@ pub fn run_batch_file_with_options(
         .iter()
         .filter(|j| j.status == BatchJobStatus::Cancelled)
         .count();
-    let report = BatchReport {
+    let mut report = BatchReport {
         version: 1,
         job_file: job_file.display().to_string(),
         workers,
@@ -1471,27 +1599,7 @@ pub fn run_batch_file_with_options(
         jobs,
     };
     if let Some(log_dir) = &options.log_dir {
-        std::fs::create_dir_all(log_dir).map_err(|e| {
-            GlazeError::io(format!(
-                "cannot create batch log folder '{}': {e}",
-                log_dir.display()
-            ))
-        })?;
-        for job in &report.jobs {
-            let mut safe: String = job
-                .id
-                .chars()
-                .map(|c| {
-                    if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' {
-                        c
-                    } else {
-                        '_'
-                    }
-                })
-                .collect();
-            if safe.is_empty() {
-                safe.push_str("job");
-            }
+        for job in &mut report.jobs {
             let mut text = format!(
                 "job: {}\nproject: {}\nout: {}\ntarget: {} format: {} size: {}\nstatus: {}\nwall_ms: {}\nexport_ms: {}\noutput_bytes: {}\n",
                 job.id,
@@ -1511,16 +1619,20 @@ pub fn run_batch_file_with_options(
             if let Some(err) = &job.error {
                 text.push_str(&format!("error: {err}\n"));
             }
+            if let Some(kb) = job.peak_rss_kb {
+                text.push_str(&format!("peak_rss_kb: {kb}\n"));
+            }
+            if let Some(m) = &job.memory {
+                text.push_str(&format!(
+                    "memory_mode: {}\nstreamed_maps: {}\nspill_bytes_written: {}\npeak_spill_bytes: {}\n",
+                    m.mode, m.streamed_maps, m.spill_bytes_written, m.peak_spill_bytes
+                ));
+            }
             for f in &job.files {
                 text.push_str(&format!("file: {} {} {}\n", f.name, f.size, f.fnv1a64));
             }
-            let log_path = log_dir.join(format!("{safe}.log"));
-            std::fs::write(&log_path, text).map_err(|e| {
-                GlazeError::io(format!(
-                    "cannot write batch job log '{}': {e}",
-                    log_path.display()
-                ))
-            })?;
+            let log_path = write_job_log(log_dir, &job.id, &text)?;
+            job.log = Some(log_path.display().to_string());
         }
     }
     let _ = resumed_count;

@@ -9,7 +9,7 @@
 //! queue and another worker can pick it up. The state file is written after
 //! every finished job, so `--resume` works after a full stop.
 
-use crate::batch::BatchFile;
+use crate::batch::{self, BatchFile};
 use crate::error::{GlazeError, Result};
 use crate::eval::{evaluate_auto_with_threads, Evaluation};
 use crate::export::NormalConvention;
@@ -17,9 +17,9 @@ use crate::graph::{load_project, parse_project_str};
 use crate::image::Image;
 use crate::interchange::{export_target, ColorSpaceMode, ExportRequest, ExportTarget, ImageFormat};
 use crate::queue::{
-    base_dir, default_state_path, load_queue_file, load_queue_state, resolve_path,
-    state_to_summary, summarize, write_state, QueueFile, QueueJob, QueueJobRecord, QueueProgress,
-    QueueRunSummary, QueueState,
+    base_dir, default_state_path, ensure_record_log, load_queue_file,
+    load_queue_state, queue_log_dir, resolve_path, state_to_summary, summarize, write_state,
+    QueueFile, QueueJob, QueueJobRecord, QueueProgress, QueueRunSummary, QueueState,
 };
 use crate::MAP_KEYS;
 use serde::{Deserialize, Serialize};
@@ -1304,6 +1304,7 @@ fn export_tiles(
         names.insert(report.material_file.clone());
     }
     let _ = document_json;
+    let peak = crate::eval::process_peak_rss_kb();
     let mut files = Vec::new();
     let mut output_bytes = 0u64;
     for name in names {
@@ -1336,6 +1337,21 @@ fn export_tiles(
         error: None,
         resumed: false,
         priority: job.priority,
+        peak_rss_kb: peak,
+        memory: Some(crate::eval::MemoryReport {
+            mode: "tiled-workers".to_string(),
+            streaming: false,
+            tiled_output: true,
+            streamed_maps: false,
+            intermediates_released: 0,
+            outputs_retained: 0,
+            outputs_total: 0,
+            material_map_bytes: 0,
+            peak_rss_kb: peak,
+            spill_bytes_written: 0,
+            peak_spill_bytes: 0,
+        }),
+        log: None,
     }
 }
 
@@ -1367,6 +1383,32 @@ fn failed_record(job: &QueueJob, id: &str, error: String) -> QueueJobRecord {
         error: Some(error),
         resumed: false,
         priority: job.priority,
+        peak_rss_kb: crate::eval::process_peak_rss_kb(),
+        memory: None,
+        log: None,
+    }
+}
+
+fn record_from_batch(job: &QueueJob, id: &str, result: batch::BatchJobResult) -> QueueJobRecord {
+    let status = if result.error.is_none() { "ok" } else { "failed" };
+    QueueJobRecord {
+        id: id.to_string(),
+        document: job.document.clone(),
+        out: job.out.clone(),
+        target: job.effective_target(),
+        format: file_format(&job.format),
+        size: job.size,
+        status: status.to_string(),
+        wall_ms: result.wall_ms,
+        export_ms: result.export_ms,
+        output_bytes: result.output_bytes,
+        files: result.files,
+        error: result.error,
+        resumed: false,
+        priority: job.priority,
+        peak_rss_kb: result.peak_rss_kb,
+        memory: result.memory,
+        log: None,
     }
 }
 
@@ -1441,6 +1483,8 @@ pub fn run_queue_on_listener_with_security(
     let mut payload_map: HashMap<(usize, u8), (String, String, u32)> = HashMap::new();
     let mut total_export_ms = 0u64;
     let mut resumed_count = 0usize;
+    let log_dir = queue_log_dir(queue_file);
+    let mut stream_indices: Vec<usize> = Vec::new();
 
     for (index, job) in queue.jobs.iter().enumerate() {
         let id = job.effective_id(index);
@@ -1467,6 +1511,7 @@ pub fn run_queue_on_listener_with_security(
             if intact {
                 let mut rec = prev.clone();
                 rec.resumed = true;
+                ensure_record_log(&log_dir, &mut rec)?;
                 records[index] = Some(rec);
                 resumed_count += 1;
                 reused = true;
@@ -1481,6 +1526,10 @@ pub fn run_queue_on_listener_with_security(
             }
         }
         if !reused {
+            if crate::eval::streaming_for_resolution(job.size as usize) {
+                stream_indices.push(index);
+                continue;
+            }
             let mut q = VecDeque::new();
             for t in 0..TILES_PER_JOB {
                 q.push_back(t as u8);
@@ -1548,6 +1597,44 @@ pub fn run_queue_on_listener_with_security(
         write_state(state_file, &state)
     };
 
+    // v2.9.0: jobs at 2048 px and above on CPU run through the streamed path in
+    // the coordinator (one job at a time) so they never assemble whole maps.
+    if !stream_indices.is_empty() {
+        let mut done_stream = 0usize;
+        for &job_index in &stream_indices {
+            if cancel.as_ref().map(|c| c.load(Ordering::Relaxed)).unwrap_or(false) {
+                break;
+            }
+            let job = &queue.jobs[job_index];
+            let id = job.effective_id(job_index);
+            if let Some(cb) = &progress {
+                cb(QueueProgress::Started {
+                    index: job_index,
+                    total,
+                    id: id.clone(),
+                });
+            }
+            let batch_job = job.to_batch_job(job_index);
+            let result = batch::execute_job(&batch_job, &id, &base, 1);
+            let mut record = record_from_batch(job, &id, result);
+            ensure_record_log(&log_dir, &mut record)?;
+            total_export_ms += record.export_ms;
+            let status = record.status.clone();
+            records[job_index] = Some(record);
+            done_stream += 1;
+            if let Some(cb) = &progress {
+                cb(QueueProgress::Finished {
+                    index: job_index,
+                    total,
+                    id,
+                    status,
+                });
+            }
+            write_current(&state_file, &records, &queue, total_export_ms)?;
+        }
+        let _ = done_stream;
+    }
+
     loop {
         // Accept new workers.
         loop {
@@ -1605,11 +1692,12 @@ pub fn run_queue_on_listener_with_security(
                     id: id.clone(),
                 });
             }
-            let record = if let Some(e) = err {
+            let mut record = if let Some(e) = err {
                 failed_record(job, &id, e)
             } else {
                 export_tiles(job, &id, &job_docs[job_index], &tiles, &base, job_started)
             };
+            ensure_record_log(&log_dir, &mut record)?;
             total_export_ms += record.export_ms;
             let status = record.status.clone();
             records[job_index] = Some(record);
@@ -1651,6 +1739,7 @@ pub fn run_queue_on_listener_with_security(
                         "queue stopped before this job finished".to_string(),
                     );
                     rec.status = "cancelled".to_string();
+                    ensure_record_log(&log_dir, &mut rec)?;
                     records[index] = Some(rec);
                 }
             }
@@ -1685,11 +1774,13 @@ pub fn run_queue_on_listener_with_security(
                 for index in 0..total {
                     if records[index].is_none() {
                         let job = &queue.jobs[index];
-                        records[index] = Some(failed_record(
+                        let mut rec = failed_record(
                             job,
                             &job.effective_id(index),
                             "no workers connected before the timeout".to_string(),
-                        ));
+                        );
+                        ensure_record_log(&log_dir, &mut rec)?;
+                        records[index] = Some(rec);
                     }
                 }
                 shared.cv.notify_all();

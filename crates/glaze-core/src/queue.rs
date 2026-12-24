@@ -100,7 +100,7 @@ impl QueueJob {
         }
     }
 
-    fn to_batch_job(&self, index: usize) -> BatchJob {
+    pub(crate) fn to_batch_job(&self, index: usize) -> BatchJob {
         let mut job = BatchJob {
             id: Some(self.effective_id(index)),
             project: self.document.clone(),
@@ -150,6 +150,15 @@ pub struct QueueJobRecord {
     /// Job scheduling priority copied from the queue file.
     #[serde(default, skip_serializing_if = "is_zero_i32")]
     pub priority: i32,
+    /// Measured process high-water RSS for this job in KiB (v2.9.0).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peak_rss_kb: Option<u64>,
+    /// Memory report for this job, including streamed spill statistics (v2.9.0).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory: Option<crate::eval::MemoryReport>,
+    /// Log file written for this job (v2.9.0).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log: Option<String>,
 }
 
 impl QueueJobRecord {
@@ -173,6 +182,9 @@ impl QueueJobRecord {
             error: None,
             resumed: false,
             priority: job.priority,
+            peak_rss_kb: None,
+            memory: None,
+            log: None,
         }
     }
 }
@@ -334,6 +346,85 @@ pub fn default_state_path(queue_file: &Path) -> PathBuf {
         Some(parent) if !parent.as_os_str().is_empty() => parent.join(format!("{stem}.state.json")),
         _ => PathBuf::from(format!("{stem}.state.json")),
     }
+}
+
+static QUEUE_LOG_OVERRIDE: std::sync::OnceLock<std::sync::Mutex<Option<PathBuf>>> =
+    std::sync::OnceLock::new();
+
+/// Set an explicit queue log folder (CLI `--queue-log-dir` or the editor Queue
+/// panel). `None` falls back to `GLAZE_QUEUE_LOG_DIR`, then `batch-logs/` next
+/// to the queue file.
+pub fn set_queue_log_dir_override(dir: Option<PathBuf>) {
+    let slot = QUEUE_LOG_OVERRIDE.get_or_init(|| std::sync::Mutex::new(None));
+    if let Ok(mut guard) = slot.lock() {
+        *guard = dir.filter(|p| !p.as_os_str().is_empty());
+    }
+}
+
+/// Resolved queue log folder: explicit override, then `GLAZE_QUEUE_LOG_DIR`,
+/// then `batch-logs/` next to the queue file.
+pub fn queue_log_dir(queue_file: &Path) -> PathBuf {
+    if let Some(slot) = QUEUE_LOG_OVERRIDE.get() {
+        if let Ok(guard) = slot.lock() {
+            if let Some(dir) = guard.as_ref() {
+                return dir.clone();
+            }
+        }
+    }
+    if let Ok(value) = std::env::var("GLAZE_QUEUE_LOG_DIR") {
+        let value = value.trim();
+        if !value.is_empty() {
+            return PathBuf::from(value);
+        }
+    }
+    batch::default_log_dir(queue_file)
+}
+
+/// Write one queue job log in the same content class as batch logs and record
+/// its path on `record.log`.
+pub(crate) fn ensure_record_log(log_dir: &Path, record: &mut QueueJobRecord) -> Result<()> {
+    let mut text = format!(
+        "job: {}\nproject: {}\ndocument: {}\nout: {}\ntarget: {} format: {} size: {}\nstatus: {}\nwall_ms: {}\nexport_ms: {}\noutput_bytes: {}\n",
+        record.id,
+        record.document,
+        record.document,
+        record.out,
+        record.target,
+        record.format,
+        record.size,
+        record.status,
+        record.wall_ms,
+        record.export_ms,
+        record.output_bytes
+    );
+    if record.resumed {
+        text.push_str("resumed: true\n");
+    }
+    if let Some(err) = &record.error {
+        text.push_str(&format!("error: {err}\n"));
+    }
+    if let Some(kb) = record.peak_rss_kb {
+        text.push_str(&format!("peak_rss_kb: {kb}\n"));
+    }
+    if let Some(m) = &record.memory {
+        text.push_str(&format!(
+            "memory_mode: {}\nstreamed_maps: {}\nspill_bytes_written: {}\npeak_spill_bytes: {}\n",
+            m.mode, m.streamed_maps, m.spill_bytes_written, m.peak_spill_bytes
+        ));
+    }
+    for f in &record.files {
+        text.push_str(&format!("file: {} {} {}\n", f.name, f.size, f.fnv1a64));
+    }
+    let path = batch::write_job_log(log_dir, &record.id, &text)?;
+    record.log = Some(path.display().to_string());
+    Ok(())
+}
+
+pub(crate) fn ensure_logs(log_dir: &Path, records: &mut [QueueJobRecord]) -> Result<()> {
+    for record in records {
+        ensure_record_log(log_dir, record)?;
+    }
+    Ok(())
 }
 
 /// Parse and validate a queue file from text. Relative paths are checked by
@@ -629,10 +720,17 @@ pub fn queue_status(queue_file: &Path, state_override: Option<&Path>) -> Result<
     })
 }
 
+/// Extra queue run options (v2.9.0).
+#[derive(Clone, Default, Debug)]
+pub struct QueueRunOptions {
+    /// Folder for one log file per job. `None` uses [`queue_log_dir`].
+    pub log_dir: Option<PathBuf>,
+}
+
 /// Run a queue file headlessly. Writes the state file after every job so a stop or
 /// crash leaves a resumable state. With `resume = true`, jobs recorded as `ok` keep
 /// their recorded outputs when every recorded output file still exists with the
-/// recorded size.
+/// recorded size. One log file per job is written under [`queue_log_dir`].
 #[allow(clippy::too_many_arguments)]
 pub fn run_queue_file(
     queue_file: &Path,
@@ -640,6 +738,25 @@ pub fn run_queue_file(
     resume: bool,
     cancel: Option<Arc<AtomicBool>>,
     progress: Option<Arc<dyn Fn(QueueProgress) + Send + Sync>>,
+) -> Result<QueueRunSummary> {
+    run_queue_file_with_options(
+        queue_file,
+        state_override,
+        resume,
+        cancel,
+        progress,
+        &QueueRunOptions::default(),
+    )
+}
+
+/// Run a queue file with explicit options (v2.9.0).
+pub fn run_queue_file_with_options(
+    queue_file: &Path,
+    state_override: Option<&Path>,
+    resume: bool,
+    cancel: Option<Arc<AtomicBool>>,
+    progress: Option<Arc<dyn Fn(QueueProgress) + Send + Sync>>,
+    options: &QueueRunOptions,
 ) -> Result<QueueRunSummary> {
     let started = Instant::now();
     let queue = load_queue_file(queue_file)?;
@@ -660,6 +777,10 @@ pub fn run_queue_file(
         .enumerate()
         .map(|(i, job)| QueueJobRecord::pending(job, &job.effective_id(i)))
         .collect();
+    let log_dir = options
+        .log_dir
+        .clone()
+        .unwrap_or_else(|| queue_log_dir(queue_file));
     let total = records.len();
     let mut total_export_ms = 0u64;
     let mut stopped = false;
@@ -691,6 +812,7 @@ pub fn run_queue_file(
             if files_intact {
                 let mut rec = prev.clone();
                 rec.resumed = true;
+                ensure_record_log(&log_dir, &mut rec)?;
                 records[index] = rec;
                 if let Some(cb) = &progress {
                     cb(QueueProgress::Finished {
@@ -722,7 +844,7 @@ pub fn run_queue_file(
         let result = batch::execute_job(&batch_job, &id, &base, 1);
         total_export_ms += result.export_ms;
         let status = result.status.as_str().to_string();
-        records[index] = QueueJobRecord {
+        let mut record = QueueJobRecord {
             id: id.clone(),
             document: job.document.clone(),
             out: job.out.clone(),
@@ -737,7 +859,12 @@ pub fn run_queue_file(
             error: result.error,
             resumed: false,
             priority: job.priority,
+            peak_rss_kb: result.peak_rss_kb,
+            memory: result.memory,
+            log: None,
         };
+        ensure_record_log(&log_dir, &mut record)?;
+        records[index] = record;
         if let Some(cb) = &progress {
             cb(QueueProgress::Finished {
                 index,
@@ -755,6 +882,7 @@ pub fn run_queue_file(
         );
         write_state(&state_file, &state)?;
     }
+    ensure_logs(&log_dir, &mut records)?;
     let state = summarize(
         queue_file,
         &state_file,

@@ -575,3 +575,14 @@ Cold vs warm saves 2.3 ms wall time in this tiny 128 px evaluation; the disk tim
 - macOS: `getrusage(RUSAGE_SELF).ru_maxrss` (bytes) converted to KiB.
 - Windows: `K32GetProcessMemoryInfo(GetCurrentProcess()).PeakWorkingSetSize` (bytes) converted to KiB.
 - `MemoryReport.peak_rss_kb` is `null` only where the OS gives no value; it is a process-wide high-water mark.
+
+## v2.9.0: streamed batch, queue and export (CPU timings on VM `nei3k2ikg0`)
+
+`bash scripts/bench_v290.sh` / `python3 scripts/bench_v290.py` writes `benchmarks/v290.json`. Benchmark VM:
+`nei3k2ikg0`, AMD Ryzen 7 3800X 8-Core, 4 logical CPUs, kernel 7.0.0-38-generic, x86_64, 15,988 MiB RAM, no
+hardware GPU. Measured cases: streamed batch job at 4096 px (painted_metal, seven generic PNG8 maps), streamed
+queue job at 4096 px (painted_metal, basecolor generic PNG8), streamed export at 2048 px (painted_metal,
+basecolor generic PNG8, custom spill folder) and real queue log writing on the four-job example queue at
+128 px (3 runs). All numbers are CPU wall-clock timings in fresh helper processes with peak RSS from Linux
+`ru_maxrss`; no hardware-GPU timing and no comparison to other tools is claimed. See [BENCHMARKS.md](BENCHMARKS.md)
+for the measured table.

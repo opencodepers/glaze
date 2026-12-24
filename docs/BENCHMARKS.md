@@ -314,3 +314,22 @@ Image decode cache on `examples/materials/v260_image_relative.glaze` at 128 px (
 | `image_cache_warm_hit` | 3 | 13.426, 19.231, 22.313 | 19.2 | 1.244 (hit) | 1 / 0 |
 
 Notes: the 4096 px cases run `glaze render <preset>.glaze --size 4096 --no-previews --out <dir>` with `GLAZE_EVAL_STREAMING=1`; all 8 files per preset (`basecolor`, `height`, `normal`, `roughness`, `metallic`, `ao`, `orm`, `preview_tiled.png`) match the v2.7.0 SHA-256 values in `benchmarks/v270.json`. Saved MB is the peak difference against `benchmarks/v270.json` (painted_metal 5001.9, engine_trim 5002.0, laminated_floor 5130.4 MB). The cache cases run `glaze eval examples/materials/v260_image_relative.glaze --size 128 --json` and read the `image_disk_cache` object; cold vs warm saves 2.3 ms wall, disk timing saves 3.798 ms. JSON is committed in `benchmarks/v280.json`.
+
+## v2.9.0 benchmarks (CPU timings, VM `nei3k2ikg0`)
+
+`bash scripts/bench_v290.sh` / `python3 scripts/bench_v290.py` writes [`benchmarks/v290.json`](../benchmarks/v290.json).
+VM: `nei3k2ikg0`, AMD Ryzen 7 3800X 8-Core Processor, 4 logical CPUs, kernel 7.0.0-38-generic, x86_64,
+15,988 MiB RAM, no hardware GPU. All timings are CPU wall-clock timings on this VM (release build, fresh helper
+process per run, peak RSS = Linux `ru_maxrss` of that process alone); no hardware-GPU timing and no comparison
+to other tools is claimed. Cases: streamed batch at 4096 px (painted_metal, seven generic PNG8 maps, per-job log
+and MemoryReport), streamed queue at 4096 px (painted_metal, basecolor generic PNG8, `--queue-log-dir`), streamed
+export at 2048 px (painted_metal, basecolor generic PNG8, custom `--spill-dir`) and queue logs on the four-job
+example queue at 128 px (3 runs). 
+| Case | Runs | Median wall ms | Peak RSS MB | Spill written MB | Peak spill MB | Streamed maps | SHA-256 pinned |
+| --- | ---: | ---: | ---: | ---: | ---: | --- | --- |
+| `batch_painted_metal_4096_streamed` | 1 | 178801.8 | 2826.3 | 3072.0 | 3072.0 | True | True |
+| `queue_painted_metal_4096_streamed` | 1 | 207578.3 | 2825.8 | 3072.0 | 3072.0 | True | True |
+| `export_painted_metal_2048_streamed` | 1 | 28605.9 | 810.0 | 768.0 | 768.0 | True | - |
+| `queue_example_128_logs` | 3 | 103.9 | 23.1 | - | - | - | - |
+
+All values are CPU wall timings and peak RSS on VM `nei3k2ikg0` (AMD Ryzen 7 3800X 8-Core, 4 logical CPUs, 15,988 MiB RAM, no hardware GPU). No hardware GPU timing and no comparison to other tools is claimed. JSON: `benchmarks/v290.json`.

@@ -1510,6 +1510,172 @@ fn window_shows_v280_settings_cache_and_queue_resume() {
     let _ = std::fs::remove_dir_all(&work);
 }
 
+fn window_shows_v290_spill_settings_and_queue_logs() {
+    if !have_display() {
+        return;
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let work = std::env::temp_dir().join(format!("glaze-app-v290-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&work);
+    std::fs::create_dir_all(&work).unwrap();
+    let spill = work.join("spill-root");
+    let logs = work.join("queue-logs");
+    let project = root.join("examples/materials/brick_wall.glaze");
+    let queue_file = work.join("queue.json");
+    let out = work.join("queue-out");
+    std::fs::write(
+        &queue_file,
+        serde_json::json!({
+            "format": "glaze-queue",
+            "version": 1,
+            "jobs": [{
+                "id": "brick",
+                "document": project.display().to_string(),
+                "out": out.display().to_string(),
+                "target": "generic",
+                "format": "png8",
+                "size": 64
+            }]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let default_queue_file = work.join("queue-default.json");
+    std::fs::write(
+        &default_queue_file,
+        serde_json::json!({
+            "format": "glaze-queue",
+            "version": 1,
+            "jobs": [{
+                "id": "brick_default",
+                "document": project.display().to_string(),
+                "out": out.display().to_string(),
+                "target": "generic",
+                "format": "png8",
+                "size": 64
+            }]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    // Run once with a custom log folder and once with the default batch-logs folder.
+    glaze_core::queue::run_queue_file_with_options(
+        &queue_file,
+        None,
+        false,
+        None,
+        None,
+        &glaze_core::queue::QueueRunOptions {
+            log_dir: Some(logs.clone()),
+        },
+    )
+    .unwrap();
+    glaze_core::queue::set_queue_log_dir_override(None);
+    glaze_core::queue::run_queue_file(&default_queue_file, None, false, None, None).unwrap();
+    assert!(work.join("batch-logs").join("brick_default.log").is_file());
+    let default_logs = batch_default_log_dir(&default_queue_file);
+
+    for theme in ["dark", "light"] {
+        // v2.9.0 Settings panel: configurable spill folder, Active root and spill stats.
+        let (shot, keep) = showcase_or_temp(&format!("settings-spill-{theme}"));
+        let stdout = run_automated_env(
+            &[
+                "--preset",
+                "painted_metal",
+                "--view",
+                "settings",
+                "--settings-spill",
+                "--spill-dir",
+                spill.to_str().unwrap(),
+                "--theme",
+                theme,
+                "--size",
+                "1440x900",
+                "--frames",
+                "20",
+                "--screenshot",
+                shot.to_str().unwrap(),
+            ],
+            &[],
+        );
+        let fields = smoke_line(&stdout);
+        assert_eq!(fields.get("view").map(String::as_str), Some("settings"));
+        assert_eq!(
+            fields.get("spill_dir").map(String::as_str),
+            Some(spill.display().to_string().as_str())
+        );
+        assert_real_ui_screenshot(&shot, 1440, 900);
+        if !keep {
+            let _ = std::fs::remove_file(&shot);
+        }
+
+        // v2.9.0 Queue panel: written log path per job and memory report in the summary.
+        let (shot, keep) = showcase_or_temp(&format!("queue-logs-{theme}"));
+        let stdout = run_automated_env(
+            &[
+                "--preset",
+                "brick_wall",
+                "--view",
+                "queue",
+                "--queue-file",
+                queue_file.to_str().unwrap(),
+                "--queue-resume",
+                "--queue-log-dir",
+                logs.to_str().unwrap(),
+                "--theme",
+                theme,
+                "--size",
+                "1440x900",
+                "--frames",
+                "20",
+                "--screenshot",
+                shot.to_str().unwrap(),
+            ],
+            &[],
+        );
+        let fields = smoke_line(&stdout);
+        assert_eq!(fields.get("view").map(String::as_str), Some("queue"));
+        assert_eq!(fields.get("queue_log_dir").map(String::as_str), Some(logs.display().to_string().as_str()));
+        assert_eq!(fields.get("queue_logs_written").map(String::as_str), Some("1"));
+        assert_real_ui_screenshot(&shot, 1440, 900);
+        if !keep {
+            let _ = std::fs::remove_file(&shot);
+        }
+
+        // v2.9.0 Queue panel: Default log folder resolves to batch-logs and logs land there.
+        let (shot, keep) = showcase_or_temp(&format!("queue-logs-default-{theme}"));
+        let stdout = run_automated_env(
+            &[
+                "--preset",
+                "brick_wall",
+                "--view",
+                "queue",
+                "--queue-file",
+                default_queue_file.to_str().unwrap(),
+                "--queue-resume",
+                "--theme",
+                theme,
+                "--size",
+                "1440x900",
+                "--frames",
+                "20",
+                "--screenshot",
+                shot.to_str().unwrap(),
+            ],
+            &[],
+        );
+        let fields = smoke_line(&stdout);
+        assert_eq!(fields.get("view").map(String::as_str), Some("queue"));
+        assert_eq!(fields.get("queue_log_dir").map(String::as_str), Some(default_logs.display().to_string().as_str()));
+        assert_eq!(fields.get("queue_logs_written").map(String::as_str), Some("1"));
+        assert_real_ui_screenshot(&shot, 1440, 900);
+        if !keep {
+            let _ = std::fs::remove_file(&shot);
+        }
+    }
+    let _ = std::fs::remove_dir_all(&work);
+}
+
 fn batch_default_log_dir(job_file: &Path) -> PathBuf {
     match job_file.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent.join("batch-logs"),

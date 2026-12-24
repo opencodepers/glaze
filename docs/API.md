@@ -397,3 +397,27 @@ See [releases/v1.9.0.md](releases/v1.9.0.md), [EVALUATION.md](EVALUATION.md) and
   ready badge, current size and cap, Clear cache action). Queue panel adds Log folder
   text/Browse/Default, resolved Logs line, resume plan caption and a Resume ok jobs
   toggle; `glaze-app --queue-resume` and `--queue-log-dir <DIR>` set the initial state.
+
+## v2.9.0 API additions
+
+- **Streamed batch, queue and export:** `glaze_core::interchange::{can_stream_target, export_target_streamed}`
+  write generic PNG 8/16-bit targets row by row from `StreamedMaps`; `glaze_core::export::export_preset_streamed`
+  writes Unity/Unreal/glTF presets from streamed rows; `StreamedMaps::materialize()` backs fallback targets.
+  `batch::execute_job` routes CPU jobs at 2048 px and above through streamed evaluation; the distributed queue
+  coordinator runs those jobs through the streamed path instead of assembling tile maps. `BatchJobResult` and
+  `QueueJobRecord` add `peak_rss_kb: Option<u64>`, `memory: Option<MemoryReport>` and `log: Option<String>`.
+- **Queue log files:** `batch::write_job_log(log_dir, id, text) -> Result<PathBuf>`;
+  `queue::{QueueRunOptions, run_queue_file_with_options, queue_log_dir, set_queue_log_dir_override}`,
+  `GLAZE_QUEUE_LOG_DIR`; every queue job gets a `<safe id>.log` file in the resolved folder (default
+  `batch-logs/` next to the queue file) with the batch log content class, and `log` names the path in reports,
+  state and status. MCP `glaze_queue_run` and `glaze_queue_drain` accept `log_dir`.
+- **Spill control:** `stream_maps::{set_spill_dir_override, spill_root, check_spill_dir, last_spill_stats,
+  SpillDir, SpillSession::spill_totals}`; precedence is explicit override, `GLAZE_SPILL_DIR`, then the system
+  temp folder. `SpillDir::drop` removes the run's `glaze-stream-<pid>-<stamp>` subfolder on drop and every error
+  path; `check_spill_dir` refuses a path that is a file. `MemoryReport` adds `spill_bytes_written` and
+  `peak_spill_bytes` (serde default 0), carried by `glaze eval --json`, `glaze export --json`, batch/queue reports
+  and the editor Settings panel (`UiSettings.spill_dir`).
+- **CLI:** global `--spill-dir DIR`; `glaze queue run|drain --queue-log-dir DIR`.
+- **Editor:** `glaze-app --spill-dir <DIR>` and `--settings-spill`; Settings **Spill folder** card with Browse,
+  Default, active root, directory-check danger notice and written/peak spill badges; Queue summary shows each
+  job's log path and memory line.

@@ -518,3 +518,25 @@ Mona Sans bundle and curve/path gaps stay open and are listed in ROADMAP.
   `queue-resume-default` with no previous plan) are produced by the v2.8.0 UI smoke test
   and Showcase capture block; the cache folder is populated by a real image-node eval and
   the queue state by a real queue run.
+
+## v2.9.0 decisions
+
+- **Streamed routing threshold.** Batch, queue and export reuse `streaming_for_resolution` (CPU at 2048 px and
+  above; `GLAZE_EVAL_STREAMING=1/0` overrides) instead of a second threshold. Distributed queue jobs at or above
+  the threshold run one at a time in the coordinator through the streamed batch executor so final maps are never
+  assembled from tiles; smaller jobs keep tile distribution across workers.
+- **Generic PNG first, materialise for the rest.** `export_target_streamed` covers the generic PNG 8/16-bit
+  layout (all maps plus packed). Other targets/formats evaluate streamed, then materialise the plan and call
+  `export_target`, so their output stays exactly as v2.8.0 without duplicating every engine layout.
+- **Spill precedence and cleanup.** Explicit override (`--spill-dir` or editor field) > `GLAZE_SPILL_DIR` >
+  system temp. A path that exists and is a file is refused before work starts. A run creates one unique
+  `glaze-stream-<pid>-<stamp>` subfolder under the root; `SpillDir::drop` removes only that subfolder, so
+  cleanup happens on normal drop, errors and process exit without touching other files in the root.
+- **Spill totals.** Bytes are measured from the spill files written by the session; because every spill file
+  lives until the session folder is removed, peak live spill size equals bytes written for a complete session.
+  Both values are copied into `MemoryReport` and the most recent session publishes `last_spill_stats` for the
+  editor.
+- **Queue log location and content.** Queue logs are always written (one `<safe id>.log` per job) into the
+  resolved folder; custom folder wins over `GLAZE_QUEUE_LOG_DIR`, which wins over `batch-logs/` next to the queue
+  file. They share `batch::write_job_log` and the batch log text format, with both `document` and `project`
+  lines plus memory/spill values; resume rewrites logs into the current folder and names the path in every record.

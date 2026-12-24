@@ -297,3 +297,13 @@ A wgpu adapter (Vulkan, Metal or DX12) is needed for `preview3d` and `preview --
 - Licensed Mona Sans bundle for exact Primer glyph shapes on every OS.
 - 3D preview extras not in v1.6.0: HDRI environment maps, shadows, screen-space reflections, tessellation/displacement, and saving 3D preview settings with the project.
 - Additional Substance Designer parity nodes: FX-Map-style iterators, more shape/spline primitives, dedicated PBR utilities and pixel-processor scripting. Remaining gaps are listed in [NODES.md](NODES.md) and [PARITY.md](PARITY.md).
+
+## v2.9.0 progress
+
+| Item | Status | Where |
+| --- | --- | --- |
+| Streamed batch, queue and export at 2048 px+ on CPU, byte-identical maps pinned to v2.8.0 SHA-256, per-job peak RSS and MemoryReport | Shipped in v2.9.0 | `crates/glaze-core/src/{batch,queue,queue_dist,interchange,export,eval}.rs`, `crates/glaze-core/tests/v290_features.rs` |
+| Real per-job queue log files, `--queue-log-dir`, Default folder, resume, CLI/MCP/UI coverage | Shipped in v2.9.0 | `crates/glaze-core/src/{batch,queue,queue_dist}.rs`, `crates/glaze-cli/src/main.rs`, `crates/glaze-mcp/src/lib.rs`, `crates/glaze-app/src/app.rs` |
+| Spill folder control (`--spill-dir`, `GLAZE_SPILL_DIR`, Settings Browse/Default), file refusal, guaranteed cleanup, spill byte/peak reporting | Shipped in v2.9.0 | `crates/glaze-core/src/{stream_maps,eval}.rs`, `crates/glaze-cli/src/main.rs`, `crates/glaze-app/src/{primer,app,main}.rs` |
+| Six new Primer 1440x900 screenshots both themes (`settings-spill`, `queue-logs`, `queue-logs-default`) | Shipped in v2.9.0 | `assets/screenshots/`, `scripts/showcase-capture.sh`, `scripts/showcase-inventory.sh` |
+| Benchmark, docs, annotated tag `v2.9.0`, GitHub Release with Windows/macOS/Linux/source and checksums | Shipped in v2.9.0 | this repo; see [releases/v2.9.0.md](releases/v2.9.0.md) |

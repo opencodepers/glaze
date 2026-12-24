@@ -47,6 +47,10 @@ use std::time::Instant;
     propagate_version = true
 )]
 struct Cli {
+    /// Folder for streamed evaluation spill files at 2048 px and above on CPU
+    /// (fallback: GLAZE_SPILL_DIR, then the system temp folder)
+    #[arg(long, global = true, value_name = "DIR")]
+    spill_dir: Option<PathBuf>,
     #[command(subcommand)]
     command: Command,
 }
@@ -844,6 +848,9 @@ enum QueueCommand {
         /// State file path (default: <queue stem>.state.json next to the queue file)
         #[arg(long)]
         state: Option<PathBuf>,
+        /// Folder for one queue job log per job (default: batch-logs/ next to the queue file)
+        #[arg(long, value_name = "DIR")]
+        queue_log_dir: Option<PathBuf>,
         /// Print JSON
         #[arg(long)]
         json: bool,
@@ -920,6 +927,9 @@ enum QueueCommand {
         tls_server_name: Option<String>,
         /// Print JSON
         #[arg(long)]
+        /// Folder for one queue job log per job (default: batch-logs/ next to the queue file)
+        #[arg(long, value_name = "DIR")]
+        queue_log_dir: Option<PathBuf>,
         json: bool,
     },
     /// Join a distributed queue coordinator as a worker over a TCP socket
@@ -1532,6 +1542,13 @@ enum CacheCommand {
 
 fn main() {
     let cli = Cli::parse();
+    if let Some(dir) = &cli.spill_dir {
+        if let Err(e) = glaze_core::stream_maps::check_spill_dir(dir) {
+            eprintln!("error: {}", e.one_line());
+            std::process::exit(2);
+        }
+        glaze_core::stream_maps::set_spill_dir_override(Some(dir.clone()));
+    }
     // Load declarative plugins from GLAZE_PLUGINS_DIR or ./plugins at startup.
     let _ = glaze_core::plugins::reload_active_plugins();
     let code = match run(cli.command) {
@@ -4331,6 +4348,7 @@ fn cmd_queue(args: QueueArgs) -> Result<i32> {
             resume,
             progress,
             state,
+            queue_log_dir,
             json,
             workers,
             listen,
@@ -4344,6 +4362,7 @@ fn cmd_queue(args: QueueArgs) -> Result<i32> {
             tls_server_name,
             stale_timeout_ms,
         } => {
+            glaze_core::queue::set_queue_log_dir_override(queue_log_dir.clone());
             let prev_stale = if let Some(ms) = stale_timeout_ms {
                 let prev = std::env::var("GLAZE_QUEUE_STALE_WORKER_TIMEOUT_MS").ok();
                 std::env::set_var("GLAZE_QUEUE_STALE_WORKER_TIMEOUT_MS", ms.to_string());
@@ -4408,9 +4427,16 @@ fn cmd_queue(args: QueueArgs) -> Result<i32> {
                     None
                 };
             let summary = match workers {
-                None => {
-                    glaze_core::queue::run_queue_file(&file, state.as_deref(), resume, None, cb)?
-                }
+                None => glaze_core::queue::run_queue_file_with_options(
+                    &file,
+                    state.as_deref(),
+                    resume,
+                    None,
+                    cb,
+                    &glaze_core::queue::QueueRunOptions {
+                        log_dir: queue_log_dir.clone(),
+                    },
+                )?,
                 Some(n) => {
                     let listener = std::net::TcpListener::bind(&listen).map_err(|e| {
                         GlazeError::io(format!("cannot bind coordinator listener '{listen}': {e}"))
@@ -4571,6 +4597,7 @@ fn cmd_queue(args: QueueArgs) -> Result<i32> {
         QueueCommand::Drain {
             file,
             state,
+            queue_log_dir,
             workers,
             stale_timeout_ms,
             secret,
@@ -4583,6 +4610,7 @@ fn cmd_queue(args: QueueArgs) -> Result<i32> {
             tls_server_name,
             json,
         } => {
+            glaze_core::queue::set_queue_log_dir_override(queue_log_dir.clone());
             let prev_stale = if let Some(ms) = stale_timeout_ms {
                 let prev = std::env::var("GLAZE_QUEUE_STALE_WORKER_TIMEOUT_MS").ok();
                 std::env::set_var("GLAZE_QUEUE_STALE_WORKER_TIMEOUT_MS", ms.to_string());
@@ -5075,9 +5103,6 @@ fn cmd_export(args: ExportArgs) -> Result<i32> {
         selected.push("packed".to_string());
     }
     let selected_refs: Vec<&str> = selected.iter().map(|s| s.as_str()).collect();
-    let t0 = Instant::now();
-    let ev = evaluate_auto(&project, args.size)?;
-    let t_eval = t0.elapsed();
     let req = ExportRequest {
         target,
         format,
@@ -5087,16 +5112,64 @@ fn cmd_export(args: ExportArgs) -> Result<i32> {
         material: args.material,
         glb: args.glb,
     };
-    let t1 = Instant::now();
-    let report =
-        interchange::export_target(&ev.material, &project.name, project.seed, &args.out, &req)?;
-    let t_export = t1.elapsed();
+    let resolution = args.size.unwrap_or(project.resolution as usize);
+    let t0 = Instant::now();
+    let (resolution, memory, report, t_eval, t_export) =
+        if glaze_core::eval::streaming_for_resolution(resolution) {
+            // v2.9.0: streamed evaluation and row-streamed export at 2048 px and above.
+            let streamed = glaze_core::eval::evaluate_streamed_maps_with_threads(
+                &project,
+                args.size.map(|s| s as usize),
+                glaze_core::eval::default_eval_threads(),
+            )?;
+            let resolution = streamed.resolution;
+            let memory = streamed.memory.clone();
+            let t_eval = t0.elapsed();
+            let maps = streamed.maps;
+            let t1 = Instant::now();
+            let report = match interchange::export_target_streamed(
+                &maps,
+                &project.name,
+                project.seed,
+                &args.out,
+                &req,
+            )? {
+                Some(report) => report,
+                None => {
+                    let material = maps.materialize()?;
+                    interchange::export_target(
+                        &material,
+                        &project.name,
+                        project.seed,
+                        &args.out,
+                        &req,
+                    )?
+                }
+            };
+            let t_export = t1.elapsed();
+            (resolution, memory, report, t_eval, t_export)
+        } else {
+            let ev = evaluate_auto(&project, args.size)?;
+            let t_eval = t0.elapsed();
+            let memory = ev.memory.clone();
+            let resolution = ev.resolution;
+            let t1 = Instant::now();
+            let report = interchange::export_target(
+                &ev.material,
+                &project.name,
+                project.seed,
+                &args.out,
+                &req,
+            )?;
+            let t_export = t1.elapsed();
+            (resolution, memory, report, t_eval, t_export)
+        };
     if args.json {
         let out = serde_json::json!({
             "out_dir": args.out.display().to_string(),
             "eval_seconds": t_eval.as_secs_f64(),
             "export_seconds": t_export.as_secs_f64(),
-            "memory": ev.memory,
+            "memory": memory,
             "report": report,
         });
         println!("{}", serde_json::to_string_pretty(&out).unwrap());
@@ -5105,13 +5178,13 @@ fn cmd_export(args: ExportArgs) -> Result<i32> {
     println!(
         "Exported \"{}\" at {}x{} to {} in {:.2}s (eval) + {:.2}s (export).",
         project.name,
-        ev.resolution,
-        ev.resolution,
+        resolution,
+        resolution,
         args.out.display(),
         t_eval.as_secs_f32(),
         t_export.as_secs_f32()
     );
-    println!("Memory: {}", memory_report_line(&ev.memory));
+    println!("Memory: {}", memory_report_line(&memory));
     println!(
         "Target: {}   format: {}   colour space: {}   normal: {}",
         report.target, report.image_format, report.color_space, report.normal_convention
@@ -5201,8 +5274,15 @@ fn memory_report_line(m: &glaze_core::eval::MemoryReport) -> String {
         format!("final maps {}", memory_mib(m.material_map_bytes))
     };
     format!(
-        "{} mode: {} intermediate buffer(s) released, {} retained of {} output(s), {}, {}",
-        m.mode, m.intermediates_released, m.outputs_retained, m.outputs_total, maps, rss
+        "{} mode: {} intermediate buffer(s) released, {} retained of {} output(s), {}, {}, spill {} written ({} peak)",
+        m.mode,
+        m.intermediates_released,
+        m.outputs_retained,
+        m.outputs_total,
+        maps,
+        rss,
+        memory_mib(m.spill_bytes_written),
+        memory_mib(m.peak_spill_bytes)
     )
 }
 
@@ -7028,6 +7108,34 @@ fn cmd_eval(
                 "image_cache_hits": image_cache_hits
             }));
         }
+    } else if requested != EvalDevice::Gpu
+        && glaze_core::eval::streaming_for_resolution(
+            size.unwrap_or(project.resolution as usize) as usize,
+        )
+    {
+        // v2.9.0: CPU evaluations at 2048 px and above use the streamed map path
+        // and report spill bytes written and peak spill size.
+        glaze_core::image_input::reset_image_decode_counters();
+        let t = Instant::now();
+        let ev = glaze_core::eval::evaluate_streamed_maps_with_threads(
+            &project,
+            size.map(|s| s as usize),
+            glaze_core::eval::default_eval_threads(),
+        )?;
+        let ms = t.elapsed().as_secs_f64() * 1000.0;
+        memory_report = Some(ev.memory.clone());
+        let (image_decodes, image_cache_hits) = glaze_core::image_input::image_decode_counters();
+        rows.push(serde_json::json!({
+            "pass": 0,
+            "evaluated_nodes": ev.order.len(),
+            "cached_nodes": 0,
+            "total_nodes": ev.order.len(),
+            "ms": (ms * 1000.0).round() / 1000.0,
+            "resolution": ev.resolution,
+            "cache_entries": 0,
+            "image_decodes": image_decodes,
+            "image_cache_hits": image_cache_hits
+        }));
     } else {
         glaze_core::image_input::reset_image_decode_counters();
         let t = Instant::now();

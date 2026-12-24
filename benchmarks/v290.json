@@ -1,0 +1,160 @@
+{
+  "benchmark": "v290",
+  "version": "2.9.0",
+  "generated_at": "2026-12-24T03:28:03Z",
+  "binary": "target/release/glaze",
+  "timing_note": "All timings are CPU wall times and peak RSS on the benchmark VM named in vm. No hardware GPU timing is measured or claimed, and no comparison to other tools is claimed.",
+  "runs_per_case": {
+    "batch_painted_metal_4096_streamed": 1,
+    "queue_painted_metal_4096_streamed": 1,
+    "export_painted_metal_2048_streamed": 1,
+    "queue_example_128_logs": 3
+  },
+  "vm": {
+    "hostname": "nei3k2ikg0",
+    "cpu_count": 4,
+    "cpu_model": "AMD Ryzen 7 3800X 8-Core Processor",
+    "kernel": "7.0.0-38-generic",
+    "machine": "x86_64",
+    "memory_total_kb": 16371860,
+    "hardware_gpu": false,
+    "vulkan_adapter": "none used (all timings are CPU timings on this VM)"
+  },
+  "cases": [
+    {
+      "id": "batch_painted_metal_4096_streamed",
+      "category": "batch",
+      "description": "Batch farm job: painted_metal.glaze at 4096 px, seven generic PNG8 maps, one job, per-job log and per-job MemoryReport in batch-report.json",
+      "command": "glaze batch run jobs.json --logs <dir>",
+      "runs": 1,
+      "wall_ms_runs": [
+        178801.778
+      ],
+      "median_wall_ms": 178801.778,
+      "peak_rss_kb": 2894120,
+      "peak_rss_mb": 2826.3,
+      "peak_rss_kb_runs": [
+        2894120
+      ],
+      "timing": "CPU wall time on the benchmark VM; no hardware GPU used",
+      "job_status": "ok",
+      "job_wall_ms": 178792,
+      "job_export_ms": 0,
+      "maps_sha256": {
+        "basecolor.png": "51ec47478bf104b5bbd8c11b8f1a70954c101d46bbad938470ef53a27bdcd864",
+        "height.png": "dd08a1f7e3abe5cdc32a7651eabe98225f2d6f3cbd4282b2fcfbf627f151e0bc",
+        "normal.png": "5e33b7f1ea42de4bd6afa1f1997a68a24ec20f9a43bc6c27f31a334104eefb53",
+        "roughness.png": "d08c281fa6e4bc60b439fe8624650415fc98ba430018975a68f2b64d52695d19",
+        "metallic.png": "4d5a91dcc49c64b1529d574e1642a273a223a70be852c762cbc0b6243bbffa1d",
+        "ao.png": "a549257907fdf0fcd200741d22c17253870ee6963ffd35a503ebfcc1be3cb051",
+        "orm.png": "24282ceeae9a628c687833aa86d339d861c7437cb75d169bf943cabb39bcf114"
+      },
+      "maps_equal_v280_golden": true,
+      "memory_mode": "streaming+tiled",
+      "final_maps_streamed": true,
+      "intermediates_released": 51,
+      "outputs_retained": 0,
+      "outputs_total": 51,
+      "cli_reported_peak_rss_kb": 2894120,
+      "spill_bytes_written": 3221225472,
+      "peak_spill_bytes": 3221225472,
+      "spill_bytes_written_mb": 3072.0,
+      "peak_spill_mb": 3072.0,
+      "log_written": true,
+      "output_bytes": 44333977
+    },
+    {
+      "id": "queue_painted_metal_4096_streamed",
+      "category": "queue",
+      "description": "Queue CLI job: painted_metal.glaze at 4096 px, basecolor generic PNG8, streamed coordinator path with --queue-log-dir, per-job log and MemoryReport in the queue report",
+      "command": "glaze queue run queue.json --queue-log-dir <dir> --json",
+      "runs": 1,
+      "wall_ms_runs": [
+        207578.295
+      ],
+      "median_wall_ms": 207578.295,
+      "peak_rss_kb": 2893588,
+      "peak_rss_mb": 2825.8,
+      "peak_rss_kb_runs": [
+        2893588
+      ],
+      "timing": "CPU wall time on the benchmark VM; no hardware GPU used",
+      "ok": 1,
+      "job_status": "ok",
+      "job_wall_ms": 207572,
+      "job_export_ms": 0,
+      "basecolor_sha256": "51ec47478bf104b5bbd8c11b8f1a70954c101d46bbad938470ef53a27bdcd864",
+      "basecolor_equal_v280_golden": true,
+      "memory_mode": "streaming+tiled",
+      "final_maps_streamed": true,
+      "cli_reported_peak_rss_kb": 2893588,
+      "spill_bytes_written": 3221225472,
+      "peak_spill_bytes": 3221225472,
+      "spill_bytes_written_mb": 3072.0,
+      "peak_spill_mb": 3072.0,
+      "log_written": true,
+      "output_bytes": 9961383
+    },
+    {
+      "id": "export_painted_metal_2048_streamed",
+      "category": "export",
+      "description": "glaze export: painted_metal.glaze at 2048 px, basecolor generic PNG8, custom --spill-dir, streamed evaluation and row-streamed export",
+      "command": "glaze export painted_metal.glaze --target generic --format png8 --size 2048 --maps basecolor --out <dir> --spill-dir <dir> --json",
+      "runs": 1,
+      "wall_ms_runs": [
+        28605.923
+      ],
+      "median_wall_ms": 28605.923,
+      "peak_rss_kb": 829408,
+      "peak_rss_mb": 810.0,
+      "peak_rss_kb_runs": [
+        829408
+      ],
+      "timing": "CPU wall time on the benchmark VM; no hardware GPU used",
+      "eval_seconds": 28.227324044,
+      "export_seconds": 0.264385167,
+      "basecolor_sha256": "652f920f4ac79d5f778a10b55d78b3505d20efc4442302e4d1cd009198ff50c6",
+      "memory_mode": "streaming+tiled",
+      "final_maps_streamed": true,
+      "spill_bytes_written": 805306368,
+      "peak_spill_bytes": 805306368,
+      "spill_bytes_written_mb": 768.0,
+      "peak_spill_mb": 768.0,
+      "spill_dir_created": true,
+      "spill_leftovers_after_export": []
+    },
+    {
+      "id": "queue_example_128_logs",
+      "category": "queue_logs",
+      "description": "glaze queue run on examples/queue/jobs.json at 128 px with --queue-log-dir and a separate state file; four jobs, four real job log files",
+      "command": "glaze queue run examples/queue/jobs.json --state <state.json> --queue-log-dir <dir> --json",
+      "runs": 3,
+      "wall_ms_runs": [
+        103.872,
+        116.29,
+        78.476
+      ],
+      "median_wall_ms": 103.872,
+      "peak_rss_kb": 23656,
+      "peak_rss_mb": 23.1,
+      "peak_rss_kb_runs": [
+        23636,
+        23428,
+        23656
+      ],
+      "timing": "CPU wall time on the benchmark VM; no hardware GPU used",
+      "job_count": 4,
+      "log_files_written_per_run": [
+        4,
+        4,
+        4
+      ],
+      "queue_reported_total_wall_ms_runs": [
+        92,
+        111,
+        73
+      ],
+      "log_file_count_each_run": 4
+    }
+  ]
+}

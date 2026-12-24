@@ -786,6 +786,7 @@ Run a resumable render queue file headlessly. Each job names a document, out fol
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `auth_token` | string | no | Optional auth token required from workers (constant-time check). |
+| `log_dir` | string | no | Optional folder for one log file per job (default: batch-logs next to the queue file). |
 | `path` | string (.glaze) | yes | Queue file (.json). |
 | `resume` | boolean | no | Reuse ok jobs from the recorded state file when their outputs are intact. Default: false. |
 | `retry_attempts` | integer | no | Optional worker reconnect attempts with exponential backoff (default 5). |
@@ -823,6 +824,7 @@ Drain a render queue: finish every remaining job (reusing intact ok jobs), write
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `auth_token` | string | no | Optional auth token required from local workers. |
+| `log_dir` | string | no | Optional folder for one log file per job (default: batch-logs next to the queue file). |
 | `path` | string (.glaze) | yes | Queue file (.json). |
 | `secret` | string | no | Optional shared secret required by local workers. |
 | `stale_timeout_ms` | integer | no | Optional stale-worker timeout in milliseconds (default: GLAZE_QUEUE_STALE_WORKER_TIMEOUT_MS or 5000). |

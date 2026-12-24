@@ -15,7 +15,8 @@ use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
 use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 
 const MAP_KEYS: [&str; 7] = [
     "basecolor",
@@ -57,15 +58,107 @@ fn map_ref<'a>(maps: &'a MaterialMaps, key: &str) -> Option<&'a Image> {
     }
 }
 
+static SPILL_OVERRIDE: OnceLock<Mutex<Option<PathBuf>>> = OnceLock::new();
+static LAST_SPILL_WRITTEN: AtomicU64 = AtomicU64::new(0);
+static LAST_SPILL_PEAK: AtomicU64 = AtomicU64::new(0);
+
+/// Set an explicit spill root folder (CLI `--spill-dir` or the editor Settings
+/// field). `None` falls back to `GLAZE_SPILL_DIR`, then the system temp folder.
+pub fn set_spill_dir_override(dir: Option<PathBuf>) {
+    let slot = SPILL_OVERRIDE.get_or_init(|| Mutex::new(None));
+    if let Ok(mut guard) = slot.lock() {
+        *guard = dir.filter(|p| !p.as_os_str().is_empty());
+    }
+}
+
+/// Configured spill root: the explicit override, then `GLAZE_SPILL_DIR`, then
+/// the system temp folder.
+pub fn spill_root() -> PathBuf {
+    if let Some(slot) = SPILL_OVERRIDE.get() {
+        if let Ok(guard) = slot.lock() {
+            if let Some(dir) = guard.as_ref() {
+                return dir.clone();
+            }
+        }
+    }
+    if let Ok(value) = std::env::var("GLAZE_SPILL_DIR") {
+        let value = value.trim();
+        if !value.is_empty() {
+            return PathBuf::from(value);
+        }
+    }
+    std::env::temp_dir()
+}
+
+/// Check that a spill folder is usable. A path that exists and is a file is
+/// refused before any evaluation starts.
+pub fn check_spill_dir(dir: &std::path::Path) -> Result<()> {
+    if dir.exists() && !dir.is_dir() {
+        return Err(GlazeError::usage(format!(
+            "spill path '{}' is a file; choose a folder or clear the setting to use the system temp folder",
+            dir.display()
+        )));
+    }
+    if !dir.exists() {
+        std::fs::create_dir_all(dir).map_err(|e| {
+            GlazeError::io(format!(
+                "cannot create streaming spill folder '{}': {e}",
+                dir.display()
+            ))
+        })?;
+    }
+    Ok(())
+}
+
+/// Spill bytes written and peak spill size from the most recent streamed
+/// evaluation in this process (0, 0 when nothing has spilled yet).
+pub fn last_spill_stats() -> (u64, u64) {
+    (
+        LAST_SPILL_WRITTEN.load(Ordering::Relaxed),
+        LAST_SPILL_PEAK.load(Ordering::Relaxed),
+    )
+}
+
+#[derive(Debug, Default)]
+struct SpillMetrics {
+    written: AtomicU64,
+    current: AtomicU64,
+    peak: AtomicU64,
+}
+
+impl SpillMetrics {
+    fn add(&self, bytes: u64) {
+        let written = self.written.fetch_add(bytes, Ordering::Relaxed) + bytes;
+        let current = self.current.fetch_add(bytes, Ordering::Relaxed) + bytes;
+        let prev = self.peak.load(Ordering::Relaxed);
+        if current > prev {
+            let _ = self.peak.fetch_max(current, Ordering::Relaxed);
+        }
+        LAST_SPILL_WRITTEN.store(written, Ordering::Relaxed);
+        LAST_SPILL_PEAK.store(self.peak.load(Ordering::Relaxed), Ordering::Relaxed);
+    }
+
+    fn totals(&self) -> (u64, u64) {
+        (
+            self.written.load(Ordering::Relaxed),
+            self.peak.load(Ordering::Relaxed),
+        )
+    }
+}
+
 /// Temporary directory removed when the last streamed plan using it is dropped.
 #[derive(Debug)]
 pub struct SpillDir {
     path: PathBuf,
+    metrics: Arc<SpillMetrics>,
 }
 
 impl Drop for SpillDir {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.path);
+        // Every spill file lives until this folder is removed, so the bytes
+        // written equal the peak live size. Publish both totals for the editor.
+        let _ = self.metrics.totals();
     }
 }
 
@@ -74,27 +167,47 @@ impl Drop for SpillDir {
 pub struct SpillSession {
     dir: Arc<SpillDir>,
     counter: usize,
+    metrics: Arc<SpillMetrics>,
 }
 
 impl SpillSession {
-    /// Create a new unique spill directory under the system temp folder.
+    /// Create a new unique spill directory under the configured spill root.
     pub fn new() -> Result<Self> {
+        let root = spill_root();
+        check_spill_dir(&root)?;
         let stamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0);
-        let path =
-            std::env::temp_dir().join(format!("glaze-stream-{}-{stamp}", std::process::id()));
+        let path = root.join(format!(
+            "glaze-stream-{}-{stamp}",
+            std::process::id()
+        ));
         std::fs::create_dir_all(&path).map_err(|e| {
             GlazeError::io(format!(
                 "cannot create streaming spill folder '{}': {e}",
                 path.display()
             ))
         })?;
+        let metrics = Arc::new(SpillMetrics::default());
         Ok(Self {
-            dir: Arc::new(SpillDir { path }),
+            dir: Arc::new(SpillDir {
+                path,
+                metrics: Arc::clone(&metrics),
+            }),
             counter: 0,
+            metrics,
         })
+    }
+
+    /// Directory created for this session (used by tests and diagnostics).
+    pub fn path_for_test(&self) -> PathBuf {
+        self.dir.path.clone()
+    }
+
+    /// Bytes written to spill files and peak spill size for this session.
+    pub fn spill_totals(&self) -> (u64, u64) {
+        self.metrics.totals()
     }
 
     /// Write every map of one material to row files and release the in-memory
@@ -155,6 +268,10 @@ impl SpillSession {
             }
             w.flush()
                 .map_err(|e| GlazeError::io(format!("spill flush failed: {e}")))?;
+            drop(w);
+            self.metrics.add(
+                std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0),
+            );
             paths[kind] = path;
         }
         drop(maps);
@@ -398,6 +515,66 @@ fn blend_channel(a: f32, b: f32, mode: &str, eff: f32) -> f32 {
 }
 
 impl StreamedMaps {
+    /// Materialise the final maps in memory. Only used for target or format
+    /// combinations that have no row-streamed writer (v2.9.0).
+    pub fn materialize(&self) -> Result<MaterialMaps> {
+        let (w, h) = (self.width, self.height);
+        let mut base = Image::new_rgba(w, h, [0.0, 0.0, 0.0, 1.0]);
+        let mut height = Image::new_gray(w, h, 0.0);
+        let mut normal = Image::new_rgba(w, h, [0.0, 0.0, 1.0, 1.0]);
+        let mut roughness = Image::new_gray(w, h, 0.0);
+        let mut metallic = Image::new_gray(w, h, 0.0);
+        let mut ao = Image::new_gray(w, h, 0.0);
+        let mut orm = Image::new_rgba(w, h, [0.0, 0.0, 0.0, 1.0]);
+        for y in 0..h {
+            let row = self.map_row("basecolor", y)?;
+            base.rgba_data_mut()[y * w..(y + 1) * w].copy_from_slice(&row.pixels);
+            let row = self.map_row("height", y)?;
+            for x in 0..w {
+                height.gray_data_mut()[y * w + x] = row.pixels[x][0];
+            }
+            let row = self.map_row("normal", y)?;
+            normal.rgba_data_mut()[y * w..(y + 1) * w].copy_from_slice(&row.pixels);
+            let row = self.map_row("roughness", y)?;
+            for x in 0..w {
+                roughness.gray_data_mut()[y * w + x] = row.pixels[x][0];
+            }
+            let row = self.map_row("metallic", y)?;
+            for x in 0..w {
+                metallic.gray_data_mut()[y * w + x] = row.pixels[x][0];
+            }
+            let row = self.map_row("ao", y)?;
+            for x in 0..w {
+                ao.gray_data_mut()[y * w + x] = row.pixels[x][0];
+            }
+            let row = self.map_row("orm", y)?;
+            orm.rgba_data_mut()[y * w..(y + 1) * w].copy_from_slice(&row.pixels);
+        }
+        let packed = match &self.channel_pack {
+            Some(pack) if pack.enabled => {
+                let w = self.width;
+                let h = self.height;
+                let mut img = Image::new_rgba(w, h, [0.0, 0.0, 0.0, 1.0]);
+                for y in 0..h {
+                    let row = self.packed_row(y, pack.bit_depth)?;
+                    img.rgba_data_mut()[y * w..(y + 1) * w].copy_from_slice(&row.pixels);
+                }
+                Some(img)
+            }
+            _ => None,
+        };
+        Ok(MaterialMaps {
+            base_color: base,
+            height,
+            normal,
+            roughness,
+            metallic,
+            ao,
+            orm,
+            packed,
+        })
+    }
+
     /// Output width in pixels.
     pub fn resolution(&self) -> usize {
         self.width

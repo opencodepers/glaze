@@ -333,3 +333,17 @@ path and reports it:
   bytes to KiB; Windows reports `K32GetProcessMemoryInfo(GetCurrentProcess()).PeakWorkingSetSize`
   converted from bytes to KiB. It is `null` only on platforms where the OS gives no
   value. It is a process-wide high-water mark, not a per-evaluation counter.
+
+## v2.9.0: streamed batch, queue and export, spill control and memory reporting
+
+- CPU work at 2048 px and above now uses the row-streamed plan in batch jobs, queue jobs (sequential and
+  distributed coordinator, including the editor Queue panel), `glaze export` and MCP `glaze_export_interchange`.
+  Generic PNG 8/16-bit maps and Unity/Unreal/glTF presets are written straight from streamed rows; other
+  targets/formats materialise after streamed evaluation.
+- The spill root is configurable (`--spill-dir`, `GLAZE_SPILL_DIR`, editor Settings field; default system temp).
+  `check_spill_dir` refuses a path that is a file. Each run creates `glaze-stream-<pid>-<stamp>` and removes only
+  that subfolder on drop and every error path.
+- `MemoryReport.spill_bytes_written` and `MemoryReport.peak_spill_bytes` report spill totals; `last_spill_stats`
+  feeds the editor Settings card. `glaze eval --json` at 2048 px and above on CPU uses the streamed evaluator and
+  includes both fields. Batch and queue reports embed the per-job `MemoryReport` and `peak_rss_kb`, and every
+  queue/batch job log repeats the measured values.

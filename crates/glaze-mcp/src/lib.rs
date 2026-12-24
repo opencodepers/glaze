@@ -868,6 +868,7 @@ pub fn tool_definitions() -> Vec<Json> {
             "path": {"type": "string", "description": "Queue file (.json)."},
             "resume": {"type": "boolean", "default": false, "description": "Reuse ok jobs from the recorded state file when their outputs are intact."},
             "state_path": {"type": "string", "description": "Optional state file path (default: <queue stem>.state.json next to the queue file)."},
+            "log_dir": {"type": "string", "description": "Optional folder for one log file per job (default: batch-logs next to the queue file)."},
             "workers": {"type": "integer", "minimum": 1, "maximum": 16, "description": "Optional number of local workers for a distributed run over loopback sockets; omitted runs sequentially."},
             "secret": {"type": "string", "description": "Optional shared secret required by workers when workers is set."},
             "auth_token": {"type": "string", "description": "Optional auth token required from workers (constant-time check)."},
@@ -901,6 +902,7 @@ pub fn tool_definitions() -> Vec<Json> {
         schema(json!({
             "path": {"type": "string", "description": "Queue file (.json)."},
             "state_path": {"type": "string", "description": "Optional state file path."},
+            "log_dir": {"type": "string", "description": "Optional folder for one log file per job (default: batch-logs next to the queue file)."},
             "workers": {"type": "integer", "minimum": 1, "maximum": 16, "description": "Optional number of local workers; omitted runs sequentially."},
             "stale_timeout_ms": {"type": "integer", "minimum": 100, "maximum": 600000, "description": "Optional stale-worker timeout in milliseconds (default: GLAZE_QUEUE_STALE_WORKER_TIMEOUT_MS or 5000)."},
             "secret": {"type": "string", "description": "Optional shared secret required by local workers."},
@@ -2043,6 +2045,8 @@ pub fn call_tool(name: &str, args: &Json) -> Result<Json> {
             let path = PathBuf::from(arg_str(args, "path")?);
             let resume = opt_bool(args, "resume", false)?;
             let state = opt_str(args, "state_path").map(PathBuf::from);
+            let log_dir = opt_str(args, "log_dir").map(PathBuf::from);
+            glaze_core::queue::set_queue_log_dir_override(log_dir.clone());
             let security = glaze_core::queue_dist::QueueSecurity {
                 secret: opt_str(args, "secret").map(str::to_string),
                 auth_token: opt_str(args, "auth_token").map(str::to_string),
@@ -2072,9 +2076,16 @@ pub fn call_tool(name: &str, args: &Json) -> Result<Json> {
                     n as usize,
                     &security,
                 ),
-                None => {
-                    glaze_core::queue::run_queue_file(&path, state.as_deref(), resume, None, None)
-                }
+                None => glaze_core::queue::run_queue_file_with_options(
+                    &path,
+                    state.as_deref(),
+                    resume,
+                    None,
+                    None,
+                    &glaze_core::queue::QueueRunOptions {
+                        log_dir: log_dir.clone(),
+                    },
+                ),
             };
             if let Some(prev) = prev_stale {
                 match prev {
@@ -2118,6 +2129,9 @@ pub fn call_tool(name: &str, args: &Json) -> Result<Json> {
         "glaze_queue_drain" => {
             let path = PathBuf::from(arg_str(args, "path")?);
             let state = opt_str(args, "state_path").map(PathBuf::from);
+            glaze_core::queue::set_queue_log_dir_override(
+                opt_str(args, "log_dir").map(PathBuf::from),
+            );
             let prev_stale = if let Some(ms) = opt_u64(args, "stale_timeout_ms")? {
                 let prev = std::env::var("GLAZE_QUEUE_STALE_WORKER_TIMEOUT_MS").ok();
                 std::env::set_var("GLAZE_QUEUE_STALE_WORKER_TIMEOUT_MS", ms.to_string());
@@ -3549,7 +3563,9 @@ pub fn call_tool(name: &str, args: &Json) -> Result<Json> {
                     ))
                 }
             };
-            let (project, maps_eval, res) = evaluate_at(&path, opt_size(args, "size")?)?;
+            let project = load_validated(&path)?;
+            let requested_size = opt_size(args, "size")?;
+            let requested_res = requested_size.unwrap_or(project.resolution as usize);
             let mut maps = maps;
             if project
                 .channel_pack
@@ -3570,13 +3586,44 @@ pub fn call_tool(name: &str, args: &Json) -> Result<Json> {
                 material,
                 glb,
             };
-            let report = interchange::export_target(
-                &maps_eval,
-                &project.name,
-                project.seed,
-                &out_dir,
-                &req,
-            )?;
+            let (res, report) = if glaze_core::eval::streaming_for_resolution(requested_res) {
+                let streamed = glaze_core::eval::evaluate_streamed_maps_with_threads(
+                    &project,
+                    requested_size,
+                    glaze_core::eval::default_eval_threads(),
+                )?;
+                let res = streamed.resolution;
+                let report = match interchange::export_target_streamed(
+                    &streamed.maps,
+                    &project.name,
+                    project.seed,
+                    &out_dir,
+                    &req,
+                )? {
+                    Some(report) => report,
+                    None => {
+                        let material = streamed.maps.materialize()?;
+                        interchange::export_target(
+                            &material,
+                            &project.name,
+                            project.seed,
+                            &out_dir,
+                            &req,
+                        )?
+                    }
+                };
+                (res, report)
+            } else {
+                let (_, maps_eval, res) = evaluate_at(&path, requested_size)?;
+                let report = interchange::export_target(
+                    &maps_eval,
+                    &project.name,
+                    project.seed,
+                    &out_dir,
+                    &req,
+                )?;
+                (res, report)
+            };
             Ok(json!({
                 "path": path.display().to_string(),
                 "out_dir": out_dir.display().to_string(),
@@ -3969,6 +4016,62 @@ mod tests {
         assert!(u.contains("-32601"));
         let t = handle_line("{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{\"name\":\"glaze_missing\",\"arguments\":{}}}").unwrap();
         assert!(t.contains("-32602"));
+    }
+
+    #[test]
+    fn queue_run_and_drain_write_real_log_files_with_log_dir() {
+        let dir = std::env::temp_dir().join(format!(
+            "glaze-mcp-v290-queue-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let project = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/materials/marble.glaze");
+        let queue = dir.join("jobs.json");
+        let logs = dir.join("logs-one");
+        let queue_json = serde_json::json!({
+            "format": "glaze-queue",
+            "version": 1,
+            "jobs": [{
+                "id": "mcp_job",
+                "document": project.display().to_string(),
+                "out": "out/mcp_job",
+                "target": "generic",
+                "format": "png8",
+                "size": 64,
+                "maps": ["basecolor"]
+            }]
+        });
+        std::fs::write(&queue, serde_json::to_string_pretty(&queue_json).unwrap()).unwrap();
+        let run = call_tool(
+            "glaze_queue_run",
+            &json!({"path": queue.display().to_string(), "log_dir": logs.display().to_string()}),
+        )
+        .unwrap();
+        assert_eq!(run["ok"], 1, "{run}");
+        let log = run["jobs"][0]["log"].as_str().expect("job log path");
+        assert!(std::path::Path::new(log).is_file(), "missing {log}");
+        assert!(std::path::Path::new(log).starts_with(&logs));
+        assert!(run["jobs"][0]["memory"].is_object(), "per-job MemoryReport missing: {run}");
+        let text = std::fs::read_to_string(log).unwrap();
+        assert!(text.contains("status: ok"), "{text}");
+        // Drain with a second log folder writes fresh logs there too.
+        let logs2 = dir.join("logs-two");
+        let drained = call_tool(
+            "glaze_queue_drain",
+            &json!({"path": queue.display().to_string(), "log_dir": logs2.display().to_string()}),
+        )
+        .unwrap();
+        assert_eq!(drained["ok"], 1, "{drained}");
+        let log2 = drained["jobs"][0]["log"].as_str().expect("drained job log path");
+        assert!(std::path::Path::new(log2).is_file(), "missing {log2}");
+        assert!(std::path::Path::new(log2).starts_with(&logs2));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

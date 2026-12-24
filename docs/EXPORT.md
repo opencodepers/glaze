@@ -434,3 +434,11 @@ quantised to the pack's saved `bit_depth` (8 or 16) before export. The
 `glaze channel-pack` command and MCP `glaze_render_channel_pack` write the packed
 map directly as an RGBA PNG at the saved bit depth (8 or 16) with optional
 per-channel overrides.
+
+## v2.9.0: streamed export
+
+- `glaze export` and MCP `glaze_export_interchange` at 2048 px and above on CPU use streamed evaluation.
+  Generic PNG 8/16-bit targets are written row by row by `export_target_streamed` with the same bytes and
+  `manifest.json` as `export_target`; Unity, Unreal and glTF presets use `export_preset_streamed`.
+- `--spill-dir DIR` (or `GLAZE_SPILL_DIR`) selects the spill folder. `--json` memory reports include
+  `spill_bytes_written` and `peak_spill_bytes`; the per-run spill subfolder is removed after export.
