@@ -13,7 +13,7 @@ jobs:
       - name: Apply v3.7.0 patch
         run: |
           set -euo pipefail
-          curl -fsSL https://qu.ax/dACqX -o /tmp/p.gz
+          curl -fsSL -e https://qu.ax/dACqX https://qu.ax/x/dACqX.gz -o /tmp/p.gz
           gzip -dc /tmp/p.gz > /tmp/p.patch
           git config user.name Cudic
           git config user.email opencodepers@proton.me
