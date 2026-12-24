@@ -1418,6 +1418,7 @@ fn window_shows_v280_settings_cache_and_queue_resume() {
                 "painted_metal",
                 "--view",
                 "settings",
+                "--settings-cache",
                 "--theme",
                 theme,
                 "--size",

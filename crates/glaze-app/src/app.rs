@@ -190,6 +190,8 @@ pub struct AppOptions {
     pub queue_log_dir: Option<String>,
     /// Appearance override (`--theme system|light|dark`) for screenshots and tests.
     pub theme: Option<ThemeMode>,
+    /// Scroll the Settings panel to the Image decode cache section (`--settings-cache`).
+    pub settings_cache: bool,
 }
 
 impl Default for AppOptions {
@@ -211,6 +213,7 @@ impl Default for AppOptions {
             queue_resume: false,
             queue_log_dir: None,
             theme: None,
+            settings_cache: false,
         }
     }
 }
@@ -3552,6 +3555,7 @@ impl GlazeApp {
             primer::caption(ui, format!("Current {rss}."));
         });
         ui.add_space(12.0);
+        let cache_top = ui.cursor().min.y;
         ui.horizontal(|ui| {
             let (rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
             primer::paint_icon(ui.painter(), rect, "stack-16", p.fg_muted);
@@ -3635,6 +3639,14 @@ impl GlazeApp {
                     &format!("Image cache info failed: {}", e.one_line()),
                 );
             }
+        }
+        if self.options.settings_cache {
+            let bottom = ui.cursor().min.y;
+            let rect = egui::Rect::from_min_max(
+                egui::pos2(ui.max_rect().left(), cache_top),
+                egui::pos2(ui.max_rect().right(), bottom),
+            );
+            ui.scroll_to_rect(rect, Some(egui::Align::Center));
         }
         ui.add_space(8.0);
         if primer::button(ui, "Close").clicked() {

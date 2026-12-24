@@ -236,7 +236,7 @@ set -euo pipefail
   cp examples/queue/jobs.state.json target/showcase-queue.state.json
   export GLAZE_IMAGE_CACHE_DIR="$PWD/target/showcase-image-cache"
   for theme in dark light; do
-    SHOT28 "settings-cache-${theme}" --preset painted_metal --view settings --theme "${theme}"
+    SHOT28 "settings-cache-${theme}" --preset painted_metal --view settings --settings-cache --theme "${theme}"
     cp target/showcase-queue.state.json examples/queue/jobs.state.json
     SHOT28 "queue-resume-${theme}" --preset brick_wall --view queue --queue-file examples/queue/jobs.json --queue-resume --queue-log-dir target/showcase-queue-logs --theme "${theme}"
     rm -f examples/queue/jobs.state.json

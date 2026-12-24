@@ -20,6 +20,7 @@ fn usage() -> String {
   --queue-file <FILE>     Queue file for the Queue panel (default: GLAZE_QUEUE_FILE or examples/queue/jobs.json)
   --queue-resume       Start the Queue panel with Resume enabled
   --queue-log-dir <DIR>   Use DIR as the Queue log folder
+  --settings-cache     Scroll the Settings panel to the Image decode cache section
   --screenshot <PNG>   Save a real window screenshot to PNG and exit
   --size <WxH>         Window size in pixels (default 1280x800)
   --frames <N>         Close automatically after N frames (automation/smoke tests)
@@ -99,6 +100,7 @@ fn parse_args(args: &[String]) -> Result<Option<AppOptions>, String> {
             "--queue-log-dir" => {
                 options.queue_log_dir = Some(next("--queue-log-dir")?);
             }
+            "--settings-cache" => options.settings_cache = true,
             "--screenshot" => options.screenshot = Some(PathBuf::from(next("--screenshot")?)),
             "--size" => {
                 let (w, h) = parse_size(&next("--size")?)?;

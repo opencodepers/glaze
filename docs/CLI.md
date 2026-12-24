@@ -894,6 +894,8 @@ is not supported.
 - `glaze eval --json` adds top-level `image_disk_cache` with measured `hits`, `misses`,
   `hit_ms` and `miss_ms` for the run's image nodes.
 - `glaze-app` gains `--queue-resume` and `--queue-log-dir <DIR>` to start the Queue panel
-  with the Resume toggle on and a custom log folder. `--help` lists both flags.
+  with the Resume toggle on and a custom log folder, and `--settings-cache` to scroll the
+  Settings panel to the Image decode cache section for screenshots and tests. `--help`
+  lists these flags.
 - `glaze mcp-docs` emits 83 tools (new `glaze_cache` with `action=info|clear`);
   `glaze nodes --markdown` still emits 122 nodes.
