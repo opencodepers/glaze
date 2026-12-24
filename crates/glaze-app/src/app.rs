@@ -196,6 +196,8 @@ pub struct AppOptions {
     pub spill_dir: Option<String>,
     /// Scroll the Settings panel to the spill folder section (`--settings-spill`).
     pub settings_spill: bool,
+    /// Scroll the Queue panel to the Summary section (`--queue-summary`).
+    pub queue_summary: bool,
 }
 
 impl Default for AppOptions {
@@ -220,6 +222,7 @@ impl Default for AppOptions {
             settings_cache: false,
             spill_dir: None,
             settings_spill: false,
+            queue_summary: false,
         }
     }
 }
@@ -3684,6 +3687,7 @@ impl GlazeApp {
                 primer::caption(ui, "last streamed evaluation in this window · MemoryReport spill_bytes_written and peak_spill_bytes");
             });
         });
+        let spill_bottom = ui.cursor().min.y;
         ui.add_space(12.0);
         let cache_top = ui.cursor().min.y;
         ui.horizontal(|ui| {
@@ -3779,10 +3783,9 @@ impl GlazeApp {
             ui.scroll_to_rect(rect, Some(egui::Align::Center));
         }
         if self.options.settings_spill {
-            let bottom = ui.cursor().min.y;
             let rect = egui::Rect::from_min_max(
                 egui::pos2(ui.max_rect().left(), spill_top),
-                egui::pos2(ui.max_rect().right(), bottom),
+                egui::pos2(ui.max_rect().right(), spill_bottom),
             );
             ui.scroll_to_rect(rect, Some(egui::Align::Center));
         }
@@ -12928,6 +12931,7 @@ impl GlazeApp {
         ui.add_space(8.0);
         primer::thin_rule(ui);
         ui.add_space(8.0);
+        let summary_top = ui.cursor().min.y;
         primer::subheading(ui, "Summary");
         ui.add_space(4.0);
         if let Some(summary) = self.queue.summary.clone() {
@@ -12951,7 +12955,7 @@ impl GlazeApp {
                 ui.add_space(4.0);
                 egui::ScrollArea::vertical()
                     .id_salt("queue-summary-scroll")
-                    .max_height(96.0)
+                    .max_height(190.0)
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
                         for job in &summary.jobs {
@@ -13004,6 +13008,14 @@ impl GlazeApp {
                         }
                     });
             });
+            if self.options.queue_summary {
+                let bottom = ui.cursor().min.y;
+                let rect = egui::Rect::from_min_max(
+                    egui::pos2(ui.max_rect().left(), summary_top),
+                    egui::pos2(ui.max_rect().right(), bottom),
+                );
+                ui.scroll_to_rect(rect, Some(egui::Align::Center));
+            }
         } else {
             primer::muted(ui, "No run yet. Press Start to run the queue headlessly.");
         }

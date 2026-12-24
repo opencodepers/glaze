@@ -265,10 +265,10 @@ set -euo pipefail
   for theme in dark light; do
     SHOT29 "settings-spill-${theme}" --preset painted_metal --view settings --settings-spill --spill-dir target/showcase-v290-spill --theme "${theme}"
     cp target/showcase-v290-custom.state.json examples/queue/jobs.state.json
-    SHOT29 "queue-logs-${theme}" --preset brick_wall --view queue --queue-file examples/queue/jobs.json --queue-resume --queue-log-dir target/showcase-v290-queue-logs --theme "${theme}"
+    SHOT29 "queue-logs-${theme}" --preset brick_wall --view queue --queue-file examples/queue/jobs.json --queue-resume --queue-summary --queue-log-dir target/showcase-v290-queue-logs --theme "${theme}"
     rm -f examples/queue/jobs.state.json
     ./target/release/glaze queue run examples/queue/jobs.json --json >/dev/null
-    SHOT29 "queue-logs-default-${theme}" --preset brick_wall --view queue --queue-file examples/queue/jobs.json --queue-resume --theme "${theme}"
+    SHOT29 "queue-logs-default-${theme}" --preset brick_wall --view queue --queue-file examples/queue/jobs.json --queue-resume --queue-summary --theme "${theme}"
     rm -f examples/queue/jobs.state.json
   done
   rm -rf examples/queue/out examples/queue/jobs.state.json examples/queue/batch-logs target/showcase-v290-custom.state.json target/showcase-v290-queue-logs target/showcase-v290-spill target/showcase-v290-settings.json
