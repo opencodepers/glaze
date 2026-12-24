@@ -99,12 +99,16 @@ fn cache_info_clear_and_eval_disk_cache_hit_miss_timings() {
     let dir = temp_dir("cache");
     let cache = dir.join("image-cache");
     let cache_s = cache.to_str().unwrap();
+    let incremental = dir.join("incremental-nodes");
+    let incremental_s = incremental.to_str().unwrap();
     let project = "examples/materials/v260_image_relative.glaze";
     // This test covers the image decode cache in isolation; keep the v3.0.0
-    // incremental node cache off so the second eval still decodes through it.
+    // incremental node cache off and pointed at a private folder so a
+    // namespace-wide clear cannot touch the cache other tests are using.
     let env = [
         ("GLAZE_IMAGE_CACHE_DIR", cache_s),
         ("GLAZE_INCREMENTAL_CACHE", "0"),
+        ("GLAZE_INCREMENTAL_CACHE_DIR", incremental_s),
     ];
 
     let (ok, stdout, stderr) = run_env(&["cache", "info", "--json"], &env);

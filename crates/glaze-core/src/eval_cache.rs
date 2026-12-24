@@ -880,6 +880,27 @@ pub fn prune_incremental_cache_for(
     Ok(report)
 }
 
+/// Remove a cache directory, retrying on Windows when another process is
+/// still closing or creating entries inside it (os error 145 / 5 / 32).
+fn remove_dir_all_retry(path: &std::path::Path) -> std::io::Result<()> {
+    let mut last = None;
+    for attempt in 0..20 {
+        match std::fs::remove_dir_all(path) {
+            Ok(()) => return Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e)
+                if attempt < 19
+                    && matches!(e.raw_os_error(), Some(145) | Some(5) | Some(32)) =>
+            {
+                last = Some(e);
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Err(last.unwrap())
+}
+
 /// Clear one project namespace. Returns an error when no namespace matches.
 pub fn clear_project_incremental_cache(project: &str) -> Result<CacheProjectCleared> {
     clear_project_incremental_cache_for(&IncrementalCacheConfig::from_env(), project)
@@ -901,7 +922,7 @@ pub fn clear_project_incremental_cache_for(
     let files_removed = entries.len();
     let bytes_removed: u64 = entries.iter().map(|(_, len, _)| *len).sum();
     if dir.exists() {
-        std::fs::remove_dir_all(&dir).map_err(|e| {
+        remove_dir_all_retry(&dir).map_err(|e| {
             GlazeError::io(format!(
                 "cannot remove cache namespace '{}': {e}",
                 dir.display()
@@ -953,7 +974,7 @@ pub fn clear_incremental_cache_for(config: &IncrementalCacheConfig) -> Result<In
                         .unwrap_or("project")
                         .to_string(),
                 );
-                std::fs::remove_dir_all(&path).map_err(|e| {
+                remove_dir_all_retry(&path).map_err(|e| {
                     GlazeError::io(format!(
                         "cannot remove cache namespace '{}': {e}",
                         path.display()

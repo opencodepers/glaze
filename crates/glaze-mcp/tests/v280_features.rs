@@ -49,6 +49,7 @@ fn mcp_cache_tool_info_and_clear() {
     let project = root.join("examples/materials/v260_image_relative.glaze");
     let mut server = Command::new(env!("CARGO_BIN_EXE_glaze-mcp"))
         .env("GLAZE_IMAGE_CACHE_DIR", &cache)
+        .env("GLAZE_INCREMENTAL_CACHE_DIR", dir.join("incremental"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
