@@ -10851,7 +10851,7 @@ impl GlazeApp {
                                 .rounding(egui::Rounding::same(primer::RADIUS_MEDIUM))
                                 .inner_margin(egui::Margin::same(8.0))
                                 .show(ui, |ui| {
-                                    ui.set_width(188.0);
+                                    ui.set_width(240.0);
                                     ui.vertical(|ui| {
                                         let tex = self
                                             .design
@@ -10863,14 +10863,10 @@ impl GlazeApp {
                                                 .add(
                                                     egui::ImageButton::new(egui::Image::new((
                                                         tex.id(),
-                                                        egui::vec2(164.0, 164.0),
+                                                        egui::vec2(208.0, 208.0),
                                                     )))
                                                     .frame(false),
                                                 )
-                                                .on_hover_text(format!(
-                                                    "Select Variant {} ({})",
-                                                    variant.number, variant.noise_family
-                                                ))
                                                 .clicked()
                                             {
                                                 action = Some(DesignAction::Select(i));
@@ -15622,9 +15618,9 @@ impl GlazeApp {
             egui::Window::new("Design")
                 .title_bar(false)
                 .frame(primer::dialog_frame(ctx))
-                .default_pos(egui::pos2(340.0, 64.0))
-                .default_size(egui::vec2(760.0, 640.0))
-                .min_width(660.0)
+                .default_pos(egui::pos2(280.0, 60.0))
+                .default_size(egui::vec2(880.0, 660.0))
+                .min_width(720.0)
                 .max_height(720.0)
                 .vscroll(true)
                 .resizable(false)
