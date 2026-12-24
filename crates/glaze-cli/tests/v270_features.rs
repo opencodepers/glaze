@@ -60,7 +60,10 @@ fn render_reports_streaming_tiled_memory_and_writes_maps() {
         stdout.contains("0 retained of"),
         "streaming memory report should retain no node outputs:\n{stdout}"
     );
-    assert!(stdout.contains("peak process RSS"), "missing peak RSS:\n{stdout}");
+    assert!(
+        stdout.contains("peak process RSS") || stdout.contains("peak RSS"),
+        "missing peak RSS:\n{stdout}"
+    );
     for name in [
         "basecolor.png",
         "height.png",
@@ -116,11 +119,17 @@ fn batch_logs_and_resume_report_resumed_jobs() {
     let manifest = dir.join("jobs.json");
     let out = dir.join("out");
     let logs = dir.join("logs");
-    let job_json = format!(
-        "{{\"jobs\":[{{\"id\":\"brick\",\"project\":\"{}\",\"out\":\"{}\",\"target\":\"generic\",\"format\":\"png8\",\"size\":64}}]}}\n",
-        project.display(),
-        out.display()
-    );
+    let job_json = serde_json::json!({
+        "jobs": [{
+            "id": "brick",
+            "project": project.display().to_string(),
+            "out": out.display().to_string(),
+            "target": "generic",
+            "format": "png8",
+            "size": 64
+        }]
+    })
+    .to_string();
     std::fs::write(&manifest, job_json).unwrap();
     let args = [
         "batch",

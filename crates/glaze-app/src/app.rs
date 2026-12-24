@@ -1184,6 +1184,15 @@ impl GlazeApp {
         app.recent = workspace::load_recent(&app.state_dir);
         app.recovery = workspace::recovery_info(&app.state_dir);
         app.setup_initial_state(&cc.egui_ctx);
+        // CLI flags must survive the view-specific state reload (Batch view reloads
+        // the manifest and would otherwise drop `--batch-resume`/`--batch-log-dir`).
+        if initial_batch_resume {
+            app.batch.resume = true;
+        }
+        if let Some(dir) = initial_batch_log_dir {
+            app.batch.log_dir = dir;
+            app.batch.write_logs = true;
+        }
         if app.recovery.is_some() && !app.options.automated() {
             app.show_history_panel = true;
             app.status =
