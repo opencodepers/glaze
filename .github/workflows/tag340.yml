@@ -15,5 +15,5 @@ jobs:
           set -euo pipefail
           git config user.name cudic
           git config user.email opencodepers@proton.me
-          git tag -a v3.4.0 -m "Glaze v3.4.0: Save as recipe, N-way blends and recipe packs"
+          git tag -a v3.4.0 51a43e019fdef2ace61ee9a346a554c81e6db7f1 -m "Glaze v3.4.0: Save as recipe, N-way blends and recipe packs"
           git push origin v3.4.0
