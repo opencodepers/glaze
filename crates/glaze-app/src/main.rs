@@ -155,7 +155,29 @@ fn parse_args(args: &[String]) -> Result<Option<AppOptions>, String> {
 }
 
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let raw_args: Vec<String> = std::env::args().skip(1).collect();
+    let bench_ui = raw_args.iter().any(|a| a == "--bench-ui-json");
+    let bench_ladder = raw_args.iter().any(|a| a == "--bench-ladder-json");
+    let args: Vec<String> = raw_args
+        .into_iter()
+        .filter(|a| a != "--bench-ui-json" && a != "--bench-ladder-json")
+        .collect();
+    if bench_ui || bench_ladder {
+        let options = match parse_args(&args) {
+            Ok(Some(options)) => options,
+            Ok(None) => return,
+            Err(message) => {
+                eprintln!("glaze-app: {message}");
+                std::process::exit(2);
+            }
+        };
+        let code = if bench_ladder {
+            glaze_app::run_headless_ladder_bench(options)
+        } else {
+            glaze_app::run_headless_ui_bench(options)
+        };
+        std::process::exit(code);
+    }
     let options = match parse_args(&args) {
         Ok(Some(options)) => options,
         Ok(None) => return,

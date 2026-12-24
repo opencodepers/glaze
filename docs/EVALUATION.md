@@ -374,3 +374,10 @@ path and reports it:
   feeds the editor Settings card. `glaze eval --json` at 2048 px and above on CPU uses the streamed evaluator and
   includes both fields. Batch and queue reports embed the per-job `MemoryReport` and `peak_rss_kb`, and every
   queue/batch job log repeats the measured values.
+
+## v3.1.0: live editor evaluation, ladder and namespaced cache
+
+- `glaze_core::eval::with_eval_control` installs a cancel token and an `EvalProgress` callback on the evaluating thread. Cancel checks run before waves and in the worker loop, and a cancel returns `evaluation cancelled`; progress reports waves done/total, phase and elapsed time.
+- `glaze-app` runs a 128 px Preview worker (no debounce) and a Refine worker at the picked project resolution (180 ms debounce) on background threads. Each stage has one pending slot; a newer edit cancels the running job and replaces the pending job, and job ids drop stale results. The Refine worker reuses the shared incremental cache for untouched branches.
+- The shared on-disk cache is namespaced per project under `namespaces/<project-slug>-<hash8>/` with `meta.json` and a per-namespace cap; see [CACHE.md](CACHE.md) for the key, cap, pruning and exclusions.
+- `MemoryReport` cache hits/misses/timings are reported by the live panel and export worker. The headless `--bench-ui-json` and `--bench-ladder-json` modes drive the real update loop and live workers for `benchmarks/v310.json`; measured numbers are in [BENCHMARKS.md](BENCHMARKS.md).

@@ -319,6 +319,34 @@ PY
   ls -l assets/screenshots
 )
 
+# --- Capture v3.1.0 Primer dark and light screenshots (cache inspector, live render progress, ladder preview) ---
+(
+  set -euo pipefail
+  mkdir -p assets/screenshots target/showcase-v310-cache
+  SHOT31() {
+    name="$1"; shift
+    xvfb-run -a -s "-screen 0 1440x900x24" \
+      bash scripts/capture-shot.sh "assets/screenshots/${name}.png" \
+      ./target/release/glaze-app "$@" \
+        --size 1440x900 --screenshot "assets/screenshots/${name}.png"
+    test -s "assets/screenshots/${name}.png"
+  }
+  rm -rf target/showcase-v310-cache target/showcase-v310-settings.json
+  export GLAZE_INCREMENTAL_CACHE_DIR="$PWD/target/showcase-v310-cache"
+  export GLAZE_INCREMENTAL_CACHE_MAX_MB=512
+  export GLAZE_SETTINGS_PATH="$PWD/target/showcase-v310-settings.json"
+  ./target/release/glaze eval examples/materials/painted_metal.glaze --size 2048 --device cpu --threads 2 --json >/dev/null
+  ./target/release/glaze eval examples/materials/engine_trim.glaze --size 256 --device cpu --threads 2 --json >/dev/null
+  GLAZE_BENCH_WARM=1 ./target/release/glaze-app --preset painted_metal --bench-ladder-json >/dev/null
+  for theme in dark light; do
+    SHOT31 "cache-inspector-${theme}" --preset painted_metal --view cache --theme "${theme}"
+    SHOT31 "editor-render-progress-${theme}" --preset painted_metal --view render --threads 2 --theme "${theme}"
+    SHOT31 "editor-ladder-${theme}" --preset painted_metal --view ladder --threads 2 --theme "${theme}"
+  done
+  rm -rf target/showcase-v310-cache target/showcase-v310-settings.json
+  ls -l assets/screenshots
+)
+
 # --- Render the animation example to PNG, MP4 and looping GIF ---
 (
   set -euo pipefail

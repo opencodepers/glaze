@@ -596,3 +596,13 @@ basecolor generic PNG8, custom spill folder) and real queue log writing on the f
 128 px (3 runs). All numbers are CPU wall-clock timings in fresh helper processes with peak RSS from Linux
 `ru_maxrss`; no hardware-GPU timing and no comparison to other tools is claimed. See [BENCHMARKS.md](BENCHMARKS.md)
 for the measured table.
+
+## v3.1.0 live editor evaluation and namespaced cache (CPU timings on VM `nei3k2ikg0`)
+
+Measured by `scripts/bench_v310.py` on VM `nei3k2ikg0` (AMD Ryzen 7 3800X 8-Core, 4 logical CPUs, 15,988 MiB RAM, no hardware GPU), CPU timings only; full JSON in [`benchmarks/v310.json`](../benchmarks/v310.json) and [BENCHMARKS.md](BENCHMARKS.md).
+
+- The editor UI update loop averaged 1.753 ms (p95 3.307 ms) across 5,641 updates while the background refine worker ran a cold 4096 px painted_metal render (101,647.1 ms), so the UI thread is not blocked by evaluation.
+- After the `base_metal` value -0.2 edit, the 128 px preview completed in 60.1 ms on the warm cache; the 2048 px refine took 3,673.1 ms with 38 cache hits and 3 misses against 16,854.4 ms cold (4.589x).
+- A second render of the same project was served entirely from the project namespace (51 hits, 0 misses, 100% hit rate), 3,141.0 ms wall against 22,125.7 ms first run.
+- Each project keeps its own namespace and cap: engine_trim wrote a separate namespace and painted_metal stayed at 41 files and 131,073,077 bytes.
+- Cached parallel 2048 px export matched the fresh serial render by SHA-256 on all eight outputs (seven maps plus `packed.png`), 4,197.9 ms cached vs 22,403.9 ms fresh serial. No hardware GPU timing or other-tool comparison is claimed.

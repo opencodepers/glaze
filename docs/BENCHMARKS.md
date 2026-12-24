@@ -366,3 +366,20 @@ or claimed.
 | `engine_trim 4096 px` | 155,819.3 | 28,209.0 | 157,800.5 | 5.594x | 38 | 3 | 17,615.3 | 4,309.2 | 3,977.7 | 4,746.0 | 37,102.6 | 8/8 true |
 
 All four parallel cases used 4 threads (`threads_used` = 4) and wrote the same spill volume as serial (768.0 MB at 2048 px, 3072.0 MB at 4096 px); streamed spill folders were cleaned after each run. Every one of the eight outputs (seven maps plus `packed.png`) matched the serial render by SHA-256 in all four parallel cases and matched the fresh serial edited render by SHA-256 in all four incremental cases. Incremental reruns loaded 38 cached node outputs and evaluated 3 (`cache_hits` = 38, `cache_misses` = 3); cache load time was 1,827.8 ms / 19,157.6 ms / 1,860.1 ms / 17,615.3 ms and cache store time was 3,746.0 ms / 3,960.2 ms / 2,430.8 ms / 4,309.2 ms for painted_metal 2048 / 4096 and engine_trim 2048 / 4096. Parallel speedup is limited by the sequential depth of each material graph and by the 4 logical CPUs of the VM; it is a CPU-only measurement. No hardware GPU timing and no comparison to other tools is claimed. JSON: `benchmarks/v300.json`.
+
+## v3.1.0 benchmarks (CPU timings, VM `nei3k2ikg0`)
+
+`scripts/bench_v310.py` wrote [`benchmarks/v310.json`](../benchmarks/v310.json) on VM `nei3k2ikg0` (AMD Ryzen 7 3800X 8-Core, 4 logical CPUs, kernel 7.0.0-38-generic, 15,988 MiB RAM, no hardware GPU), release build, CPU timings only. No hardware GPU timing, no comparison to other tools.
+
+| Measurement | Result |
+| --- | --- |
+| Editor UI frame time during a cold 4096 px painted_metal refine (`GlazeApp::update_ui`, headless egui loop at 1440x900, 60 Hz pacing) | 5,641 updates, average 1.753 ms, p50 1.447 ms, p95 3.307 ms, max 93.147 ms; refine 101,647.1 ms with 41 misses |
+| Time to first 128 px preview after `base_metal` value -0.2 edit | 60.1 ms warm, 150.6 ms cold |
+| 2048 px refine after the edit | 3,673.1 ms warm (38 cache hits, 3 misses) vs 16,854.4 ms cold (4.589x) |
+| Second painted_metal 2048 px render in the same project | 51 hits, 0 misses, hit rate 100%; wall 3,141.0 ms vs 22,125.7 ms first run |
+| Second project namespace isolation | engine_trim wrote `engine_trim-d55ad553`; painted_metal stayed at 41 files / 131,073,077 bytes; no eviction |
+| Cached parallel export 2048 px (painted_metal, channel_pack enabled) | 4,197.9 ms wall, 41 hits, 0 misses; all 8 SHA-256 outputs equal to fresh serial |
+| Cold parallel export 2048 px | 18,101.7 ms wall, 41 misses; all 8 SHA-256 outputs equal to fresh serial |
+| Fresh serial export 2048 px (`--threads 1`, cache off) | 22,403.9 ms wall, eval 21,017.5 ms, peak RSS 1194.0 MB |
+
+The editor UI frame timing drives the real `GlazeApp::update_ui` code in a headless egui loop (the VM has no display server) while the real background refine worker runs; the ladder rows drive the real live workers on a warmed standard-mode cache. All eight outputs means the seven maps plus `packed.png`.

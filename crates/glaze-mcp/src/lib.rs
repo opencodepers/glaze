@@ -40,7 +40,7 @@ pub const PROTOCOL_VERSION: &str = "2024-11-05";
 /// Server name reported in `initialize`.
 pub const SERVER_NAME: &str = "glaze";
 /// Number of tools exposed through `tools/list`.
-pub const TOOL_COUNT: usize = 83;
+pub const TOOL_COUNT: usize = 86;
 
 /// Run the stdio JSON-RPC loop until stdin closes.
 pub fn serve_stdio() -> std::io::Result<()> {
@@ -891,9 +891,29 @@ pub fn tool_definitions() -> Vec<Json> {
     );
     add(
         "glaze_cache",
-        "Inspect or clear the on-disk image decode cache for image nodes. The cache is keyed by the SHA-256 of the source file content, size-capped and clearable. action=info returns the cache folder, entry count, current bytes and cap; action=clear removes every cached entry and returns the removed count/bytes plus the empty cache state.",
+        "Inspect, list, prune or clear the on-disk Glaze caches. action=info reports the image decode cache and incremental node cache; action=list lists project cache namespaces with entries, bytes, hit rate and last used time; action=prune removes the oldest quarter of entries from one project or all projects; action=clear removes cached decoded images (and with project set, that project's node namespace).",
         schema(json!({
-            "action": {"type": "string", "enum": ["info", "clear"], "default": "info", "description": "info shows the cache folder, entries, size and cap; clear removes all cached decoded images."}
+            "action": {"type": "string", "enum": ["info", "list", "prune", "clear"], "default": "info", "description": "info, list, prune or clear."},
+            "project": {"type": "string", "description": "Optional project name or namespace id for prune; with action=clear removes that project namespace."}
+        }), &[]),
+    );
+    add(
+        "glaze_cache_list",
+        "List the on-disk incremental node cache project namespaces: project name, namespace id, entry count, bytes on disk, hit rate, hits, misses and last used time.",
+        schema(json!({}), &[]),
+    );
+    add(
+        "glaze_cache_prune",
+        "Remove the oldest quarter of cached node entries from one project namespace (project name or id) or from every project when project is omitted. Returns files and bytes removed per project.",
+        schema(json!({
+            "project": {"type": "string", "description": "Optional project name or namespace id; omitted prunes every namespace."}
+        }), &[]),
+    );
+    add(
+        "glaze_cache_clear",
+        "Clear one project's incremental node cache namespace when project is set, or clear both the incremental node cache and the image decode cache when project is omitted. Returns removed files and bytes.",
+        schema(json!({
+            "project": {"type": "string", "description": "Optional project name or namespace id to clear only that namespace."}
         }), &[]),
     );
     add(
@@ -2474,20 +2494,53 @@ fn call_tool_inner(name: &str, args: &Json) -> Result<Json> {
         }
         "glaze_cache" => {
             let action = opt_str(args, "action").unwrap_or("info").to_string();
+            let project = opt_str(args, "project");
             match action.trim().to_ascii_lowercase().as_str() {
                 "info" => {
                     let info = glaze_core::image_cache::image_cache_info()?;
+                    let incremental = glaze_core::eval_cache::incremental_cache_info()?;
+                    Ok(json!({"image_decode": info, "incremental": incremental}))
+                }
+                "list" => {
+                    let info = glaze_core::eval_cache::incremental_cache_info()?;
                     Ok(serde_json::to_value(info).unwrap_or(Json::Null))
                 }
+                "prune" => {
+                    let report = glaze_core::eval_cache::prune_incremental_cache(project)?;
+                    Ok(serde_json::to_value(report).unwrap_or(Json::Null))
+                }
                 "clear" => {
+                    if let Some(project) = project {
+                        let cleared =
+                            glaze_core::eval_cache::clear_project_incremental_cache(project)?;
+                        return Ok(serde_json::to_value(cleared).unwrap_or(Json::Null));
+                    }
                     let cleared = glaze_core::image_cache::clear_image_cache()?;
                     let info = glaze_core::image_cache::image_cache_info()?;
                     Ok(json!({"action": "clear", "cleared": cleared, "info": info}))
                 }
                 other => Err(GlazeError::usage(format!(
-                    "unknown cache action '{other}': use 'info' or 'clear'"
+                    "unknown cache action '{other}': use 'info', 'list', 'prune' or 'clear'"
                 ))),
             }
+        }
+        "glaze_cache_list" => {
+            let info = glaze_core::eval_cache::incremental_cache_info()?;
+            Ok(serde_json::to_value(info).unwrap_or(Json::Null))
+        }
+        "glaze_cache_prune" => {
+            let project = opt_str(args, "project");
+            let report = glaze_core::eval_cache::prune_incremental_cache(project)?;
+            Ok(serde_json::to_value(report).unwrap_or(Json::Null))
+        }
+        "glaze_cache_clear" => {
+            if let Some(project) = opt_str(args, "project") {
+                let cleared = glaze_core::eval_cache::clear_project_incremental_cache(project)?;
+                return Ok(serde_json::to_value(cleared).unwrap_or(Json::Null));
+            }
+            let image = glaze_core::image_cache::clear_image_cache()?;
+            let incremental = glaze_core::eval_cache::clear_incremental_cache()?;
+            Ok(json!({"image_decode": image, "incremental": incremental}))
         }
         "glaze_queue_status" => {
             let path = PathBuf::from(arg_str(args, "path")?);

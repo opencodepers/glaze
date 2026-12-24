@@ -16,6 +16,97 @@ use crate::noise::{
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::f32::consts::TAU;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
+/// Progress report for a long evaluation (v3.1.0 editor live render).
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct EvalProgress {
+    /// Finished nodes (waves or rows).
+    pub done: usize,
+    /// Total nodes (waves or rows).
+    pub total: usize,
+    /// Phase label, for example `waves` or `rows`.
+    pub phase: String,
+    /// Elapsed time since the controlled evaluation started, in milliseconds.
+    pub elapsed_ms: f64,
+}
+
+struct EvalControl {
+    cancel: Arc<AtomicBool>,
+    progress: Option<Arc<dyn Fn(EvalProgress) + Send + Sync>>,
+    started: std::time::Instant,
+}
+
+thread_local! {
+    static CONTROL: std::cell::RefCell<Option<Arc<EvalControl>>> = const { std::cell::RefCell::new(None) };
+}
+
+struct ControlGuard;
+impl Drop for ControlGuard {
+    fn drop(&mut self) {
+        CONTROL.with(|slot| {
+            slot.borrow_mut().take();
+        });
+    }
+}
+
+/// Run an evaluation with a cancellation token and an optional progress callback.
+/// Cancel checks run between graph waves and before each ready node; a cancelled
+/// evaluation returns an error with the message `evaluation cancelled`.
+pub fn with_eval_control<T>(
+    cancel: Arc<AtomicBool>,
+    progress: Option<Arc<dyn Fn(EvalProgress) + Send + Sync>>,
+    f: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    let control = Arc::new(EvalControl {
+        cancel,
+        progress,
+        started: std::time::Instant::now(),
+    });
+    CONTROL.with(|slot| {
+        slot.borrow_mut().replace(control);
+    });
+    let _guard = ControlGuard;
+    f()
+}
+
+/// True when the active controlled evaluation has been asked to cancel.
+pub fn cancel_requested() -> bool {
+    CONTROL.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .map(|c| c.cancel.load(Ordering::Relaxed))
+            .unwrap_or(false)
+    })
+}
+
+fn active_cancel_token() -> Option<Arc<AtomicBool>> {
+    CONTROL.with(|slot| slot.borrow().as_ref().map(|c| c.cancel.clone()))
+}
+
+fn check_cancel() -> Result<()> {
+    if cancel_requested() {
+        Err(GlazeError::evaluation("evaluation cancelled"))
+    } else {
+        Ok(())
+    }
+}
+
+fn report_progress(done: usize, total: usize, phase: &str) {
+    CONTROL.with(|slot| {
+        if let Some(control) = slot.borrow().as_ref() {
+            if let Some(cb) = &control.progress {
+                cb(EvalProgress {
+                    done,
+                    total,
+                    phase: phase.to_string(),
+                    elapsed_ms: control.started.elapsed().as_secs_f64() * 1000.0,
+                });
+            }
+        }
+    });
+}
 
 /// Canonical map keys of an exported material.
 pub const MAP_KEYS: [&str; 7] = [
@@ -432,7 +523,7 @@ impl IncrementalEvaluator {
         let flat = crate::plugins::expand_plugins(&grouped, &reg)?;
         flat.validate_strict_with_registry(&reg)?;
         let mut stats = EvalStats::default();
-        crate::eval_cache::begin_run("standard");
+        crate::eval_cache::begin_run_for("standard", &project.name);
         let result = evaluate_flat(
             &flat,
             resolution,
@@ -642,7 +733,7 @@ fn evaluate_with_threads_mode(
     let flat = crate::plugins::expand_plugins(&grouped, &reg)?;
     flat.validate_strict_with_registry(&reg)?;
     let mut stats = EvalStats::default();
-    crate::eval_cache::begin_run("standard");
+    crate::eval_cache::begin_run_for("standard", &project.name);
     let result = evaluate_flat(
         &flat,
         resolution,
@@ -678,7 +769,7 @@ pub fn evaluate_streamed_maps_with_threads(
     resolution: Option<usize>,
     threads: usize,
 ) -> Result<StreamedEvaluation> {
-    crate::eval_cache::begin_run("stream");
+    crate::eval_cache::begin_run_for("stream", &project.name);
     let result = evaluate_streamed_maps_inner(project, resolution, threads);
     let cache = crate::eval_cache::end_run();
     let mut ev = result?;
@@ -1017,6 +1108,7 @@ struct ReadyJob<'a> {
     spec: &'a NodeSpec,
     params: &'a Params,
     inputs: BTreeMap<String, Image>,
+    cancel: Option<Arc<AtomicBool>>,
 }
 
 fn eval_ready_job(
@@ -1027,6 +1119,13 @@ fn eval_ready_job(
     image_cache: &crate::image_input::SharedImageCache,
     image_base: Option<&std::path::Path>,
 ) -> Result<Vec<Image>> {
+    if job
+        .cancel
+        .as_ref()
+        .is_some_and(|c| c.load(Ordering::Relaxed))
+    {
+        return Err(GlazeError::evaluation("evaluation cancelled"));
+    }
     let get = |port: &str| -> Option<&Image> { job.inputs.get(port) };
     let produced = eval_node(
         job.spec,
@@ -1185,7 +1284,7 @@ fn evaluate_graph_outputs(
             // another evaluator version can never be served for this build.
             hash_bytes(
                 &mut key,
-                concat!("glaze-node-key/", env!("CARGO_PKG_VERSION"), "/2").as_bytes(),
+                concat!("glaze-node-key/", env!("CARGO_PKG_VERSION"), "/3").as_bytes(),
             );
             hash_bytes(&mut key, node_id.as_bytes());
             hash_bytes(&mut key, spec.id.as_bytes());
@@ -1291,7 +1390,9 @@ fn evaluate_graph_outputs(
             }
         }
     }
+    let mut waves_done = 0usize;
     while !ready.is_empty() {
+        check_cancel()?;
         let wave: Vec<String> = ready.iter().cloned().collect();
         ready.clear();
         let mut jobs: Vec<ReadyJob<'_>> = Vec::with_capacity(wave.len());
@@ -1342,6 +1443,7 @@ fn evaluate_graph_outputs(
                 spec,
                 params,
                 inputs,
+                cancel: active_cancel_token(),
             });
         }
         let job_results: Vec<Result<Vec<Image>>> = if jobs.len() <= 1 || threads <= 1 {
@@ -1372,6 +1474,17 @@ fn evaluate_graph_outputs(
                         let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         if index >= jobs.len() {
                             break;
+                        }
+                        if jobs[index]
+                            .cancel
+                            .as_ref()
+                            .is_some_and(|c| c.load(Ordering::Relaxed))
+                        {
+                            if let Ok(mut guard) = slots.lock() {
+                                guard[index] =
+                                    Some(Err(GlazeError::evaluation("evaluation cancelled")));
+                            }
+                            continue;
                         }
                         let result = eval_ready_job(
                             &jobs[index],
@@ -1434,6 +1547,7 @@ fn evaluate_graph_outputs(
                 outputs.insert((node_id.clone(), pspec.name.to_string()), image);
             }
             evaluated += 1;
+            waves_done += 1;
             if let Some(nexts) = adj.get(node_id) {
                 for next in nexts {
                     if let Some(d) = indegree.get_mut(next) {
@@ -1445,6 +1559,8 @@ fn evaluate_graph_outputs(
                 }
             }
         }
+        report_progress(waves_done, order.len(), "waves");
+        check_cancel()?;
         if release_intermediates {
             for node_id in &wave {
                 for c in project.connections.iter().filter(|c| &c.to_node == node_id) {

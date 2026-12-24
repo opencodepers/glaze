@@ -1,0 +1,320 @@
+{
+  "benchmark": "v310",
+  "version": "3.1.0",
+  "generated_at": "2026-12-24T07:46:07Z",
+  "binary": "target/release/glaze and target/release/glaze-app",
+  "timing_note": "All timings are CPU wall times on the benchmark VM named in vm. No hardware GPU timing is measured or claimed, and no comparison to other tools is claimed.",
+  "methodology": {
+    "editor_ui_frame_time": "glaze-app --preset painted_metal --bench-ui-json drives the real GlazeApp::update_ui code in a headless egui loop at 1440x900 with 16 ms between frames (60 Hz pacing) while the background refine worker renders painted_metal at 4096 px with a cold project cache; update time is the CPU wall time of one UI update call.",
+    "time_to_first_preview": "glaze-app --preset painted_metal --bench-ladder-json applies the base_metal value -0.2 edit, submits a 128 px preview and a 2048 px refine to the real live worker threads, and reports wall time from submit to each Done message; preview_ms is the time to first preview after the edit on the warm cache.",
+    "refine_cache_reuse_vs_cold": "the same ladder run uses a cache warmed by one earlier 2048 px eval of the unedited project; the cold case uses a new empty cache directory. Both render the same 2048 px edited project through the refine worker.",
+    "second_render_hit_rate": "two glaze eval runs of the same unedited painted_metal project at 2048 px in the same project cache; the second run reports cache_hits, cache_misses and hit_rate = hits / (hits + misses).",
+    "second_project_namespace": "engine_trim at 512 px is rendered in the same cache root as painted_metal; cache list --json before and after shows two namespaces, and the painted_metal namespace entry count and bytes are compared before and after.",
+    "sha256_equality": "cached parallel export (--threads 4, warm project cache after a cold run) of painted_metal at 2048 px with channel_pack enabled against a fresh serial export (--threads 1, GLAZE_INCREMENTAL_CACHE=0); every PNG including packed.png is SHA-256 compared.",
+    "maps": [
+      "basecolor.png",
+      "height.png",
+      "normal.png",
+      "roughness.png",
+      "metallic.png",
+      "ao.png",
+      "orm.png",
+      "packed.png"
+    ],
+    "incremental_cache_cap_mb": 12288
+  },
+  "vm": {
+    "hostname": "nei3k2ikg0",
+    "cpu_model": "AMD Ryzen 7 3800X 8-Core Processor",
+    "cpu_count": 4,
+    "kernel": "7.0.0-38-generic",
+    "machine": "x86_64",
+    "memory_total_kb": 16371860,
+    "hardware_gpu": false,
+    "vulkan_adapter": "none used (all timings are CPU timings on this VM)"
+  },
+  "measurements": {
+    "editor_ui_frame_time_4096": {
+      "mode": "headless_egui_update_loop",
+      "screen": "1440x900",
+      "project": "Painted Metal",
+      "resolution": 4096,
+      "frames_during_render": 5641,
+      "avg_update_ms": 1.753,
+      "p50_update_ms": 1.447,
+      "p95_update_ms": 3.307,
+      "max_update_ms": 93.147,
+      "refine_ms": 101647.1,
+      "cache_hits": 0,
+      "cache_misses": 41,
+      "done": true,
+      "timed_out": false,
+      "saw_render": true,
+      "total_s": 102.04
+    },
+    "ladder": {
+      "first_render_cold": {
+        "wall_ms": 22125.7,
+        "eval_ms": 0.0,
+        "cache_hits": 10,
+        "cache_misses": 41,
+        "cache_hit_ms": 105.812,
+        "cache_store_ms": 2387.86,
+        "threads_used": 4
+      },
+      "second_render_same_project": {
+        "wall_ms": 3141.0,
+        "eval_ms": 0.0,
+        "cache_hits": 51,
+        "cache_misses": 0,
+        "cache_hit_ms": 2305.393,
+        "cache_store_ms": 0.0,
+        "threads_used": 4,
+        "hit_rate": 1.0
+      },
+      "preview_after_edit_warm_ms": 60.1,
+      "refine_warm_ms": 3673.1,
+      "refine_warm": {
+        "mode": "live_ladder_workers",
+        "project": "painted_metal",
+        "resolution": 2048,
+        "preview_size": 128,
+        "warm_base_eval_ms": 16592.9,
+        "edit": {
+          "node": "base_metal",
+          "old": 0.94,
+          "new": 0.74
+        },
+        "preview_ms": 60.1,
+        "preview_ok": true,
+        "refine_ms": 3673.1,
+        "refine_ok": true,
+        "cache_hits": 38,
+        "cache_misses": 3,
+        "cache_hit_ms": 1468.1,
+        "cache_store_ms": 621.7,
+        "threads_used": 4,
+        "evaluated": 0,
+        "total": 0
+      },
+      "preview_after_edit_cold_ms": 150.6,
+      "refine_cold_ms": 16854.4,
+      "refine_cold": {
+        "mode": "live_ladder_workers",
+        "project": "painted_metal",
+        "resolution": 2048,
+        "preview_size": 128,
+        "warm_base_eval_ms": 0.0,
+        "edit": {
+          "node": "base_metal",
+          "old": 0.94,
+          "new": 0.74
+        },
+        "preview_ms": 150.6,
+        "preview_ok": true,
+        "refine_ms": 16854.4,
+        "refine_ok": true,
+        "cache_hits": 0,
+        "cache_misses": 41,
+        "cache_hit_ms": 0.0,
+        "cache_store_ms": 2179.2,
+        "threads_used": 4,
+        "evaluated": 0,
+        "total": 0
+      },
+      "refine_cache_reuse_speedup": 4.589
+    },
+    "namespace_isolation": {
+      "before_second_project": {
+        "dir": "/workspace/chats/f7f4c54d7de657b6ca783dcc/target/bench-v310/ns-cache",
+        "exists": true,
+        "files": 41,
+        "bytes": 131073077,
+        "max_bytes": 12884901888,
+        "max_mb": 12288,
+        "total_projects": 1,
+        "hit_rate": 0.0,
+        "namespaces": [
+          {
+            "id": "painted_metal-3c360207",
+            "project": "Painted Metal",
+            "dir": "/workspace/chats/f7f4c54d7de657b6ca783dcc/target/bench-v310/ns-cache/namespaces/painted_metal-3c360207",
+            "files": 41,
+            "bytes": 131073077,
+            "max_bytes": 12884901888,
+            "max_mb": 12288,
+            "hits": 0,
+            "misses": 41,
+            "hit_rate": 0.0,
+            "last_used_unix": 1798098322,
+            "last_used": "2026-12-24 07:45:22 UTC"
+          }
+        ]
+      },
+      "after_second_project": {
+        "dir": "/workspace/chats/f7f4c54d7de657b6ca783dcc/target/bench-v310/ns-cache",
+        "exists": true,
+        "files": 82,
+        "bytes": 262146154,
+        "max_bytes": 12884901888,
+        "max_mb": 12288,
+        "total_projects": 2,
+        "hit_rate": 0.0,
+        "namespaces": [
+          {
+            "id": "engine_trim-d55ad553",
+            "project": "Engine Trim",
+            "dir": "/workspace/chats/f7f4c54d7de657b6ca783dcc/target/bench-v310/ns-cache/namespaces/engine_trim-d55ad553",
+            "files": 41,
+            "bytes": 131073077,
+            "max_bytes": 12884901888,
+            "max_mb": 12288,
+            "hits": 0,
+            "misses": 41,
+            "hit_rate": 0.0,
+            "last_used_unix": 1798098322,
+            "last_used": "2026-12-24 07:45:22 UTC"
+          },
+          {
+            "id": "painted_metal-3c360207",
+            "project": "Painted Metal",
+            "dir": "/workspace/chats/f7f4c54d7de657b6ca783dcc/target/bench-v310/ns-cache/namespaces/painted_metal-3c360207",
+            "files": 41,
+            "bytes": 131073077,
+            "max_bytes": 12884901888,
+            "max_mb": 12288,
+            "hits": 0,
+            "misses": 41,
+            "hit_rate": 0.0,
+            "last_used_unix": 1798098322,
+            "last_used": "2026-12-24 07:45:22 UTC"
+          }
+        ]
+      },
+      "painted_namespace_before": {
+        "id": "painted_metal-3c360207",
+        "project": "Painted Metal",
+        "dir": "/workspace/chats/f7f4c54d7de657b6ca783dcc/target/bench-v310/ns-cache/namespaces/painted_metal-3c360207",
+        "files": 41,
+        "bytes": 131073077,
+        "max_bytes": 12884901888,
+        "max_mb": 12288,
+        "hits": 0,
+        "misses": 41,
+        "hit_rate": 0.0,
+        "last_used_unix": 1798098322,
+        "last_used": "2026-12-24 07:45:22 UTC"
+      },
+      "painted_namespace_after": {
+        "id": "painted_metal-3c360207",
+        "project": "Painted Metal",
+        "dir": "/workspace/chats/f7f4c54d7de657b6ca783dcc/target/bench-v310/ns-cache/namespaces/painted_metal-3c360207",
+        "files": 41,
+        "bytes": 131073077,
+        "max_bytes": 12884901888,
+        "max_mb": 12288,
+        "hits": 0,
+        "misses": 41,
+        "hit_rate": 0.0,
+        "last_used_unix": 1798098322,
+        "last_used": "2026-12-24 07:45:22 UTC"
+      },
+      "engine_namespace": {
+        "id": "engine_trim-d55ad553",
+        "project": "Engine Trim",
+        "dir": "/workspace/chats/f7f4c54d7de657b6ca783dcc/target/bench-v310/ns-cache/namespaces/engine_trim-d55ad553",
+        "files": 41,
+        "bytes": 131073077,
+        "max_bytes": 12884901888,
+        "max_mb": 12288,
+        "hits": 0,
+        "misses": 41,
+        "hit_rate": 0.0,
+        "last_used_unix": 1798098322,
+        "last_used": "2026-12-24 07:45:22 UTC"
+      },
+      "second_project_has_own_namespace": true,
+      "first_project_not_evicted": true
+    },
+    "sha256_equality_2048": {
+      "project": "painted_metal (channel_pack enabled)",
+      "resolution": 2048,
+      "cold_parallel": {
+        "wall_ms": 18101.7,
+        "eval_ms": 16440.0,
+        "export_ms": 1560.2,
+        "threads_used": 4,
+        "cache_hits": 0,
+        "cache_misses": 41,
+        "cache_hit_ms": 0.0,
+        "cache_store_ms": 2156.446,
+        "peak_rss_mb": 1418.3,
+        "maps_sha256": {
+          "ao.png": "b500ac4b0528c2065b0d88d1042c72c3093851fcf22149213e2ab3bc4522d72b",
+          "basecolor.png": "652f920f4ac79d5f778a10b55d78b3505d20efc4442302e4d1cd009198ff50c6",
+          "height.png": "79ccd384cca5307e68fa669a83e57047adae42888c85bf7de9d89e557cd0a854",
+          "metallic.png": "edbdf7e248c91ac7f24a376c1c0e052896dc72bb1457980487e6e3ea2cd529d6",
+          "normal.png": "ce73fa6ed76ef9e45a33dcd8902ea8770b8db376d007a36bb8bf8e4a0164492f",
+          "orm.png": "6baa2d521bde60004f18eb4c9a8052c646cbc15e5d9a3dcf362cdc6616b5070c",
+          "packed.png": "d7191b97200f086680a7fd0118b2ceb424decd14ad9062654aa593a411f3455d",
+          "roughness.png": "f5bff05e6be4f19738e04be94411939ebfcfafa84c878b2e97f09e0c19853613"
+        }
+      },
+      "cached_parallel": {
+        "wall_ms": 4197.9,
+        "eval_ms": 2566.6,
+        "export_ms": 1533.6,
+        "threads_used": 4,
+        "cache_hits": 41,
+        "cache_misses": 0,
+        "cache_hit_ms": 1991.826,
+        "cache_store_ms": 0.0,
+        "peak_rss_mb": 969.2,
+        "maps_sha256": {
+          "ao.png": "b500ac4b0528c2065b0d88d1042c72c3093851fcf22149213e2ab3bc4522d72b",
+          "basecolor.png": "652f920f4ac79d5f778a10b55d78b3505d20efc4442302e4d1cd009198ff50c6",
+          "height.png": "79ccd384cca5307e68fa669a83e57047adae42888c85bf7de9d89e557cd0a854",
+          "metallic.png": "edbdf7e248c91ac7f24a376c1c0e052896dc72bb1457980487e6e3ea2cd529d6",
+          "normal.png": "ce73fa6ed76ef9e45a33dcd8902ea8770b8db376d007a36bb8bf8e4a0164492f",
+          "orm.png": "6baa2d521bde60004f18eb4c9a8052c646cbc15e5d9a3dcf362cdc6616b5070c",
+          "packed.png": "d7191b97200f086680a7fd0118b2ceb424decd14ad9062654aa593a411f3455d",
+          "roughness.png": "f5bff05e6be4f19738e04be94411939ebfcfafa84c878b2e97f09e0c19853613"
+        }
+      },
+      "fresh_serial": {
+        "wall_ms": 22403.9,
+        "eval_ms": 21017.5,
+        "export_ms": 1298.5,
+        "threads_used": 1,
+        "cache_hits": 0,
+        "cache_misses": 0,
+        "cache_hit_ms": 0.0,
+        "cache_store_ms": 0.0,
+        "peak_rss_mb": 1194.0,
+        "maps_sha256": {
+          "ao.png": "b500ac4b0528c2065b0d88d1042c72c3093851fcf22149213e2ab3bc4522d72b",
+          "basecolor.png": "652f920f4ac79d5f778a10b55d78b3505d20efc4442302e4d1cd009198ff50c6",
+          "height.png": "79ccd384cca5307e68fa669a83e57047adae42888c85bf7de9d89e557cd0a854",
+          "metallic.png": "edbdf7e248c91ac7f24a376c1c0e052896dc72bb1457980487e6e3ea2cd529d6",
+          "normal.png": "ce73fa6ed76ef9e45a33dcd8902ea8770b8db376d007a36bb8bf8e4a0164492f",
+          "orm.png": "6baa2d521bde60004f18eb4c9a8052c646cbc15e5d9a3dcf362cdc6616b5070c",
+          "packed.png": "d7191b97200f086680a7fd0118b2ceb424decd14ad9062654aa593a411f3455d",
+          "roughness.png": "f5bff05e6be4f19738e04be94411939ebfcfafa84c878b2e97f09e0c19853613"
+        }
+      },
+      "sha256_match": {
+        "ao.png": true,
+        "basecolor.png": true,
+        "height.png": true,
+        "metallic.png": true,
+        "normal.png": true,
+        "orm.png": true,
+        "packed.png": true,
+        "roughness.png": true
+      },
+      "maps_checked": 8,
+      "all_equal": true,
+      "cached_parallel_hits": 41
+    }
+  }
+}

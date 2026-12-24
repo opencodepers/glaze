@@ -935,3 +935,24 @@ is not supported.
 - `glaze-app` gains `--spill-dir DIR` and `--settings-spill`; the Settings panel **Spill folder** card has
   Browse, Default, the active root and last-session spill written/peak badges. `--queue-log-dir` is now used
   for real logs written by the Queue panel.
+
+## v3.1.0 CLI notes
+
+- The incremental node cache is now namespaced per project under `namespaces/<project-slug>-<hash8>/`, each with its
+  own `meta.json` (project name, cumulative hits/misses, last used UTC) and its own byte cap, so a second project
+  cannot evict the first. See [CACHE.md](CACHE.md) for the key, cap, pruning policy and what is never cached.
+- `glaze cache list [--json]` lists every project namespace with project name, namespace id, entry count, bytes on
+  disk, hits, misses, hit rate and last used time. `incremental_cache_info` (`glaze cache info --json`) adds
+  `total_projects`, `hit_rate` and the `namespaces` array.
+- `glaze cache prune [--project NAME] [--json]` removes the oldest quarter of entries from one project namespace
+  (or every namespace when `--project` is omitted) and reports `files_removed`, `bytes_removed` and per-project rows.
+- `glaze cache clear [--project NAME] [--json]` clears one project namespace and leaves other projects intact; with
+  no `--project` it clears all namespaces, legacy root entries and the image decode cache as before. An unknown
+  project name is a usage error naming the missing namespace.
+- `glaze batch run`, `glaze queue`, MCP and the editor use the same namespaced disk cache. `--threads N` is unchanged.
+- `glaze-app` gains `--view cache` (cache inspector), `--view render` (4096 px live render with progress and Cancel),
+  `--view ladder` (2048 px paint edit with preview plus refine), and `--bench-ui-json` / `--bench-ladder-json`
+  headless benchmark modes used by `scripts/bench_v310.py`. Export, preset export and channel-set export in the
+  editor run on a background worker with progress and Cancel.
+- `glaze mcp-docs` emits 86 tools (new `glaze_cache_list`, `glaze_cache_prune`, `glaze_cache_clear`; `glaze_cache`
+  accepts `action=list|prune|clear` with optional `project`); `glaze nodes --markdown` still emits 122 nodes.

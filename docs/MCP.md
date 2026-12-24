@@ -1,6 +1,6 @@
 # Glaze MCP server
 
-The `glaze-mcp` binary (also available as `glaze mcp`) is a Model Context Protocol server over stdio. It implements protocol revision `2024-11-05` and exposes **83 tools**.
+The `glaze-mcp` binary (also available as `glaze mcp`) is a Model Context Protocol server over stdio. It implements protocol revision `2024-11-05` and exposes **86 tools**.
 
 ## Transport and startup
 
@@ -881,11 +881,38 @@ Show recorded job states of a render queue file without rendering anything. Retu
 
 ### `glaze_cache`
 
-Inspect or clear the on-disk image decode cache for image nodes. The cache is keyed by the SHA-256 of the source file content, size-capped and clearable. action=info returns the cache folder, entry count, current bytes and cap; action=clear removes every cached entry and returns the removed count/bytes plus the empty cache state.
+Inspect, list, prune or clear the on-disk Glaze caches. action=info reports the image decode cache and incremental node cache; action=list lists project cache namespaces with entries, bytes, hit rate and last used time; action=prune removes the oldest quarter of entries from one project or all projects; action=clear removes cached decoded images (and with project set, that project's node namespace).
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
-| `action` | string | no | info shows the cache folder, entries, size and cap; clear removes all cached decoded images. Values: info, clear. |
+| `action` | string | no | info, list, prune or clear. Values: info, list, prune, clear. |
+| `project` | string | no | Optional project name or namespace id for prune; with action=clear removes that project namespace. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
+
+### `glaze_cache_list`
+
+List the on-disk incremental node cache project namespaces: project name, namespace id, entry count, bytes on disk, hit rate, hits, misses and last used time.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
+
+### `glaze_cache_prune`
+
+Remove the oldest quarter of cached node entries from one project namespace (project name or id) or from every project when project is omitted. Returns files and bytes removed per project.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | no | Optional project name or namespace id; omitted prunes every namespace. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
+
+### `glaze_cache_clear`
+
+Clear one project's incremental node cache namespace when project is set, or clear both the incremental node cache and the image decode cache when project is omitted. Returns removed files and bytes.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | no | Optional project name or namespace id to clear only that namespace. |
 | `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_queue_drain`
@@ -1136,4 +1163,4 @@ Bake the five standard PBR maps (basecolor, normal, roughness, metalness, ao) in
 - A single server process handles one request at a time in arrival order.
 - Node reference for tool responses: see `docs/NODES.md` (generated from the same registry).
 
-<!-- Generated with `glaze mcp-docs` (122 node types, 83 tools). -->
+<!-- Generated with `glaze mcp-docs` (122 node types, 86 tools). -->

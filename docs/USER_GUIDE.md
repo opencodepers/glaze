@@ -607,3 +607,20 @@ See [EXPORT.md](EXPORT.md), [BATCH.md](BATCH.md), [CLI.md](CLI.md), [API.md](API
   clear` clears them, and Settings shows cache size, **Clear cache** and the last hit/miss/timing readout.
 - Batch and Queue panels show threads used and cache reuse per job. `glaze-app --threads N`,
   `--settings-threads` scroll Settings to the new section; six 1440x900 screenshots show the controls in both themes.
+
+## v3.1.0 live editor evaluation, shared cache and cache inspector
+
+- Editor previews, full-resolution refines and export, preset export and channel-set export run on background
+  workers. The Live evaluation panel shows wave progress, elapsed time and a **Cancel** button; a newer edit cancels
+  the previous refine and its stale result is dropped. Input, panning, node dragging and panel switching stay
+  responsive during 2048 and 4096 px renders.
+- Every edit shows a 128 px preview immediately, then at most one refine at the project resolution after a 180 ms
+  debounce. The refine reuses the shared cache for branches the edit did not touch.
+- The cache inspector (toolbar stack icon or `--view cache`) lists project namespaces with entry count, size, hit
+  rate and last used time, and offers **Refresh**, **Prune oldest** and **Clear this project** with a confirmation
+  step and a plain result message. Up/Down selects a project and the action buttons are keyboard reachable.
+  `glaze cache list|prune|clear [--project NAME] [--json]` and the MCP cache tools manage the same namespaces.
+- One project cannot evict another: each namespace has its own cap. Cached output is byte-identical to a fresh
+  serial render; see [CACHE.md](CACHE.md) and the measured v3.1.0 numbers in [BENCHMARKS.md](BENCHMARKS.md).
+- Six 1440x900 screenshots show the cache inspector, live render progress with Cancel and the ladder preview in
+  both themes.

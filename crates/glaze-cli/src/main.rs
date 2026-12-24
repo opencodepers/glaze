@@ -1535,8 +1535,26 @@ enum CacheCommand {
         #[arg(long)]
         json: bool,
     },
-    /// Remove every cached decoded image
+    /// List project namespaces with entry count, size, hit rate and last used time
+    List {
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Remove the oldest quarter of entries from one project or every project
+    Prune {
+        /// Project name or namespace id (default: all projects)
+        #[arg(long)]
+        project: Option<String>,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Remove every cached decoded image and node entry, or one project namespace
     Clear {
+        /// Clear only this project name or namespace id
+        #[arg(long)]
+        project: Option<String>,
         /// Print JSON
         #[arg(long)]
         json: bool,
@@ -5271,7 +5289,80 @@ fn cmd_cache(args: CacheArgs) -> Result<i32> {
             );
             Ok(0)
         }
-        CacheCommand::Clear { json } => {
+        CacheCommand::List { json } => {
+            let report = glaze_core::eval_cache::incremental_cache_info()?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report).unwrap());
+                return Ok(0);
+            }
+            println!(
+                "Incremental node cache namespaces: {} ({} file(s), {} ({:.1} MiB), cap {} MiB per project)",
+                report.dir,
+                report.files,
+                report.bytes,
+                report.bytes as f64 / (1024.0 * 1024.0),
+                report.max_mb
+            );
+            if report.namespaces.is_empty() {
+                println!("  no project namespaces yet");
+            }
+            for ns in &report.namespaces {
+                println!(
+                    "  {:<28} project=\"{}\" entries={} size={} ({:.1} MiB) hit_rate={:.1}% ({} hit / {} miss) last_used={}",
+                    ns.id,
+                    ns.project,
+                    ns.files,
+                    ns.bytes,
+                    ns.bytes as f64 / (1024.0 * 1024.0),
+                    ns.hit_rate * 100.0,
+                    ns.hits,
+                    ns.misses,
+                    ns.last_used
+                );
+            }
+            Ok(0)
+        }
+        CacheCommand::Prune { project, json } => {
+            let report = glaze_core::eval_cache::prune_incremental_cache(project.as_deref())?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report).unwrap());
+                return Ok(0);
+            }
+            println!(
+                "Pruned oldest entries in {} ({} file(s), {:.1} MiB removed)",
+                report.dir,
+                report.files_removed,
+                report.bytes_removed as f64 / (1024.0 * 1024.0)
+            );
+            for p in &report.projects {
+                println!(
+                    "  {:<28} project=\"{}\" removed={} ({:.1} MiB)",
+                    p.id,
+                    p.project,
+                    p.files_removed,
+                    p.bytes_removed as f64 / (1024.0 * 1024.0)
+                );
+            }
+            Ok(0)
+        }
+        CacheCommand::Clear { project, json } => {
+            if let Some(project) = project {
+                let cleared =
+                    glaze_core::eval_cache::clear_project_incremental_cache(&project)?;
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&cleared).unwrap());
+                    return Ok(0);
+                }
+                println!(
+                    "Cleared project cache namespace \"{}\" ({}) {} ({} file(s), {:.1} MiB removed)",
+                    cleared.project,
+                    cleared.id,
+                    cleared.dir,
+                    cleared.files_removed,
+                    cleared.bytes_removed as f64 / (1024.0 * 1024.0)
+                );
+                return Ok(0);
+            }
             let cleared = glaze_core::image_cache::clear_image_cache()?;
             let incremental = glaze_core::eval_cache::clear_incremental_cache()?;
             if json {
@@ -5290,10 +5381,11 @@ fn cmd_cache(args: CacheArgs) -> Result<i32> {
                 cleared.bytes_removed as f64 / (1024.0 * 1024.0)
             );
             println!(
-                "Cleared incremental node cache {} ({} file(s), {:.1} MiB removed)",
+                "Cleared incremental node cache {} ({} file(s), {:.1} MiB removed, {} project namespace(s))",
                 incremental.dir,
                 incremental.files_removed,
-                incremental.bytes_removed as f64 / (1024.0 * 1024.0)
+                incremental.bytes_removed as f64 / (1024.0 * 1024.0),
+                incremental.projects_cleared.len()
             );
             Ok(0)
         }

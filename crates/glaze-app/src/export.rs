@@ -17,6 +17,9 @@ use glaze_core::MAP_KEYS;
 use glaze_render::mesh::export_mesh_obj;
 use glaze_render::{Preview3dSettings, PreviewEnvironment, PreviewMesh};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::Arc;
 
 /// Editor export options. Defaults follow the interchange export defaults for engine use.
 #[derive(Debug, Clone, PartialEq)]
@@ -345,8 +348,53 @@ pub fn run_channel_export(
     )
 }
 
+/// Work sent to the background export worker.
+#[derive(Clone)]
+enum ExportJob {
+    Maps(ExportSettings),
+    Preset(ExportPreset, u32, bool, PathBuf),
+    Channels(bool, u32, NormalConvention, PathBuf),
+}
+
+fn job_out_dir(job: &ExportJob) -> PathBuf {
+    match job {
+        ExportJob::Maps(s) => s.out_dir.clone(),
+        ExportJob::Preset(_, _, _, dir) | ExportJob::Channels(_, _, _, dir) => dir.clone(),
+    }
+}
+
+enum ExportBgMsg {
+    Progress {
+        label: String,
+        size: u32,
+        done: usize,
+        total: usize,
+        elapsed_ms: f64,
+    },
+    Done {
+        job: ExportJob,
+        outcome: std::result::Result<ExportOutcome, String>,
+        cancelled: bool,
+    },
+}
+
+enum ExportOutcome {
+    Maps(Result<ExportSummary>),
+    Quick(std::result::Result<String, String>),
+}
+
+struct ExportBg {
+    rx: Receiver<ExportBgMsg>,
+    cancel: Arc<AtomicBool>,
+    label: String,
+    size: u32,
+    done: usize,
+    total: usize,
+    elapsed_ms: f64,
+    cancel_requested: bool,
+}
+
 /// State of the export panel window.
-#[derive(Debug, Clone)]
 pub struct ExportDialog {
     pub show: bool,
     pub settings: ExportSettings,
@@ -358,6 +406,10 @@ pub struct ExportDialog {
     pub quick_result: Option<std::result::Result<String, String>>,
     /// Include the displaced OBJ mesh next to preset maps (v2.3.0).
     pub preset_mesh: bool,
+    /// Plain result message when a background export is cancelled.
+    pub cancelled_message: Option<String>,
+    /// Background export worker state (v3.1.0).
+    worker: Option<ExportBg>,
     initialized_for: Option<String>,
 }
 
@@ -371,6 +423,8 @@ impl Default for ExportDialog {
             channel_packed: false,
             quick_result: None,
             preset_mesh: true,
+            cancelled_message: None,
+            worker: None,
             initialized_for: None,
         }
     }
@@ -395,12 +449,211 @@ impl ExportDialog {
         self.show = true;
     }
 
+    fn start_job(&mut self, ctx: &egui::Context, project: &Project, job: ExportJob) {
+        if let Some(worker) = &self.worker {
+            worker.cancel.store(true, Ordering::Relaxed);
+        }
+        self.cancelled_message = None;
+        let (label, size) = match &job {
+            ExportJob::Maps(s) => ("Export".to_string(), s.size),
+            ExportJob::Preset(preset, size, _, _) => {
+                (format!("{} preset", preset.as_str()), *size)
+            }
+            ExportJob::Channels(_, size, _, _) => ("Channel set".to_string(), *size),
+        };
+        let out_dir = job_out_dir(&job);
+        let (tx, rx) = mpsc::channel::<ExportBgMsg>();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let worker_cancel = cancel.clone();
+        let worker_project = project.clone();
+        let worker_ctx = ctx.clone();
+        let worker_job = job.clone();
+        let worker_label = label.clone();
+        let worker_out_dir = out_dir;
+        let _ = std::thread::Builder::new()
+            .name("glaze-export".to_string())
+            .spawn(move || {
+                let tx_progress = tx.clone();
+                let ctx_progress = worker_ctx.clone();
+                let progress_label = worker_label.clone();
+                let progress = Arc::new(move |p: glaze_core::eval::EvalProgress| {
+                    let _ = tx_progress.send(ExportBgMsg::Progress {
+                        label: progress_label.clone(),
+                        size,
+                        done: p.done,
+                        total: p.total,
+                        elapsed_ms: p.elapsed_ms,
+                    });
+                    ctx_progress.request_repaint();
+                });
+                let outcome = glaze_core::eval::with_eval_control(
+                    worker_cancel.clone(),
+                    Some(progress),
+                    || -> Result<ExportOutcome> {
+                        match &worker_job {
+                            ExportJob::Maps(settings) => {
+                                Ok(ExportOutcome::Maps(run_export(&worker_project, settings)))
+                            }
+                            ExportJob::Preset(preset, size, mesh, _) => {
+                                let res = run_preset_export_with_mesh(
+                                    &worker_project,
+                                    &worker_out_dir,
+                                    *preset,
+                                    *size,
+                                    *mesh,
+                                )
+                                .map(|r| {
+                                    format!(
+                                        "{} preset at {} px: {} file(s){} in {}/{} ({})",
+                                        r.preset,
+                                        r.resolution,
+                                        r.files.len() + if r.mesh.is_some() { 2 } else { 0 },
+                                        if r.mesh.is_some() { " + OBJ/MTL mesh" } else { "" },
+                                        worker_out_dir.display(),
+                                        preset.as_str(),
+                                        r.memory_path
+                                    )
+                                })
+                                .map_err(|e| e.one_line());
+                                Ok(ExportOutcome::Quick(res))
+                            }
+                            ExportJob::Channels(packed, size, convention, _) => {
+                                let res = run_channel_export(
+                                    &worker_project,
+                                    &worker_out_dir,
+                                    *packed,
+                                    *size,
+                                    *convention,
+                                )
+                                .map(|r| {
+                                    if let Some(archive) = r.archive {
+                                        format!(
+                                            "Channel set packed into {}/channels/{archive}",
+                                            worker_out_dir.display()
+                                        )
+                                    } else {
+                                        format!(
+                                            "Channel set: {} PNG files + channels.json in {}/channels",
+                                            r.files.len(),
+                                            worker_out_dir.display()
+                                        )
+                                    }
+                                })
+                                .map_err(|e| e.one_line());
+                                Ok(ExportOutcome::Quick(res))
+                            }
+                        }
+                    },
+                )
+                .map_err(|e| e.one_line());
+                let cancelled = worker_cancel.load(Ordering::Relaxed)
+                    || outcome
+                        .as_ref()
+                        .err()
+                        .is_some_and(|e| e.contains("evaluation cancelled"));
+                let _ = tx.send(ExportBgMsg::Done {
+                    job: worker_job,
+                    outcome,
+                    cancelled,
+                });
+                worker_ctx.request_repaint();
+            });
+        self.worker = Some(ExportBg {
+            rx,
+            cancel,
+            label,
+            size,
+            done: 0,
+            total: 0,
+            elapsed_ms: 0.0,
+            cancel_requested: false,
+        });
+    }
+
+    fn poll_job(&mut self) {
+        let mut done_msg: Option<(ExportJob, std::result::Result<ExportOutcome, String>, bool)> = None;
+        let mut terminal = false;
+        if let Some(worker) = &mut self.worker {
+            loop {
+                match worker.rx.try_recv() {
+                    Ok(ExportBgMsg::Progress {
+                        label,
+                        size,
+                        done,
+                        total,
+                        elapsed_ms,
+                    }) => {
+                        worker.label = label;
+                        worker.size = size;
+                        worker.done = done;
+                        worker.total = total;
+                        worker.elapsed_ms = elapsed_ms;
+                    }
+                    Ok(ExportBgMsg::Done {
+                        job,
+                        outcome,
+                        cancelled,
+                    }) => {
+                        done_msg = Some((job, outcome, cancelled));
+                        terminal = true;
+                        break;
+                    }
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        terminal = true;
+                        break;
+                    }
+                }
+            }
+            if terminal {
+                if done_msg.is_none() {
+                    done_msg = Some((
+                        ExportJob::Maps(self.settings.clone()),
+                        Err("export worker stopped without a result".to_string()),
+                        false,
+                    ));
+                }
+            }
+        }
+        if terminal {
+            self.worker = None;
+        }
+        if let Some((job, outcome, cancelled)) = done_msg {
+            if cancelled {
+                self.cancelled_message = Some("Export cancelled.".to_string());
+                return;
+            }
+            let outcome = match outcome {
+                Ok(o) => o,
+                Err(e) => {
+                    self.cancelled_message = None;
+                    if matches!(job, ExportJob::Maps(_)) {
+                        self.last_result = Some(Err(glaze_core::error::GlazeError::evaluation(e)));
+                    } else {
+                        self.quick_result = Some(Err(e));
+                    }
+                    return;
+                }
+            };
+            self.cancelled_message = None;
+            match outcome {
+                ExportOutcome::Maps(res) => {
+                    self.last_result = Some(res);
+                }
+                ExportOutcome::Quick(res) => {
+                    self.quick_result = Some(res);
+                }
+            }
+        }
+    }
+
     /// Draw the export panel. Returns true when the project was exported.
     pub fn ui(&mut self, ctx: &egui::Context, project: &Project) -> bool {
         let mut exported = false;
         if !self.show {
             return false;
         }
+        self.poll_job();
         let mut open = self.show;
         egui::Window::new("Export interchange")
             .open(&mut open)
@@ -472,27 +725,18 @@ impl ExportDialog {
                                 ))
                                 .clicked()
                             {
-                                let result = run_preset_export_with_mesh(
+                                self.last_result = None;
+                                self.quick_result = None;
+                                self.start_job(
+                                    ctx,
                                     project,
-                                    &self.settings.out_dir,
-                                    preset,
-                                    size,
-                                    self.preset_mesh,
-                                )
-                                .map(|r| {
-                                    format!(
-                                        "{} preset at {} px: {} file(s){} in {}/{} ({})",
-                                        r.preset,
-                                        r.resolution,
-                                        r.files.len() + if r.mesh.is_some() { 2 } else { 0 },
-                                        if r.mesh.is_some() { " + OBJ/MTL mesh" } else { "" },
-                                        self.settings.out_dir.display(),
-                                        preset.as_str(),
-                                        r.memory_path
-                                    )
-                                })
-                                .map_err(|e| e.one_line());
-                                self.quick_result = Some(result);
+                                    ExportJob::Preset(
+                                        preset,
+                                        size,
+                                        self.preset_mesh,
+                                        self.settings.out_dir.clone(),
+                                    ),
+                                );
                             }
                         }
                         ui.label(
@@ -528,29 +772,18 @@ impl ExportDialog {
                     primer::caption(ui, format!("Channel set at {} px:", self.settings.size));
                     primer::toggle(ui, &mut self.channel_packed, "One packed ZIP");
                     if primer::small_button_icon(ui, "Export channels", "download-16").clicked() {
-                        let result = run_channel_export(
+                        self.last_result = None;
+                        self.quick_result = None;
+                        self.start_job(
+                            ctx,
                             project,
-                            &self.settings.out_dir,
-                            self.channel_packed,
-                            self.settings.size,
-                            self.settings.convention,
-                        )
-                        .map(|r| {
-                            if let Some(archive) = r.archive {
-                                format!(
-                                    "Channel set packed into {}/channels/{archive}",
-                                    self.settings.out_dir.display()
-                                )
-                            } else {
-                                format!(
-                                    "Channel set: {} PNG files + channels.json in {}/channels",
-                                    r.files.len(),
-                                    self.settings.out_dir.display()
-                                )
-                            }
-                        })
-                        .map_err(|e| e.one_line());
-                        self.quick_result = Some(result);
+                            ExportJob::Channels(
+                                self.channel_packed,
+                                self.settings.size,
+                                self.settings.convention,
+                                self.settings.out_dir.clone(),
+                            ),
+                        );
                     }
                 });
                 if let Some(result) = &self.quick_result {
@@ -759,19 +992,67 @@ impl ExportDialog {
                 ui.add_space(8.0);
                 primer::thin_rule(ui);
                 ui.add_space(8.0);
+                let mut cancel_clicked = false;
+                if let Some(worker) = &self.worker {
+                    ui.add_space(8.0);
+                    let fraction = if worker.total == 0 {
+                        0.05
+                    } else {
+                        (worker.done as f32 / worker.total as f32).clamp(0.0, 1.0)
+                    };
+                    ui.horizontal_wrapped(|ui| {
+                        primer::badge(
+                            ui,
+                            &format!("{} {} px", worker.label, worker.size),
+                            p.fg_accent,
+                            p.bg_accent_muted,
+                        );
+                        primer::caption(
+                            ui,
+                            format!(
+                                "background worker · waves {}/{} · {:.1} s",
+                                worker.done,
+                                worker.total,
+                                worker.elapsed_ms / 1000.0
+                            ),
+                        );
+                        primer::progress_bar(ui, fraction, 180.0);
+                        if !worker.cancel_requested {
+                            if primer::small_button_icon(ui, "Cancel", "stop-16").clicked() {
+                                cancel_clicked = true;
+                            }
+                        } else {
+                            primer::caption(ui, "cancelling...");
+                        }
+                    });
+                }
+                if cancel_clicked {
+                    if let Some(worker) = &mut self.worker {
+                        worker.cancel.store(true, Ordering::Relaxed);
+                        worker.cancel_requested = true;
+                    }
+                }
+                let busy = self.worker.is_some();
                 ui.horizontal(|ui| {
-                    if primer::primary_button(ui, "Export", Some("upload-16")).clicked() {
-                        self.last_result = Some(run_export(project, &self.settings));
-                        exported = self
-                            .last_result
-                            .as_ref()
-                            .map(|r| r.is_ok())
-                            .unwrap_or(false);
+                    let export_clicked = ui
+                        .add_enabled_ui(!busy, |ui| {
+                            primer::primary_button(ui, "Export", Some("upload-16")).clicked()
+                        })
+                        .inner;
+                    if export_clicked {
+                        self.last_result = None;
+                        self.quick_result = None;
+                        self.start_job(ctx, project, ExportJob::Maps(self.settings.clone()));
+                        exported = false;
                     }
                     if primer::button(ui, "Close").clicked() {
                         self.show = false;
                     }
                 });
+                if let Some(msg) = &self.cancelled_message {
+                    ui.add_space(6.0);
+                    primer::notice(ui, primer::NoticeKind::Warning, msg);
+                }
 
                 if let Some(result) = &self.last_result {
                     ui.add_space(8.0);

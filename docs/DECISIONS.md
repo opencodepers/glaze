@@ -559,3 +559,23 @@ Mona Sans bundle and curve/path gaps stay open and are listed in ROADMAP.
 - **No hardware GPU claim in v3.0.0 benchmarks.** All `benchmarks/v300.json` timings are CPU wall times on VM
   `nei3k2ikg0`, with peak RSS from `MemoryReport.peak_rss_kb` and SHA-256 equality checked for all seven maps and
   `packed.png`. Optional GPU compute stays out and open.
+
+## v3.1.0 decisions
+
+- **Cache namespaces are per project with a per-namespace cap.** The folder id is a readable project-name slug plus
+  an 8-hex FNV hash of the exact name, so similar names never collide and a second project cannot prune the first.
+  `meta.json` in each namespace carries project name, cumulative hits/misses and last used UTC for the inspector.
+  Legacy v3.0.0 root entries are still cleared by an unscoped clear. See [CACHE.md](CACHE.md).
+- **Evaluation control is thread-local for the worker.** `with_eval_control` installs a cancel token and progress
+  callback on the evaluating thread; checks run before waves and inside the worker loop, and a cancel returns
+  `evaluation cancelled`. This keeps the core API unchanged for headless callers while giving the editor and export
+  worker real progress and cancellation.
+- **Editor uses two background workers from `live_eval.rs`:** a 128 px Preview worker with no debounce and a Refine
+  worker at project resolution with a 180 ms debounce. Each stage keeps one pending slot, replaces it on a newer
+  edit and cancels the running job; job ids drop stale results. Export and preset/channel export use a separate
+  background worker with the same cancel/progress channel pattern.
+- **Benchmarks measure the real `GlazeApp::update_ui` loop headlessly.** The VM has no display server, so
+  `--bench-ui-json` runs the actual update code in an egui loop at 1440x900 paced at 60 Hz while the real refine
+  worker renders 4096 px. The ladder benchmark drives the real live workers on a warmed standard-mode cache. All
+  numbers in `benchmarks/v310.json` are CPU timings on VM `nei3k2ikg0`; no hardware GPU or other-tool comparison is
+  claimed.

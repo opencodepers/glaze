@@ -6,11 +6,11 @@ cd "$(dirname "$0")/.."
 
 required=(
   README.md docs/README.md docs/USER_GUIDE.md docs/FORMAT.md docs/API.md
-  docs/MIGRATION.md docs/TUTORIALS.md docs/PARITY.md docs/NODES.md docs/MCP.md
+  docs/MIGRATION.md docs/TUTORIALS.md docs/PARITY.md docs/NODES.md docs/MCP.md docs/CACHE.md
   docs/CLI.md docs/LIBRARY.md docs/BATCH.md docs/EXPORT.md docs/GROUPS.md
   docs/PLUGINS.md docs/PACKS.md docs/EVALUATION.md docs/DESIGN.md docs/ROADMAP.md docs/CHANGELOG.md docs/PERFORMANCE.md
-  docs/PROGRESS.md docs/ANIMATION.md docs/REUSE.md docs/releases/v1.6.0.md docs/releases/v1.7.0.md docs/releases/v1.8.0.md docs/releases/v1.9.0.md docs/releases/v2.0.0.md docs/releases/v2.1.0.md docs/releases/v2.2.0.md docs/releases/v2.3.0.md docs/releases/v2.4.0.md docs/releases/v2.5.0.md docs/releases/v2.6.0.md docs/releases/v2.7.0.md docs/releases/v2.8.0.md docs/releases/v2.9.0.md docs/releases/v3.0.0.md docs/BENCHMARKS.md benchmarks/baseline.json benchmarks/4k.json
-  benchmarks/preview3d-v1.6.0.json benchmarks/v170.json benchmarks/v180.json benchmarks/v190.json benchmarks/v200.json benchmarks/v210.json benchmarks/v220.json benchmarks/v230.json benchmarks/v240.json benchmarks/v250.json benchmarks/v260.json benchmarks/v270.json benchmarks/v280.json benchmarks/v290.json benchmarks/v300.json
+  docs/PROGRESS.md docs/ANIMATION.md docs/REUSE.md docs/releases/v1.6.0.md docs/releases/v1.7.0.md docs/releases/v1.8.0.md docs/releases/v1.9.0.md docs/releases/v2.0.0.md docs/releases/v2.1.0.md docs/releases/v2.2.0.md docs/releases/v2.3.0.md docs/releases/v2.4.0.md docs/releases/v2.5.0.md docs/releases/v2.6.0.md docs/releases/v2.7.0.md docs/releases/v2.8.0.md docs/releases/v2.9.0.md docs/releases/v3.0.0.md docs/releases/v3.1.0.md docs/BENCHMARKS.md benchmarks/baseline.json benchmarks/4k.json
+  benchmarks/preview3d-v1.6.0.json benchmarks/v170.json benchmarks/v180.json benchmarks/v190.json benchmarks/v200.json benchmarks/v210.json benchmarks/v220.json benchmarks/v230.json benchmarks/v240.json benchmarks/v250.json benchmarks/v260.json benchmarks/v270.json benchmarks/v280.json benchmarks/v290.json benchmarks/v300.json benchmarks/v310.json
 )
 for f in "${required[@]}"; do
   test -s "$f" || { echo "missing required doc or benchmark file: $f"; exit 1; }

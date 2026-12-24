@@ -1,6 +1,19 @@
 # Glaze progress
 
-Status of the v2.8.0 line. Everything listed as shipped is covered by tests in the workspace suite and, where a GPU is needed, exercised on the GitHub Actions Ubuntu runner with Mesa llvmpipe (software Vulkan). `glaze_core::VERSION` and the workspace version are `2.8.0`.
+Status of the v3.1.0 line. Everything listed as shipped is covered by tests in the workspace suite and, where a GPU is needed, exercised on the GitHub Actions Ubuntu runner with Mesa llvmpipe (software Vulkan). `glaze_core::VERSION` and the workspace version are `3.1.0`.
+
+## Shipped in v3.1.0
+
+| Item | Status | Where |
+| --- | --- | --- |
+| Editor preview, refine and export off the UI thread with wave progress, elapsed time, Cancel and stale-result dropping | Shipped in v3.1.0 | `crates/glaze-app/src/{live_eval,export,app}.rs`, `crates/glaze-core/src/eval.rs` |
+| 128 px preview plus one 180 ms debounced refine at project resolution reusing the shared disk cache | Shipped in v3.1.0 | `crates/glaze-app/src/{live_eval,app}.rs` |
+| Project-namespaced shared incremental cache with per-namespace cap and meta, serial byte equality tests | Shipped in v3.1.0 | `crates/glaze-core/src/{eval_cache,eval}.rs`, `crates/glaze-core/tests/v310_features.rs` |
+| Cache inspector panel (namespace list, Prune oldest, Clear this project, confirm, states, keyboard) and `--view cache` | Shipped in v3.1.0 | `crates/glaze-app/src/app.rs`, `docs/CACHE.md` |
+| CLI `glaze cache list|prune|clear [--project NAME] [--json]` and MCP `glaze_cache_list|glaze_cache_prune|glaze_cache_clear` | Shipped in v3.1.0 | `crates/glaze-cli/src/main.rs`, `crates/glaze-mcp/src/lib.rs`, `docs/{CLI,MCP,CACHE}.md` |
+| UI screenshots `cache-inspector-{dark,light}`, `editor-render-progress-{dark,light}`, `editor-ladder-{dark,light}` at 1440x900 | Shipped in v3.1.0 | `assets/screenshots/`, `scripts/showcase-capture.sh`, `scripts/showcase-inventory.sh` |
+| Benchmark `benchmarks/v310.json` from `scripts/bench_v310.py`: UI frame time, preview/refine ladder warm vs cold, hit rate, namespace isolation, SHA-256 equality | Shipped in v3.1.0 | `scripts/bench_v310.py`, `benchmarks/v310.json`, `docs/BENCHMARKS.md` |
+| Docs, regenerated MCP (86 tools), annotated tag and GitHub Release | Shipped in v3.1.0 | this repo; see [releases/v3.1.0.md](releases/v3.1.0.md) |
 
 ## Shipped in v2.8.0
 

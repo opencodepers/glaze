@@ -28,11 +28,15 @@ use std::collections::BTreeMap;
 pub mod app;
 pub mod canvas;
 pub mod export;
+pub mod live_eval;
 pub mod primer;
 mod primer_icons;
 pub mod workspace;
 
-pub use app::{run_app, run_native_window, AppOptions, AppView, RunStatus};
+pub use app::{
+    run_app, run_headless_ladder_bench, run_headless_ui_bench, run_native_window, AppOptions,
+    AppView, RunStatus,
+};
 pub use canvas::{CanvasState, PendingLink};
 pub use export::{run_export, ExportSettings, ExportSummary};
 pub use primer::{PrimerTheme, ThemeMode};

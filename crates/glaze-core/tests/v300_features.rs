@@ -220,11 +220,20 @@ fn cache_files_are_content_keyed_and_cleared_by_path() {
     clear_incremental_cache_for(&config).unwrap();
     let project = load_preset("engine_trim").unwrap();
     let _ = evaluate_with_threads(&project, Some(64), 1).unwrap();
-    let files: Vec<PathBuf> = std::fs::read_dir(&cache_dir)
-        .unwrap()
-        .flatten()
-        .map(|e| e.path())
-        .collect();
+    fn collect_gnc(dir: &std::path::Path, out: &mut Vec<PathBuf>) {
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    collect_gnc(&path, out);
+                } else if path.extension().and_then(|e| e.to_str()) == Some("gnc") {
+                    out.push(path);
+                }
+            }
+        }
+    }
+    let mut files = Vec::new();
+    collect_gnc(&cache_dir, &mut files);
     assert!(!files.is_empty(), "evaluation must populate the disk cache");
     for path in &files {
         assert_eq!(path.extension().and_then(|e| e.to_str()), Some("gnc"));

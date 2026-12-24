@@ -11,6 +11,7 @@
 
 use crate::canvas::{self, CanvasState};
 use crate::export::ExportDialog;
+use crate::live_eval::{LiveDone, LiveImage, LiveJob, LiveMsg, LiveProgressMsg, LiveStage, LiveWorker};
 use crate::primer::{self, PrimerTheme, ThemeMode, UiSettings};
 use crate::workspace::{self, RecentEntry, RecoveryMeta};
 use crate::{Editor, InternalGroupPort, Problem};
@@ -84,6 +85,9 @@ pub enum AppView {
     ImageInput,
     ChannelPack,
     MeshBake,
+    Cache,
+    Render,
+    Ladder,
 }
 
 impl AppView {
@@ -118,6 +122,9 @@ impl AppView {
             "image" | "image-input" | "image-node" => Some(AppView::ImageInput),
             "channel-pack" | "channelpack" | "pack-map" | "packed-map" => Some(AppView::ChannelPack),
             "meshbake" | "mesh-bake" | "bake-mesh" | "bake-mesh-uv" => Some(AppView::MeshBake),
+            "cache" | "cache-panel" | "cache-inspector" => Some(AppView::Cache),
+            "render" | "render-progress" | "live-render" => Some(AppView::Render),
+            "ladder" | "ladder-preview" | "live-preview" => Some(AppView::Ladder),
             _ => None,
         }
     }
@@ -153,6 +160,9 @@ impl AppView {
             AppView::ImageInput => "image",
             AppView::ChannelPack => "channel-pack",
             AppView::MeshBake => "meshbake",
+            AppView::Cache => "cache",
+            AppView::Render => "render",
+            AppView::Ladder => "ladder",
         }
     }
 }
@@ -302,6 +312,7 @@ struct PreviewState {
     lit: Option<egui::TextureHandle>,
     tiled: Option<egui::TextureHandle>,
     key: Option<(Project, String, Option<usize>, NormalConvention, EvalDevice)>,
+    scheduled_key: Option<(Project, String, Option<usize>, NormalConvention, EvalDevice)>,
     /// Which evaluator produced the current preview, for the preview footer.
     backend: Option<String>,
     eval_error: Option<Problem>,
@@ -313,6 +324,45 @@ struct PreviewState {
     export_maps: Vec<MapPreview>,
     inc: IncrementalEvaluator,
     stats: EvalStats,
+    // v3.1.0 live ladder workers.
+    preview_worker: Option<LiveWorker>,
+    preview_rx: Option<Receiver<LiveMsg>>,
+    refine_worker: Option<LiveWorker>,
+    refine_rx: Option<Receiver<LiveMsg>>,
+    preview_job_id: u64,
+    refine_job_id: u64,
+    preview_running: bool,
+    preview_progress: Option<LiveProgressMsg>,
+    refine_running: bool,
+    refine_progress: Option<LiveProgressMsg>,
+    refine_done: bool,
+    refine_cancelled: bool,
+    refine_error: Option<String>,
+    refine_res: usize,
+    refine_ms: f64,
+    refine_elapsed_ms: f64,
+    preview_ms: f64,
+    refine_cache_hits: usize,
+    refine_cache_misses: usize,
+    refine_cache_hit_ms: f64,
+    refine_cache_store_ms: f64,
+    refine_threads: usize,
+    refined_tiled: Option<egui::TextureHandle>,
+    last_edit: Option<std::time::Instant>,
+}
+
+impl PreviewState {
+    fn new(ctx: &egui::Context) -> Self {
+        let (preview_worker, preview_rx) = LiveWorker::spawn(LiveStage::Preview, 0, ctx.clone());
+        let (refine_worker, refine_rx) = LiveWorker::spawn(LiveStage::Refine, 180, ctx.clone());
+        Self {
+            preview_worker: Some(preview_worker),
+            preview_rx: Some(preview_rx),
+            refine_worker: Some(refine_worker),
+            refine_rx: Some(refine_rx),
+            ..Self::default()
+        }
+    }
 }
 
 /// Identity of one requested 3D preview render. Floats are stored in tenths so the
@@ -828,6 +878,18 @@ struct BatchPanelState {
     rx: Option<Receiver<BatchWorkerMsg>>,
 }
 
+#[derive(Default)]
+struct CachePanelState {
+    info: Option<glaze_core::eval_cache::IncrementalCacheInfo>,
+    loading: bool,
+    selected: Option<String>,
+    /// (is_clear, namespace id, project label) while a confirmation is open.
+    confirm: Option<(bool, String, String)>,
+    message: Option<(bool, String)>,
+    error: Option<String>,
+    refreshed: bool,
+}
+
 struct GlazeApp {
     editor: Editor,
     path: Option<PathBuf>,
@@ -900,6 +962,9 @@ struct GlazeApp {
     show_queue_panel: bool,
     show_history_panel: bool,
     show_settings: bool,
+    show_cache_panel: bool,
+    cache_panel: CachePanelState,
+    show_live_window: bool,
     state_dir: PathBuf,
     recent: Vec<RecentEntry>,
     recovery: Option<RecoveryMeta>,
@@ -1068,7 +1133,15 @@ impl GlazeApp {
         options: AppOptions,
         report: Arc<Mutex<RunStatus>>,
     ) -> Self {
-        primer::install_fonts(&cc.egui_ctx);
+        Self::new_with_ctx(&cc.egui_ctx, options, report)
+    }
+
+    fn new_with_ctx(
+        ctx: &egui::Context,
+        options: AppOptions,
+        report: Arc<Mutex<RunStatus>>,
+    ) -> Self {
+        primer::install_fonts(ctx);
         let mut settings = primer::load_settings();
         if let Some(mode) = options.theme {
             settings.theme = mode;
@@ -1090,8 +1163,8 @@ impl GlazeApp {
         } else {
             Some(PathBuf::from(&initial_spill))
         });
-        let active_theme = settings.theme.resolve(primer::system_is_dark(&cc.egui_ctx));
-        primer::apply(&cc.egui_ctx, active_theme);
+        let active_theme = settings.theme.resolve(primer::system_is_dark(ctx));
+        primer::apply(ctx, active_theme);
 
         let (plugins_dir, plugins) = load_plugin_registry();
         set_active_registry(plugins.clone());
@@ -1108,7 +1181,7 @@ impl GlazeApp {
             palette_search: String::new(),
             status: "Ready".to_string(),
             file_error: None,
-            preview: PreviewState::default(),
+            preview: PreviewState::new(ctx),
             preview3d: Preview3dState::new(),
             show_3d_center: false,
             show_timeline: false,
@@ -1171,6 +1244,9 @@ impl GlazeApp {
             show_queue_panel: false,
             show_history_panel: false,
             show_settings: false,
+            show_cache_panel: false,
+            cache_panel: CachePanelState::default(),
+            show_live_window: false,
             state_dir: workspace::default_state_dir(),
             recent: Vec::new(),
             recovery: None,
@@ -1226,7 +1302,7 @@ impl GlazeApp {
         };
         app.recent = workspace::load_recent(&app.state_dir);
         app.recovery = workspace::recovery_info(&app.state_dir);
-        app.setup_initial_state(&cc.egui_ctx);
+        app.setup_initial_state(ctx);
         // CLI flags must survive the view-specific state reload (Batch view reloads
         // the manifest and would otherwise drop `--batch-resume`/`--batch-log-dir`).
         if initial_batch_resume {
@@ -1259,7 +1335,9 @@ impl GlazeApp {
             self.new_from_preset(&preset);
         } else if self.options.view != AppView::Open {
             let preset = match self.options.view {
-                AppView::Layers | AppView::Post => "painted_metal",
+                AppView::Layers | AppView::Post | AppView::Render | AppView::Ladder => {
+                    "painted_metal"
+                }
                 AppView::Groups | AppView::Plugins => "terrain_material",
                 _ => "brick_wall",
             };
@@ -1847,6 +1925,34 @@ impl GlazeApp {
                 self.meshbake_panel.auto = true;
                 self.status = "Bake to mesh UVs: rasterise an OBJ UV layout with padding, island dilation and per-face tangent normals; optional low-poly cage; FBX is not supported.".to_string();
             }
+            AppView::Cache => {
+                self.show_cache_panel = true;
+                self.cache_panel.refreshed = false;
+                self.refresh_cache_panel();
+                self.status = "Cache inspector: project namespaces, hit rate, prune oldest and clear this project".to_string();
+            }
+            AppView::Render => {
+                self.show_live_window = true;
+                let _ = self.editor.mutate_project(|p| {
+                    p.resolution = 4096;
+                    Ok(())
+                });
+                self.canvas.request_fit();
+                self.status = "Rendering at 4096 px on the background worker; input and panels stay responsive".to_string();
+            }
+            AppView::Ladder => {
+                self.show_live_window = true;
+                let _ = self.editor.mutate_project(|p| {
+                    p.resolution = 2048;
+                    if let Some(node) = p.nodes.iter_mut().find(|n| n.id == "base_metal") {
+                        let prior = node.params.get("value").and_then(|v| v.as_f64()).unwrap_or(0.94);
+                        node.params.insert("value".to_string(), json!((prior - 0.2).max(0.0)));
+                    }
+                    Ok(())
+                });
+                self.canvas.request_fit();
+                self.status = "Resolution ladder: 128 px preview followed by one 2048 px refine that reuses the project cache".to_string();
+            }
             AppView::Channels => {
                 self.show_3d_center = false;
                 let existing: Vec<String> = self
@@ -2211,7 +2317,731 @@ impl GlazeApp {
         }
     }
 
-    fn refresh_preview(&mut self, ctx: &egui::Context) {
+    /// Schedule the resolution ladder for the current project: one low-resolution
+    /// preview and one background refine at the picked resolution. A newer edit
+    /// cancels the running refine and drops stale results by job id.
+    fn refresh_preview(&mut self, _ctx: &egui::Context) {
+        let project = self.preview_project();
+        let map_key = MAP_KEYS[self.preview_map].to_string();
+        let device = self.settings.eval_device;
+        let key = (
+            project.clone(),
+            map_key.clone(),
+            self.preview_layers,
+            self.preview_convention,
+            device,
+        );
+        if self.preview.scheduled_key.as_ref() == Some(&key)
+            && (self.preview.key.is_some() || self.preview.preview_running)
+        {
+            return;
+        }
+        self.preview.scheduled_key = Some(key);
+        let full_size = (project.resolution as usize).clamp(64, 4096);
+        let low_size = full_size.min(128).max(64);
+        let project_key = format!(
+            "{}|{}|{}|{:?}|{:?}",
+            project.name,
+            map_key,
+            self.preview_layers
+                .map(|k| k.to_string())
+                .unwrap_or_else(|| "all".to_string()),
+            self.preview_convention,
+            device
+        );
+        self.preview.last_edit = Some(std::time::Instant::now());
+        self.preview.refine_done = false;
+        self.preview.refine_cancelled = false;
+        self.preview.refine_error = None;
+        self.preview.refine_progress = None;
+        self.preview.preview_ms = 0.0;
+        self.preview.refine_ms = 0.0;
+        self.preview.refine_elapsed_ms = 0.0;
+        self.preview.refine_res = full_size;
+        self.preview.refined_tiled = None;
+        if !self.options.automated() {
+            self.show_live_window = true;
+        }
+        if let Some(worker) = &mut self.preview.preview_worker {
+            worker.cancel_all();
+            let id = worker.submit(LiveJob {
+                id: 0,
+                stage: LiveStage::Preview,
+                project: project.clone(),
+                size: low_size,
+                project_key: project_key.clone(),
+                convention: self.preview_convention,
+                device,
+            });
+            self.preview.preview_job_id = id;
+            self.preview.preview_running = true;
+            self.preview.preview_progress = None;
+        }
+        if let Some(worker) = &mut self.preview.refine_worker {
+            worker.cancel_all();
+            let id = worker.submit(LiveJob {
+                id: 0,
+                stage: LiveStage::Refine,
+                project,
+                size: full_size,
+                project_key,
+                convention: self.preview_convention,
+                device,
+            });
+            self.preview.refine_job_id = id;
+            self.preview.refine_running = true;
+        }
+        self.status = format!(
+            "Live: {low_size} px preview and {full_size} px refine on background workers"
+        );
+    }
+
+    /// Poll both live workers. Results whose job id is no longer the latest are
+    /// dropped, so a newer edit always wins.
+    fn poll_live(&mut self, ctx: &egui::Context) {
+        let mut preview_msgs = Vec::new();
+        let mut refine_msgs = Vec::new();
+        if let Some(rx) = &self.preview.preview_rx {
+            while let Ok(msg) = rx.try_recv() {
+                preview_msgs.push(msg);
+            }
+        }
+        if let Some(rx) = &self.preview.refine_rx {
+            while let Ok(msg) = rx.try_recv() {
+                refine_msgs.push(msg);
+            }
+        }
+        for msg in preview_msgs {
+            match msg {
+                LiveMsg::Progress(p) => {
+                    if p.id == self.preview.preview_job_id {
+                        self.preview.preview_progress = Some(p);
+                    }
+                }
+                LiveMsg::Done(done) => {
+                    if done.id != self.preview.preview_job_id {
+                        continue;
+                    }
+                    self.preview.preview_running = false;
+                    self.preview.preview_progress = None;
+                    if done.cancelled {
+                        continue;
+                    }
+                    self.apply_live_preview_done(ctx, *done);
+                }
+            }
+        }
+        for msg in refine_msgs {
+            match msg {
+                LiveMsg::Progress(p) => {
+                    if p.id == self.preview.refine_job_id {
+                        self.preview.refine_elapsed_ms = p.elapsed_ms;
+                        self.preview.refine_progress = Some(p);
+                        self.preview.refine_running = true;
+                    }
+                }
+                LiveMsg::Done(done) => {
+                    if done.id != self.preview.refine_job_id {
+                        continue;
+                    }
+                    self.preview.refine_running = false;
+                    self.preview.refine_progress = None;
+                    if done.cancelled {
+                        self.preview.refine_cancelled = true;
+                        continue;
+                    }
+                    self.preview.refine_elapsed_ms = done.elapsed_ms;
+                    match &done.outcome {
+                        Ok(img) => {
+                            if let Some((_, base)) =
+                                img.maps.iter().find(|(key, _)| key == "basecolor")
+                            {
+                                let tiled = base.tiled(2);
+                                let texture = Self::preview_texture_from_image(
+                                    ctx,
+                                    "glaze-refined-preview",
+                                    &tiled,
+                                );
+                                self.preview.refined_tiled = Some(texture.clone());
+                                self.preview.tiled = Some(texture);
+                            }
+                            self.preview.refine_done = true;
+                            self.preview.refine_ms = done.elapsed_ms;
+                            self.preview.refine_res = done.size;
+                            self.preview.refine_cache_hits = done.cache_hits;
+                            self.preview.refine_cache_misses = done.cache_misses;
+                            self.preview.refine_cache_hit_ms = done.cache_hit_ms;
+                            self.preview.refine_cache_store_ms = done.cache_store_ms;
+                            self.preview.refine_threads = done.threads_used;
+                            self.preview.eval_res = done.size;
+                            self.preview.backend = Some(format!(
+                                "{} · refined at {} px on the background worker",
+                                img.backend, done.size
+                            ));
+                            self.preview.stats = EvalStats {
+                                evaluated: done.cache_misses,
+                                cached: done.cache_hits,
+                                total: done.cache_hits + done.cache_misses,
+                                cache_hits: done.cache_hits,
+                                cache_misses: done.cache_misses,
+                                cache_hit_ms: done.cache_hit_ms,
+                                cache_store_ms: done.cache_store_ms,
+                            };
+                            self.status = format!(
+                                "Refined {} px in {} ms on the background worker ({} cache hit / {} miss)",
+                                done.size, done.elapsed_ms, done.cache_hits, done.cache_misses
+                            );
+                        }
+                        Err(e) => {
+                            self.preview.refine_error = Some(e.clone());
+                            self.status = format!("Refine failed: {e}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn apply_live_preview_done(&mut self, ctx: &egui::Context, done: LiveDone) {
+        let size = done.size;
+        match done.outcome {
+            Ok(LiveImage {
+                maps,
+                channels,
+                lit,
+                lit_info,
+                lit_software,
+                lit_error,
+                backend,
+                eval_ms: _,
+            }) => {
+                let map_key = MAP_KEYS[self.preview_map];
+                let pick = |name: &str| -> Image {
+                    maps.iter()
+                        .find(|(key, _)| key == name)
+                        .map(|(_, img)| img.clone())
+                        .or_else(|| maps.first().map(|(_, img)| img.clone()))
+                        .unwrap_or_else(|| Image::new_rgba(1, 1, [0.0, 0.0, 0.0, 1.0]))
+                };
+                let main = pick(map_key);
+                let tiled = main.tiled(2);
+                self.preview.tiled = Some(Self::preview_texture_from_image(
+                    ctx,
+                    "glaze-tiled-preview",
+                    &tiled,
+                ));
+                let mut channel_thumbs = Vec::new();
+                for info in &channels {
+                    let channel_img = pick(&info.name);
+                    let tex = Self::preview_texture_from_image(
+                        ctx,
+                        &format!("glaze-channel-{}", info.name),
+                        &channel_img,
+                    );
+                    channel_thumbs.push(ChannelPreview {
+                        name: info.name.clone(),
+                        label: Self::channel_label(&info.name),
+                        texture: tex,
+                        source: info.source.clone(),
+                        explicit: info.explicit,
+                    });
+                }
+                self.preview.channels = channel_thumbs;
+                let mut export_maps = Vec::new();
+                for (key, label) in [
+                    ("basecolor", "Base colour"),
+                    ("height", "Height"),
+                    ("normal", "Normal"),
+                    ("roughness", "Roughness"),
+                    ("metallic", "Metallic"),
+                    ("ao", "Ambient occlusion"),
+                    ("orm", "ORM"),
+                ] {
+                    let map_img = pick(key);
+                    let tex = Self::preview_texture_from_image(
+                        ctx,
+                        &format!("glaze-export-map-{key}"),
+                        &map_img,
+                    );
+                    let static_key = MAP_KEYS
+                        .iter()
+                        .find(|k| **k == key)
+                        .copied()
+                        .unwrap_or("basecolor");
+                    export_maps.push(MapPreview {
+                        key: static_key,
+                        label,
+                        texture: tex,
+                    });
+                }
+                self.preview.export_maps = export_maps;
+                match lit {
+                    Some(image) => {
+                        self.preview.lit = Some(Self::preview_texture_from_image(
+                            ctx,
+                            "glaze-lit-preview",
+                            &image,
+                        ));
+                        self.preview.info = lit_info;
+                        self.preview.software = lit_software;
+                        self.preview.lit_error = lit_error;
+                    }
+                    None => {
+                        self.preview.lit = None;
+                        self.preview.info = None;
+                        self.preview.lit_error = lit_error;
+                    }
+                }
+                self.preview.eval_error = None;
+                self.preview.eval_res = size;
+                self.preview.backend = Some(format!("{backend} · background worker"));
+                self.preview.stats = EvalStats {
+                    evaluated: done.cache_misses,
+                    cached: done.cache_hits,
+                    total: done.cache_hits + done.cache_misses,
+                    cache_hits: done.cache_hits,
+                    cache_misses: done.cache_misses,
+                    cache_hit_ms: done.cache_hit_ms,
+                    cache_store_ms: done.cache_store_ms,
+                };
+                self.preview.preview_ms = done.elapsed_ms;
+                self.preview.key = self.preview.scheduled_key.clone();
+            }
+            Err(e) => {
+                self.preview.eval_error =
+                    Some(Problem::from_error(glaze_core::error::GlazeError::evaluation(e)));
+                self.preview.lit = None;
+                self.preview.tiled = None;
+                self.preview.info = None;
+                self.preview.channels.clear();
+                self.preview.export_maps.clear();
+                self.preview.eval_res = size;
+                self.preview.key = self.preview.scheduled_key.clone();
+            }
+        }
+    }
+
+    fn refresh_cache_panel(&mut self) {
+        self.cache_panel.loading = true;
+        match glaze_core::eval_cache::incremental_cache_info() {
+            Ok(info) => {
+                let selected = self
+                    .cache_panel
+                    .selected
+                    .clone()
+                    .filter(|id| info.namespaces.iter().any(|n| &n.id == id))
+                    .or_else(|| {
+                        let current = self.editor.project().name.clone();
+                        info.namespaces
+                            .iter()
+                            .find(|n| n.project == current)
+                            .map(|n| n.id.clone())
+                    })
+                    .or_else(|| info.namespaces.first().map(|n| n.id.clone()));
+                self.cache_panel.selected = selected;
+                self.cache_panel.info = Some(info);
+                self.cache_panel.error = None;
+            }
+            Err(e) => {
+                self.cache_panel.error = Some(e.one_line());
+                self.cache_panel.info = None;
+            }
+        }
+        self.cache_panel.loading = false;
+        self.cache_panel.refreshed = true;
+    }
+
+    fn cache_panel_ui(&mut self, ui: &mut Ui) {
+        let p = primer::pal(ui);
+        ui.set_width(700.0);
+        ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+            primer::paint_icon(ui.painter(), rect, "stack-16", p.fg_accent);
+            ui.add_space(2.0);
+            ui.label(
+                RichText::new("Cache inspector")
+                    .font(primer::semibold_font(primer::TEXT_MD))
+                    .color(p.fg_default),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if primer::icon_button(ui, "x-16", "Close cache inspector").clicked() {
+                    self.show_cache_panel = false;
+                }
+            });
+        });
+        primer::caption(
+            ui,
+            "One persistent node cache for editor, CLI, MCP, batch and queue. Each project has its own namespace and cap.",
+        );
+        ui.add_space(4.0);
+        let info = self.cache_panel.info.clone();
+        let mut selected = self.cache_panel.selected.clone();
+        if let Some(info) = &info {
+            if !info.namespaces.is_empty() {
+                let current = selected
+                    .as_deref()
+                    .and_then(|sel| info.namespaces.iter().position(|n| n.id == sel))
+                    .unwrap_or(0);
+                if ui.input(|i| i.key_pressed(egui::Key::ArrowDown)) {
+                    selected = Some(info.namespaces[(current + 1) % info.namespaces.len()].id.clone());
+                }
+                if ui.input(|i| i.key_pressed(egui::Key::ArrowUp)) {
+                    selected = Some(
+                        info.namespaces[(current + info.namespaces.len() - 1) % info.namespaces.len()]
+                            .id
+                            .clone(),
+                    );
+                }
+            }
+        }
+        let mut confirmed = self.cache_panel.confirm.clone();
+        let mut do_refresh = false;
+        let mut ask: Option<(bool, String, String)> = None;
+        let mut run: Option<(bool, String, String)> = None;
+        let mut result: Option<(bool, String)> = None;
+        if self.cache_panel.loading {
+            primer::notice(ui, primer::NoticeKind::Info, "Loading cache namespaces...");
+        }
+        if let Some(err) = &self.cache_panel.error {
+            primer::notice(ui, primer::NoticeKind::Danger, err);
+            if primer::small_button_icon(ui, "Retry", "sync-16").clicked() {
+                do_refresh = true;
+            }
+        }
+        if let Some(info) = &info {
+            ui.horizontal_wrapped(|ui| {
+                primer::badge(ui, &format!("{} project(s)", info.total_projects), p.fg_accent, p.bg_accent_muted);
+                primer::badge(ui, &format!("{} entries", info.files), p.fg_default, p.bg_neutral_muted);
+                primer::badge(
+                    ui,
+                    &format!(
+                        "{:.1} / {} MiB per project",
+                        info.bytes as f64 / (1024.0 * 1024.0),
+                        info.max_mb
+                    ),
+                    p.fg_default,
+                    p.bg_neutral_muted,
+                );
+                primer::badge(
+                    ui,
+                    &format!("hit rate {:.1}%", info.hit_rate * 100.0),
+                    p.fg_success,
+                    p.bg_success_muted,
+                );
+            });
+            ui.horizontal_wrapped(|ui| {
+                primer::caption(ui, "Cache folder:");
+                primer::mono(ui, info.dir.clone(), p.fg_muted);
+            });
+            ui.add_space(4.0);
+            if info.namespaces.is_empty() {
+                primer::notice(
+                    ui,
+                    primer::NoticeKind::Info,
+                    "No project caches yet. Render or edit a project to fill its namespace.",
+                );
+            } else {
+                for ns in &info.namespaces {
+                    let is_sel = selected.as_deref() == Some(ns.id.as_str());
+                    let fill = if is_sel { p.bg_accent_muted } else { p.bg_default };
+                    let stroke = if is_sel { p.fg_accent } else { p.border_default };
+                    let (rect, resp) = ui.allocate_exact_size(
+                        egui::vec2(ui.available_width(), 46.0),
+                        egui::Sense::click(),
+                    );
+                    let resp = resp.interact(egui::Sense::click());
+                    ui.painter().rect_filled(rect, egui::Rounding::same(6.0), fill);
+                    ui.painter().rect_stroke(
+                        rect,
+                        egui::Rounding::same(6.0),
+                        egui::Stroke::new(1.0_f32, stroke),
+                    );
+                    let mut child =
+                        ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink(8.0)));
+                    child.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(&ns.project)
+                                    .font(primer::semibold_font(primer::TEXT_SM))
+                                    .color(p.fg_default),
+                            );
+                            primer::badge(ui, &ns.id, p.fg_muted, p.bg_neutral_muted);
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    primer::badge(
+                                        ui,
+                                        &format!("{:.1}%", ns.hit_rate * 100.0),
+                                        p.fg_success,
+                                        p.bg_success_muted,
+                                    );
+                                },
+                            );
+                        });
+                        primer::caption(
+                            ui,
+                            format!(
+                                "{} entries · {:.1} MiB · {} hit / {} miss · last used {}",
+                                ns.files,
+                                ns.bytes as f64 / (1024.0 * 1024.0),
+                                ns.hits,
+                                ns.misses,
+                                ns.last_used
+                            ),
+                        );
+                    });
+                    if resp.clicked() {
+                        selected = Some(ns.id.clone());
+                    }
+                }
+                ui.add_space(4.0);
+            }
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                if primer::small_button_icon(ui, "Refresh", "sync-16").clicked() {
+                    do_refresh = true;
+                }
+                let sel = info
+                    .namespaces
+                    .iter()
+                    .find(|n| selected.as_deref() == Some(n.id.as_str()))
+                    .cloned();
+                ui.add_enabled_ui(sel.is_some(), |ui| {
+                    if primer::small_button_icon(ui, "Prune oldest", "archive-16").clicked() {
+                        if let Some(ns) = &sel {
+                            ask = Some((false, ns.id.clone(), ns.project.clone()));
+                        }
+                    }
+                    if primer::small_button_icon(ui, "Clear this project", "trash-16").clicked() {
+                        if let Some(ns) = &sel {
+                            ask = Some((true, ns.id.clone(), ns.project.clone()));
+                        }
+                    }
+                });
+                primer::caption(ui, "Up/Down selects a project. Prune removes its oldest quarter.");
+            });
+        }
+        if let Some((is_clear, id, project)) = confirmed.clone() {
+            ui.add_space(4.0);
+            let question = if is_clear {
+                format!("Clear every cached entry for project \"{project}\"? This cannot be undone.")
+            } else {
+                format!("Prune the oldest quarter of cached entries for project \"{project}\"?")
+            };
+            primer::notice(ui, primer::NoticeKind::Warning, &question);
+            ui.horizontal(|ui| {
+                if primer::primary_button(ui, if is_clear { "Confirm clear" } else { "Confirm prune" }, Some("check-16")).clicked() {
+                    run = Some((is_clear, id.clone(), project.clone()));
+                    confirmed = None;
+                }
+                if primer::small_button_icon(ui, "Cancel", "x-16").clicked() {
+                    confirmed = None;
+                }
+            });
+        }
+        if let Some((ok, msg)) = &self.cache_panel.message {
+            ui.add_space(4.0);
+            primer::notice(
+                ui,
+                if *ok { primer::NoticeKind::Success } else { primer::NoticeKind::Danger },
+                msg,
+            );
+        }
+        // Apply actions after drawing to avoid borrowing the panel while mutating it.
+        self.cache_panel.selected = selected;
+        self.cache_panel.confirm = if let Some((is_clear, id, project)) = ask {
+            Some((is_clear, id, project))
+        } else {
+            confirmed
+        };
+        if do_refresh {
+            self.cache_panel.message = None;
+            self.refresh_cache_panel();
+            return;
+        }
+        if let Some((is_clear, id, project)) = run {
+            let outcome = if is_clear {
+                glaze_core::eval_cache::clear_project_incremental_cache(&id)
+                    .map(|r| format!("Cleared \"{project}\": {} entry(s), {:.1} MiB removed.", r.files_removed, r.bytes_removed as f64 / (1024.0 * 1024.0)))
+            } else {
+                glaze_core::eval_cache::prune_incremental_cache(Some(&id))
+                    .map(|r| format!("Pruned \"{project}\": {} oldest entry(s), {:.1} MiB removed.", r.files_removed, r.bytes_removed as f64 / (1024.0 * 1024.0)))
+            };
+            match outcome {
+                Ok(msg) => {
+                    self.cache_panel.message = Some((true, msg.clone()));
+                    self.status = msg;
+                }
+                Err(e) => {
+                    self.cache_panel.message = Some((false, e.one_line()));
+                }
+            }
+            self.refresh_cache_panel();
+        }
+        let _ = result.take();
+    }
+
+    fn cancel_live_eval(&mut self) {
+        if let Some(worker) = &self.preview.refine_worker {
+            worker.cancel_all();
+        }
+        if let Some(worker) = &self.preview.preview_worker {
+            worker.cancel_all();
+        }
+        self.preview.refine_job_id = 0;
+        self.preview.preview_job_id = 0;
+        self.preview.refine_running = false;
+        self.preview.preview_running = false;
+        self.preview.refine_progress = None;
+        self.preview.preview_progress = None;
+        self.preview.refine_cancelled = true;
+        self.status = "Live evaluation cancelled".to_string();
+    }
+
+    fn live_panel_ui(&mut self, ui: &mut Ui, _ctx: &egui::Context) {
+        let p = primer::pal(ui);
+        ui.set_width(500.0);
+        ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+            primer::paint_icon(ui.painter(), rect, "cpu-16", p.fg_accent);
+            ui.add_space(2.0);
+            ui.label(
+                RichText::new("Live evaluation")
+                    .font(primer::semibold_font(primer::TEXT_MD))
+                    .color(p.fg_default),
+            );
+            primer::badge(ui, "background worker", p.fg_accent, p.bg_accent_muted);
+        });
+        primer::caption(
+            ui,
+            "Full-resolution refine runs off the UI thread. Input, panning, node dragging and panel switching stay responsive.",
+        );
+        ui.add_space(6.0);
+        // Preview stage row.
+        ui.horizontal_wrapped(|ui| {
+            primer::badge(ui, "Preview 128 px", p.fg_default, p.bg_neutral_muted);
+            if self.preview.preview_running {
+                if let Some(pr) = &self.preview.preview_progress {
+                    primer::caption(
+                        ui,
+                        format!(
+                            "waves {}/{} · {:.1} s",
+                            pr.done,
+                            pr.total,
+                            pr.elapsed_ms / 1000.0
+                        ),
+                    );
+                } else {
+                    primer::caption(ui, "evaluating on worker...");
+                }
+                primer::progress_bar(
+                    ui,
+                    self.preview
+                        .preview_progress
+                        .as_ref()
+                        .map(|pr| {
+                            if pr.total == 0 {
+                                0.0
+                            } else {
+                                pr.done as f32 / pr.total as f32
+                            }
+                        })
+                        .unwrap_or(0.05)
+                        .clamp(0.0, 1.0),
+                    140.0,
+                );
+            } else if self.preview.key.is_some() {
+                primer::badge(
+                    ui,
+                    &format!("ready in {:.0} ms", self.preview.preview_ms),
+                    p.fg_success,
+                    p.bg_success_muted,
+                );
+            } else {
+                primer::caption(ui, "queued");
+            }
+        });
+        ui.add_space(4.0);
+        // Refine stage row.
+        let res = self.preview.refine_res.max(1);
+        ui.horizontal_wrapped(|ui| {
+            primer::badge(
+                ui,
+                &format!("Refine {res} px"),
+                p.fg_accent,
+                p.bg_accent_muted,
+            );
+            if self.preview.refine_running {
+                let done = self
+                    .preview
+                    .refine_progress
+                    .as_ref()
+                    .map(|pr| pr.done)
+                    .unwrap_or(0);
+                let total = self
+                    .preview
+                    .refine_progress
+                    .as_ref()
+                    .map(|pr| pr.total)
+                    .unwrap_or(0);
+                let fraction = if total == 0 {
+                    0.05
+                } else {
+                    (done as f32 / total as f32).clamp(0.0, 1.0)
+                };
+                primer::caption(
+                    ui,
+                    format!(
+                        "waves {done}/{total} · {:.1} s",
+                        self.preview.refine_elapsed_ms / 1000.0
+                    ),
+                );
+                primer::progress_bar(ui, fraction, 150.0);
+                if primer::small_button_icon(ui, "Cancel", "stop-16").clicked() {
+                    self.cancel_live_eval();
+                }
+            } else if self.preview.refine_done {
+                primer::badge(
+                    ui,
+                    &format!("done in {:.0} ms", self.preview.refine_ms),
+                    p.fg_success,
+                    p.bg_success_muted,
+                );
+            } else if self.preview.refine_cancelled {
+                primer::badge(ui, "cancelled", p.fg_attention, p.bg_attention_muted);
+            } else {
+                primer::caption(ui, "queued");
+            }
+        });
+        if self.preview.refine_done {
+            ui.add_space(4.0);
+            primer::notice(
+                ui,
+                primer::NoticeKind::Success,
+                &format!(
+                    "Refined {res} px in {:.0} ms · cache {} hit / {} miss · load {:.1} ms, store {:.1} ms · {} thread(s) used",
+                    self.preview.refine_ms,
+                    self.preview.refine_cache_hits,
+                    self.preview.refine_cache_misses,
+                    self.preview.refine_cache_hit_ms,
+                    self.preview.refine_cache_store_ms,
+                    self.preview.refine_threads
+                ),
+            );
+        }
+        if let Some(err) = &self.preview.refine_error {
+            ui.add_space(4.0);
+            primer::notice(ui, primer::NoticeKind::Danger, &format!("Refine failed: {err}"));
+        }
+        if self.preview.refine_cancelled && !self.preview.refine_running {
+            ui.add_space(4.0);
+            primer::notice(ui, primer::NoticeKind::Info, "Refine cancelled. Edit the graph to start a new refine.");
+        }
+    }
+
+    #[allow(dead_code)]
+    fn refresh_preview_sync_legacy(&mut self, ctx: &egui::Context) {
         let project = self.preview_project();
         let map_key = MAP_KEYS[self.preview_map].to_string();
         let device = self.settings.eval_device;
@@ -2500,6 +3330,12 @@ impl GlazeApp {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if primer::icon_button(ui, "gear-16", "Settings: appearance and theme").clicked() {
                     self.show_settings = !self.show_settings;
+                }
+                if primer::icon_button(ui, "stack-16", "Cache inspector: project namespaces, prune and clear").clicked() {
+                    self.show_cache_panel = !self.show_cache_panel;
+                    if self.show_cache_panel {
+                        self.refresh_cache_panel();
+                    }
                 }
                 let theme_icon = if self.active_theme.is_dark() {
                     "sun-16"
@@ -13531,9 +14367,12 @@ impl GlazeApp {
                 AppView::Preview3d | AppView::Timeline | AppView::Volume
             ) || (self.preview3d.texture.is_some()
                 && self.preview3d.applied_key.as_ref() == Some(&self.preview3d_key()));
+            let live_ready = !matches!(self.options.view, AppView::Render | AppView::Ladder)
+                || (self.preview.refine_running && self.preview.refine_progress.is_some());
             if !self.screenshot_requested
                 && self.frame >= 8
                 && self.preview.key.is_some()
+                && live_ready
                 && p3d_ready
             {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot);
@@ -13590,6 +14429,12 @@ impl eframe::App for GlazeApp {
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.update_ui(ctx);
+    }
+}
+
+impl GlazeApp {
+    fn update_ui(&mut self, ctx: &egui::Context) {
         let update_started = std::time::Instant::now();
         // Follow the system appearance by default; an explicit Light/Dark choice wins.
         let desired_theme = self.settings.theme.resolve(primer::system_is_dark(ctx));
@@ -13609,6 +14454,7 @@ impl eframe::App for GlazeApp {
         self.handle_shortcuts(ctx);
         self.autosave_tick();
         self.refresh_preview(ctx);
+        self.poll_live(ctx);
         self.poll_preview3d(ctx);
         if self.show_reuse_panel && !self.reuse.refreshed {
             self.refresh_reuse_presets();
@@ -14129,6 +14975,34 @@ impl eframe::App for GlazeApp {
                     self.settings_ui(ui, ctx);
                 });
         }
+        if self.show_cache_panel {
+            egui::Window::new("Cache inspector")
+                .title_bar(false)
+                .frame(primer::dialog_frame(ctx))
+                .default_pos(egui::pos2(360.0, 120.0))
+                .default_size(egui::vec2(720.0, 560.0))
+                .min_width(640.0)
+                .max_height(760.0)
+                .vscroll(true)
+                .resizable(true)
+                .show(ctx, |ui| {
+                    self.cache_panel_ui(ui);
+                });
+        }
+        if self.show_live_window
+            || matches!(self.options.view, AppView::Render | AppView::Ladder)
+        {
+            egui::Window::new("Live evaluation")
+                .title_bar(false)
+                .frame(primer::dialog_frame(ctx))
+                .default_pos(egui::pos2(620.0, 144.0))
+                .default_size(egui::vec2(520.0, 220.0))
+                .resizable(false)
+                .collapsible(false)
+                .show(ctx, |ui| {
+                    self.live_panel_ui(ui, ctx);
+                });
+        }
 
         if self.export_dialog.ui(ctx, self.editor.project()) {
             self.export_dialog.show = true;
@@ -14237,6 +15111,191 @@ pub fn run_native_window(options: AppOptions) -> Result<RunStatus, String> {
 }
 
 /// Run the app and return a process exit code (0 on success).
+/// Headless ladder measurement used by `scripts/bench_v310.py`: it applies the
+/// same one-node edit as the v3.0.0 benchmark, then submits a 128 px preview and a
+/// refine at the project resolution to the real live workers and reports wall
+/// times plus cache hits and misses.
+pub fn run_headless_ladder_bench(options: AppOptions) -> i32 {
+    let ctx = egui::Context::default();
+    let mut project = glaze_core::presets::load_preset("painted_metal").unwrap();
+    // The benchmark measures the 2048 px refine ladder (the preset itself defaults lower).
+    project.resolution = 2048;
+    let size = project.resolution.clamp(64, 4096) as usize;
+    let mut warm_eval_ms = 0.0_f64;
+    if std::env::var("GLAZE_BENCH_WARM").map(|v| v == "1").unwrap_or(false) {
+        let started = std::time::Instant::now();
+        let _ = glaze_render::evaluate_project(&project, Some(size), EvalDevice::Cpu);
+        warm_eval_ms = started.elapsed().as_secs_f64() * 1000.0;
+    }
+    let mut edited_old = None;
+    for node in &mut project.nodes {
+        if node.id == "base_metal" {
+            if let Some(v) = node.params.get_mut("value") {
+                if let Some(old) = v.as_f64() {
+                    let new = (old - 0.2).clamp(0.0, 1.0);
+                    *v = serde_json::json!(new);
+                    edited_old = Some((old, new));
+                }
+            }
+        }
+    }
+    let _ = options;
+    let device = EvalDevice::Cpu;
+    let (mut preview, prx) = LiveWorker::spawn(LiveStage::Preview, 0, ctx.clone());
+    preview.submit(LiveJob {
+        id: 0,
+        stage: LiveStage::Preview,
+        project: project.clone(),
+        size: project.resolution.clamp(64, 128) as usize,
+        project_key: "painted_metal".to_string(),
+        convention: NormalConvention::OpenGl,
+        device,
+    });
+    let (mut refine, rrx) = LiveWorker::spawn(LiveStage::Refine, 0, ctx.clone());
+    let t0 = std::time::Instant::now();
+    refine.submit(LiveJob {
+        id: 0,
+        stage: LiveStage::Refine,
+        project: project.clone(),
+        size,
+        project_key: "painted_metal".to_string(),
+        convention: NormalConvention::OpenGl,
+        device,
+    });
+    let mut preview_ms = None;
+    let mut refine_done: Option<LiveDone> = None;
+    let mut refine_ms = None;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(240);
+    while std::time::Instant::now() < deadline && (preview_ms.is_none() || refine_ms.is_none()) {
+        if preview_ms.is_none() {
+            if let Ok(LiveMsg::Done(done)) = prx.recv_timeout(std::time::Duration::from_millis(20)) {
+                if done.outcome.is_ok() {
+                    preview_ms = Some(t0.elapsed().as_secs_f64() * 1000.0);
+                } else {
+                    eprintln!("preview failed: {:?}", done.outcome);
+                    break;
+                }
+            }
+        }
+        if refine_ms.is_none() {
+            match rrx.try_recv() {
+                Ok(LiveMsg::Done(done)) => {
+                    refine_ms = Some(t0.elapsed().as_secs_f64() * 1000.0);
+                    refine_done = Some(*done);
+                }
+                Ok(LiveMsg::Progress(_)) => {}
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => break,
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
+        }
+    }
+    let old_new = edited_old.unwrap_or((0.0, 0.0));
+    let (preview_ok, refine_ok) = (
+        preview_ms.is_some(),
+        refine_done.as_ref().map(|d| d.outcome.is_ok()).unwrap_or(false),
+    );
+    let d = refine_done.as_ref();
+    println!(
+        "{{\"mode\":\"live_ladder_workers\",\"project\":\"painted_metal\",\"resolution\":{},\"preview_size\":128,\"warm_base_eval_ms\":{:.1},\"edit\":{{\"node\":\"base_metal\",\"old\":{:.4},\"new\":{:.4}}},\"preview_ms\":{:.1},\"preview_ok\":{},\"refine_ms\":{:.1},\"refine_ok\":{},\"cache_hits\":{},\"cache_misses\":{},\"cache_hit_ms\":{:.1},\"cache_store_ms\":{:.1},\"threads_used\":{},\"evaluated\":{},\"total\":{}}}",
+        size,
+        warm_eval_ms,
+        old_new.0,
+        old_new.1,
+        preview_ms.unwrap_or(0.0),
+        preview_ok,
+        refine_ms.unwrap_or(0.0),
+        refine_ok,
+        d.map(|x| x.cache_hits).unwrap_or(0),
+        d.map(|x| x.cache_misses).unwrap_or(0),
+        d.map(|x| x.cache_hit_ms).unwrap_or(0.0),
+        d.map(|x| x.cache_store_ms).unwrap_or(0.0),
+        d.map(|x| x.threads_used).unwrap_or(0),
+        d.map(|x| x.evaluated).unwrap_or(0),
+        d.map(|x| x.total).unwrap_or(0),
+    );
+    if preview_ok && refine_ok {
+        0
+    } else {
+        1
+    }
+}
+
+/// Headless egui update loop used by `scripts/bench_v310.py`: it drives the real
+/// `GlazeApp::update_ui` code while the background refine worker renders at the
+/// selected view resolution, and prints JSON timing for the UI thread frames.
+pub fn run_headless_ui_bench(mut options: AppOptions) -> i32 {
+    options.view = AppView::Render;
+    options.screenshot = None;
+    let ctx = egui::Context::default();
+    primer::install_fonts(&ctx);
+    primer::apply(&ctx, ThemeMode::Dark.resolve(false));
+    let report = Arc::new(Mutex::new(RunStatus::default()));
+    let mut app = GlazeApp::new_with_ctx(&ctx, options, report);
+    let mut raw = egui::RawInput::default();
+    raw.screen_rect = Some(egui::Rect::from_min_size(
+        egui::pos2(0.0, 0.0),
+        egui::vec2(1440.0, 900.0),
+    ));
+    let started = std::time::Instant::now();
+    let mut frame_ms: Vec<f64> = Vec::new();
+    let mut saw_render = false;
+    let mut timed_out = true;
+    while started.elapsed() < std::time::Duration::from_secs(240) {
+        let t = std::time::Instant::now();
+        let _ = ctx.run(raw.clone(), |ctx| app.update_ui(ctx));
+        let ms = t.elapsed().as_secs_f64() * 1000.0;
+        if app.preview.refine_running {
+            saw_render = true;
+            frame_ms.push(ms);
+        }
+        if app.preview.refine_done
+            || app.preview.refine_error.is_some()
+            || app.preview.refine_cancelled
+        {
+            timed_out = false;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(16));
+    }
+    let mut sorted = frame_ms.clone();
+    sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let pct = |p: f64| -> f64 {
+        if sorted.is_empty() {
+            0.0
+        } else {
+            let idx = ((sorted.len() - 1) as f64 * p).round() as usize;
+            sorted[idx.min(sorted.len() - 1)]
+        }
+    };
+    let avg = if frame_ms.is_empty() {
+        0.0
+    } else {
+        frame_ms.iter().sum::<f64>() / frame_ms.len() as f64
+    };
+    let project = app.editor.project().name.replace('\\', "\\\\").replace('"', "\\\"");
+    println!(
+        "{{\"mode\":\"headless_egui_update_loop\",\"screen\":\"1440x900\",\"project\":\"{project}\",\"resolution\":{},\"frames_during_render\":{},\"avg_update_ms\":{:.3},\"p50_update_ms\":{:.3},\"p95_update_ms\":{:.3},\"max_update_ms\":{:.3},\"refine_ms\":{:.1},\"cache_hits\":{},\"cache_misses\":{},\"done\":{},\"timed_out\":{},\"saw_render\":{},\"total_s\":{:.2}}}",
+        app.preview.refine_res,
+        frame_ms.len(),
+        avg,
+        pct(0.50),
+        pct(0.95),
+        pct(1.0),
+        app.preview.refine_ms,
+        app.preview.refine_cache_hits,
+        app.preview.refine_cache_misses,
+        app.preview.refine_done,
+        timed_out,
+        saw_render,
+        started.elapsed().as_secs_f64()
+    );
+    if app.preview.refine_done {
+        0
+    } else {
+        1
+    }
+}
+
 pub fn run_app(options: AppOptions) -> i32 {
     match run_native_window(options) {
         Ok(report) => {
