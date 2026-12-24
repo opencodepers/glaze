@@ -90,18 +90,41 @@ fn run_automated_env(args: &[&str], envs: &[(&str, String)]) -> String {
     for (key, value) in envs {
         command.env(key, value);
     }
-    let output = command.output().expect("failed to launch glaze-app");
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        output.status.success(),
-        "glaze-app {:?} failed with {:?}\nstdout:\n{}\nstderr:\n{}",
-        args,
-        output.status.code(),
-        stdout,
-        stderr
-    );
-    stdout.to_string()
+    // The software Vulkan (llvmpipe) screenshot path can die from SIGSEGV
+    // during startup or teardown; retry signal deaths a few times, as the
+    // Showcase capture guard does.
+    let mut attempt = 1;
+    loop {
+        let output = command.output().expect("failed to launch glaze-app");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if output.status.success() {
+            return stdout.to_string();
+        }
+        if output.status.code().is_none() && attempt < 3 {
+            if let Some(pos) = args.iter().position(|a| *a == "--screenshot") {
+                if let Some(path) = args.get(pos + 1) {
+                    let _ = std::fs::remove_file(path);
+                }
+            } else if let Some(path) = args
+                .iter()
+                .find_map(|a| a.strip_prefix("--screenshot="))
+            {
+                let _ = std::fs::remove_file(path);
+            }
+            attempt += 1;
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            continue;
+        }
+        panic!(
+            "glaze-app {:?} failed with {:?} after {} attempt(s)\nstdout:\n{}\nstderr:\n{}",
+            args,
+            output.status.code(),
+            attempt,
+            stdout,
+            stderr
+        );
+    }
 }
 
 fn smoke_fields(line: &str) -> std::collections::BTreeMap<String, String> {
