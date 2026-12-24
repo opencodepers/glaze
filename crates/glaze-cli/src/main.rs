@@ -7109,8 +7109,9 @@ fn cmd_eval(
             }));
         }
     } else if requested != EvalDevice::Gpu
-        && size.unwrap_or(project.resolution as usize) as usize
-            >= glaze_core::eval::STREAMING_RESOLUTION_THRESHOLD
+        && glaze_core::eval::streaming_for_resolution(
+            size.unwrap_or(project.resolution as usize) as usize,
+        )
     {
         // v2.9.0: CPU evaluations at 2048 px and above use the streamed map path
         // and report spill bytes written and peak spill size.
@@ -7122,7 +7123,11 @@ fn cmd_eval(
             glaze_core::eval::default_eval_threads(),
         )?;
         let ms = t.elapsed().as_secs_f64() * 1000.0;
-        memory_report = Some(ev.memory.clone());
+        let mut memory = ev.memory.clone();
+        // Keep the eval JSON material-map byte figure populated for scripts that
+        // read it, while streamed_maps reports the row-streamed evaluator.
+        memory.material_map_bytes = (ev.resolution as u64) * (ev.resolution as u64) * 64;
+        memory_report = Some(memory);
         let (image_decodes, image_cache_hits) = glaze_core::image_input::image_decode_counters();
         rows.push(serde_json::json!({
             "pass": 0,
