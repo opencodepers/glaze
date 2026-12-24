@@ -13,7 +13,7 @@ Start here, then follow the links. Every document is checked in CI for required 
 - [Batch farm](BATCH.md) — job schema, validation, workers, resume, logs, progress, reports and the headless `glaze worker run`.
 - [Shape nodes and incremental evaluation](EVALUATION.md) — Curve shape, Flood Fill and Flood Fill Random, tile offset, incremental cache, preview caching and the measured benchmark, plus v1.6.0 channel resolution, 3D preview worker and new node semantics.
 - [Animated materials](ANIMATION.md) — timeline keyframes, interpolation, editor playback and PNG/MP4/GIF rendering.
-- [Progress](PROGRESS.md) and [v2.2.0 release notes](releases/v2.2.0.md) — shipped v2.2.0 areas, verification steps, known limits and the release summary.
+- [Progress](PROGRESS.md) and [v2.7.0 release notes](releases/v2.7.0.md) — shipped v2.2.0 areas, verification steps, known limits and the release summary.
 - [Reusable presets](REUSE.md) — `glaze-preset` v1 format, `glaze reuse`, MCP tools and the editor Presets panel.
 
 ## Format, API and migration

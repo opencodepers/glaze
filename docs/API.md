@@ -332,3 +332,32 @@ See [releases/v1.9.0.md](releases/v1.9.0.md), [EVALUATION.md](EVALUATION.md) and
 - **Editor:** `AppView::Plugins` (Plugins panel) shows the Plugin packs registry section
   with import/export/reload actions; `AppView::ImageInput` resolves project-relative
   paths and reports the resolved path.
+
+
+## v2.7.0 API additions
+
+- **Memory-aware evaluation (`glaze_core::eval`):** `Evaluation.memory: MemoryReport` carries
+  `mode` (`streaming+tiled`, `standard` or `gpu-compute`), `streaming`, `tiled_output`,
+  `intermediates_released`, `outputs_retained`, `outputs_total`, `material_map_bytes` and
+  `peak_rss_kb` (Linux `/proc/self/status` `VmHWM`, `None` elsewhere).
+  `MemoryReport::gpu_compute(outputs_retained, material_map_bytes)`,
+  `process_peak_rss_kb() -> Option<u64>`, `material_map_bytes(&MaterialMaps) -> u64` and
+  `Image::byte_len() -> u64`. In streaming mode the evaluator moves material and layer
+  node outputs out of the output map (`resolve_material_node_take`) instead of cloning
+  them and clears any remaining pinned outputs before returning; maps stay bit-identical.
+- **Tiled preview output (`glaze_core::export`):**
+  `write_tiled_preview_png(path, base_color) -> Result<()>` writes the 2x2 tiled 8-bit RGB
+  preview row by row through a streaming PNG writer instead of building an 8192x8192 f32
+  image. `export_map_set` uses it for `preview_tiled.png`; `encode_png` reads colour
+  buffers directly without `to_rgba()` and `export_map_set` skips the normal-map clone
+  for the OpenGL convention.
+- **CLI:** `glaze render`, `glaze export`, `glaze preset` and `glaze eval` print or emit
+  the memory report (`glaze eval --json` adds top-level `memory`; `render`/`export`/
+  `preset` print `Memory: <mode> ... peak process RSS`; `export --json` and `preset
+  --json` add `memory`). `glaze batch` MCP `glaze_batch` accepts `resume`, `log_dir` and
+  `report_path`.
+- **Editor:** `glaze-app --batch-resume` and `glaze-app --batch-log-dir <DIR>` set the
+  Batch panel initial state for tests/screenshots; the Batch panel can browse a job file
+  and log folder, reset the log folder to the default, validates that the log folder is
+  not a file, and shows the resolved log folder and resume plan. The Settings panel has
+  a Memory-aware evaluation section with the live process peak RSS on Linux.

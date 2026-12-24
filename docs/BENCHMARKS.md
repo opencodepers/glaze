@@ -277,3 +277,21 @@ decode cache reports `image_decodes=1` and `image_cache_hits=2`. `layer_flatten`
 | `bake_mesh_2048` | 2 | 10,471.025 | 1,449.9 | Bake to mesh UVs at 2048 px: 5 maps, 43.65% coverage, 1,830,609 covered px, 47,224 dilated px, 3,364,918 bytes |
 
 See [PERFORMANCE.md](PERFORMANCE.md) for command details and notes.
+
+## v2.7.0 benchmarks (CPU timings, VM `nei3k2ikg0`)
+
+`bash scripts/bench_v270.sh` / `python3 scripts/bench_v270.py` writes [`benchmarks/v270.json`](../benchmarks/v270.json) and prints the table below. Benchmark VM: `nei3k2ikg0`, AMD Ryzen 7 3800X 8-Core Processor, 4 logical CPUs, kernel 7.0.0-38-generic, 15,988 MiB RAM, no hardware GPU. All numbers are CPU wall times on that VM (release build, fresh helper process per measured command, one run per 4096 px case and 3 runs per batch case); no hardware-GPU timing and no comparison to other tools is claimed.
+
+| Case | Wall (ms) | Peak RSS (MB) | Result |
+| --- | ---: | ---: | --- |
+| `render_painted_metal_4096_tiled` | 95,597.0 | 5001.9 | eval 93.68 s, streaming+tiled mode, final maps 1024.0 MiB |
+| `render_engine_trim_4096_tiled` | 96,279.6 | 5002.0 | eval 94.26 s, streaming+tiled mode, final maps 1024.0 MiB |
+| `render_laminated_floor_4096_tiled` | 53,692.2 | 5130.4 | eval 52.12 s, streaming+tiled mode, final maps 1024.0 MiB |
+| `render_brick_wall_4096_single_pass` | 38,416.8 | 4873.7 | eval 36.13 s, standard mode |
+| `render_brick_wall_4096_tiled` | 36,752.9 | 3274.0 | eval 34.49 s, streaming+tiled mode, 8 files SHA-256 equal, saves 1599.7 MB |
+| `render_layered_stone_wall_4096_single_pass` | 84,927.9 | 7881.7 | eval 83.00 s, standard mode |
+| `render_layered_stone_wall_4096_tiled` | 88,547.2 | 4431.5 | eval 86.90 s, streaming+tiled mode, 8 files SHA-256 equal, saves 3450.2 MB |
+| `batch_first_run` | 48.7 | 22.8 | 3 jobs, 3 ok, 0 resumed, 3 log files, report wall 42 ms |
+| `batch_resume_run` | 6.0 | 22.8 | 3 jobs, 3 ok, 3 resumed, 3 log files, report wall 1 ms, output hashes equal |
+
+Notes: the three heavy presets run at 4096 px with `GLAZE_EVAL_STREAMING=1` and `--no-previews`; the JSON records the SHA-256 of all seven maps and `preview_tiled.png` for every 4096 px case. Single-pass and tiled runs are compared file by file for brick_wall and layered_stone_wall. Batch cases use the 3-job example manifest at 64 px with per-job logs and compare exported file hashes between the first and resumed runs. The v2.6.0 benchmark remains in [`benchmarks/v260.json`](../benchmarks/v260.json).

@@ -1249,3 +1249,99 @@ fn app_view_parses_v250_views() {
     assert_eq!(glaze_app::AppView::parse("mesh-ao"), Some(glaze_app::AppView::MeshAo));
     assert_eq!(glaze_app::AppView::MeshBake.as_str(), "meshbake");
 }
+
+#[test]
+fn window_shows_v270_batch_resume_logs_image_help_and_memory_settings() {
+    if !have_display() {
+        return;
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let work = std::env::temp_dir().join(format!("glaze-app-v270-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&work);
+    std::fs::create_dir_all(&work).unwrap();
+    let logs = work.join("batch-logs");
+    let project_path = root.join("examples/materials/v260_image_relative.glaze");
+    for theme in ["dark", "light"] {
+        // v2.7.0 Batch panel with Resume finished jobs and a custom log folder.
+        let (shot, keep) = showcase_or_temp(&format!("batch-resume-{theme}"));
+        let stdout = run_automated(&[
+            "--preset",
+            "brick_wall",
+            "--view",
+            "batch",
+            "--batch-resume",
+            "--batch-log-dir",
+            logs.to_str().unwrap(),
+            "--theme",
+            theme,
+            "--size",
+            "1440x900",
+            "--frames",
+            "20",
+            "--screenshot",
+            shot.to_str().unwrap(),
+        ]);
+        let fields = smoke_line(&stdout);
+        assert_eq!(fields.get("view").map(String::as_str), Some("batch"));
+        assert_eq!(fields.get("batch_jobs").map(String::as_str), Some("3"));
+        assert_eq!(fields.get("batch_resume").map(String::as_str), Some("true"));
+        assert_eq!(fields.get("batch_write_logs").map(String::as_str), Some("true"));
+        assert_eq!(
+            fields.get("batch_log_dir").map(String::as_str),
+            Some(logs.display().to_string().as_str())
+        );
+        assert_real_ui_screenshot(&shot, 1440, 900);
+        if !keep {
+            let _ = std::fs::remove_file(&shot);
+        }
+
+        // v2.7.0 Image panel details box with the corrected relative-path help.
+        let (shot, keep) = showcase_or_temp(&format!("image-help-{theme}"));
+        let stdout = run_automated(&[
+            "--open",
+            project_path.to_str().unwrap(),
+            "--view",
+            "image",
+            "--theme",
+            theme,
+            "--size",
+            "1440x900",
+            "--frames",
+            "20",
+            "--screenshot",
+            shot.to_str().unwrap(),
+        ]);
+        let fields = smoke_line(&stdout);
+        assert_eq!(fields.get("view").map(String::as_str), Some("image"));
+        assert_eq!(fields.get("valid").map(String::as_str), Some("true"));
+        assert_real_ui_screenshot(&shot, 1440, 900);
+        if !keep {
+            let _ = std::fs::remove_file(&shot);
+        }
+
+        // v2.7.0 Settings panel with the memory-aware evaluation report section.
+        let (shot, keep) = showcase_or_temp(&format!("settings-memory-{theme}"));
+        let stdout = run_automated(&[
+            "--preset",
+            "painted_metal",
+            "--view",
+            "settings",
+            "--theme",
+            theme,
+            "--size",
+            "1440x900",
+            "--frames",
+            "20",
+            "--screenshot",
+            shot.to_str().unwrap(),
+        ]);
+        let fields = smoke_line(&stdout);
+        assert_eq!(fields.get("view").map(String::as_str), Some("settings"));
+        assert_eq!(fields.get("valid").map(String::as_str), Some("true"));
+        assert_real_ui_screenshot(&shot, 1440, 900);
+        if !keep {
+            let _ = std::fs::remove_file(&shot);
+        }
+    }
+    let _ = std::fs::remove_dir_all(&work);
+}

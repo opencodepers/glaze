@@ -280,12 +280,20 @@ Behaviour:
 Open the **Batch** panel (or `glaze-app --view batch` for the showcase state). The panel:
 
 - loads a job file (default `examples/batch/jobs.json`, or `GLAZE_BATCH_FILE` /
-  `--jobs-file <path>`);
+  `--jobs-file <path>`); **Load** reloads the text field and **Browse** opens a JSON/TOML
+  manifest picker (v2.7.0);
 - shows the queue table with job id, project, target, format, size and status;
 - has **Start** and **Stop** buttons and a **Workers** value (1–8) used for the run;
 - has **Resume finished jobs** (`resume`) and **Write per-job logs** (`log_dir`) checkboxes
   plus an editable **Log folder** (empty means `batch-logs/` next to the job file); these
-  pass straight into `BatchRunOptions` and lock while a run is active;
+  pass straight into `BatchRunOptions` and lock while a run is active. v2.7.0 adds
+  **Browse** (folder picker) and **Default** (clear to `batch-logs/`), a live `Logs: ...`
+  line with the resolved folder, a resume plan line (previous report found or not), a
+  danger notice when the log folder is a file (and Start refuses to run), and the
+  finished report shows how many jobs were resumed;
+- `glaze-app --batch-resume` and `--batch-log-dir <DIR>` (or the matching `AppOptions`
+  fields) start the panel with resume and a custom log folder, for tests and screenshots;
+  MCP `glaze_batch` accepts `log_dir` beside `resume` and `report_path`;
 - runs the jobs in a background worker thread, so the node canvas stays responsive;
 - consumes core progress callbacks without blocking: each job row changes from `queued` to `running` to `ok`/`failed`/`cancelled`, and a live progress bar shows finished count, percentage and the running job id;
 - loads `batch-report.json` when the run finishes, showing the summary counts, per-job wall/export times, output bytes, per-file hashes and the log folder when logs are on;

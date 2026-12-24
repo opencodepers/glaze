@@ -1,0 +1,228 @@
+#!/usr/bin/env bash
+# Capture steps for the Showcase workflow (v1.7 to v2.7 UI screenshots, renders).
+set -euo pipefail
+
+# --- Capture 3D preview and Channels panel screenshots ---
+(
+  set -euo pipefail
+  SHOT() { name="$1"; view="$2"; theme="$3"; xvfb-run -a -s "-screen 0 1280x800x24" ./target/release/glaze-app --preset engine_trim --view "$view" --theme "$theme" --size 1280x800 --screenshot "examples/renders/${name}.png"; }
+  SHOT editor-preview3d-dark preview3d dark
+  SHOT editor-preview3d-light preview3d light
+  SHOT editor-channels-dark channels dark
+  SHOT editor-channels-light channels light
+  for n in editor-preview3d-dark editor-preview3d-light editor-channels-dark editor-channels-light; do test -s "examples/renders/${n}.png"; done
+)
+
+# --- Capture v1.7.0 Primer dark and light screenshots (timeline, material library, displaced preview) ---
+(
+  set -euo pipefail
+  mkdir -p assets/screenshots
+  SHOT17() {
+    name="$1"; shift
+    xvfb-run -a -s "-screen 0 1440x900x24" ./target/release/glaze-app "$@" \
+      --size 1440x900 --screenshot "assets/screenshots/${name}.png"
+    test -s "assets/screenshots/${name}.png"
+  }
+  for theme in dark light; do
+    SHOT17 "timeline-${theme}" --open examples/materials/animated_ceramic.glaze --view timeline --theme "$theme"
+    SHOT17 "material-library-${theme}" --preset brick_wall --view library --theme "$theme"
+    SHOT17 "displaced-preview-${theme}" --open examples/materials/brick_wall.glaze --view preview3d --theme "$theme"
+  done
+  ls -l assets/screenshots
+)
+
+# --- Capture v1.8.0 Primer dark and light screenshots (curve editor, 2D map set, presets) ---
+(
+  set -euo pipefail
+  export GLAZE_REUSE_DIR="$RUNNER_TEMP/glaze-reuse"
+  mkdir -p "$GLAZE_REUSE_DIR"
+  for f in examples/presets/*.glazepreset; do
+    ./target/release/glaze reuse import "$f"
+  done
+  ./target/release/glaze reuse list
+  SHOT18() {
+    name="$1"; shift
+    xvfb-run -a -s "-screen 0 1440x900x24" ./target/release/glaze-app "$@" \
+      --size 1440x900 --screenshot "assets/screenshots/${name}.png"
+    test -s "assets/screenshots/${name}.png"
+  }
+  for theme in dark light; do
+    SHOT18 "curve-editor-${theme}" --open examples/materials/curve_paths.glaze --view curves --theme "$theme"
+    SHOT18 "map-set-preview-${theme}" --open examples/materials/curve_paths.glaze --view preview3d --theme "$theme"
+    SHOT18 "presets-${theme}" --open examples/materials/curve_paths.glaze --view presets --theme "$theme"
+  done
+  ls -l assets/screenshots
+)
+
+# --- Capture v1.9.0 Primer dark and light screenshots (evaluation setting, Layers flatten) ---
+(
+  set -euo pipefail
+  mkdir -p assets/screenshots
+  SHOT19() {
+    name="$1"; shift
+    xvfb-run -a -s "-screen 0 1440x900x24" ./target/release/glaze-app "$@" \
+      --size 1440x900 --screenshot "assets/screenshots/${name}.png"
+    test -s "assets/screenshots/${name}.png"
+  }
+  for theme in dark light; do
+    SHOT19 "settings-evaluation-${theme}" --preset marble --view settings --theme "$theme"
+    SHOT19 "layers-flatten-${theme}" --preset painted_metal --view layers --theme "$theme"
+  done
+  ls -l assets/screenshots
+)
+
+# --- Capture v2.0.0 Primer dark and light screenshots (packs plugins, render queue, nested groups) ---
+(
+  set -euo pipefail
+  mkdir -p assets/screenshots
+  ./target/release/glaze queue run examples/queue/jobs.json
+  LIB20="$RUNNER_TEMP/glaze-lib20"
+  rm -rf "$LIB20"
+  GLAZE_LIBRARY_DIR="$LIB20" ./target/release/glaze packs install examples/packs/studio
+  SHOT20() {
+    name="$1"; shift
+    xvfb-run -a -s "-screen 0 1440x900x24" ./target/release/glaze-app "$@" \
+      --size 1440x900 --screenshot "assets/screenshots/${name}.png"
+    test -s "assets/screenshots/${name}.png"
+  }
+  for theme in dark light; do
+    SHOT20 "packs-plugins-${theme}" --preset brick_wall --view packs --library-dir "$LIB20" --theme "$theme"
+    SHOT20 "queue-${theme}" --preset brick_wall --view queue --queue-file examples/queue/jobs.json --theme "$theme"
+    SHOT20 "groups-nested-${theme}" --preset terrain_material --view groups --theme "$theme"
+  done
+  rm -rf examples/queue/out examples/queue/jobs.state.json "$LIB20"
+  ls -l assets/screenshots
+)
+
+# --- Capture v2.1.0 Primer dark and light screenshots (pack verify, queue workers) ---
+(
+  set -euo pipefail
+  mkdir -p assets/screenshots
+  ./target/release/glaze queue run examples/queue/jobs.json --workers 2 --json
+  LIB21="$RUNNER_TEMP/glaze-lib21"
+  rm -rf "$LIB21"
+  GLAZE_LIBRARY_DIR="$LIB21" ./target/release/glaze packs install examples/packs/studio
+  SHOT21() {
+    name="$1"; shift
+    xvfb-run -a -s "-screen 0 1440x900x24" ./target/release/glaze-app "$@" \
+      --size 1440x900 --screenshot "assets/screenshots/${name}.png"
+    test -s "assets/screenshots/${name}.png"
+  }
+  for theme in dark light; do
+    SHOT21 "packs-verify-${theme}" --preset brick_wall --view packs --library-dir "$LIB21" --theme "$theme"
+    SHOT21 "queue-workers-${theme}" --preset brick_wall --view queue --queue-file examples/queue/jobs.json --theme "$theme"
+  done
+  rm -rf examples/queue/out examples/queue/jobs.state.json "$LIB21"
+  ls -l assets/screenshots
+)
+
+# --- Capture v2.2.0 Primer dark and light screenshots (scripting, volume, iteration) ---
+(
+  set -euo pipefail
+  mkdir -p assets/screenshots
+  SHOT22() {
+    name="$1"; shift
+    xvfb-run -a -s "-screen 0 1440x900x24" ./target/release/glaze-app "$@" \
+      --size 1440x900 --screenshot "assets/screenshots/${name}.png"
+    test -s "assets/screenshots/${name}.png"
+  }
+  for theme in dark light; do
+    SHOT22 "script-${theme}" --open examples/materials/v220_scripted_cells.glaze --view script --theme "${theme}"
+    SHOT22 "volume-${theme}" --open examples/materials/v220_volumetric.glaze --view volume --theme "${theme}" --frames 200
+    SHOT22 "iterate-${theme}" --open examples/materials/v220_scripted_cells.glaze --view iterate --theme "${theme}"
+  done
+  ls -l assets/screenshots
+)
+
+# --- Capture v2.4.0 Primer dark and light screenshots (bake panel, queue auth) ---
+(
+  set -euo pipefail
+  mkdir -p assets/screenshots
+  SHOT24() {
+    name="$1"; shift
+    xvfb-run -a -s "-screen 0 1440x900x24" \
+      bash scripts/capture-shot.sh "assets/screenshots/${name}.png" \
+      ./target/release/glaze-app "$@" \
+        --size 1440x900 --screenshot "assets/screenshots/${name}.png"
+    test -s "assets/screenshots/${name}.png"
+  }
+  for theme in dark light; do
+    SHOT24 "bake-${theme}" --preset brick_wall --view bake --theme "${theme}"
+    SHOT24 "queue-auth-${theme}" --preset brick_wall --view queue --theme "${theme}"
+  done
+  ls -l assets/screenshots
+)
+
+# --- Capture v2.5.0 Primer dark and light screenshots (image input, channel pack, bake to mesh) ---
+(
+  set -euo pipefail
+  mkdir -p assets/screenshots
+  SHOT25() {
+    name="$1"; shift
+    xvfb-run -a -s "-screen 0 1440x900x24" \
+      bash scripts/capture-shot.sh "assets/screenshots/${name}.png" \
+      ./target/release/glaze-app "$@" \
+        --size 1440x900 --screenshot "assets/screenshots/${name}.png"
+    test -s "assets/screenshots/${name}.png"
+  }
+  for theme in dark light; do
+    SHOT25 "image-${theme}" --open examples/materials/v250_image_input.glaze --view image --theme "${theme}"
+    SHOT25 "channel-pack-${theme}" --open examples/materials/v250_channel_pack.glaze --view channel-pack --theme "${theme}"
+    SHOT25 "meshbake-${theme}" --preset brick_wall --view meshbake --theme "${theme}"
+  done
+  ls -l assets/screenshots
+)
+
+# --- Capture v2.6.0 Primer dark and light screenshots (plugin pack registry, relative image paths) ---
+(
+  set -euo pipefail
+  mkdir -p assets/screenshots
+  SHOT26() {
+    name="$1"; shift
+    xvfb-run -a -s "-screen 0 1440x900x24" \
+      bash scripts/capture-shot.sh "assets/screenshots/${name}.png" \
+      ./target/release/glaze-app "$@" \
+        --size 1440x900 --screenshot "assets/screenshots/${name}.png"
+    test -s "assets/screenshots/${name}.png"
+  }
+  LIB26=$(mktemp -d)
+  ./target/release/glaze plugins pack-import examples/packs/studio --library "$LIB26" > /dev/null
+  for theme in dark light; do
+    SHOT26 "plugins-packs-${theme}" --preset painted_metal --view plugins --library-dir "$LIB26" --theme "${theme}"
+    SHOT26 "image-relative-${theme}" --open examples/materials/v260_image_relative.glaze --view image --theme "${theme}"
+  done
+  rm -rf "$LIB26"
+  ls -l assets/screenshots
+)
+
+# --- Capture v2.7.0 Primer dark and light screenshots (batch resume and log folder, image help, memory settings) ---
+(
+  set -euo pipefail
+  mkdir -p assets/screenshots
+  SHOT27() {
+    name="$1"; shift
+    xvfb-run -a -s "-screen 0 1440x900x24" \
+      bash scripts/capture-shot.sh "assets/screenshots/${name}.png" \
+      ./target/release/glaze-app "$@" \
+        --size 1440x900 --screenshot "assets/screenshots/${name}.png"
+    test -s "assets/screenshots/${name}.png"
+  }
+  rm -rf target/showcase-batch-logs
+  for theme in dark light; do
+    SHOT27 "batch-resume-${theme}" --preset brick_wall --view batch --batch-resume --batch-log-dir target/showcase-batch-logs --theme "${theme}"
+    SHOT27 "image-help-${theme}" --open examples/materials/v260_image_relative.glaze --view image --theme "${theme}"
+    SHOT27 "settings-memory-${theme}" --preset painted_metal --view settings --theme "${theme}"
+  done
+  ls -l assets/screenshots
+)
+
+# --- Render the animation example to PNG, MP4 and looping GIF ---
+(
+  set -euo pipefail
+  ./target/release/glaze animate examples/materials/animated_ceramic.glaze \
+    --out examples/renders/animation --format all --frames 24 --preview-size 384 --size 256 --json > animation.json
+  cat animation.json
+  test -s examples/renders/animation/frames/frame_0000.png
+  test -s examples/renders/animation/frames/frame_0023.png
+)
+

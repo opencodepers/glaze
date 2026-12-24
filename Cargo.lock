@@ -1432,7 +1432,7 @@ dependencies = [
 
 [[package]]
 name = "glaze-app"
-version = "2.6.0"
+version = "2.7.0"
 dependencies = [
  "eframe",
  "glaze-core",
@@ -1445,7 +1445,7 @@ dependencies = [
 
 [[package]]
 name = "glaze-cli"
-version = "2.6.0"
+version = "2.7.0"
 dependencies = [
  "clap",
  "glaze-core",
@@ -1458,7 +1458,7 @@ dependencies = [
 
 [[package]]
 name = "glaze-core"
-version = "2.6.0"
+version = "2.7.0"
 dependencies = [
  "exr",
  "font8x8",
@@ -1473,7 +1473,7 @@ dependencies = [
 
 [[package]]
 name = "glaze-mcp"
-version = "2.6.0"
+version = "2.7.0"
 dependencies = [
  "glaze-core",
  "glaze-render",
@@ -1483,7 +1483,7 @@ dependencies = [
 
 [[package]]
 name = "glaze-render"
-version = "2.6.0"
+version = "2.7.0"
 dependencies = [
  "glaze-core",
  "naga",

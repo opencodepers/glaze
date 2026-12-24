@@ -519,3 +519,27 @@ kernel 7.0.0-38-generic, no hardware GPU, llvmpipe only for previews; all number
 No hardware GPU was used and no speed comparison with other tools is claimed. The per-run image decode cache is
 dropped after each evaluation run; it is not a cross-run cache. See [BENCHMARKS.md](BENCHMARKS.md) and
 [benchmarks/v260.json](../benchmarks/v260.json).
+
+## v2.7.0: 4096 px streaming/tiled rendering and batch resume (CPU timings on VM `nei3k2ikg0`)
+
+Measured with `scripts/bench_v270.sh` / `scripts/bench_v270.py` (JSON: [benchmarks/v270.json](../benchmarks/v270.json)) on VM `nei3k2ikg0`: AMD Ryzen 7 3800X 8-Core Processor, 4 logical CPUs, kernel 7.0.0-38-generic, x86_64, 15,988 MiB RAM, no hardware GPU (all map evaluation is CPU-only; llvmpipe is used only for previews, and these cases pass `--no-previews`). Release build; every run is a fresh CLI process so peak RSS is that process alone (Linux `ru_maxrss`), including evaluation, PNG encoding and output writing. One run per 4096 px case; 3 runs per batch case. No hardware-GPU, other-machine or competitor claim is made.
+
+| Case | Wall (ms) | Peak RSS (MB) | Eval (s) | Mode | Result |
+| --- | ---: | ---: | ---: | --- | --- |
+| `render_painted_metal_4096_tiled` | 95,597.0 | 5001.9 | 93.68 | streaming+tiled | 41 nodes, 2 layers, 7 maps + 8192x8192 preview, final maps 1024.0 MiB |
+| `render_engine_trim_4096_tiled` | 96,279.6 | 5002.0 | 94.26 | streaming+tiled | 41 nodes, 2 layers, 7 maps + 8192x8192 preview, final maps 1024.0 MiB |
+| `render_laminated_floor_4096_tiled` | 53,692.2 | 5130.4 | 52.12 | streaming+tiled | 38 nodes, 2 layers, 7 maps + 8192x8192 preview, final maps 1024.0 MiB |
+| `render_brick_wall_4096_single_pass` | 38,416.8 | 4873.7 | 36.13 | standard | 7 maps + preview, all buffers retained to export |
+| `render_brick_wall_4096_tiled` | 36,752.9 | 3274.0 | 34.49 | streaming+tiled | 8 files SHA-256 equal to single pass; saves 1599.7 MB peak RSS |
+| `render_layered_stone_wall_4096_single_pass` | 84,927.9 | 7881.7 | 83.00 | standard | 7 maps + preview, all buffers retained to export |
+| `render_layered_stone_wall_4096_tiled` | 88,547.2 | 4431.5 | 86.90 | streaming+tiled | 8 files SHA-256 equal to single pass; saves 3450.2 MB peak RSS |
+| `batch_first_run` | 48.7 | 22.8 | - | CPU | 3 jobs at 64 px, 3 ok, 0 resumed, 3 log files, report wall 42 ms |
+| `batch_resume_run` | 6.0 | 22.8 | - | CPU | 3 jobs, 3 ok, 3 resumed from previous report, 3 log files, output hashes equal |
+
+Notes:
+
+- Heavy presets run with `GLAZE_EVAL_STREAMING=1` (the same path auto selects at 4096 px). In streaming+tiled mode all intermediate outputs are released and none are retained; material and layer outputs are moved rather than cloned, and the tiled preview is streamed row by row. The single pass is not run for the three heaviest presets because it does not fit a low-memory VM; it is compared for brick_wall and layered_stone_wall, where it fits on this 15,988 MiB VM.
+- SHA-256 equality covers `basecolor.png`, `height.png`, `normal.png`, `roughness.png`, `metallic.png`, `ao.png`, `orm.png` and `preview_tiled.png` for brick_wall and layered_stone_wall at 4096 px. The release test also pins SHA-256 of all seven maps for the three heaviest presets at 4096 px.
+- Relative to the v2.6.0 binary on the same VM, painted_metal at 4096 px (`--no-previews`) went from 148.23 s wall and 7088.5 MB peak RSS to 95.60 s and 5001.9 MB; the v2.6.0 number was measured with a helper loop on the same host during development, not stored in `benchmarks/v260.json`.
+- The batch cases use the 3-job example manifest at 64 px with a custom log folder; the resume run reuses all three ok jobs and the exported file hashes match the first run.
+- Peak RSS includes evaluation and encoding. Final f32 maps total 1024.0 MiB at 4096 px (three RGBA maps at 256 MiB plus four gray maps at 64 MiB). `MemoryReport.peak_rss_kb` is the process high-water mark (Linux `VmHWM`), not a per-evaluation allocation counter, and is `null` elsewhere.

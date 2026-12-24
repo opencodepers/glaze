@@ -500,7 +500,8 @@ pub fn tool_definitions() -> Vec<Json> {
             "manifest": {"type": "string", "description": "Path to batch manifest .json or .toml."},
             "mode": {"type": "string", "enum": ["run", "validate"], "default": "run"},
             "workers": {"type": "integer", "minimum": 1, "maximum": 64, "default": 1, "description": "Parallel jobs (0 uses the manifest workers field)."},
-            "resume": {"type": "boolean", "default": false},
+            "resume": {"type": "boolean", "default": false, "description": "Skip jobs already finished in the previous report."},
+            "log_dir": {"type": "string", "description": "Folder for per-job logs (default: batch-logs next to the manifest)."},
             "report_path": {"type": "string", "description": "Optional report path instead of batch-report.json next to the manifest."}
         }), &["manifest"]),
     );
@@ -3419,9 +3420,10 @@ pub fn call_tool(name: &str, args: &Json) -> Result<Json> {
                         args.get("workers").and_then(|v| v.as_u64()).unwrap_or(1) as usize;
                     let resume = opt_bool(args, "resume", false)?;
                     let report_path = opt_str(args, "report_path").map(PathBuf::from);
+                    let log_dir = opt_str(args, "log_dir").map(PathBuf::from);
                     let options = glaze_core::batch::BatchRunOptions {
                         resume,
-                        log_dir: None,
+                        log_dir,
                         progress: None,
                         report_path,
                     };

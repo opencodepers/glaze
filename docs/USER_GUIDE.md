@@ -532,3 +532,29 @@ See [EXPORT.md](EXPORT.md), [BATCH.md](BATCH.md), [CLI.md](CLI.md), [API.md](API
   (`glaze eval --json` shows `image_decodes` and `image_cache_hits`).
 - **Benchmarks.** `bash scripts/bench_v260.sh` writes `benchmarks/v260.json` and prints
   a table; see [BENCHMARKS.md](BENCHMARKS.md) for the measured numbers on VM `nei3k2ikg0`.
+
+## v2.7.0 quick guide
+
+- **4096 px on a small machine.** `glaze render <file> --size 4096 --out <dir>` uses
+  streaming+tiled evaluation at 2048 px and above; `GLAZE_EVAL_STREAMING=1` forces it and
+  `0` keeps the single pass. v2.7.0 moves material and layer outputs instead of cloning
+  them and streams the 2x2 tiled preview, so the three heaviest built-in presets render at
+  4096 px with about 5.0 GiB peak RSS instead of about 7.1 GiB in v2.6.0. Every map stays
+  byte-identical to the single pass (SHA-256 checked in tests and the benchmark).
+- **Read the memory report.** `glaze render`, `glaze export`, `glaze preset` and
+  `glaze eval` print `Memory: streaming+tiled mode: N intermediate buffer(s) released,
+  0 retained of N output(s), final maps M MiB, P MiB peak process RSS`. `glaze eval --json`
+  adds a `memory` object with the same fields; the editor Settings panel has a
+  Memory-aware evaluation section with the current process peak RSS on Linux.
+- **Batch panel resume and logs in the editor.** Open the Batch tab (or
+  `glaze-app --view batch`). Use **Browse** to pick a job manifest, tick **Resume
+  finished jobs**, tick **Write per-job logs** and pick a **Log folder** with Browse or
+  **Default**. The panel shows the resolved log folder and whether a previous report
+  exists; Start refuses to run when the job file is missing or the log folder is a file.
+  `glaze-app --batch-resume --batch-log-dir <DIR>` starts the panel in that state.
+- **Image path help.** The Image panel details box now states that relative paths resolve
+  against the project folder first, then the working directory, matching the CLI and
+  `glaze validate`.
+- **Screenshots and benchmark.** Showcase captures `batch-resume-{dark,light}`,
+  `image-help-{dark,light}` and `settings-memory-{dark,light}` at 1440x900;
+  `scripts/bench_v270.sh` writes `benchmarks/v270.json` (see [PERFORMANCE.md](PERFORMANCE.md)).

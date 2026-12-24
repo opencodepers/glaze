@@ -374,10 +374,11 @@ Validate or run a Glaze batch manifest (JSON or TOML) that renders .glaze projec
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
+| `log_dir` | string | no | Folder for per-job logs (default: batch-logs next to the manifest). |
 | `manifest` | string | yes | Path to batch manifest .json or .toml. |
 | `mode` | string | no |  Values: run, validate. |
 | `report_path` | string | no | Optional report path instead of batch-report.json next to the manifest. |
-| `resume` | boolean | no |  Default: false. |
+| `resume` | boolean | no | Skip jobs already finished in the previous report. Default: false. |
 | `workers` | integer | no | Parallel jobs (0 uses the manifest workers field). Default: 1. |
 
 ### `glaze_tile_check`

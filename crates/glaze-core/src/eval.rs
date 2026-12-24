@@ -93,6 +93,68 @@ impl MaterialMaps {
     }
 }
 
+/// Memory report for one evaluation (v2.7.0).
+///
+/// `mode` is `streaming+tiled` for the memory-aware path (intermediates released
+/// after their last consumer and the 2x2 tiled preview written row by row),
+/// `standard` for the retained-output path, or `gpu-compute` for the optional GPU
+/// node path. `peak_rss_kb` is the process high-water RSS read from
+/// `/proc/self/status` on Linux (null on other systems); it is a process-wide
+/// high-water mark, not a per-evaluation allocation counter.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct MemoryReport {
+    /// Evaluation memory mode: `streaming+tiled`, `standard` or `gpu-compute`.
+    pub mode: String,
+    /// True when intermediate node outputs were released during evaluation.
+    pub streaming: bool,
+    /// True when output maps are encoded with row-streamed tiled preview output.
+    pub tiled_output: bool,
+    /// Number of node output buffers released before the material was resolved.
+    pub intermediates_released: u64,
+    /// Node output buffers kept in `Evaluation::outputs` when evaluation returned.
+    pub outputs_retained: usize,
+    /// Node output buffers produced in this run (released plus retained).
+    pub outputs_total: usize,
+    /// Sum of the final material map sample buffers in bytes.
+    pub material_map_bytes: u64,
+    /// Process high-water RSS in KiB from `/proc/self/status` on Linux.
+    pub peak_rss_kb: Option<u64>,
+}
+
+impl MemoryReport {
+    /// Report for the GPU compute path.
+    pub fn gpu_compute(outputs_retained: usize, material_map_bytes: u64) -> Self {
+        Self {
+            mode: "gpu-compute".to_string(),
+            streaming: false,
+            tiled_output: false,
+            intermediates_released: 0,
+            outputs_retained,
+            outputs_total: outputs_retained,
+            material_map_bytes,
+            peak_rss_kb: process_peak_rss_kb(),
+        }
+    }
+}
+
+/// Process high-water RSS in KiB on Linux (`VmHWM`), `None` elsewhere.
+pub fn process_peak_rss_kb() -> Option<u64> {
+    let text = std::fs::read_to_string("/proc/self/status").ok()?;
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("VmHWM:") {
+            let kb = rest.split_whitespace().next()?.parse::<u64>().ok()?;
+            return Some(kb);
+        }
+    }
+    None
+}
+
+/// Sum of the final material map sample buffers in bytes.
+pub fn material_map_bytes(maps: &MaterialMaps) -> u64 {
+    maps.maps().iter().map(|(_, img)| img.byte_len()).sum::<u64>()
+        + maps.packed.as_ref().map(|img| img.byte_len()).unwrap_or(0)
+}
+
 /// Result of evaluating a project at a given resolution.
 #[derive(Debug, Clone)]
 pub struct Evaluation {
@@ -106,6 +168,8 @@ pub struct Evaluation {
     pub channels: Vec<ChannelInfo>,
     /// Node ids in the deterministic order they were evaluated.
     pub order: Vec<String>,
+    /// Memory report for this evaluation (v2.7.0).
+    pub memory: MemoryReport,
 }
 
 /// Evaluation device selection for the optional GPU compute path.
@@ -534,6 +598,7 @@ fn evaluate_flat(
         .map(|(id, _)| id.clone())
         .collect();
     let mut evaluated = 0usize;
+    let mut released_outputs: u64 = 0;
     let mut outputs: BTreeMap<(String, String), Image> = BTreeMap::new();
     // Streaming mode: count consumers per source output and pin the nodes that the
     // material and layer stack read after graph evaluation. Other outputs are
@@ -718,8 +783,8 @@ fn evaluate_flat(
                     let key = (c.from_node.clone(), c.from_port.clone());
                     let remaining = consumers.entry(key.clone()).or_insert(0);
                     *remaining = remaining.saturating_sub(1);
-                    if *remaining == 0 {
-                        outputs.remove(&key);
+                    if *remaining == 0 && outputs.remove(&key).is_some() {
+                        released_outputs += 1;
                     }
                 }
             }
@@ -730,7 +795,48 @@ fn evaluate_flat(
     }
     stats.evaluated = order.len().saturating_sub(stats.cached);
 
-    let (mut material, mut channels) = resolve_material(project, &outputs)?;
+    let pack_enabled = project
+        .channel_pack
+        .as_ref()
+        .map(|p| p.enabled)
+        .unwrap_or(false);
+    // Memory-aware mode takes the material and layer outputs out of the output map
+    // instead of cloning them, so each map has one live buffer. The clone path stays
+    // for the full-retained evaluator, GPU reports and projects with channel nodes,
+    // output markers or an enabled channel pack.
+    let base_material_node = project.base_material_node().or_else(|| {
+        project
+            .nodes
+            .iter()
+            .find(|n| crate::nodes::is_material_node_type(&n.node_type))
+    });
+    let has_channel_nodes = project.nodes.iter().any(|n| n.node_type == "channel");
+    let has_markers = project.nodes.iter().any(|n| {
+        [
+            "pbr_base_color",
+            "pbr_height",
+            "pbr_roughness",
+            "pbr_metallic",
+            "pbr_ao",
+        ]
+        .contains(&n.node_type.as_str())
+    });
+    let (mut material, mut channels) =
+        if release_intermediates && !pack_enabled && !has_channel_nodes && !has_markers {
+            if let Some(m) = base_material_node {
+                let maps = resolve_material_node_take(&mut outputs, &m.id)?;
+                let source = format!("material node '{}'", m.id);
+                let infos = CHANNEL_NAMES
+                    .iter()
+                    .map(|name| channel_info(name, source.clone(), false))
+                    .collect::<Vec<_>>();
+                (maps, infos)
+            } else {
+                resolve_material(project, &outputs)?
+            }
+        } else {
+            resolve_material(project, &outputs)?
+        };
 
     // Blend active layers over the base material in stack order.
     if !project.layers.is_empty() {
@@ -739,7 +845,11 @@ fn evaluate_flat(
             if layer.muted || (any_solo && !layer.solo) {
                 continue;
             }
-            let top = resolve_material_node(project, &outputs, &layer.material)?;
+            let top = if release_intermediates && !pack_enabled {
+                resolve_material_node_take(&mut outputs, &layer.material)?
+            } else {
+                resolve_material_node(project, &outputs, &layer.material)?
+            };
             let mask = match &layer.mask {
                 Some(m) => Some(
                     outputs
@@ -781,12 +891,60 @@ fn evaluate_flat(
             material.packed = Some(packed);
         }
     }
+    // Drop any remaining pinned material/layer outputs before the caller encodes
+    // maps: in streaming mode the final maps are the only large buffers kept.
+    if release_intermediates && !outputs.is_empty() {
+        released_outputs += outputs.len() as u64;
+        outputs.clear();
+    }
+    let outputs_retained = outputs.len();
+    let memory = MemoryReport {
+        mode: if release_intermediates {
+            "streaming+tiled".to_string()
+        } else {
+            "standard".to_string()
+        },
+        streaming: release_intermediates,
+        tiled_output: release_intermediates,
+        intermediates_released: released_outputs,
+        outputs_retained,
+        outputs_total: released_outputs as usize + outputs_retained,
+        material_map_bytes: material_map_bytes(&material),
+        peak_rss_kb: process_peak_rss_kb(),
+    };
     Ok(Evaluation {
         resolution: size,
         outputs,
         material,
         channels,
         order,
+        memory,
+    })
+}
+
+/// Resolve a material node by removing its output buffers from `outputs` (no clone).
+fn resolve_material_node_take(
+    outputs: &mut BTreeMap<(String, String), Image>,
+    material_id: &str,
+) -> Result<MaterialMaps> {
+    let mut take = |port: &str| -> Result<Image> {
+        outputs
+            .remove(&(material_id.to_string(), port.to_string()))
+            .ok_or_else(|| {
+                GlazeError::evaluation(format!("missing evaluated output '{material_id}.{port}'"))
+                    .with_node(material_id.to_string())
+                    .with_port(port.to_string())
+            })
+    };
+    Ok(MaterialMaps {
+        base_color: take("base_color")?,
+        height: take("height")?,
+        normal: take("normal")?,
+        roughness: take("roughness")?,
+        metallic: take("metallic")?,
+        ao: take("ao")?,
+        orm: take("packed_orm")?,
+        packed: None,
     })
 }
 

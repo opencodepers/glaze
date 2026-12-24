@@ -5070,6 +5070,7 @@ fn cmd_export(args: ExportArgs) -> Result<i32> {
             "out_dir": args.out.display().to_string(),
             "eval_seconds": t_eval.as_secs_f64(),
             "export_seconds": t_export.as_secs_f64(),
+            "memory": ev.memory,
             "report": report,
         });
         println!("{}", serde_json::to_string_pretty(&out).unwrap());
@@ -5084,6 +5085,7 @@ fn cmd_export(args: ExportArgs) -> Result<i32> {
         t_eval.as_secs_f32(),
         t_export.as_secs_f32()
     );
+    println!("Memory: {}", memory_report_line(&ev.memory));
     println!(
         "Target: {}   format: {}   colour space: {}   normal: {}",
         report.target, report.image_format, report.color_space, report.normal_convention
@@ -5117,6 +5119,26 @@ fn cmd_import(args: ImportArgs) -> Result<i32> {
         );
     }
     Ok(0)
+}
+
+fn memory_mib(bytes: u64) -> String {
+    format!("{:.1} MiB", bytes as f64 / (1024.0 * 1024.0))
+}
+
+fn memory_report_line(m: &glaze_core::eval::MemoryReport) -> String {
+    let rss = match m.peak_rss_kb {
+        Some(kb) => format!("{:.1} MiB peak process RSS", kb as f64 / 1024.0),
+        None => "peak RSS unavailable on this platform".to_string(),
+    };
+    format!(
+        "{} mode: {} intermediate buffer(s) released, {} retained of {} output(s), final maps {}, {}",
+        m.mode,
+        m.intermediates_released,
+        m.outputs_retained,
+        m.outputs_total,
+        memory_mib(m.material_map_bytes),
+        rss
+    )
 }
 
 fn cmd_render(args: RenderArgs) -> Result<i32> {
@@ -5176,6 +5198,7 @@ fn cmd_render(args: RenderArgs) -> Result<i32> {
         conv.as_str(),
         depth
     );
+    println!("Memory: {}", memory_report_line(&ev.memory));
     for m in &manifest.files {
         println!(
             "  {:<12} {:<10} {}-bit {:<6} {}x{}",
@@ -5752,6 +5775,7 @@ fn cmd_preset(args: PresetArgs) -> Result<i32> {
         t_export.as_secs_f32()
     );
     println!("  memory path: {}", report.memory_path);
+    println!("  Memory: {}", memory_report_line(&ev.memory));
     for f in &report.files {
         println!(
             "  {:<32} {:<22} {:<6} {}x{}",
@@ -6832,6 +6856,7 @@ fn cmd_eval(
     let project = load_validated(file)?;
     let passes = repeat.clamp(1, 50);
     let mut rows = Vec::new();
+    let mut memory_report: Option<glaze_core::eval::MemoryReport> = None;
     let mut backend = glaze_render::EvaluationBackend::cpu(requested, None);
     if incremental {
         if requested == EvalDevice::Gpu {
@@ -6865,6 +6890,7 @@ fn cmd_eval(
         let t = Instant::now();
         let out = glaze_render::evaluate_project(&project, size, requested)?;
         let ev = out.evaluation;
+        memory_report = Some(ev.memory.clone());
         backend = out.backend;
         let ms = t.elapsed().as_secs_f64() * 1000.0;
         let (image_decodes, image_cache_hits) = glaze_core::image_input::image_decode_counters();
@@ -6890,6 +6916,7 @@ fn cmd_eval(
         } else {
             backend.to_json()
         },
+        "memory": memory_report,
         "passes": rows
     });
     if json {
@@ -6920,6 +6947,9 @@ fn cmd_eval(
             } else {
                 println!("  device: cpu");
             }
+        }
+        if let Some(m) = &memory_report {
+            println!("  memory: {}", memory_report_line(m));
         }
         for row in out["passes"].as_array().unwrap() {
             println!(

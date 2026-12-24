@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+  set -euo pipefail
+  test -s examples/renders/curve_paths_lit.png
+  test -s examples/renders/curve_paths_tiled.png
+  test -s examples/renders/curve_paths_graph.png
+  test -s examples/renders/curve_paths/basecolor.png
+  for n in curve_gradient shape_path spline_warp tile_sampler; do
+    test -s "examples/renders/node_${n}.png"
+  done
+  ls examples/renders/*.png | wc -l
+  n=$(ls examples/renders/*.png | wc -l)
+  test "$n" -ge 132
+  for name in editor-open editor-light editor-dark editor-node-edit editor-export editor-export-panel editor-errors editor-masks editor-scatter editor-layers editor-post editor-groups editor-plugins editor-library editor-batch editor-shape editor-history editor-preview3d-dark editor-preview3d-light editor-channels-dark editor-channels-light; do
+    test -s "examples/renders/${name}.png"
+  done
+  for f in examples/renders/library/brick_sample.png examples/renders/library/painted_metal_sample.png examples/renders/library/wood_sample.png examples/renders/library/terrain_sample.png; do
+    test -s "$f"
+  done
+  for name in timeline-dark timeline-light material-library-dark material-library-light displaced-preview-dark displaced-preview-light curve-editor-dark curve-editor-light map-set-preview-dark map-set-preview-light presets-dark presets-light settings-evaluation-dark settings-evaluation-light layers-flatten-dark layers-flatten-light packs-plugins-dark packs-plugins-light queue-dark queue-light groups-nested-dark groups-nested-light packs-verify-dark packs-verify-light queue-workers-dark queue-workers-light script-dark script-light volume-dark volume-light iterate-dark iterate-light bake-dark bake-light queue-auth-dark queue-auth-light image-dark image-light channel-pack-dark channel-pack-light meshbake-dark meshbake-light plugins-packs-dark plugins-packs-light image-relative-dark image-relative-light batch-resume-dark batch-resume-light image-help-dark image-help-light settings-memory-dark settings-memory-light; do
+    test -s "assets/screenshots/${name}.png"
+  done

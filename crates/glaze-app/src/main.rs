@@ -15,6 +15,8 @@ fn usage() -> String {
   --library-source <DIR>  Library source folder for the Library panel
   --library-dir <DIR>     Library cache folder (default .glaze-library)
   --jobs-file <FILE>      Batch job file for the Batch panel
+  --batch-resume       Start the Batch panel with Resume finished jobs enabled
+  --batch-log-dir <DIR>   Use DIR as the Batch log folder and enable per-job logs
   --queue-file <FILE>     Queue file for the Queue panel (default: GLAZE_QUEUE_FILE or examples/queue/jobs.json)
   --screenshot <PNG>   Save a real window screenshot to PNG and exit
   --size <WxH>         Window size in pixels (default 1280x800)
@@ -86,6 +88,10 @@ fn parse_args(args: &[String]) -> Result<Option<AppOptions>, String> {
             }
             "--library-dir" => options.library_dir = Some(PathBuf::from(next("--library-dir")?)),
             "--jobs-file" => options.batch_file = Some(PathBuf::from(next("--jobs-file")?)),
+            "--batch-resume" => options.batch_resume = true,
+            "--batch-log-dir" => {
+                options.batch_log_dir = Some(next("--batch-log-dir")?);
+            }
             "--queue-file" => options.queue_file = Some(PathBuf::from(next("--queue-file")?)),
             "--screenshot" => options.screenshot = Some(PathBuf::from(next("--screenshot")?)),
             "--size" => {

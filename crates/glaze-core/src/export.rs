@@ -56,7 +56,14 @@ pub fn encode_png(image: &Image, bit_depth: u8, force_rgb8: bool) -> Result<Vec<
             } else {
                 png::BitDepth::Eight
             });
-            let rgba = image.to_rgba();
+            // Read colour buffers directly; only grayscale images need expansion.
+            let rgba_owned;
+            let rgba: &Image = if image.color {
+                image
+            } else {
+                rgba_owned = image.to_rgba();
+                &rgba_owned
+            };
             let mut bytes = Vec::with_capacity(
                 image.width * image.height * 3 * if depth == 16 { 2 } else { 1 },
             );
@@ -198,6 +205,64 @@ pub fn material_fingerprint(maps: &MaterialMaps) -> u64 {
     h
 }
 
+/// Write a 2x2 tiled 8-bit RGB preview PNG by streaming one scanline at a time.
+/// The 4x larger f32 tiled image and the full RGB byte buffer are never allocated
+/// (v2.7.0). The PNG bytes match encoding the tiled base colour directly.
+pub fn write_tiled_preview_png(path: &Path, base_color: &Image) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent).map_err(|e| {
+                GlazeError::io(format!("cannot create '{}': {e}", parent.display()))
+            })?;
+        }
+    }
+    let file = std::fs::File::create(path)
+        .map_err(|e| GlazeError::io(format!("cannot create '{}': {e}", path.display())))?;
+    let w = base_color.width;
+    let h = base_color.height;
+    let out_w = w * 2;
+    let out_h = h * 2;
+    let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), out_w as u32, out_h as u32);
+    encoder.set_color(png::ColorType::Rgb);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder
+        .write_header()
+        .map_err(|e| GlazeError::io(format!("PNG header failed: {e}")))?;
+    let mut stream = writer
+        .stream_writer()
+        .map_err(|e| GlazeError::io(format!("PNG header failed: {e}")))?;
+    let gray_owned;
+    let rgba: &Image = if base_color.color {
+        base_color
+    } else {
+        gray_owned = base_color.to_rgba();
+        &gray_owned
+    };
+    let pixels = rgba.rgba_data();
+    let mut row = vec![0u8; out_w * 3];
+    // 2x2 tiles: repeat the full source block vertically (rows 0..h twice) and
+    // each source row horizontally side by side.
+    for _oy in 0..2 {
+        for y in 0..h {
+            let src = &pixels[y * w..(y + 1) * w];
+            for x in 0..w {
+                let p = src[x];
+                let rgb = [to_u8(p[0]), to_u8(p[1]), to_u8(p[2])];
+                row[x * 3..x * 3 + 3].copy_from_slice(&rgb);
+                row[(x + w) * 3..(x + w) * 3 + 3].copy_from_slice(&rgb);
+            }
+            use std::io::Write as _;
+            stream
+                .write_all(&row)
+                .map_err(|e| GlazeError::io(format!("PNG encoding failed: {e}")))?;
+        }
+    }
+    stream
+        .finish()
+        .map_err(|e| GlazeError::io(format!("PNG encoding failed: {e}")))?;
+    Ok(())
+}
+
 /// Write all seven PBR maps (PNG), a 2x2 tiled preview of the base colour and
 /// `manifest.json` into `out_dir`. The lit preview is written by `glaze-render`.
 pub fn export_map_set(
@@ -249,14 +314,24 @@ pub fn export_map_set_selected(
     }
     std::fs::create_dir_all(out_dir)
         .map_err(|e| GlazeError::io(format!("cannot create '{}': {e}", out_dir.display())))?;
-    let normal = normal_for_convention(maps, convention);
+    // DirectX flips the green channel; OpenGL uses the internal normal map directly.
+    let mut normal_owned: Option<Image> = None;
+    if convention != NormalConvention::OpenGl {
+        normal_owned = Some(normal_for_convention(maps, convention));
+    }
     let mut files = Vec::new();
     for key in keys {
         let (image, color_space, channels, depth, force_rgb8): (&Image, &str, &str, u8, bool) =
             match key {
                 "basecolor" => (&maps.base_color, "srgb", "rgb", 8, true),
                 "height" => (&maps.height, "linear", "gray", bit_depth, false),
-                "normal" => (&normal, "linear", "rgb", bit_depth, false),
+                "normal" => (
+                    normal_owned.as_ref().unwrap_or(&maps.normal),
+                    "linear",
+                    "rgb",
+                    bit_depth,
+                    false,
+                ),
                 "roughness" => (&maps.roughness, "linear", "gray", bit_depth, false),
                 "metallic" => (&maps.metallic, "linear", "gray", bit_depth, false),
                 "ao" => (&maps.ao, "linear", "gray", bit_depth, false),
@@ -277,11 +352,10 @@ pub fn export_map_set_selected(
         });
     }
 
-    // 2x2 tiled base colour preview. Keep it small enough to inspect seams at a glance.
+    // 2x2 tiled base colour preview, written row by row through a streaming PNG
+    // writer so the full 8192x8192 image never exists in memory as f32 samples.
     let preview_tiled = if write_tiled_preview {
-        let tiled = maps.base_color.tiled(2);
-        let preview_bytes = encode_png(&tiled, 8, true)?;
-        write_bytes(&out_dir.join("preview_tiled.png"), &preview_bytes)?;
+        write_tiled_preview_png(&out_dir.join("preview_tiled.png"), &maps.base_color)?;
         "preview_tiled.png".to_string()
     } else {
         String::new()

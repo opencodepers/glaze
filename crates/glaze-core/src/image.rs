@@ -114,6 +114,12 @@ impl Image {
         }
     }
 
+    /// Approximate in-memory size of this image's sample buffers in bytes.
+    pub fn byte_len(&self) -> u64 {
+        (self.gray.len() * std::mem::size_of::<f32>()
+            + self.rgba.len() * std::mem::size_of::<[f32; 4]>()) as u64
+    }
+
     /// Mutable raw grayscale samples (crate internal).
     #[inline]
     pub fn gray_data_mut(&mut self) -> &mut [f32] {

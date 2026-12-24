@@ -1,6 +1,19 @@
 # Glaze progress
 
-Status of the v2.6.0 line. Everything listed as shipped is covered by tests in the workspace suite and, where a GPU is needed, exercised on the GitHub Actions Ubuntu runner with Mesa llvmpipe (software Vulkan). `glaze_core::VERSION` and the workspace version are `2.6.0`.
+Status of the v2.7.0 line. Everything listed as shipped is covered by tests in the workspace suite and, where a GPU is needed, exercised on the GitHub Actions Ubuntu runner with Mesa llvmpipe (software Vulkan). `glaze_core::VERSION` and the workspace version are `2.7.0`.
+
+## Shipped in v2.7.0
+
+| Feature | Status | Where |
+| --- | --- | --- |
+| Memory-aware streaming and tiled output for 4096 px: material/layer outputs moved not cloned, pinned outputs cleared, 2x2 preview written row by row, normal clone skipped for OpenGL, direct colour PNG encoding | Shipped in v2.7.0 | `crates/glaze-core/src/{eval,export,image}.rs` |
+| Memory report (`MemoryReport`, `process_peak_rss_kb`, `material_map_bytes`) in CLI render/export/preset/eval and Settings panel | Shipped in v2.7.0 | `crates/glaze-core/src/eval.rs`, `crates/glaze-cli/src/main.rs`, `crates/glaze-app/src/app.rs` |
+| Heaviest presets at 4096 px covered by tests; SHA-256 equality of every map and preview between single pass and tiled streaming where the single pass fits | Shipped in v2.7.0 | `crates/glaze-core/tests/v270_features.rs`, `crates/glaze-cli/tests/v270_features.rs` |
+| Editor Batch panel resume and log folder controls: Browse job file and log folder, Default, resolved log path, resume plan, validation, resumed count in report, `--batch-resume`/`--batch-log-dir` flags; MCP `log_dir` | Shipped in v2.7.0 | `crates/glaze-app/src/app.rs`, `crates/glaze-app/src/main.rs`, `crates/glaze-mcp/src/lib.rs` |
+| Image panel help text corrected (project folder first, cwd fallback); other occurrences audited | Shipped in v2.7.0 | `crates/glaze-app/src/app.rs` |
+| UI screenshots `batch-resume-{dark,light}`, `image-help-{dark,light}`, `settings-memory-{dark,light}` at 1440x900 | Shipped in v2.7.0 | `assets/screenshots/`, `tests/ui_smoke.rs`, `.github/workflows/showcase.yml` |
+| Benchmark `benchmarks/v270.json` on VM with 4096 heavy preset timings, peak RSS single pass vs tiled and batch resume timing | Shipped in v2.7.0 | `scripts/bench_v270.{sh,py}`, `benchmarks/v270.json` |
+| Docs, regenerated MCP (82 tools), annotated tag and GitHub Release | Shipped in v2.7.0 | this repo; see [releases/v2.7.0.md](releases/v2.7.0.md) |
 
 ## Shipped in v2.6.0
 

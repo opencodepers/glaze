@@ -178,6 +178,10 @@ pub struct AppOptions {
     pub library_dir: Option<PathBuf>,
     /// Batch job file override (`--jobs-file`).
     pub batch_file: Option<PathBuf>,
+    /// Start the Batch panel with Resume finished jobs enabled (`--batch-resume`).
+    pub batch_resume: bool,
+    /// Custom Batch log folder (`--batch-log-dir`); enables per-job logs.
+    pub batch_log_dir: Option<String>,
     /// Queue file override (`--queue-file`).
     pub queue_file: Option<PathBuf>,
     /// Appearance override (`--theme system|light|dark`) for screenshots and tests.
@@ -197,6 +201,8 @@ impl Default for AppOptions {
             library_source: None,
             library_dir: None,
             batch_file: None,
+            batch_resume: false,
+            batch_log_dir: None,
             queue_file: None,
             theme: None,
         }
@@ -1049,6 +1055,8 @@ impl GlazeApp {
         let library_source = default_library_source(&options);
         let library_dir = library::resolve_library_dir(options.library_dir.as_deref());
         let batch_file = default_batch_file(&options);
+        let initial_batch_resume = options.batch_resume;
+        let initial_batch_log_dir = options.batch_log_dir.clone();
         let queue_file = default_queue_file(&options);
         let mut app = Self {
             editor: Editor::new(starter_project("Untitled", 512)),
@@ -1162,7 +1170,15 @@ impl GlazeApp {
                 error: None,
                 rx: None,
             },
-            batch: load_batch_state(batch_file, 1),
+            batch: {
+                let mut batch = load_batch_state(batch_file, 1);
+                batch.resume = initial_batch_resume;
+                if let Some(dir) = &initial_batch_log_dir {
+                    batch.log_dir = dir.clone();
+                    batch.write_logs = true;
+                }
+                batch
+            },
             queue: load_queue_panel_state(queue_file),
         };
         app.recent = workspace::load_recent(&app.state_dir);
@@ -3480,6 +3496,37 @@ impl GlazeApp {
                 ui,
                 "The evaluation device applies to the preview, 3D preview, mesh export and map export. CLI: --device auto|cpu|gpu or GLAZE_EVAL_DEVICE.",
             );
+        });
+        ui.add_space(12.0);
+        ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+            primer::paint_icon(ui.painter(), rect, "cpu-16", p.fg_muted);
+            ui.add_space(2.0);
+            ui.label(
+                RichText::new("Memory-aware evaluation")
+                    .font(primer::semibold_font(primer::TEXT_SM))
+                    .color(p.fg_default),
+            );
+        });
+        primer::caption(
+            ui,
+            "At 2048 px and above the evaluator switches to streaming+tiled mode (GLAZE_EVAL_STREAMING=1 forces it, 0 keeps the single pass): intermediate node outputs are released after their last consumer, material and layer outputs are moved instead of cloned, and preview_tiled.png is written as 2x2 tiles row by row. Maps are byte-identical to the single pass.",
+        );
+        ui.add_space(8.0);
+        primer::card(ui).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                primer::badge(ui, "Streaming+tiled", p.fg_accent, p.bg_muted);
+                primer::caption(
+                    ui,
+                    "threshold 2048 px · 4096 px supported · memory report in CLI render, export, preset and eval",
+                );
+            });
+            ui.add_space(4.0);
+            let rss = match glaze_core::eval::process_peak_rss_kb() {
+                Some(kb) => format!("{:.1} MiB process peak RSS (Linux VmHWM)", kb as f64 / 1024.0),
+                None => "process peak RSS is reported on Linux".to_string(),
+            };
+            primer::caption(ui, format!("Current {rss}."));
         });
         ui.add_space(8.0);
         if primer::button(ui, "Close").clicked() {
@@ -5827,7 +5874,7 @@ impl GlazeApp {
                     ui.add_space(4.0);
                     primer::caption(
                         ui,
-                        "The image node reads 8-bit and 16-bit PNG and TIFF files (gray, RGB, RGBA) and half-float or float EXR files. Relative paths resolve from the current working directory.",
+                        "The image node reads 8-bit and 16-bit PNG and TIFF files (gray, RGB, RGBA) and half-float or float EXR files. Relative paths resolve against the folder of the project file first, then fall back to the current working directory.",
                     );
                 });
             });
@@ -11635,11 +11682,47 @@ impl GlazeApp {
         }
     }
 
+    fn batch_resolved_log_dir(&self) -> PathBuf {
+        let custom = self.batch.log_dir.trim();
+        if custom.is_empty() {
+            batch::default_log_dir(&self.batch.job_file)
+        } else {
+            PathBuf::from(custom)
+        }
+    }
+
+    fn batch_log_dir_problem(&self) -> Option<String> {
+        if !self.batch.write_logs {
+            return None;
+        }
+        let dir = self.batch_resolved_log_dir();
+        if dir.exists() && !dir.is_dir() {
+            return Some(format!(
+                "Log folder '{}' is a file. Choose a folder or clear the field to use the default.",
+                dir.display()
+            ));
+        }
+        None
+    }
+
     fn start_batch_run(&mut self, ctx: &egui::Context) {
         if self.batch.running {
             return;
         }
         let path = self.batch.job_file.clone();
+        if !path.is_file() {
+            self.batch.error = Some(format!(
+                "Job file '{}' does not exist. Use Browse to choose a batch manifest.",
+                path.display()
+            ));
+            self.batch.message = "Batch not started.".to_string();
+            return;
+        }
+        if let Some(problem) = self.batch_log_dir_problem() {
+            self.batch.error = Some(problem);
+            self.batch.message = "Batch not started.".to_string();
+            return;
+        }
         let workers = self.batch.workers.max(1);
         let (tx, rx) = mpsc::channel::<BatchWorkerMsg>();
         let cancel = Arc::new(AtomicBool::new(false));
@@ -11656,12 +11739,7 @@ impl GlazeApp {
         }
         let resume = self.batch.resume;
         let log_dir = if self.batch.write_logs {
-            let custom = self.batch.log_dir.trim();
-            Some(if custom.is_empty() {
-                batch::default_log_dir(&path)
-            } else {
-                PathBuf::from(custom)
-            })
+            Some(self.batch_resolved_log_dir())
         } else {
             None
         };
@@ -11700,6 +11778,9 @@ impl GlazeApp {
             Load,
             Start,
             Stop,
+            BrowseJob,
+            BrowseLog,
+            DefaultLog,
         }
         let mut act: Option<Act> = None;
         ui.horizontal(|ui| {
@@ -11744,10 +11825,15 @@ impl GlazeApp {
         ui.horizontal(|ui| {
             ui.label(RichText::new("Job file").small().color(p.fg_muted));
             let mut text = self.batch.job_file.display().to_string();
-            if primer::text_edit_enabled(ui, !self.batch.running, &mut text, "jobs.json", 330.0)
+            if primer::text_edit_enabled(ui, !self.batch.running, &mut text, "jobs.json", 300.0)
                 .changed()
             {
                 self.batch.job_file = PathBuf::from(text);
+            }
+            if primer::button_enabled(ui, !self.batch.running, "Browse", Some("file-directory-16"))
+                .clicked()
+            {
+                act = Some(Act::BrowseJob);
             }
             ui.label(RichText::new("Workers").small().color(p.fg_muted));
             ui.add_enabled(
@@ -11773,14 +11859,64 @@ impl GlazeApp {
             };
             let enabled = !self.batch.running && self.batch.write_logs;
             ui.add_enabled_ui(enabled, |ui| {
-                if primer::text_edit_enabled(ui, enabled, &mut text, "batch-logs", 330.0).changed()
+                if primer::text_edit_enabled(ui, enabled, &mut text, "batch-logs", 250.0).changed()
                     && text.trim() != default_dir.display().to_string()
                 {
                     self.batch.log_dir = text.trim().to_string();
                 }
             });
+            if primer::button_enabled(ui, enabled, "Browse", Some("file-directory-16")).clicked() {
+                act = Some(Act::BrowseLog);
+            }
+            if primer::button_enabled(ui, !self.batch.running, "Default", Some("sync-16"))
+                .clicked()
+            {
+                act = Some(Act::DefaultLog);
+            }
             primer::caption(ui, "empty = batch-logs next to the job file");
         });
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            if self.batch.write_logs {
+                primer::caption(
+                    ui,
+                    format!("Logs: {}", self.batch_resolved_log_dir().display()),
+                );
+            } else {
+                primer::caption(ui, "Logs: off (enable Write per-job logs to write one log per job)");
+            }
+        });
+        ui.add_space(2.0);
+        let report_path = batch::batch_report_path(&self.batch.job_file);
+        let report_exists = report_path.is_file();
+        if self.batch.resume {
+            primer::caption(
+                ui,
+                if report_exists {
+                    format!(
+                        "Resume: skips jobs marked ok in {} and reuses their recorded outputs",
+                        report_path.display()
+                    )
+                } else {
+                    format!(
+                        "Resume: no previous report at {}; all jobs run",
+                        report_path.display()
+                    )
+                },
+            );
+        } else {
+            primer::caption(
+                ui,
+                format!(
+                    "Resume: off; all jobs run and a new report replaces {}",
+                    report_path.display()
+                ),
+            );
+        }
+        if let Some(problem) = self.batch_log_dir_problem() {
+            ui.add_space(4.0);
+            primer::notice(ui, primer::NoticeKind::Danger, &problem);
+        }
         ui.add_space(4.0);
         if self.batch.running {
             ui.horizontal(|ui| {
@@ -11911,11 +12047,17 @@ impl GlazeApp {
                     .small()
                     .color(p.fg_default),
                 );
+                let resumed = report.jobs.iter().filter(|j| j.resumed).count();
                 primer::caption(
                     ui,
                     format!(
-                        "report: {}",
-                        batch::batch_report_path(&self.batch.job_file).display()
+                        "report: {}{}",
+                        batch::batch_report_path(&self.batch.job_file).display(),
+                        if resumed > 0 {
+                            format!(" · {resumed} job(s) resumed from previous report")
+                        } else {
+                            String::new()
+                        }
                     ),
                 );
                 if self.batch.write_logs {
@@ -11986,6 +12128,53 @@ impl GlazeApp {
             }
             Some(Act::Start) => self.start_batch_run(ui.ctx()),
             Some(Act::Stop) => self.stop_batch_run(),
+            Some(Act::BrowseJob) => {
+                let start_dir = self
+                    .batch
+                    .job_file
+                    .parent()
+                    .filter(|p| !p.as_os_str().is_empty())
+                    .map(|p| p.to_path_buf())
+                    .unwrap_or_else(|| PathBuf::from("."));
+                if let Some(picked) = rfd::FileDialog::new()
+                    .set_directory(start_dir)
+                    .add_filter("Batch manifest", &["json", "toml"])
+                    .pick_file()
+                {
+                    self.batch.job_file = picked.clone();
+                    self.batch = {
+                        let mut state = load_batch_state(picked, self.batch.workers);
+                        state.resume = self.batch.resume;
+                        state.write_logs = self.batch.write_logs;
+                        state.log_dir = self.batch.log_dir.clone();
+                        state
+                    };
+                    self.status = format!("Batch: {}", self.batch.message);
+                }
+            }
+            Some(Act::BrowseLog) => {
+                let start_dir = self.batch_resolved_log_dir();
+                let start_dir = if start_dir.is_dir() {
+                    start_dir
+                } else {
+                    start_dir
+                        .parent()
+                        .map(|p| p.to_path_buf())
+                        .unwrap_or_else(|| PathBuf::from("."))
+                };
+                if let Some(picked) = rfd::FileDialog::new()
+                    .set_directory(start_dir)
+                    .pick_folder()
+                {
+                    self.batch.log_dir = picked.display().to_string();
+                    self.batch.write_logs = true;
+                    self.batch.error = None;
+                }
+            }
+            Some(Act::DefaultLog) => {
+                self.batch.log_dir.clear();
+                self.batch.error = None;
+            }
             None => {}
         }
     }
@@ -12622,7 +12811,7 @@ impl GlazeApp {
                 }
             });
         let line = format!(
-            "glaze-app smoke: view={} theme={} settings_theme={} frames={} avg_update_ms={:.2} project=\"{}\" nodes={} connections={} layers={} groups={} plugins={} plugin_issues={} packs={} plugin_pack_skips={} selected={} selected_layer={} edited={} dirty={} undo_depth={} redo_depth={} valid={} errors={} preview={} screenshot={} library_entries={} library_loading={} batch_jobs={} batch_status={} batch_progress={}/{}",
+            "glaze-app smoke: view={} theme={} settings_theme={} frames={} avg_update_ms={:.2} project=\"{}\" nodes={} connections={} layers={} groups={} plugins={} plugin_issues={} packs={} plugin_pack_skips={} selected={} selected_layer={} edited={} dirty={} undo_depth={} redo_depth={} valid={} errors={} preview={} screenshot={} library_entries={} library_loading={} batch_jobs={} batch_status={} batch_progress={}/{} batch_resume={} batch_write_logs={} batch_log_dir=\"{}\"",
             self.options.view.as_str(),
             self.active_theme.as_str(),
             self.settings.theme.as_str(),
@@ -12653,6 +12842,9 @@ impl GlazeApp {
             batch_status,
             self.batch.progress_done,
             self.batch.progress_total.max(self.batch.jobs.len()),
+            self.batch.resume,
+            self.batch.write_logs,
+            self.batch_resolved_log_dir().display(),
         );
         println!("{line}");
         self.report.lock().unwrap().smoke_line = Some(line);

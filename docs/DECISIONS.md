@@ -441,3 +441,38 @@ Mona Sans bundle and curve/path gaps stay open and are listed in ROADMAP.
   flatten`, `glaze_flatten_layers` and the editor Layers panel action all call
   `layers::flatten_layer_stack`. v2.6.0 adds byte-for-byte tests through rendered maps,
   exported PNG files and a benchmark `diff -r` instead of adding a second flatten path.
+
+## v2.7.0 decisions
+
+- **Streaming takes material outputs instead of cloning them.** `resolve_material_node`
+  cloned every material map, so the streaming evaluator held each final map twice in the
+  output map and in `MaterialMaps`. In streaming mode the base material node and each
+  layer material node are now removed from the output map with
+  `resolve_material_node_take`; any pinned outputs left after layer blending are cleared
+  before export. Graphs with channel nodes, output markers or an enabled channel pack
+  keep the existing clone path, so channel overrides and pack sources still see every
+  output. This keeps one live buffer per map with no change to evaluation order or values.
+- **The tiled preview is written row by row.** `preview_tiled.png` used to build a
+  8192x8192 f32 `Image` with `tiled(2)` and encode a full RGB byte buffer. It is now
+  streamed one output row at a time through `png`'s `StreamWriter`
+  (`write_tiled_preview_png`). The pixels are identical to direct tiled encoding (a unit
+  test decodes both and compares); single-pass and streaming renders use the same writer,
+  so the file hash is identical between them. The PNG chunk layout differs from the old
+  one-shot encoder, which is fine because the file is a preview, not a data map.
+- **The memory report is explicit, with honest scope.** `MemoryReport` reports
+  deterministic fields from evaluation (mode, released and retained buffer counts, final
+  map bytes) plus `peak_rss_kb`, documented as the Linux process high-water RSS
+  (`VmHWM`), not a per-evaluation counter, and `None` on other systems. CLI render,
+  export, preset and eval print or emit it; the editor Settings panel shows the policy and
+  current process peak RSS.
+- **Batch panel controls use real dialogs and validation.** Browse uses `rfd` (already
+  used by the app) for the job file and log folder; Default clears the custom path to
+  `batch-logs/` next to the job file. Start validates that the job file exists and that a
+  custom log folder is not a file before spawning the worker, and the panel shows the
+  resolved log folder and resume plan so the editor exposes exactly what `--resume` and
+  `--logs` do in the CLI/core.
+- **Image help text is corrected at the source.** The v2.6.0 slip was one sentence in the
+  Image panel details box. The other audit hits are valid: `mesh_ao`/OBJ mesh paths still
+  resolve from the working directory, the v2.5.0 entry is a historical record, and the
+  v2.6.0 changelog, NODES, CLI and image_input doc already describe project-folder-first
+  resolution.

@@ -1,0 +1,391 @@
+{
+  "benchmark": "v270",
+  "version": "2.7.0",
+  "generated_at": "2026-12-24T00:00:08Z",
+  "binary": "target/release/glaze",
+  "timing_note": "All timings are CPU wall times and peak RSS on the benchmark VM named in vm. No hardware GPU timing is measured or claimed, and no comparison to other tools is claimed.",
+  "runs_per_case": {
+    "render_painted_metal_4096_tiled": 1,
+    "render_engine_trim_4096_tiled": 1,
+    "render_laminated_floor_4096_tiled": 1,
+    "render_brick_wall_4096_single_pass": 1,
+    "render_brick_wall_4096_tiled": 1,
+    "render_layered_stone_wall_4096_single_pass": 1,
+    "render_layered_stone_wall_4096_tiled": 1,
+    "batch_first_run": 3,
+    "batch_resume_run": 3
+  },
+  "vm": {
+    "hostname": "nei3k2ikg0",
+    "cpu_count": 4,
+    "cpu_model": "AMD Ryzen 7 3800X 8-Core Processor",
+    "kernel": "7.0.0-38-generic",
+    "machine": "x86_64",
+    "memory_total_kb": 16371860,
+    "hardware_gpu": false,
+    "vulkan_adapter": "none used (all timings are CPU timings on this VM)"
+  },
+  "cases": [
+    {
+      "id": "render_painted_metal_4096_tiled",
+      "description": "Render painted_metal.glaze at 4096 px with the memory-aware streaming evaluator and row-streamed 2x2 tiled preview (GLAZE_EVAL_STREAMING=1), no lit preview",
+      "command": "GLAZE_EVAL_STREAMING=1 target/release/glaze render examples/materials/painted_metal.glaze --size 4096 --no-previews --out /tmp/glaze-bench-v270/painted_metal-4096",
+      "runs": 1,
+      "wall_ms_runs": [
+        95596.997
+      ],
+      "median_wall_ms": 95596.997,
+      "peak_rss_kb": 5121904,
+      "peak_rss_mb": 5001.9,
+      "peak_rss_kb_runs": [
+        5121904
+      ],
+      "timing": "CPU wall time on the benchmark VM; no hardware GPU used",
+      "memory_mode": "streaming+tiled",
+      "intermediates_released": 44,
+      "outputs_retained": 0,
+      "outputs_total": 44,
+      "final_maps_mib": 1024.0,
+      "cli_reported_peak_rss_mb": 5001.9,
+      "eval_seconds": 93.68,
+      "maps_sha256": {
+        "basecolor.png": "51ec47478bf104b5bbd8c11b8f1a70954c101d46bbad938470ef53a27bdcd864",
+        "height.png": "dd08a1f7e3abe5cdc32a7651eabe98225f2d6f3cbd4282b2fcfbf627f151e0bc",
+        "normal.png": "5e33b7f1ea42de4bd6afa1f1997a68a24ec20f9a43bc6c27f31a334104eefb53",
+        "roughness.png": "d08c281fa6e4bc60b439fe8624650415fc98ba430018975a68f2b64d52695d19",
+        "metallic.png": "4d5a91dcc49c64b1529d574e1642a273a223a70be852c762cbc0b6243bbffa1d",
+        "ao.png": "8f0c7c68401e177f753d190f60da7f9dd78a9ae2e667264919117c163cbb66e2",
+        "orm.png": "24282ceeae9a628c687833aa86d339d861c7437cb75d169bf943cabb39bcf114",
+        "preview_tiled.png": "4bccdfb986a821db4046fefc520ebe9092db7eb0a868432ef72c6a96dbcd1d92"
+      }
+    },
+    {
+      "id": "render_engine_trim_4096_tiled",
+      "description": "Render engine_trim.glaze at 4096 px with the memory-aware streaming evaluator and row-streamed 2x2 tiled preview (GLAZE_EVAL_STREAMING=1), no lit preview",
+      "command": "GLAZE_EVAL_STREAMING=1 target/release/glaze render examples/materials/engine_trim.glaze --size 4096 --no-previews --out /tmp/glaze-bench-v270/engine_trim-4096",
+      "runs": 1,
+      "wall_ms_runs": [
+        96279.604
+      ],
+      "median_wall_ms": 96279.604,
+      "peak_rss_kb": 5122064,
+      "peak_rss_mb": 5002.0,
+      "peak_rss_kb_runs": [
+        5122064
+      ],
+      "timing": "CPU wall time on the benchmark VM; no hardware GPU used",
+      "memory_mode": "streaming+tiled",
+      "intermediates_released": 44,
+      "outputs_retained": 0,
+      "outputs_total": 44,
+      "final_maps_mib": 1024.0,
+      "cli_reported_peak_rss_mb": 5002.0,
+      "eval_seconds": 94.26,
+      "maps_sha256": {
+        "basecolor.png": "9a69c3f629c9941b5f5a680d580d98bade63dfa5f9a0787d6ea644055878d53b",
+        "height.png": "23af6450480e483c99c142a2fcae4522104806afa250182562a4801dd1c2c0d2",
+        "normal.png": "45c23c3d5d2ebefcb75a40ad1ca216751b353ebac65d077ab500c361d1de4d65",
+        "roughness.png": "ab57e588d254b79abdab191c9399bbb1bfa4911a1e3410dec987ba4044c9bd48",
+        "metallic.png": "7c391678a81f4dd2057be6b6dcfe44c35242abd2902b518f36680a7412b9f784",
+        "ao.png": "04549d53b875fbc31a2008919001ec6caf54c4f878733d3c92455461f088098c",
+        "orm.png": "4e9cbbb0aefc948ee7d7fd1697a8b653a01ed0b5b1fb743d164b284a4e987e16",
+        "preview_tiled.png": "95b2a8563f5eae231e2b756edc367d7e2c587ce47acde9e9c79110cba1e4bd37"
+      }
+    },
+    {
+      "id": "render_laminated_floor_4096_tiled",
+      "description": "Render laminated_floor.glaze at 4096 px with the memory-aware streaming evaluator and row-streamed 2x2 tiled preview (GLAZE_EVAL_STREAMING=1), no lit preview",
+      "command": "GLAZE_EVAL_STREAMING=1 target/release/glaze render examples/materials/laminated_floor.glaze --size 4096 --no-previews --out /tmp/glaze-bench-v270/laminated_floor-4096",
+      "runs": 1,
+      "wall_ms_runs": [
+        53692.196
+      ],
+      "median_wall_ms": 53692.196,
+      "peak_rss_kb": 5253540,
+      "peak_rss_mb": 5130.4,
+      "peak_rss_kb_runs": [
+        5253540
+      ],
+      "timing": "CPU wall time on the benchmark VM; no hardware GPU used",
+      "memory_mode": "streaming+tiled",
+      "intermediates_released": 35,
+      "outputs_retained": 0,
+      "outputs_total": 35,
+      "final_maps_mib": 1024.0,
+      "cli_reported_peak_rss_mb": 5130.4,
+      "eval_seconds": 52.12,
+      "maps_sha256": {
+        "basecolor.png": "03ef6ce1c146a8b90ca347decd011b9b44b13cb200f95e0dffb2511ecb5ab204",
+        "height.png": "218739ebddb2f0392cf4411ab39b7e982de46a76a06b180c9d4f7de39fe5ab80",
+        "normal.png": "2e7fc0a91ddaac9a17a47e79c255d0ce2934cc50058d82eca4111f6900b2550b",
+        "roughness.png": "224cb6a60522a76f08a35f40a00cffffa09b4342f917035e613f8d86b2a90a45",
+        "metallic.png": "40c9eab80b823abca4e07594f40dedd227f4ce2292bc9da8db2761e6b1f3d72a",
+        "ao.png": "317f44fb32333f8230aca0c6d78e29717e0d4f490b8b53126d696bb140b58bb5",
+        "orm.png": "dce6891b711684ea3c3af1a72436a33642fde78eb740d10c63d31d7102c45d85",
+        "preview_tiled.png": "2ea972ec750be53931d26050d792d4092da70ee0d0d7f43536661fcfac17851b"
+      }
+    },
+    {
+      "id": "render_brick_wall_4096_single_pass",
+      "description": "Render brick_wall.glaze at 4096 px with the single-pass retained-output path (GLAZE_EVAL_STREAMING=0), no lit preview",
+      "command": "GLAZE_EVAL_STREAMING=0 target/release/glaze render examples/materials/brick_wall.glaze --size 4096 --no-previews --out /tmp/glaze-bench-v270/brick_wall-full",
+      "runs": 1,
+      "wall_ms_runs": [
+        38416.85
+      ],
+      "median_wall_ms": 38416.85,
+      "peak_rss_kb": 4990632,
+      "peak_rss_mb": 4873.7,
+      "peak_rss_kb_runs": [
+        4990632
+      ],
+      "timing": "CPU wall time on the benchmark VM; no hardware GPU used",
+      "memory_mode": "standard",
+      "intermediates_released": 0,
+      "outputs_retained": 27,
+      "outputs_total": 27,
+      "final_maps_mib": 1024.0,
+      "cli_reported_peak_rss_mb": 4873.7,
+      "eval_seconds": 36.13,
+      "maps_sha256": {
+        "basecolor.png": "af1493c672c8b6b253dc5b3fb7db48218a53cb4a7a757007d492f1866bdfeea3",
+        "height.png": "0f7cad38c1f63c3388edee9822b2aac7d114395538c0f63d991f37e4a6a4cef7",
+        "normal.png": "29ed7f3d2036ed21e2ea4c97ea7c91289dc7d21a3de52bce930eeca4dc6a5c26",
+        "roughness.png": "cfbd2c9f376c0680a2fc089af7dfaade25213da2d6acef8f70097c654fa7aecd",
+        "metallic.png": "40c9eab80b823abca4e07594f40dedd227f4ce2292bc9da8db2761e6b1f3d72a",
+        "ao.png": "1f9c4bce904da2d35013553bd1e6efb16dc735f0b8a125c4d02b8bf90d96ce96",
+        "orm.png": "4d3a3526bb39aaef536dcd3a72fd937a1cd5bbe398958b60e55e7c6f41a3e315",
+        "preview_tiled.png": "3b129375cfcbdd8407166c587f777e06b9d580079b1649a633fbc6d0f40dcc38"
+      }
+    },
+    {
+      "id": "render_brick_wall_4096_tiled",
+      "description": "Render brick_wall.glaze at 4096 px with the streaming/tiled path (GLAZE_EVAL_STREAMING=1), no lit preview",
+      "command": "GLAZE_EVAL_STREAMING=1 target/release/glaze render examples/materials/brick_wall.glaze --size 4096 --no-previews --out /tmp/glaze-bench-v270/brick_wall-tiled",
+      "runs": 1,
+      "wall_ms_runs": [
+        36752.853
+      ],
+      "median_wall_ms": 36752.853,
+      "peak_rss_kb": 3352556,
+      "peak_rss_mb": 3274.0,
+      "peak_rss_kb_runs": [
+        3352556
+      ],
+      "timing": "CPU wall time on the benchmark VM; no hardware GPU used",
+      "memory_mode": "streaming+tiled",
+      "intermediates_released": 20,
+      "outputs_retained": 0,
+      "outputs_total": 20,
+      "final_maps_mib": 1024.0,
+      "cli_reported_peak_rss_mb": 3274.0,
+      "eval_seconds": 34.49,
+      "maps_sha256": {
+        "basecolor.png": "af1493c672c8b6b253dc5b3fb7db48218a53cb4a7a757007d492f1866bdfeea3",
+        "height.png": "0f7cad38c1f63c3388edee9822b2aac7d114395538c0f63d991f37e4a6a4cef7",
+        "normal.png": "29ed7f3d2036ed21e2ea4c97ea7c91289dc7d21a3de52bce930eeca4dc6a5c26",
+        "roughness.png": "cfbd2c9f376c0680a2fc089af7dfaade25213da2d6acef8f70097c654fa7aecd",
+        "metallic.png": "40c9eab80b823abca4e07594f40dedd227f4ce2292bc9da8db2761e6b1f3d72a",
+        "ao.png": "1f9c4bce904da2d35013553bd1e6efb16dc735f0b8a125c4d02b8bf90d96ce96",
+        "orm.png": "4d3a3526bb39aaef536dcd3a72fd937a1cd5bbe398958b60e55e7c6f41a3e315",
+        "preview_tiled.png": "3b129375cfcbdd8407166c587f777e06b9d580079b1649a633fbc6d0f40dcc38"
+      },
+      "maps_equal_single_pass": true,
+      "maps_compared": 8,
+      "maps_equal_to": "render_brick_wall_4096_single_pass",
+      "peak_rss_saved_mb": 1599.7
+    },
+    {
+      "id": "render_layered_stone_wall_4096_single_pass",
+      "description": "Render layered_stone_wall.glaze at 4096 px with the single-pass retained-output path (GLAZE_EVAL_STREAMING=0), no lit preview",
+      "command": "GLAZE_EVAL_STREAMING=0 target/release/glaze render examples/materials/layered_stone_wall.glaze --size 4096 --no-previews --out /tmp/glaze-bench-v270/layered_stone_wall-full",
+      "runs": 1,
+      "wall_ms_runs": [
+        84927.931
+      ],
+      "median_wall_ms": 84927.931,
+      "peak_rss_kb": 8070900,
+      "peak_rss_mb": 7881.7,
+      "peak_rss_kb_runs": [
+        8070900
+      ],
+      "timing": "CPU wall time on the benchmark VM; no hardware GPU used",
+      "memory_mode": "standard",
+      "intermediates_released": 0,
+      "outputs_retained": 43,
+      "outputs_total": 43,
+      "final_maps_mib": 1024.0,
+      "cli_reported_peak_rss_mb": 7881.7,
+      "eval_seconds": 83.0,
+      "maps_sha256": {
+        "basecolor.png": "491486ddb8720066f2e98b6821d8fb1e058e678f44ea6ca5b66575a67c2b8e73",
+        "height.png": "3edb38d94bf413a1adb6a255f14b99ca65113cdfa0824d419b2f5d88fa82a031",
+        "normal.png": "e3f1c2a054194f2d914a23ad5f0b60933d9b9311eb5f76a444c156c4783024d7",
+        "roughness.png": "fc33795008c62ad527490e9701d34a3827f4f105b251ab0b8b9c0223a23ca127",
+        "metallic.png": "40c9eab80b823abca4e07594f40dedd227f4ce2292bc9da8db2761e6b1f3d72a",
+        "ao.png": "05909d45440f0717ebe41a0ca97aed15adbdeca87bd5e0fe24135f7959e95315",
+        "orm.png": "381c3b35642bd2cd86c832a102258aad2a5fc3186ae612845545593a9b800f66",
+        "preview_tiled.png": "493e392c20fe2a7d96a37f15fd690819e0833b0a1cc9b90b7f61362b901d1348"
+      }
+    },
+    {
+      "id": "render_layered_stone_wall_4096_tiled",
+      "description": "Render layered_stone_wall.glaze at 4096 px with the streaming/tiled path (GLAZE_EVAL_STREAMING=1), no lit preview",
+      "command": "GLAZE_EVAL_STREAMING=1 target/release/glaze render examples/materials/layered_stone_wall.glaze --size 4096 --no-previews --out /tmp/glaze-bench-v270/layered_stone_wall-tiled",
+      "runs": 1,
+      "wall_ms_runs": [
+        88547.193
+      ],
+      "median_wall_ms": 88547.193,
+      "peak_rss_kb": 4537904,
+      "peak_rss_mb": 4431.5,
+      "peak_rss_kb_runs": [
+        4537904
+      ],
+      "timing": "CPU wall time on the benchmark VM; no hardware GPU used",
+      "memory_mode": "streaming+tiled",
+      "intermediates_released": 29,
+      "outputs_retained": 0,
+      "outputs_total": 29,
+      "final_maps_mib": 1024.0,
+      "cli_reported_peak_rss_mb": 4431.5,
+      "eval_seconds": 86.9,
+      "maps_sha256": {
+        "basecolor.png": "491486ddb8720066f2e98b6821d8fb1e058e678f44ea6ca5b66575a67c2b8e73",
+        "height.png": "3edb38d94bf413a1adb6a255f14b99ca65113cdfa0824d419b2f5d88fa82a031",
+        "normal.png": "e3f1c2a054194f2d914a23ad5f0b60933d9b9311eb5f76a444c156c4783024d7",
+        "roughness.png": "fc33795008c62ad527490e9701d34a3827f4f105b251ab0b8b9c0223a23ca127",
+        "metallic.png": "40c9eab80b823abca4e07594f40dedd227f4ce2292bc9da8db2761e6b1f3d72a",
+        "ao.png": "05909d45440f0717ebe41a0ca97aed15adbdeca87bd5e0fe24135f7959e95315",
+        "orm.png": "381c3b35642bd2cd86c832a102258aad2a5fc3186ae612845545593a9b800f66",
+        "preview_tiled.png": "493e392c20fe2a7d96a37f15fd690819e0833b0a1cc9b90b7f61362b901d1348"
+      },
+      "maps_equal_single_pass": true,
+      "maps_compared": 8,
+      "maps_equal_to": "render_layered_stone_wall_4096_single_pass",
+      "peak_rss_saved_mb": 3450.2
+    },
+    {
+      "id": "batch_first_run",
+      "description": "Run the 3-job example batch farm at 64 px with per-job logs; every job evaluates and exports and writes batch-report.json",
+      "command": "target/release/glaze batch run /tmp/glaze-bench-v270/batch/jobs.json --logs /tmp/glaze-bench-v270/batch/logs",
+      "runs": 3,
+      "wall_ms_runs": [
+        35.662,
+        48.745,
+        49.013
+      ],
+      "median_wall_ms": 48.745,
+      "peak_rss_kb": 23328,
+      "peak_rss_mb": 22.8,
+      "peak_rss_kb_runs": [
+        23328,
+        23172,
+        23164
+      ],
+      "timing": "CPU wall time on the benchmark VM; no hardware GPU used",
+      "jobs": 3,
+      "ok": 3,
+      "resumed_jobs": 0,
+      "expected_resumed": 0,
+      "report_total_wall_ms": 42,
+      "log_files": 3,
+      "output_hashes": {
+        "brick_gltf": {
+          "Brick_Wall.gltf": "540f23cebcca55e600fb3e03e419cdd7ef992e1c2fb185d636e3dbd85c6f8a7a",
+          "Brick_Wall_ao.png": "395a9d7989f5487b738a1a24a2985a9646ed1b57e5fe3a58259869a53c69bfbf",
+          "Brick_Wall_baseColor.png": "f2015cf1b3cb17837bd540607598f96e68ed713f15a288063f18fdba9a9b54c1",
+          "Brick_Wall_height.png": "0bde0045185c486a505081974f20a9fd7a3d683b4407f09d4fb4c4543cb9b609",
+          "Brick_Wall_metallic.png": "8089fd981dd3911fbbb2785b495b1aa40df528e2bbcc5c9369302dd2078e800b",
+          "Brick_Wall_normal.png": "c2f419dbfa8bf7af20ed67c2e906783ce151e476244df72631280a529631dcb2",
+          "Brick_Wall_orm.png": "e5e77afb68e6c603f32d686ff9d2baed30d576ecad7c8b0172e4a4c151f7d66f",
+          "Brick_Wall_roughness.png": "61bd0fc91957583db6a6952823b564dda6d7c22c1512049c367c5e2a4eb89eba",
+          "manifest.json": "00fe29127003945ad1a4873c6d06ef902822a9351da817973ebfb2782b085c67"
+        },
+        "painted_unity": {
+          "T_Painted_Metal_BaseColor.png": "c0e48d0fb03db34c881cf04d152026c73dd8b1bb99c993bfda17937ece3cb902",
+          "T_Painted_Metal_Height.png": "2dfde4db5fef572dd1c005539eee6c211e291797e6b87914e5e3120c4a0e826e",
+          "T_Painted_Metal_Normal.png": "7c6a5d3d28e407b2b466657409671dc9991fddb4be3c28441683654778263f69",
+          "T_Painted_Metal_ORM.png": "530341320de448606ce9ee8ead184b493fb5eb93006692bb788aba28861ba57e",
+          "manifest.json": "79abd0400e42933ab73a01a54eeaf2610221399418366c248dfc62b3399d35c7"
+        },
+        "engine_usd": {
+          "Engine_Trim.usda": "c865a23ac8fdd4e3053d8836c7a04ddafada2e55e83526c9d116649d625194e6",
+          "Engine_Trim_ao.png": "e12f95a8b78c991c4019c46de328a84f07536cf76265d4af44c88edb2dbcfab3",
+          "Engine_Trim_baseColor.png": "7f9c6f25c5b1c2920ab5139da0cabde6441f59059306f0bc8dc60acd4e8fc203",
+          "Engine_Trim_height.png": "afecbc202dc8665209a500bdad3c6f34d2823ec78c35e95e776e6cf7258a879f",
+          "Engine_Trim_metallic.png": "fa6d06e9995e216d2205447576f050044ebcd620bc66bb339648f7fd6c5ff4d1",
+          "Engine_Trim_normal.png": "da1dfa042772b3bd219ab890ef759b4b53c466cde6474b38849e12f58aa9dd74",
+          "Engine_Trim_orm.png": "82dfc64e96ce68c519ac98abf7e3e953af0e066604489d6030ac10ffaadede77",
+          "Engine_Trim_roughness.png": "5bc3daa500811510dc01471eb27e8d65889e720cebc62d50b3fed07713ba71e5",
+          "manifest.json": "38900785b335b7231a86ec62fb39212977fdba4bfa090735f6d07e1e297648f6"
+        }
+      }
+    },
+    {
+      "id": "batch_resume_run",
+      "description": "Run the same 3-job batch farm again with --resume and per-job logs; all 3 ok jobs are reused from the previous report and their output hashes must match",
+      "command": "target/release/glaze batch run /tmp/glaze-bench-v270/batch/jobs.json --logs /tmp/glaze-bench-v270/batch/logs --resume",
+      "runs": 3,
+      "wall_ms_runs": [
+        4.814,
+        5.992,
+        6.795
+      ],
+      "median_wall_ms": 5.992,
+      "peak_rss_kb": 23380,
+      "peak_rss_mb": 22.8,
+      "peak_rss_kb_runs": [
+        23240,
+        23380,
+        23380
+      ],
+      "timing": "CPU wall time on the benchmark VM; no hardware GPU used",
+      "jobs": 3,
+      "ok": 3,
+      "resumed_jobs": 3,
+      "expected_resumed": 3,
+      "report_total_wall_ms": 1,
+      "log_files": 3,
+      "output_hashes": {
+        "brick_gltf": {
+          "Brick_Wall.gltf": "540f23cebcca55e600fb3e03e419cdd7ef992e1c2fb185d636e3dbd85c6f8a7a",
+          "Brick_Wall_ao.png": "395a9d7989f5487b738a1a24a2985a9646ed1b57e5fe3a58259869a53c69bfbf",
+          "Brick_Wall_baseColor.png": "f2015cf1b3cb17837bd540607598f96e68ed713f15a288063f18fdba9a9b54c1",
+          "Brick_Wall_height.png": "0bde0045185c486a505081974f20a9fd7a3d683b4407f09d4fb4c4543cb9b609",
+          "Brick_Wall_metallic.png": "8089fd981dd3911fbbb2785b495b1aa40df528e2bbcc5c9369302dd2078e800b",
+          "Brick_Wall_normal.png": "c2f419dbfa8bf7af20ed67c2e906783ce151e476244df72631280a529631dcb2",
+          "Brick_Wall_orm.png": "e5e77afb68e6c603f32d686ff9d2baed30d576ecad7c8b0172e4a4c151f7d66f",
+          "Brick_Wall_roughness.png": "61bd0fc91957583db6a6952823b564dda6d7c22c1512049c367c5e2a4eb89eba",
+          "manifest.json": "00fe29127003945ad1a4873c6d06ef902822a9351da817973ebfb2782b085c67"
+        },
+        "painted_unity": {
+          "T_Painted_Metal_BaseColor.png": "c0e48d0fb03db34c881cf04d152026c73dd8b1bb99c993bfda17937ece3cb902",
+          "T_Painted_Metal_Height.png": "2dfde4db5fef572dd1c005539eee6c211e291797e6b87914e5e3120c4a0e826e",
+          "T_Painted_Metal_Normal.png": "7c6a5d3d28e407b2b466657409671dc9991fddb4be3c28441683654778263f69",
+          "T_Painted_Metal_ORM.png": "530341320de448606ce9ee8ead184b493fb5eb93006692bb788aba28861ba57e",
+          "manifest.json": "79abd0400e42933ab73a01a54eeaf2610221399418366c248dfc62b3399d35c7"
+        },
+        "engine_usd": {
+          "Engine_Trim.usda": "c865a23ac8fdd4e3053d8836c7a04ddafada2e55e83526c9d116649d625194e6",
+          "Engine_Trim_ao.png": "e12f95a8b78c991c4019c46de328a84f07536cf76265d4af44c88edb2dbcfab3",
+          "Engine_Trim_baseColor.png": "7f9c6f25c5b1c2920ab5139da0cabde6441f59059306f0bc8dc60acd4e8fc203",
+          "Engine_Trim_height.png": "afecbc202dc8665209a500bdad3c6f34d2823ec78c35e95e776e6cf7258a879f",
+          "Engine_Trim_metallic.png": "fa6d06e9995e216d2205447576f050044ebcd620bc66bb339648f7fd6c5ff4d1",
+          "Engine_Trim_normal.png": "da1dfa042772b3bd219ab890ef759b4b53c466cde6474b38849e12f58aa9dd74",
+          "Engine_Trim_orm.png": "82dfc64e96ce68c519ac98abf7e3e953af0e066604489d6030ac10ffaadede77",
+          "Engine_Trim_roughness.png": "5bc3daa500811510dc01471eb27e8d65889e720cebc62d50b3fed07713ba71e5",
+          "manifest.json": "38900785b335b7231a86ec62fb39212977fdba4bfa090735f6d07e1e297648f6"
+        }
+      },
+      "output_hashes_match_first_run": true
+    }
+  ],
+  "notes": [
+    "Heavy 4096 px renders use GLAZE_EVAL_STREAMING=1 (same path as auto at 4096 px): intermediates are released after their last consumer, material and layer outputs are taken rather than cloned, and preview_tiled.png is written as 2x2 tiles row by row through a streaming PNG writer.",
+    "peak_rss_mb is the whole process peak RSS (Linux ru_maxrss) of one fresh CLI process, including evaluation, PNG encoding and writing every output.",
+    "render_brick_wall_4096_tiled and render_layered_stone_wall_4096_tiled compare SHA-256 of all seven maps and preview_tiled.png against the single-pass render of the same preset at the same size.",
+    "The three heaviest presets (41, 41 and 38 nodes with two layers) are recorded with the tiled path only; the single pass is not run for them in this harness.",
+    "Batch cases use the 3-job example manifest at 64 px with per-job logs and compare every exported output file hash between the first run and the --resume run."
+  ]
+}

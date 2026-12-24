@@ -264,3 +264,34 @@ an `EvaluationBackend` record and wall-clock `eval_seconds`; it wraps the CPU pa
   adapter.
 - **Incremental evaluation:** the incremental cache remains CPU-only; `glaze eval
   --incremental --device gpu` is rejected with a usage error.
+
+## v2.7.0: memory-aware streaming and tiled output at 4096 px
+
+`evaluate_auto` selects the streaming path at 2048 px and above (`GLAZE_EVAL_STREAMING=1`
+forces it, `0` keeps the single pass). v2.7.0 lowers the retained-memory cost of that
+path and reports it:
+
+- Node outputs are still released after their last consumer. In streaming mode the base
+  material node and each layer material node are now **moved** out of the output map
+  (`resolve_material_node_take`) instead of cloned, and any pinned outputs left after
+  layer blending and channel packing are cleared before export. Projects with channel
+  nodes, output markers or an enabled channel pack keep the clone path.
+- `export_map_set` writes the 2x2 tiled base-colour preview (`preview_tiled.png`) row by
+  row with `write_tiled_preview_png` through a streaming PNG writer. The 8192x8192 f32
+  tiled image and the full RGB byte buffer are never allocated; the decoded pixels equal
+  direct tiled encoding and the PNG bytes are identical between single-pass and streaming
+  renders because both use the same writer. OpenGL normal export no longer clones the
+  normal map, and colour PNG encoding reads RGBA samples directly.
+- Every `Evaluation` carries `memory: MemoryReport`: `mode` (`streaming+tiled`,
+  `standard` or `gpu-compute`), `streaming`, `tiled_output`, `intermediates_released`,
+  `outputs_retained`, `outputs_total`, `material_map_bytes` (sum of final f32 map
+  buffers) and `peak_rss_kb` (Linux process high-water RSS `VmHWM`, `None` elsewhere).
+  `glaze render`, `glaze export`, `glaze preset` print it, `glaze eval --json` adds a
+  top-level `memory` object, `export --json` and `preset --json` include it, and the
+  editor Settings panel shows the streamed/tiled policy and the live process peak RSS.
+- The maps are bit-identical to `evaluate` (single pass). `crates/glaze-core/tests/
+  v270_features.rs` compares SHA-256 of every exported map and of `preview_tiled.png` at
+  512 px for the heavy presets, at 4096 px for brick_wall where the single pass fits, and
+  pins SHA-256 of all seven maps for painted_metal, engine_trim and laminated_floor at
+  4096 px in the release `heavy_4096` test. Measured timings and peak RSS are in
+  [PERFORMANCE.md](PERFORMANCE.md); no hardware GPU was used.

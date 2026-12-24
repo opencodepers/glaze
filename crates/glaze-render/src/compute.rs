@@ -1633,6 +1633,10 @@ fn run_gpu(
     Ok((
         Evaluation {
             resolution: size,
+            memory: glaze_core::eval::MemoryReport::gpu_compute(
+                outputs.len(),
+                glaze_core::eval::material_map_bytes(&material),
+            ),
             outputs,
             material,
             channels,

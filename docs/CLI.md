@@ -864,3 +864,18 @@ is not supported.
 - `glaze migrate` upgrades v1-v4 projects to format v5.
 - `glaze mcp-docs` emits 82 tools; `glaze nodes --markdown` emits 122 nodes.
 - Editor views: `--view image` (also `image-input`), `--view channel-pack` (also `channelpack`, `pack-map`) and `--view meshbake` (also `mesh-bake`, `bake-mesh`). `--view meshao` stays the v2.3.0 Mesh AO view.
+
+## v2.7.0 CLI notes
+
+- `glaze render`, `glaze export`, `glaze preset` print a `Memory:` line with the memory
+  mode (`streaming+tiled`, `standard` or `gpu-compute`), released/retained output buffer
+  counts, final map bytes and peak process RSS (Linux `VmHWM`). `glaze export --json`,
+  `glaze preset --json` and `glaze eval --json` (top-level `memory`) include the same
+  `MemoryReport`.
+- `GLAZE_EVAL_STREAMING=1` forces streaming+tiled evaluation at any size and `0` keeps
+  the single pass; auto selects streaming at 2048 px and above.
+- `glaze-app` gains `--batch-resume` and `--batch-log-dir <DIR>` to start the Batch panel
+  with Resume finished jobs and a custom log folder (which enables per-job logs). Its
+  `--help` shows both flags; `--view`, `--jobs-file` and the other flags are unchanged.
+- MCP `glaze_batch` accepts `log_dir` (and documented `resume`, `report_path`); the tool
+  count stays 82.
