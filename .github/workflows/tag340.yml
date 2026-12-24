@@ -1,0 +1,19 @@
+name: tag340
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Create annotated v3.4.0 tag
+        run: |
+          set -euo pipefail
+          git config user.name cudic
+          git config user.email opencodepers@proton.me
+          git tag -a v3.4.0 -m "Glaze v3.4.0: Save as recipe, N-way blends and recipe packs"
+          git push origin v3.4.0
