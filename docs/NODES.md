@@ -1,6 +1,6 @@
 # Glaze node reference
 
-Generated from the `glaze-core` node registry for Glaze v2.7.0. Do not edit by hand; run `scripts/gen-nodes-doc.sh`.
+Generated from the `glaze-core` node registry for Glaze v2.8.0. Do not edit by hand; run `scripts/gen-nodes-doc.sh`.
 
 The library has **122 node types** in eight categories. Port types are `gray` (single channel linear data) and `color` (RGB). A `gray` output can connect to a `color` input (it is promoted by replication); a `color` output cannot connect to a `gray` input.
 
@@ -2782,4 +2782,4 @@ Seamless checker-style tile height and mask. Composes the built-in tiles generat
 | `bevel` | float | 0.06 | 0.01..=0.25 | Bevel width from the mortar edge to the tile top. |
 | `variation` | float | 0.25 | 0..=0.8 | Per-tile height variation. |
 
-Generated from the active registry for Glaze v2.7.0.
+Generated from the active registry for Glaze v2.8.0.
