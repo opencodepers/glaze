@@ -53,7 +53,7 @@ Sources reviewed (official documentation entry points, December 2026):
 
 - `.glaze` format v6 with strict validation, deterministic topological evaluation, groups, layers, channel packs, animation and lossless migration from v1–v4.
 - 122 built-in node types generated into [NODES.md](NODES.md), plus the example declarative plugin.
-- 41 top-level CLI commands and 98 MCP tools; the MCP reference is generated from the server definitions into [MCP.md](MCP.md).
+- 41 top-level CLI commands and 101 MCP tools; the MCP reference is generated from the server definitions into [MCP.md](MCP.md).
 - Offline prompt-to-graph: 12 built-in recipes, six finish adjectives, scale and wear parsing, three deterministic variants per prompt (different seed, noise family and wear amount), stated closest-match fallback for unknown prompts, and byte-identical rerenders. See [PROMPTS.md](PROMPTS.md) and `benchmarks/v320.json`.
 - Native editor in GitHub Primer tokens and Octicons only, light and dark modes, verified by UI smoke tests and 1440x900 Showcase screenshots.
 - Committed benchmarks and tests for deterministic output, seamless tiling, migration, batch/queue, export interchange, prompt parsing and byte-identical rerenders. CPU benchmark numbers live in [BENCHMARKS.md](BENCHMARKS.md) and `benchmarks/v320.json`.
@@ -65,7 +65,7 @@ Compact HTML-ready table for a website (copy as-is; the same statuses as the mat
 
 ```html
 <table>
-  <thead><tr><th>Feature</th><th>Glaze 3.4.0</th><th>Blender</th><th>Substance 3D Designer</th><th>Material Maker</th><th>ArmorPaint</th></tr></thead>
+  <thead><tr><th>Feature</th><th>Glaze 3.6.0</th><th>Blender</th><th>Substance 3D Designer</th><th>Material Maker</th><th>ArmorPaint</th></tr></thead>
   <tbody>
     <tr><td>Node-graph procedural materials</td><td>Yes (122 built-in nodes)</td><td>Documented</td><td>Documented</td><td>Documented</td><td>Unknown</td></tr>
     <tr><td>Offline prompt to editable material graph</td><td>Yes (local recipe engine, not a language model)</td><td>Unknown</td><td>Unknown</td><td>Unknown</td><td>Unknown</td></tr>
@@ -75,7 +75,7 @@ Compact HTML-ready table for a website (copy as-is; the same statuses as the mat
     <tr><td>Engine presets (Unity, Unreal, glTF, USD)</td><td>Yes</td><td>Unknown</td><td>Unknown</td><td>Unknown</td><td>Unknown</td></tr>
     <tr><td>Material layer stacks</td><td>Yes</td><td>Unknown</td><td>Unknown</td><td>Unknown</td><td>Documented (paint layers)</td></tr>
     <tr><td>Reusable groups</td><td>Yes</td><td>Documented</td><td>Unknown</td><td>Unknown</td><td>Unknown</td></tr>
-    <tr><td>CLI and MCP server</td><td>Yes (39 CLI commands, 98 MCP tools)</td><td>Documented (CLI; MCP Unknown)</td><td>Unknown</td><td>Unknown</td><td>Unknown</td></tr>
+    <tr><td>CLI and MCP server</td><td>Yes (41 CLI commands, 101 MCP tools)</td><td>Documented (CLI; MCP Unknown)</td><td>Unknown</td><td>Unknown</td><td>Unknown</td></tr>
     <tr><td>GPU compute material evaluation</td><td>Not shipped (open item)</td><td>Documented (GPU support; compute details not reviewed here)</td><td>Documented (GPU-accelerated authoring; compute details not reviewed here)</td><td>Unknown</td><td>Unknown</td></tr>
   </tbody>
 </table>
