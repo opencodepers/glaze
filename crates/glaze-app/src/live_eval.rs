@@ -151,11 +151,16 @@ impl LiveWorker {
         self.next_id += 1;
         job.id = id;
         job.stage = self.stage;
-        self.shared.epoch.fetch_add(1, Ordering::SeqCst);
-        cancel_running(&self.shared);
-        *self.shared.cancelled_pending.lock().unwrap() = None;
-        *self.shared.last_submit.lock().unwrap() = Instant::now();
-        *self.shared.pending.lock().unwrap() = Some(job);
+        // Serialise epoch, running-cancel and pending replacement with the
+        // worker's take/register step under the pending lock.
+        {
+            let mut pending = self.shared.pending.lock().unwrap();
+            self.shared.epoch.fetch_add(1, Ordering::SeqCst);
+            cancel_running(&self.shared);
+            *self.shared.cancelled_pending.lock().unwrap() = None;
+            *self.shared.last_submit.lock().unwrap() = Instant::now();
+            *pending = Some(job);
+        }
         self.shared.cv.notify_all();
         self.ctx.request_repaint();
         id
@@ -163,11 +168,13 @@ impl LiveWorker {
 
     /// Cancel the running job and drop any pending job.
     pub fn cancel_all(&self) {
-        self.shared.epoch.fetch_add(1, Ordering::SeqCst);
-        cancel_running(&self.shared);
-        let removed = self.shared.pending.lock().unwrap().take();
-        if let Some(job) = removed {
-            *self.shared.cancelled_pending.lock().unwrap() = Some(job);
+        {
+            let mut pending = self.shared.pending.lock().unwrap();
+            self.shared.epoch.fetch_add(1, Ordering::SeqCst);
+            cancel_running(&self.shared);
+            if let Some(job) = pending.take() {
+                *self.shared.cancelled_pending.lock().unwrap() = Some(job);
+            }
         }
         self.shared.cv.notify_all();
         self.ctx.request_repaint();
@@ -200,7 +207,7 @@ fn cancel_running(shared: &Shared) {
 fn worker_loop(shared: Arc<Shared>, tx: Sender<LiveMsg>, ctx: egui::Context, debounce_ms: u64) {
     'outer: loop {
         // Wait for a pending job, then keep waiting until the debounce window is quiet.
-        let (job, epoch_seen) = {
+        let (job, epoch_seen, cancel) = {
             let mut pending = shared.pending.lock().unwrap();
             loop {
                 if shared.shutdown.load(Ordering::Relaxed) {
@@ -248,10 +255,13 @@ fn worker_loop(shared: Arc<Shared>, tx: Sender<LiveMsg>, ctx: egui::Context, deb
                 return;
             }
             let epoch_seen = shared.epoch.load(Ordering::SeqCst);
-            (job, epoch_seen)
+            let cancel = Arc::new(AtomicBool::new(false));
+            // Register the running job before releasing the pending lock, so a
+            // concurrent cancel cannot fall between taking and registering it.
+            *shared.running.lock().unwrap() = Some((job.id, cancel.clone()));
+            (job, epoch_seen, cancel)
         };
-        let cancel = Arc::new(AtomicBool::new(false));
-        *shared.running.lock().unwrap() = Some((job.id, cancel.clone()));
+        let (job, epoch_seen, cancel) = (job, epoch_seen, cancel);
         if shared.epoch.load(Ordering::SeqCst) != epoch_seen {
             cancel.store(true, Ordering::Relaxed);
         }
