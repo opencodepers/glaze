@@ -1,0 +1,19 @@
+name: tag350
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Create annotated v3.5.0 tag
+        run: |
+          set -euo pipefail
+          git config user.name cudic
+          git config user.email opencodepers@proton.me
+          git tag -a v3.5.0 -m "Glaze v3.5.0" ee051e042251db0032b597464b92b9eff05fd33d
+          git push origin v3.5.0
