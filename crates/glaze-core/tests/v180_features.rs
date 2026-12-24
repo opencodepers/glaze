@@ -173,7 +173,7 @@ fn spline_warp_and_shape_path_follow_the_path_and_tile() {
         .find(|n| n.id == "bend")
         .unwrap()
         .params
-        .insert("path".into(), serde_json::json!("0.1,0.1;0.9,0.1;0.9,0.9"));
+        .insert("path".into(), serde_json::json!("0.1,0.1;0.3,0.9;0.9,0.9"));
     let ev2 = evaluate(&p2, Some(64)).unwrap();
     let bend2 = ev2
         .outputs

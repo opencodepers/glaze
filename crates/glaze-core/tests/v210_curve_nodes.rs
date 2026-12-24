@@ -134,14 +134,17 @@ fn curve_spline_accepts_two_to_eight_points_and_rejects_bad_input() {
     let err = evaluate(&p, Some(64)).unwrap_err();
     assert!(err.to_string().contains("eight control points"), "{err}");
 
-    // A malformed handle is rejected for the Bezier node.
+    // A malformed handle is rejected for the Bezier node with the shared curve wording.
     let mut p = base_project();
     p.add_node(Node::new("bz", "bezier_curve").with_param("p1", "bad"));
     p.connections
         .retain(|c| !(c.to_node == "mat" && c.to_port == "height"));
     p.connect("bz", "out", "mat", "height");
     let err = evaluate(&p, Some(64)).unwrap_err();
-    assert!(err.to_string().contains("Bezier control point"), "{err}");
+    assert!(
+        err.to_string().contains("parameter 'p1'") && err.to_string().contains("expected x,y"),
+        "{err}"
+    );
 }
 
 #[test]
