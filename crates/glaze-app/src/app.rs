@@ -3568,11 +3568,7 @@ impl GlazeApp {
                     .color(p.fg_default),
             );
         });
-        primer::caption(
-            ui,
-            "Branches run on the thread pool; unchanged branches reuse the on-disk incremental cache.",
-        );
-        ui.add_space(8.0);
+        ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new("CPU threads").small().color(p.fg_muted));
             let choices: &[usize] = &[0, 1, 2, 4, 8];
@@ -3701,10 +3697,6 @@ impl GlazeApp {
                             p.bg_accent_muted,
                         );
                     });
-                    primer::caption(
-                        ui,
-                        "Last evaluation above · also in MemoryReport, batch and queue reports and glaze eval --json.",
-                    );
                     ui.add_space(4.0);
                     if primer::button_with_icon(ui, "Clear cache", "trash-16").clicked() {
                         match glaze_core::eval_cache::clear_incremental_cache() {
