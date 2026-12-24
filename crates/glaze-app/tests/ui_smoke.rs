@@ -1838,6 +1838,119 @@ fn window_shows_v300_threads_and_incremental_cache() {
     let _ = std::fs::remove_dir_all(&work);
 }
 
+#[test]
+fn window_shows_v320_design_panel_states_insert_and_replace() {
+    if !have_display() {
+        return;
+    }
+    for theme in ["dark", "light"] {
+        // Empty state: no prompt yet.
+        let (shot, keep) = showcase_or_temp(&format!("design-empty-{theme}"));
+        let stdout = run_automated(&[
+            "--preset", "brick_wall", "--view", "design", "--design-state", "empty",
+            "--theme", theme, "--size", "1280x800", "--frames", "20",
+            "--screenshot", shot.to_str().unwrap(),
+        ]);
+        let fields = smoke_line(&stdout);
+        assert_eq!(fields.get("view").map(String::as_str), Some("design"));
+        assert_eq!(fields.get("design_state").map(String::as_str), Some("empty"));
+        assert_eq!(fields.get("valid").map(String::as_str), Some("true"));
+        assert_real_ui_screenshot(&shot, 1280, 800);
+        if !keep { let _ = std::fs::remove_file(&shot); }
+
+        // Loading state with the prompt prefilled.
+        let (shot, keep) = showcase_or_temp(&format!("design-loading-{theme}"));
+        let stdout = run_automated(&[
+            "--preset", "brick_wall", "--view", "design", "--design-state", "loading",
+            "--design-prompt", "rusty iron plate", "--theme", theme, "--size", "1280x800",
+            "--frames", "20", "--screenshot", shot.to_str().unwrap(),
+        ]);
+        let fields = smoke_line(&stdout);
+        assert_eq!(fields.get("design_state").map(String::as_str), Some("loading"));
+        assert_eq!(fields.get("design_prompt").map(String::as_str), Some("rusty iron plate"));
+        assert_real_ui_screenshot(&shot, 1280, 800);
+        if !keep { let _ = std::fs::remove_file(&shot); }
+
+        // Error state: an empty prompt is a real engine error.
+        let (shot, keep) = showcase_or_temp(&format!("design-error-{theme}"));
+        let stdout = run_automated(&[
+            "--preset", "brick_wall", "--view", "design", "--design-state", "error",
+            "--theme", theme, "--size", "1280x800", "--frames", "20",
+            "--screenshot", shot.to_str().unwrap(),
+        ]);
+        let fields = smoke_line(&stdout);
+        assert_eq!(fields.get("design_state").map(String::as_str), Some("error"));
+        assert_eq!(fields.get("valid").map(String::as_str), Some("true"));
+        assert_real_ui_screenshot(&shot, 1280, 800);
+        if !keep { let _ = std::fs::remove_file(&shot); }
+
+        // Done state: three variants with real CPU-rendered swatches.
+        let (shot, keep) = showcase_or_temp(&format!("design-done-{theme}"));
+        let stdout = run_automated(&[
+            "--preset", "brick_wall", "--view", "design", "--design-state", "done",
+            "--design-prompt", "rusty iron plate", "--theme", theme, "--size", "1280x800",
+            "--frames", "20", "--screenshot", shot.to_str().unwrap(),
+        ]);
+        let fields = smoke_line(&stdout);
+        assert_eq!(fields.get("design_state").map(String::as_str), Some("done"));
+        assert_eq!(fields.get("design_recipe").map(String::as_str), Some("iron"));
+        assert_eq!(fields.get("design_variants").map(String::as_str), Some("3"));
+        assert_eq!(fields.get("design_matched").map(String::as_str), Some("true"));
+        assert_eq!(fields.get("design_thumbnails").map(String::as_str), Some("3"));
+        assert_eq!(fields.get("project").map(String::as_str), Some("Brick Wall"));
+        assert_real_ui_screenshot(&shot, 1280, 800);
+        if !keep { let _ = std::fs::remove_file(&shot); }
+
+        // Fallback state: unknown prompt is stated and still builds a valid graph.
+        let (shot, keep) = showcase_or_temp(&format!("design-fallback-{theme}"));
+        let stdout = run_automated(&[
+            "--preset", "brick_wall", "--view", "design", "--design-state", "fallback",
+            "--design-prompt", "blorptastic surface", "--theme", theme, "--size", "1280x800",
+            "--frames", "20", "--screenshot", shot.to_str().unwrap(),
+        ]);
+        let fields = smoke_line(&stdout);
+        assert_eq!(fields.get("design_state").map(String::as_str), Some("done"));
+        assert_eq!(fields.get("design_matched").map(String::as_str), Some("false"));
+        assert_eq!(fields.get("design_variants").map(String::as_str), Some("3"));
+        assert_eq!(fields.get("valid").map(String::as_str), Some("true"));
+        assert_real_ui_screenshot(&shot, 1280, 800);
+        if !keep { let _ = std::fs::remove_file(&shot); }
+
+        // Insert as new project: one undo step, project name becomes the variant.
+        let (shot, keep) = showcase_or_temp(&format!("design-inserted-{theme}"));
+        let stdout = run_automated(&[
+            "--preset", "brick_wall", "--view", "design", "--design-state", "inserted",
+            "--design-prompt", "rusty iron plate", "--theme", theme, "--size", "1280x800",
+            "--frames", "20", "--screenshot", shot.to_str().unwrap(),
+        ]);
+        let fields = smoke_line(&stdout);
+        assert_eq!(fields.get("design_state").map(String::as_str), Some("done"));
+        assert_eq!(fields.get("design_inserted").map(String::as_str), Some("true"));
+        assert_eq!(fields.get("undo_depth").map(String::as_str), Some("1"));
+        assert_eq!(fields.get("valid").map(String::as_str), Some("true"));
+        assert_ne!(fields.get("project").map(String::as_str), Some("Brick Wall"));
+        assert_real_ui_screenshot(&shot, 1280, 800);
+        if !keep { let _ = std::fs::remove_file(&shot); }
+
+        // Replace current graph: keeps project name and path, one undo step.
+        let shot = temp_out(&format!("v320-design-replaced-{theme}"));
+        let stdout = run_automated(&[
+            "--preset", "brick_wall", "--view", "design", "--design-state", "replaced",
+            "--design-prompt", "wet slate roof", "--theme", theme, "--size", "1280x800",
+            "--frames", "20", "--screenshot", shot.to_str().unwrap(),
+        ]);
+        let fields = smoke_line(&stdout);
+        assert_eq!(fields.get("design_state").map(String::as_str), Some("done"));
+        assert_eq!(fields.get("design_inserted").map(String::as_str), Some("true"));
+        assert_eq!(fields.get("design_recipe").map(String::as_str), Some("slate"));
+        assert_eq!(fields.get("undo_depth").map(String::as_str), Some("1"));
+        assert_eq!(fields.get("project").map(String::as_str), Some("Brick Wall"));
+        assert_eq!(fields.get("valid").map(String::as_str), Some("true"));
+        assert_real_ui_screenshot(&shot, 1280, 800);
+        let _ = std::fs::remove_file(&shot);
+    }
+}
+
 fn batch_default_log_dir(job_file: &Path) -> PathBuf {
     match job_file.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent.join("batch-logs"),

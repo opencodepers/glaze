@@ -1,6 +1,6 @@
 # Glaze MCP server
 
-The `glaze-mcp` binary (also available as `glaze mcp`) is a Model Context Protocol server over stdio. It implements protocol revision `2024-11-05` and exposes **86 tools**.
+The `glaze-mcp` binary (also available as `glaze mcp`) is a Model Context Protocol server over stdio. It implements protocol revision `2024-11-05` and exposes **88 tools**.
 
 ## Transport and startup
 
@@ -64,6 +64,28 @@ List the built-in example materials that ship with Glaze.
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
+
+### `glaze_list_design_recipes`
+
+List the built-in prompt-to-graph recipes, finish words, noise families and the local recipe engine note. This is a deterministic offline recipe library, not a language model.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
+
+### `glaze_design`
+
+Turn a material prompt such as 'rusty iron plate' into a valid editable graph plus variants (default 3) using the offline deterministic local recipe engine. No network call and no API key. Unknown prompts fall back to a stated closest recipe. Saves variant-1.glaze ... and design.json into out; with render=true also renders each variant map set on CPU.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `out` | string | no | Output folder for variant .glaze files and design.json; defaults to out/design/<prompt-slug>. |
+| `prompt` | string | yes | Material name or short description, for example 'rusty iron plate', 'wet slate roof' or 'worn brass'. |
+| `render` | boolean | no | Render each generated variant map set on CPU into variant-N/ folders. Default: false. |
+| `seed` | integer | no | Master seed for deterministic variants. Default: 1. |
+| `size` | integer | no | Square render size when render=true (default: project resolution). |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
+| `variants` | integer | no | Number of variants; each differs by seed, noise family and wear amount. Default: 3. |
 
 ### `glaze_create_project`
 
@@ -1163,4 +1185,4 @@ Bake the five standard PBR maps (basecolor, normal, roughness, metalness, ao) in
 - A single server process handles one request at a time in arrival order.
 - Node reference for tool responses: see `docs/NODES.md` (generated from the same registry).
 
-<!-- Generated with `glaze mcp-docs` (122 node types, 86 tools). -->
+<!-- Generated with `glaze mcp-docs` (122 node types, 88 tools). -->

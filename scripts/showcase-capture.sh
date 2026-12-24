@@ -347,6 +347,33 @@ PY
   ls -l assets/screenshots
 )
 
+# --- Capture v3.2.0 Primer dark and light screenshots (Design panel states) ---
+(
+  set -euo pipefail
+  mkdir -p assets/screenshots target/showcase-v320-cache
+  SHOT32() {
+    name="$1"; shift
+    xvfb-run -a -s "-screen 0 1440x900x24" \
+      bash scripts/capture-shot.sh "assets/screenshots/${name}.png" \
+      ./target/release/glaze-app "$@" \
+        --size 1440x900 --screenshot "assets/screenshots/${name}.png"
+    test -s "assets/screenshots/${name}.png"
+  }
+  export GLAZE_INCREMENTAL_CACHE_DIR="$PWD/target/showcase-v320-cache"
+  export GLAZE_SETTINGS_PATH="$PWD/target/showcase-v320-settings.json"
+  for theme in dark light; do
+    rm -rf target/showcase-v320-cache target/showcase-v320-settings.json
+    SHOT32 "design-empty-${theme}" --preset brick_wall --view design --design-state empty --theme "${theme}"
+    SHOT32 "design-loading-${theme}" --preset brick_wall --view design --design-state loading --design-prompt "rusty iron plate" --theme "${theme}"
+    SHOT32 "design-error-${theme}" --preset brick_wall --view design --design-state error --theme "${theme}"
+    SHOT32 "design-done-${theme}" --preset brick_wall --view design --design-state done --design-prompt "rusty iron plate" --theme "${theme}"
+    SHOT32 "design-fallback-${theme}" --preset brick_wall --view design --design-state fallback --theme "${theme}"
+    SHOT32 "design-inserted-${theme}" --preset brick_wall --view design --design-state inserted --design-prompt "wet slate roof" --theme "${theme}"
+  done
+  rm -rf target/showcase-v320-cache target/showcase-v320-settings.json
+  ls -l assets/screenshots
+)
+
 # --- Render the animation example to PNG, MP4 and looping GIF ---
 (
   set -euo pipefail

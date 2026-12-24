@@ -10,7 +10,7 @@ use std::path::PathBuf;
 
 fn usage() -> String {
     format!(
-        "glaze-app {}\n\nNative interactive editor for Glaze: node canvas, layers panel, parameter\ninspector, live lit and 2x2 tiled previews, export dialog and linked error list.\n\nUSAGE:\n  glaze-app [OPTIONS]\n\nOPTIONS:\n  --open <FILE>        Open a .glaze project\n  --preset <ID>        Start from a built-in preset (or 'starter')\n  --view <NAME>        Initial state for tests/screenshots: open, edit, export, errors, layers, post, groups, plugins, packs, library, batch, queue, history, shape, settings, preview3d, channels, timeline, curves, presets, script, volume, iterate, filters, meshao
+        "glaze-app {}\n\nNative interactive editor for Glaze: node canvas, layers panel, parameter\ninspector, live lit and 2x2 tiled previews, export dialog and linked error list.\n\nUSAGE:\n  glaze-app [OPTIONS]\n\nOPTIONS:\n  --open <FILE>        Open a .glaze project\n  --preset <ID>        Start from a built-in preset (or 'starter')\n  --view <NAME>        Initial state for tests/screenshots: open, edit, export, errors, layers, post, groups, plugins, packs, library, batch, queue, history, shape, settings, preview3d, channels, timeline, curves, presets, design, script, volume, iterate, filters, meshao
   --theme <MODE>       Appearance override: system (default), light or dark
   --library-source <DIR>  Library source folder for the Library panel
   --library-dir <DIR>     Library cache folder (default .glaze-library)
@@ -26,6 +26,8 @@ fn usage() -> String {
   --settings-threads   Scroll the Settings panel to the threads and incremental cache section
   --threads <N>        CPU threads for parallel evaluation inside one job (default: GLAZE_THREADS or CPU count)
   --queue-summary      Scroll the Queue panel to the Summary section
+  --design-prompt <TEXT>  Prefill the Design panel prompt
+  --design-state <STATE>  Design panel state for screenshots/smoke: empty, loading, error, done, fallback, inserted or replaced
   --screenshot <PNG>   Save a real window screenshot to PNG and exit
   --size <WxH>         Window size in pixels (default 1280x800)
   --frames <N>         Close automatically after N frames (automation/smoke tests)
@@ -81,7 +83,7 @@ fn parse_args(args: &[String]) -> Result<Option<AppOptions>, String> {
                 let value = next("--view")?;
                 options.view = AppView::parse(&value).ok_or_else(|| {
                     format!(
-                        "unknown --view '{value}': use open, edit, export, errors, layers, post, groups, plugins, packs, library, batch, queue, history, shape, settings, preview3d, channels, timeline, curves or presets"
+                        "unknown --view '{value}': use open, edit, export, errors, layers, post, groups, plugins, packs, library, batch, queue, history, shape, settings, preview3d, channels, timeline, curves, presets or design"
                     )
                 })?;
             }
@@ -120,6 +122,8 @@ fn parse_args(args: &[String]) -> Result<Option<AppOptions>, String> {
                 options.threads = Some(n);
             }
             "--queue-summary" => options.queue_summary = true,
+            "--design-prompt" => options.design_prompt = Some(next("--design-prompt")?),
+            "--design-state" => options.design_state = Some(next("--design-state")?),
             "--screenshot" => options.screenshot = Some(PathBuf::from(next("--screenshot")?)),
             "--size" => {
                 let (w, h) = parse_size(&next("--size")?)?;
@@ -147,6 +151,8 @@ fn parse_args(args: &[String]) -> Result<Option<AppOptions>, String> {
     if options.screenshot.is_some() && !frames_set {
         options.frames = if options.view == AppView::Preview3d {
             400
+        } else if options.view == AppView::Design {
+            180
         } else {
             45
         };
@@ -158,11 +164,12 @@ fn main() {
     let raw_args: Vec<String> = std::env::args().skip(1).collect();
     let bench_ui = raw_args.iter().any(|a| a == "--bench-ui-json");
     let bench_ladder = raw_args.iter().any(|a| a == "--bench-ladder-json");
+    let bench_design = raw_args.iter().any(|a| a == "--bench-design-json");
     let args: Vec<String> = raw_args
         .into_iter()
-        .filter(|a| a != "--bench-ui-json" && a != "--bench-ladder-json")
+        .filter(|a| a != "--bench-ui-json" && a != "--bench-ladder-json" && a != "--bench-design-json")
         .collect();
-    if bench_ui || bench_ladder {
+    if bench_ui || bench_ladder || bench_design {
         let options = match parse_args(&args) {
             Ok(Some(options)) => options,
             Ok(None) => return,
@@ -173,6 +180,8 @@ fn main() {
         };
         let code = if bench_ladder {
             glaze_app::run_headless_ladder_bench(options)
+        } else if bench_design {
+            glaze_app::run_headless_design_bench(options)
         } else {
             glaze_app::run_headless_ui_bench(options)
         };

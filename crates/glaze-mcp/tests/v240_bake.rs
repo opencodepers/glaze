@@ -56,11 +56,11 @@ fn mcp_bake_texture_set_writes_png_exr_and_reports_bytes_and_time() {
         reader.read_line(&mut line).unwrap();
         let v: Value = serde_json::from_str(&line).unwrap();
         let tools = v["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 86, "tool count");
+        assert_eq!(tools.len(), 88, "tool count");
         assert!(tools.iter().any(|t| t["name"] == "glaze_bake_texture_set"));
         tools.len()
     };
-    assert_eq!(list, 86);
+    assert_eq!(list, 88);
 
     let out_dir = dir.join("set");
     let resp = call(

@@ -1,0 +1,178 @@
+{
+  "benchmark": "v320",
+  "version": "3.2.0",
+  "generated_at": "2026-12-24T10:34:24Z",
+  "binary": "target/release/glaze and target/release/glaze-app",
+  "timing_note": "All timings are CPU wall times on the benchmark VM named in vm. No hardware GPU timing is measured or claimed, and no comparison to other tools is claimed.",
+  "prompt": {
+    "text": "rusty iron plate",
+    "seed": 42,
+    "variants": 3,
+    "engine": "offline local recipe engine (not a language model)"
+  },
+  "methodology": {
+    "prompt_to_inserted_graph": "glaze-app --bench-design-json runs the real Editor model on the prompt: recipe parse, three-variant graph generation, strict validation of the first variant and one undoable insertion, repeated 9 times with the first run discarded as a warmup; the reported median and mean are CPU wall times of that pipeline.",
+    "variant_render_1024_and_2048": "glaze design '<prompt>' --variants 3 --seed 42 --render --size N --threads 4 --json renders every generated variant map set on CPU (basecolor, height, normal, roughness, metallic, ao, orm, tiled preview) through the CLI export path. Per-variant seconds are the render phase (evaluation plus PNG export) reported by the CLI; wall_seconds covers the whole design and render command.",
+    "byte_identical_rerenders": "The same design + render command is run twice into separate folders at 1024 px and at 2048 px. Every generated variant .glaze project file and every rendered PNG map is SHA-256 hashed and compared for exact byte equality between the two runs.",
+    "maps": [
+      "basecolor.png",
+      "height.png",
+      "normal.png",
+      "roughness.png",
+      "metallic.png",
+      "ao.png",
+      "orm.png",
+      "preview_tiled.png"
+    ],
+    "threads": 4,
+    "incremental_cache": "disabled (GLAZE_INCREMENTAL_CACHE=0) for every run"
+  },
+  "vm": {
+    "hostname": "nei3k2ikg0",
+    "cpu_model": "AMD Ryzen 7 3800X 8-Core Processor",
+    "cpu_count": 4,
+    "kernel": "7.0.0-38-generic",
+    "machine": "x86_64",
+    "memory_total_kb": 16371860,
+    "hardware_gpu": false,
+    "vulkan_adapter": "none used (all timings are CPU timings on this VM)"
+  },
+  "measurements": {
+    "prompt_to_inserted_graph": {
+      "mode": "prompt_to_inserted_graph",
+      "prompt": "rusty iron plate",
+      "seed": 1,
+      "variants": 3,
+      "iterations": 9,
+      "warmup_discarded": 1,
+      "median_ms": 0.5,
+      "mean_ms": 0.585,
+      "min_ms": 0.456,
+      "max_ms": 1.29,
+      "node_count": 24,
+      "connection_count": 33,
+      "valid": true,
+      "device": "cpu",
+      "command_wall_ms": 14.1
+    },
+    "render_1024": {
+      "size": 1024,
+      "device": "cpu",
+      "threads": 4,
+      "wall_seconds_run_a": 3.555,
+      "wall_seconds_run_b": 3.459,
+      "variant_render_seconds_run_a": [
+        1.03,
+        1.15,
+        1.284
+      ],
+      "variant_render_seconds_run_b": [
+        1.194,
+        1.129,
+        1.054
+      ],
+      "variant_1_render_seconds": 1.03,
+      "variants_rendered": 3,
+      "byte_identical_rerenders": true,
+      "sha256_run_a": {
+        "variant-1": {
+          "project_glaze": "110c527fc4fbfc3cff4bbe7d01d0c197aba946c011b22fb5dc8702628f9a7358",
+          "basecolor.png": "62dd166e0524cf0fe57b1c0d0f6cda42e94c954c2ae27720cd8f9d8ac8cc39e6",
+          "height.png": "4ad3b6ddeb000f9d451c1a1087c18c3326bfff0e8c959d6436171e6e31ab976f",
+          "normal.png": "ac55b3180142c5f0beeda998f200a1e2b4c780520ba1c1a20fdc2d2d87074c5b",
+          "roughness.png": "4b4b7f1092a83eb538f31e428ec377cb59e0519c0d5c955ab6527f0f1b906598",
+          "metallic.png": "5accfb6eae0b19a8d66f4144205579788db2158d9f9d0b036e31bd1b4f322700",
+          "ao.png": "fcec298d886e5a8fe1b118c072e2200c80b8ba4920b1cfc7b2e6097c3bc3934d",
+          "orm.png": "f10f2a1a2fd45ab38be41da649db178b203f15ceeb7cf351a8ea36aad878ddef",
+          "preview_tiled.png": "528c62ca0894b748a5cdedbeca2c64a6d75f790cba6b22b3989f531013bdeafd"
+        },
+        "variant-2": {
+          "project_glaze": "bfaeea7e88724f20fd5ce8c47b0b91b4acef57031a15dfc1236a6d387138190d",
+          "basecolor.png": "d5cdc9110b0ce83fa9d7c7425378414c3f496dd26143fbb3c15c512b1d5c7d8b",
+          "height.png": "5813366bc916b2206609e7b74f5fe05b141b1fa813cb516486622b60ce0af22e",
+          "normal.png": "8682387c599c3b1d7f7bd3eb7b2b5a4a519e61c07b0b515f10fd10f60c7ad889",
+          "roughness.png": "d93e2f0b8c02e7cb9f56b272469da44491ddd0e87d0b80148b29fd7822310ba6",
+          "metallic.png": "12e1fe398e1fdbca214c2f11a45a862f9742b661bb54cff17d02b6ef776383c7",
+          "ao.png": "519d8d693b385e243c50837c33d54c03d0d42c0e9fac06984e2b8b1df902377a",
+          "orm.png": "64d4c8a1b1e90d165393957a4fa3fb9cb0b0daf618ec0548c17bf29bb598f65e",
+          "preview_tiled.png": "853b3adc214e8d7ff29a739f06e1eee2fa1ca2b2ed7c14a7410a2e74e12b9df5"
+        },
+        "variant-3": {
+          "project_glaze": "088d9e2e5c136a92c8c198fcbb8984a9938268721f31a843e01358093a23a8f8",
+          "basecolor.png": "6ded10c64bda8831925e52599d916641f428fdb16684f29c6ba8b067db1cf6f8",
+          "height.png": "62191ff39bdd9e1ae42377082d05b9967989a1cb084145f192d097b1ebdc7ddb",
+          "normal.png": "cd1f1f2d7dde316502f09ed73cfdb1c0e427b42480c91c6be26bea707e086d8e",
+          "roughness.png": "a570e411a8ac41c82f31911836185d0daecc96f5647e15fa76f2263d1ef246ed",
+          "metallic.png": "0a5e1db523fc49a9eb331922e11c68002a5562524a9f4e7ebcd5721833cb1ea6",
+          "ao.png": "d854a9c2cd442e7f26eb99b5c835358b0ff0b73c21a96e1cb7ceb391944af5b4",
+          "orm.png": "880e43ae586378a11ac78e888bc851c4a3ce2bd9c367cb787abe4b4bd9aca00b",
+          "preview_tiled.png": "df5338d87be612fad95e1d69f41deaddfb043d0fbc5526fec691032f70f0416a"
+        }
+      }
+    },
+    "render_2048": {
+      "size": 2048,
+      "device": "cpu",
+      "threads": 4,
+      "wall_seconds_run_a": 16.638,
+      "wall_seconds_run_b": 16.972,
+      "variant_render_seconds_run_a": [
+        4.925,
+        6.046,
+        5.538
+      ],
+      "variant_render_seconds_run_b": [
+        5.871,
+        5.591,
+        5.425
+      ],
+      "variant_1_render_seconds": 4.925,
+      "variants_rendered": 3,
+      "byte_identical_rerenders": true,
+      "sha256_run_a": {
+        "variant-1": {
+          "project_glaze": "110c527fc4fbfc3cff4bbe7d01d0c197aba946c011b22fb5dc8702628f9a7358",
+          "basecolor.png": "ee99cf454e653ccda20c61156973273119a9ce66f87953b0a7a6d5ec72baa782",
+          "height.png": "224a4d341515867dc4ff4de0e653b9fb87320a00f409c9694c64e54afb9ba1de",
+          "normal.png": "b267d774e8645ce901ea42187e327345988a08b1f1dd30fb7a45f17f27a4a57f",
+          "roughness.png": "e1a1e8e74feb50fc2a8c4cb9dfd4a2350b1eee8a55aa866c5fcfbd49ef3b5c63",
+          "metallic.png": "f58aa9e420393ade19ff8d859065c8947b24fce9ee90c77e05d7802909ff0d19",
+          "ao.png": "fc92e9807a9e1ccadaff2fbe62d0a992c34f764693f2d4eb5e2b7b1cff543b12",
+          "orm.png": "d3e1707ac5dde925843f62f2e934e874cc9d72e438f01893d0fe691a234d8f0c",
+          "preview_tiled.png": "5a42776d69ae37201f8c142fad8931b5602a3c18fa7181a324e5eefc86f046d5"
+        },
+        "variant-2": {
+          "project_glaze": "bfaeea7e88724f20fd5ce8c47b0b91b4acef57031a15dfc1236a6d387138190d",
+          "basecolor.png": "161319cf297f275aa1dcf4a0e2451d14ed0e9775d3e4138fb0dd642cac61e122",
+          "height.png": "fce4f9c7f883f2193c20402e0f9fd3489debc23ada06be768cd0212cd340a40a",
+          "normal.png": "5464827bd6b362854a97dde825e65a36908d7fdab2e4932a3696b54ed50b3838",
+          "roughness.png": "69274af6ee5ce89af0fda9da9bda6128b6ab6e3551739842895bb2e3efa9cf23",
+          "metallic.png": "3cf1b6d9303bd5d17cb38bd692fade881666ceab31c189fb67aa684303508b53",
+          "ao.png": "587c1b4889a8f38675ea3acc79eddf2b309ea0d5565d8a4c8d77c3a12bfe836f",
+          "orm.png": "8ac169aeff430d90b8eacbcd470a9640a9418163ba901996753e5600b311b974",
+          "preview_tiled.png": "ae96b63e5cb31d6b123c5bd54dbc8cce0738ded607a56b3e2fc8206eeea77241"
+        },
+        "variant-3": {
+          "project_glaze": "088d9e2e5c136a92c8c198fcbb8984a9938268721f31a843e01358093a23a8f8",
+          "basecolor.png": "302ae4aae66224846dbf4c31c30f017b55e57f5235a26ee23d24285ae5a12b53",
+          "height.png": "7cec3b44ccae780b0431fef4f32fdcc2f7334fda3e1c754a6c0c14b5fc2d0077",
+          "normal.png": "6b68135264cc4e822fa70e3ba9683e4cb79609e3f29d9f449df5b14bf8b92930",
+          "roughness.png": "8c6f7fc08aa8efa9b84f74d4ce6c68f9e1b02320ce0977b91567aa93fc017f46",
+          "metallic.png": "85ddbc817c378cbe501a1f759928c6552a9022a0939dbb232652e7241b8856ba",
+          "ao.png": "1979c643dbac3bc59b7cc0370832c56ed2ba7228273c5797d692b8d84045a799",
+          "orm.png": "d9345cc8f4ec7f65e80eefc04aaf221884ec96b3ef044009abecc4f38d4074de",
+          "preview_tiled.png": "18444cca0b97a009ffb96f3427950df7f44c0ae89b30fb32f7ea611a3e0ffa66"
+        }
+      }
+    }
+  },
+  "summary": {
+    "prompt_to_inserted_graph_median_ms": 0.5,
+    "prompt_to_inserted_graph_mean_ms": 0.585,
+    "variant_1_render_1024_seconds": 1.03,
+    "variant_1_render_2048_seconds": 4.925,
+    "byte_identical_rerenders_1024": true,
+    "byte_identical_rerenders_2048": true,
+    "all_render_timings_cpu_only": true
+  }
+}

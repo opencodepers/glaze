@@ -445,3 +445,21 @@ See [releases/v1.9.0.md](releases/v1.9.0.md), [EVALUATION.md](EVALUATION.md) and
   hit/miss counts and timings.
 - **Editor:** `UiSettings.threads` (0 = Default), thread picker in Settings, incremental cache size, Clear cache
   and last hit/miss readout; Batch and Queue panels show threads used and cache reuse per job.
+
+
+## v3.2.0 API additions
+
+- **Prompt-to-graph engine (`glaze_core::design`):** `design(text, seed, variants) -> Result<DesignResult>`,
+  `design_variant(text, seed, index) -> Result<DesignVariant>`, `parse_prompt(text) -> Result<ParsedPrompt>`,
+  `recipe(id) -> Option<&'static Recipe>`, `recipe_json()`, `variant_file_name(number)`, `closest_starter()`,
+  and the constants `RECIPES`, `NOISE_FAMILIES` and types `Recipe`, `Finish`, `ParsedPrompt`, `DesignVariant`,
+  `DesignResult`, `DesignSummary`, `VariantSummary`. The same public items are re-exported from the crate root.
+  `design` validates every generated variant strictly, returns variants that differ by seed, noise family and
+  wear amount, and records a stated closest-match fallback for unknown prompts. No network or API key is used.
+- **CLI:** `glaze design <PROMPT> [--variants N] [--seed N] [--out DIR] [--render] [--size N] [--json]` writes
+  `variant-N.glaze` files, `design.json` and optional per-variant CPU map sets; `glaze-app --bench-design-json`
+  reports the prompt-to-inserted-graph median/mean/min/max timings.
+- **MCP:** `glaze_design` and `glaze_list_design_recipes` (server tool count 88).
+- **Editor:** `AppView::Design` (`--view design`), Design panel state with prompt, seed, variant count, worker
+  thumbnails and empty/loading/error/done/fallback states; `AppOptions.design_prompt` and
+  `AppOptions.design_state` support screenshots and smoke tests.

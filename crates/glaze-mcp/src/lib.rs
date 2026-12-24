@@ -40,7 +40,7 @@ pub const PROTOCOL_VERSION: &str = "2024-11-05";
 /// Server name reported in `initialize`.
 pub const SERVER_NAME: &str = "glaze";
 /// Number of tools exposed through `tools/list`.
-pub const TOOL_COUNT: usize = 86;
+pub const TOOL_COUNT: usize = 88;
 
 /// Run the stdio JSON-RPC loop until stdin closes.
 pub fn serve_stdio() -> std::io::Result<()> {
@@ -207,6 +207,23 @@ pub fn tool_definitions() -> Vec<Json> {
         "glaze_list_presets",
         "List the built-in example materials that ship with Glaze.",
         schema(json!({}), &[]),
+    );
+    add(
+        "glaze_list_design_recipes",
+        "List the built-in prompt-to-graph recipes, finish words, noise families and the local recipe engine note. This is a deterministic offline recipe library, not a language model.",
+        schema(json!({}), &[]),
+    );
+    add(
+        "glaze_design",
+        "Turn a material prompt such as 'rusty iron plate' into a valid editable graph plus variants (default 3) using the offline deterministic local recipe engine. No network call and no API key. Unknown prompts fall back to a stated closest recipe. Saves variant-1.glaze ... and design.json into out; with render=true also renders each variant map set on CPU.",
+        schema(json!({
+            "prompt": {"type": "string", "description": "Material name or short description, for example 'rusty iron plate', 'wet slate roof' or 'worn brass'."},
+            "variants": {"type": "integer", "minimum": 1, "maximum": 8, "default": 3, "description": "Number of variants; each differs by seed, noise family and wear amount."},
+            "seed": {"type": "integer", "minimum": 0, "default": 1, "description": "Master seed for deterministic variants."},
+            "out": {"type": "string", "description": "Output folder for variant .glaze files and design.json; defaults to out/design/<prompt-slug>."},
+            "render": {"type": "boolean", "default": false, "description": "Render each generated variant map set on CPU into variant-N/ folders."},
+            "size": {"type": "integer", "minimum": 64, "maximum": 4096, "description": "Square render size when render=true (default: project resolution)."}
+        }), &["prompt"]),
     );
     add(
         "glaze_create_project",
@@ -3821,6 +3838,84 @@ fn call_tool_inner(name: &str, args: &Json) -> Result<Json> {
                 "entry": meta
             }))
         }
+        "glaze_list_design_recipes" => Ok(json!({
+            "recipes": glaze_core::design::RECIPES.iter().map(|r| json!({
+                "id": r.id,
+                "name": r.name,
+                "summary": r.summary,
+                "keywords": r.keywords,
+                "example": r.example
+            })).collect::<Vec<_>>(),
+            "finishes": ["rusty", "wet", "worn", "polished", "painted", "fabric"],
+            "noise_families": glaze_core::design::NOISE_FAMILIES,
+            "engine_note": "Offline local recipe engine, not a language model. No network call and no API key."
+        })),
+        "glaze_design" => {
+            let prompt = arg_str(args, "prompt")?;
+            let variants = opt_u64(args, "variants")?.unwrap_or(3) as usize;
+            let seed = opt_u64(args, "seed")?.unwrap_or(1);
+            let render = opt_bool(args, "render", false)?;
+            let size = opt_u64(args, "size")?;
+            if let Some(s) = size {
+                if !(64..=4096).contains(&s) {
+                    return Err(GlazeError::usage("size must be between 64 and 4096"));
+                }
+            }
+            let result = glaze_core::design::design(prompt, seed, variants)?;
+            let out_dir = match opt_str(args, "out") {
+                Some(dir) => PathBuf::from(dir),
+                None => PathBuf::from("out/design").join(design_slug(prompt)),
+            };
+            std::fs::create_dir_all(&out_dir).map_err(|e| {
+                GlazeError::io(format!(
+                    "cannot create output folder '{}': {e}",
+                    out_dir.display()
+                ))
+            })?;
+            let mut files = Vec::new();
+            let mut renders = Vec::new();
+            for (i, variant) in result.variants.iter().enumerate() {
+                let file = glaze_core::design::variant_file_name(i + 1);
+                let path = out_dir.join(&file);
+                save_project(&path, &variant.project)?;
+                files.push(path.display().to_string());
+                if render {
+                    let render_size = size
+                        .map(|s| s as usize)
+                        .unwrap_or(variant.project.resolution as usize);
+                    let ev = evaluate_auto(&variant.project, Some(render_size))?;
+                    let render_dir = out_dir.join(format!("variant-{}", i + 1));
+                    let manifest = export::export_map_set(
+                        &ev.material,
+                        &variant.project.name,
+                        variant.project.seed,
+                        &render_dir,
+                        8,
+                        NormalConvention::OpenGl,
+                    )?;
+                    renders.push(json!({
+                        "variant": variant.number,
+                        "dir": render_dir.display().to_string(),
+                        "size": ev.resolution,
+                        "device": "cpu",
+                        "maps": manifest.files.iter().map(|m| m.file.clone()).collect::<Vec<_>>(),
+                        "preview_tiled": manifest.preview_tiled
+                    }));
+                }
+            }
+            let mut manifest = serde_json::to_value(result.summary()).unwrap();
+            manifest["prompt"] = json!(result.parsed.raw);
+            manifest["engine"] = json!("offline local recipe engine (not a language model)");
+            manifest["out"] = json!(out_dir.display().to_string());
+            manifest["rendered"] = json!(render);
+            manifest["renders"] = json!(renders);
+            manifest["variant_files"] = json!(files);
+            export::write_bytes(
+                &out_dir.join("design.json"),
+                serde_json::to_string_pretty(&manifest).unwrap().as_bytes(),
+            )?;
+            Ok(manifest)
+        }
         "glaze_create_project_from_library" => {
             let id = arg_str(args, "id")?;
             let path = PathBuf::from(arg_str(args, "path")?);
@@ -3861,6 +3956,29 @@ fn call_tool_inner(name: &str, args: &Json) -> Result<Json> {
             }))
         }
         other => Err(GlazeError::usage(format!("unknown tool '{other}'"))),
+    }
+}
+
+fn design_slug(text: &str) -> String {
+    let mut slug = String::new();
+    let mut last_dash = false;
+    for c in text.to_ascii_lowercase().chars() {
+        if c.is_ascii_alphanumeric() {
+            slug.push(c);
+            last_dash = false;
+        } else if !last_dash && !slug.is_empty() {
+            slug.push('-');
+            last_dash = true;
+        }
+        if slug.len() >= 40 {
+            break;
+        }
+    }
+    let slug = slug.trim_matches('-').to_string();
+    if slug.is_empty() {
+        "material".to_string()
+    } else {
+        slug
     }
 }
 
@@ -4094,6 +4212,8 @@ mod tests {
             "glaze_preview",
             "glaze_tile_check",
             "glaze_list_presets",
+            "glaze_list_design_recipes",
+            "glaze_design",
             "glaze_export",
             "glaze_list_export_targets",
             "glaze_export_interchange",
@@ -4109,6 +4229,81 @@ mod tests {
         ] {
             assert!(names.contains(&required), "missing tool {required}");
         }
+    }
+
+    #[test]
+    fn design_tools_build_deterministic_variants_and_fallback() {
+        let recipes = call_tool("glaze_list_design_recipes", &json!({})).unwrap();
+        assert!(recipes["recipes"].as_array().unwrap().len() >= 8);
+        assert!(recipes["engine_note"].as_str().unwrap().contains("not a language model"));
+        let dir = std::env::temp_dir().join(format!(
+            "glaze-mcp-v320-design-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let out_a = dir.join("a");
+        let out_b = dir.join("b");
+        let a = call_tool(
+            "glaze_design",
+            &json!({
+                "prompt": "wet slate roof",
+                "variants": 3,
+                "seed": 9,
+                "out": out_a.to_str().unwrap(),
+                "render": true,
+                "size": 64
+            }),
+        )
+        .unwrap();
+        assert_eq!(a["parsed"]["recipe_id"], "slate");
+        assert_eq!(a["parsed"]["matched"], true);
+        assert_eq!(a["variants"].as_array().unwrap().len(), 3);
+        assert_eq!(a["renders"].as_array().unwrap().len(), 3);
+        for n in 1..=3 {
+            let file = out_a.join(format!("variant-{n}.glaze"));
+            assert!(file.is_file());
+            assert!(out_a.join(format!("variant-{n}/basecolor.png")).is_file());
+            let loaded = load_validated(&file).unwrap();
+            assert!(!loaded.nodes.is_empty());
+        }
+        let b = call_tool(
+            "glaze_design",
+            &json!({
+                "prompt": "wet slate roof",
+                "variants": 3,
+                "seed": 9,
+                "out": out_b.to_str().unwrap(),
+                "render": true,
+                "size": 64
+            }),
+        )
+        .unwrap();
+        assert_eq!(a["variants"][0]["seed"], b["variants"][0]["seed"]);
+        assert_eq!(
+            std::fs::read(out_a.join("variant-1.glaze")).unwrap(),
+            std::fs::read(out_b.join("variant-1.glaze")).unwrap()
+        );
+        assert_eq!(
+            std::fs::read(out_a.join("variant-1/basecolor.png")).unwrap(),
+            std::fs::read(out_b.join("variant-1/basecolor.png")).unwrap()
+        );
+        let fallback = call_tool(
+            "glaze_design",
+            &json!({"prompt": "blorptastic surface", "out": dir.join("fallback").to_str().unwrap()}),
+        )
+        .unwrap();
+        assert_eq!(fallback["parsed"]["matched"], false);
+        assert!(fallback["parsed"]["fallback"]
+            .as_str()
+            .unwrap()
+            .contains("Closest match:"));
+        assert!(call_tool("glaze_design", &json!({"prompt": "  "})).is_err());
+        assert!(call_tool("glaze_design", &json!({"prompt": "iron", "variants": 0})).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

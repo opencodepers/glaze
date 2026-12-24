@@ -76,6 +76,7 @@ pub enum AppView {
     Timeline,
     Curves,
     Presets,
+    Design,
     Script,
     Volume,
     Iterate,
@@ -113,6 +114,7 @@ impl AppView {
             "timeline" | "animate" | "animation" => Some(AppView::Timeline),
             "curves" | "curve-editor" | "curve-graph" => Some(AppView::Curves),
             "presets" | "reuse" => Some(AppView::Presets),
+            "design" | "prompt" | "prompt-to-graph" | "design-panel" => Some(AppView::Design),
             "script" | "scripting" | "script-editor" => Some(AppView::Script),
             "volume" | "volumetric" | "volume-preview" => Some(AppView::Volume),
             "iterate" | "iterator" | "iteration" => Some(AppView::Iterate),
@@ -151,6 +153,7 @@ impl AppView {
             AppView::Timeline => "timeline",
             AppView::Curves => "curves",
             AppView::Presets => "presets",
+            AppView::Design => "design",
             AppView::Script => "script",
             AppView::Volume => "volume",
             AppView::Iterate => "iterate",
@@ -212,6 +215,10 @@ pub struct AppOptions {
     pub threads: Option<usize>,
     /// Scroll the Queue panel to the Summary section (`--queue-summary`).
     pub queue_summary: bool,
+    /// Prefill the Design panel prompt (`--design-prompt`).
+    pub design_prompt: Option<String>,
+    /// Design panel state for screenshots/smoke: empty, loading, error, done, fallback, inserted or replaced (`--design-state`).
+    pub design_state: Option<String>,
 }
 
 impl Default for AppOptions {
@@ -239,6 +246,8 @@ impl Default for AppOptions {
             settings_threads: false,
             threads: None,
             queue_summary: false,
+            design_prompt: None,
+            design_state: None,
         }
     }
 }
@@ -270,6 +279,72 @@ struct MapPreview {
     key: &'static str,
     label: &'static str,
     texture: egui::TextureHandle,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DesignUiStatus {
+    Empty,
+    Loading,
+    Done,
+    Error,
+}
+
+impl DesignUiStatus {
+    fn as_str(self) -> &'static str {
+        match self {
+            DesignUiStatus::Empty => "empty",
+            DesignUiStatus::Loading => "loading",
+            DesignUiStatus::Done => "done",
+            DesignUiStatus::Error => "error",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DesignInsertMode {
+    NewProject,
+    ReplaceGraph,
+}
+
+struct DesignPanelState {
+    prompt: String,
+    seed_text: String,
+    variant_count: usize,
+    status: DesignUiStatus,
+    error: Option<String>,
+    result: Option<glaze_core::design::DesignResult>,
+    thumbnails: Vec<Option<egui::TextureHandle>>,
+    selected: usize,
+    rx: Option<Receiver<std::result::Result<(glaze_core::design::DesignResult, Vec<Image>), String>>>,
+    generation: u64,
+    hold_loading: bool,
+    auto_insert: Option<DesignInsertMode>,
+    inserted_note: Option<String>,
+}
+
+impl DesignPanelState {
+    fn new() -> Self {
+        Self {
+            prompt: String::new(),
+            seed_text: "1".to_string(),
+            variant_count: 3,
+            status: DesignUiStatus::Empty,
+            error: None,
+            result: None,
+            thumbnails: Vec::new(),
+            selected: 0,
+            rx: None,
+            generation: 0,
+            hold_loading: false,
+            auto_insert: None,
+            inserted_note: None,
+        }
+    }
+}
+
+enum DesignAction {
+    Select(usize),
+    Insert { replace: bool },
 }
 
 struct ReusePanelState {
@@ -919,6 +994,8 @@ struct GlazeApp {
     curve_point_sel: Option<usize>,
     show_reuse_panel: bool,
     reuse: ReusePanelState,
+    show_design_panel: bool,
+    design: DesignPanelState,
     timeline_track_node: String,
     timeline_track_param: String,
     timeline_message: String,
@@ -1203,6 +1280,8 @@ impl GlazeApp {
             curve_point_sel: None,
             show_reuse_panel: false,
             reuse: ReusePanelState::new(),
+            show_design_panel: false,
+            design: DesignPanelState::new(),
             timeline_track_node: String::new(),
             timeline_track_param: String::new(),
             timeline_message: String::new(),
@@ -1732,6 +1811,81 @@ impl GlazeApp {
                 self.reuse.refreshed = false;
                 self.refresh_reuse_presets();
                 self.status = "Presets: save a material or graph branch from this project, then open or insert it in another document.".to_string();
+            }
+            AppView::Design => {
+                self.show_design_panel = true;
+                self.show_reuse_panel = false;
+                self.show_groups_panel = false;
+                self.show_plugins_panel = false;
+                self.show_packs_panel = false;
+                self.show_library_panel = false;
+                self.show_batch_panel = false;
+                self.show_queue_panel = false;
+                self.show_history_panel = false;
+                self.show_cache_panel = false;
+                let prompt = self.options.design_prompt.clone().unwrap_or_default();
+                let state = self
+                    .options
+                    .design_state
+                    .clone()
+                    .unwrap_or_default()
+                    .to_ascii_lowercase();
+                if !prompt.is_empty() {
+                    self.design.prompt = prompt.clone();
+                }
+                match state.as_str() {
+                    "empty" => {
+                        self.design.status = DesignUiStatus::Empty;
+                        self.design.result = None;
+                        self.design.error = None;
+                        self.design.thumbnails.clear();
+                        self.status = "Design: type a material prompt to build an editable graph and three variants with the local recipe engine".to_string();
+                    }
+                    "loading" => {
+                        if self.design.prompt.trim().is_empty() {
+                            self.design.prompt = "rusty iron plate".to_string();
+                        }
+                        self.design.status = DesignUiStatus::Loading;
+                        self.design.hold_loading = true;
+                        self.design.error = None;
+                        self.design.result = None;
+                        self.design.thumbnails.clear();
+                        self.status = "Design: building graph and rendering variant thumbnails".to_string();
+                    }
+                    "error" => {
+                        // An empty prompt is a real error state produced by Generate.
+                        self.design.prompt = prompt;
+                        self.start_design(ctx);
+                    }
+                    "fallback" => {
+                        if self.design.prompt.trim().is_empty() {
+                            self.design.prompt = "blorptastic surface".to_string();
+                        }
+                        self.start_design(ctx);
+                    }
+                    "inserted" => {
+                        if self.design.prompt.trim().is_empty() {
+                            self.design.prompt = "rusty iron plate".to_string();
+                        }
+                        self.design.auto_insert = Some(DesignInsertMode::NewProject);
+                        self.start_design(ctx);
+                    }
+                    "replaced" => {
+                        if self.design.prompt.trim().is_empty() {
+                            self.design.prompt = "wet slate roof".to_string();
+                        }
+                        self.design.auto_insert = Some(DesignInsertMode::ReplaceGraph);
+                        self.start_design(ctx);
+                    }
+                    _ => {
+                        if self.design.prompt.trim().is_empty() {
+                            self.design.status = DesignUiStatus::Empty;
+                        } else {
+                            self.start_design(ctx);
+                        }
+                        self.status = "Design: local recipe engine (not a language model); offline and deterministic".to_string();
+                    }
+                }
             }
             AppView::Script => {
                 if self.options.open.is_none() && self.options.preset.is_none() {
@@ -3491,6 +3645,12 @@ impl GlazeApp {
                     self.show_reuse_panel = !self.show_reuse_panel;
                     if self.show_reuse_panel {
                         self.refresh_reuse_presets();
+                    }
+                }
+                if primer::tab(ui, self.show_design_panel, "Design", "paintbrush-16").clicked() {
+                    self.show_design_panel = !self.show_design_panel;
+                    if self.show_design_panel {
+                        self.status = "Design: local recipe engine (not a language model); offline and deterministic".to_string();
                     }
                 }
             });
@@ -10331,6 +10491,535 @@ impl GlazeApp {
         }
     }
 
+    fn start_design(&mut self, _ctx: &egui::Context) {
+        let prompt = self.design.prompt.trim().to_string();
+        self.design.inserted_note = None;
+        self.design.result = None;
+        self.design.thumbnails.clear();
+        self.design.error = None;
+        self.design.hold_loading = false;
+        if prompt.is_empty() {
+            self.design.auto_insert = None;
+            self.design.status = DesignUiStatus::Error;
+            let msg = "Prompt is empty. Enter a material description such as \"rusty iron plate\".".to_string();
+            self.design.error = Some(msg.clone());
+            self.status = format!("Design: {msg}");
+            return;
+        }
+        let seed = match self.design.seed_text.trim().parse::<u64>() {
+            Ok(v) => v,
+            Err(_) => {
+                self.design.auto_insert = None;
+                self.design.status = DesignUiStatus::Error;
+                let msg = "Seed must be a non-negative integer.".to_string();
+                self.design.error = Some(msg.clone());
+                self.status = format!("Design: {msg}");
+                return;
+            }
+        };
+        let count = self.design.variant_count.clamp(1, 8);
+        self.design.generation = self.design.generation.wrapping_add(1);
+        self.design.status = DesignUiStatus::Loading;
+        self.design.selected = 0;
+        self.design.error = None;
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let out = (|| -> std::result::Result<(glaze_core::design::DesignResult, Vec<Image>), String> {
+                let result = glaze_core::design::design(&prompt, seed, count)
+                    .map_err(|e| e.one_line())?;
+                let mut swatches = Vec::with_capacity(result.variants.len());
+                for variant in &result.variants {
+                    let ev = evaluate_auto(&variant.project, Some(160))
+                        .map_err(|e| e.one_line())?;
+                    swatches.push(ev.material.base_color.clone());
+                }
+                Ok((result, swatches))
+            })();
+            let _ = tx.send(out);
+        });
+        self.design.rx = Some(rx);
+        self.status = format!(
+            "Design: building graph and {} variant thumbnail(s) with the local recipe engine",
+            count
+        );
+    }
+
+    fn poll_design_worker(&mut self, ctx: &egui::Context) {
+        if self.design.hold_loading {
+            return;
+        }
+        let Some(rx) = self.design.rx.as_ref() else {
+            return;
+        };
+        let msg = match rx.try_recv() {
+            Ok(v) => Some(v),
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => {
+                Some(Err("design worker stopped before returning a result".to_string()))
+            }
+        };
+        let Some(msg) = msg else {
+            return;
+        };
+        self.design.rx = None;
+        self.design.hold_loading = false;
+        match msg {
+            Ok((result, swatches)) => {
+                let generation = self.design.generation;
+                let mut thumbs = Vec::with_capacity(swatches.len());
+                for (i, img) in swatches.iter().enumerate() {
+                    let name = format!("design-thumb-{generation}-{i}");
+                    thumbs.push(Some(Self::preview_texture_from_image(ctx, &name, img)));
+                }
+                let count = result.variants.len();
+                let recipe_name = result.parsed.recipe_name.clone();
+                let fallback = !result.parsed.matched;
+                self.design.thumbnails = thumbs;
+                self.design.status = DesignUiStatus::Done;
+                self.design.result = Some(result);
+                self.design.selected = 0;
+                self.design.error = None;
+                self.status = format!(
+                    "Design: {} variant(s) ready for recipe {}{}",
+                    count,
+                    recipe_name,
+                    if fallback { " (closest-match fallback)" } else { "" }
+                );
+                if let Some(mode) = self.design.auto_insert.take() {
+                    self.insert_design_variant(mode == DesignInsertMode::ReplaceGraph, ctx);
+                }
+            }
+            Err(e) => {
+                self.design.status = DesignUiStatus::Error;
+                self.design.error = Some(e.clone());
+                self.design.result = None;
+                self.design.thumbnails.clear();
+                self.design.auto_insert = None;
+                self.status = format!("Design failed: {e}");
+            }
+        }
+        ctx.request_repaint();
+    }
+
+    fn insert_design_variant(&mut self, replace: bool, _ctx: &egui::Context) -> bool {
+        let Some(result) = self.design.result.as_ref() else {
+            return false;
+        };
+        let Some(variant) = result.variants.get(self.design.selected) else {
+            return false;
+        };
+        let number = variant.number;
+        let family = variant.noise_family.clone();
+        let seed = variant.seed;
+        let wear = variant.wear;
+        let nodes = variant.project.nodes.len();
+        let links = variant.project.connections.len();
+        let mut project = variant.project.clone();
+        let base_dir = self.editor.project().base_dir.clone();
+        let res = if replace {
+            let keep_name = self.editor.project().name.clone();
+            project.name = keep_name;
+            project.base_dir = base_dir;
+            self.editor.mutate_project(|p| {
+                *p = project;
+                Ok(())
+            })
+        } else {
+            project.base_dir = base_dir;
+            self.path = None;
+            self.editor.mutate_project(|p| {
+                *p = project;
+                Ok(())
+            })
+        };
+        match res {
+            Ok(()) => {
+                self.preview.key = None;
+                self.preview3d.applied_key = None;
+                self.preview3d.submitted_key = None;
+                self.canvas.request_fit();
+                self.refresh_buffers();
+                let msg = if replace {
+                    format!(
+                        "Replaced current graph with Design Variant {} ({} nodes, {} links). Ctrl+Z restores the previous graph.",
+                        number, nodes, links
+                    )
+                } else {
+                    format!(
+                        "Inserted Design Variant {} ({}, seed {}, wear {:.0}%) as a new project ({} nodes, {} links). Ctrl+Z restores the previous project.",
+                        number,
+                        family,
+                        seed,
+                        wear * 100.0,
+                        nodes,
+                        links
+                    )
+                };
+                self.design.inserted_note = Some(msg.clone());
+                self.status = msg;
+                true
+            }
+            Err(e) => {
+                self.design.error = Some(e.one_line());
+                self.design.status = DesignUiStatus::Error;
+                self.status = format!("Design insert failed: {}", e.one_line());
+                false
+            }
+        }
+    }
+
+    fn design_panel_ui(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        let p = primer::pal(ui);
+        let mut do_generate = false;
+        let mut quick: Option<String> = None;
+        let mut action: Option<DesignAction> = None;
+        ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+            primer::paint_icon(ui.painter(), rect, "paintbrush-16", p.fg_muted);
+            ui.add_space(2.0);
+            ui.label(
+                RichText::new("Design")
+                    .font(primer::semibold_font(primer::TEXT_MD))
+                    .color(p.fg_default),
+            );
+            primer::badge(ui, "local recipe engine", p.fg_accent, p.bg_accent_muted);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if primer::tiny_icon_button(ui, "x-16", "Close Design").clicked() {
+                    self.show_design_panel = false;
+                }
+            });
+        });
+        ui.add_space(2.0);
+        primer::caption(
+            ui,
+            "Turn a material prompt into a valid editable graph and variants. This is a local recipe engine, not a language model: offline, deterministic, no network call and no API key.",
+        );
+        ui.add_space(6.0);
+        if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter)) {
+            do_generate = true;
+        }
+        ui.horizontal(|ui| {
+            let width = (ui.available_width() - 132.0).max(240.0);
+            let resp = primer::text_edit(
+                ui,
+                &mut self.design.prompt,
+                "Describe a material, for example rusty iron plate",
+                width,
+            );
+            if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                do_generate = true;
+            }
+            let can_generate = self.design.status != DesignUiStatus::Loading;
+            if primer::primary_button_enabled(ui, can_generate, "Generate", Some("search-16"))
+                .on_hover_text("Build graph and variants (Enter in the prompt box or Ctrl+Enter)")
+                .clicked()
+            {
+                do_generate = true;
+            }
+        });
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            primer::caption(ui, "SEED");
+            primer::text_edit(ui, &mut self.design.seed_text, "1", 72.0);
+            ui.add_space(8.0);
+            primer::caption(ui, "VARIANTS");
+            egui::ComboBox::from_id_salt("design-variant-count")
+                .selected_text(format!("{}", self.design.variant_count))
+                .width(52.0)
+                .show_ui(ui, |ui| {
+                    for n in 1usize..=8 {
+                        ui.selectable_value(&mut self.design.variant_count, n, format!("{n}"));
+                    }
+                });
+            ui.add_space(8.0);
+            primer::caption(
+                ui,
+                "Each variant differs by seed, noise family and wear amount.",
+            );
+        });
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            primer::caption(ui, "TRY");
+            for prompt in [
+                "rusty iron plate",
+                "wet slate roof",
+                "worn brass",
+                "painted wood",
+            ] {
+                if primer::small_button(ui, prompt)
+                    .on_hover_text("Use this prompt")
+                    .clicked()
+                {
+                    quick = Some(prompt.to_string());
+                }
+            }
+        });
+        ui.add_space(6.0);
+        match self.design.status {
+            DesignUiStatus::Empty => {
+                primer::card(ui)
+                    .inner_margin(egui::Margin::same(12.0))
+                    .show(ui, |ui| {
+                        primer::subheading(ui, "Prompt to graph");
+                        primer::muted(
+                            ui,
+                            "Type a material name or a short description, then choose Generate. Glaze maps the words to a built-in recipe and real nodes.",
+                        );
+                        ui.add_space(4.0);
+                        primer::caption(
+                            ui,
+                            "Nouns: iron, steel, brass, copper, slate, stone, brick, wood, fabric, concrete, marble, leather, asphalt, plus common synonyms.",
+                        );
+                        primer::caption(
+                            ui,
+                            "Finishes: rusty, wet, worn, polished, painted, fabric. Scale words: fine, large. Wear words: light, heavy.",
+                        );
+                        ui.add_space(4.0);
+                        primer::caption(
+                            ui,
+                            "An unknown prompt falls back to a stated closest recipe and still builds a valid graph. No blank graphs.",
+                        );
+                    });
+            }
+            DesignUiStatus::Loading => {
+                primer::notice(
+                    ui,
+                    primer::NoticeKind::Info,
+                    "Building the editable graph and rendering variant thumbnails...",
+                );
+                primer::caption(
+                    ui,
+                    "Each variant is validated strictly, then a 160 px base colour swatch is rendered on CPU.",
+                );
+                ui.add_space(4.0);
+                primer::progress_bar(ui, 0.6, ui.available_width().min(480.0));
+            }
+            DesignUiStatus::Error => {
+                if let Some(err) = &self.design.error {
+                    primer::notice(ui, primer::NoticeKind::Danger, err);
+                }
+                primer::caption(
+                    ui,
+                    "Pick a quick prompt above or enter a material description and choose Generate.",
+                );
+            }
+            DesignUiStatus::Done => {
+                if let Some(result) = self.design.result.as_ref() {
+                    let parsed = &result.parsed;
+                    ui.horizontal_wrapped(|ui| {
+                        primer::badge(ui, &parsed.recipe_name, p.fg_accent, p.bg_accent_muted);
+                        if parsed.fallback.is_some() {
+                            primer::badge(ui, "closest match", p.fg_attention, p.bg_attention_muted);
+                        } else {
+                            primer::badge(ui, "recipe matched", p.fg_success, p.bg_success_muted);
+                        }
+                        if !parsed.finishes.is_empty() {
+                            primer::badge(
+                                ui,
+                                &format!("finish: {}", parsed.finishes.join(", ")),
+                                p.fg_default,
+                                p.bg_neutral_muted,
+                            );
+                        }
+                        primer::badge(
+                            ui,
+                            &format!("scale {:.2}", parsed.scale),
+                            p.fg_muted,
+                            p.bg_neutral_muted,
+                        );
+                        primer::badge(
+                            ui,
+                            &format!("wear {:.2}", parsed.wear),
+                            p.fg_muted,
+                            p.bg_neutral_muted,
+                        );
+                    });
+                    if let Some(fallback) = &parsed.fallback {
+                        ui.add_space(4.0);
+                        primer::notice(ui, primer::NoticeKind::Warning, fallback);
+                    }
+                    ui.add_space(6.0);
+                    ui.horizontal_wrapped(|ui| {
+                        for (i, variant) in result.variants.iter().enumerate() {
+                            let selected = self.design.selected == i;
+                            egui::Frame::none()
+                                .fill(if selected { p.bg_accent_muted } else { p.bg_default })
+                                .stroke(egui::Stroke::new(
+                                    if selected { 2.0_f32 } else { 1.0_f32 },
+                                    if selected { p.border_accent_emphasis } else { p.border_default },
+                                ))
+                                .rounding(egui::Rounding::same(primer::RADIUS_MEDIUM))
+                                .inner_margin(egui::Margin::same(8.0))
+                                .show(ui, |ui| {
+                                    ui.set_width(188.0);
+                                    ui.vertical(|ui| {
+                                        let tex = self
+                                            .design
+                                            .thumbnails
+                                            .get(i)
+                                            .and_then(|t| t.clone());
+                                        if let Some(tex) = tex {
+                                            if ui
+                                                .add(
+                                                    egui::ImageButton::new(egui::Image::new((
+                                                        tex.id(),
+                                                        egui::vec2(164.0, 164.0),
+                                                    )))
+                                                    .frame(false),
+                                                )
+                                                .on_hover_text(format!(
+                                                    "Select Variant {} ({})",
+                                                    variant.number, variant.noise_family
+                                                ))
+                                                .clicked()
+                                            {
+                                                action = Some(DesignAction::Select(i));
+                                            }
+                                        } else {
+                                            primer::muted(ui, "no thumbnail");
+                                        }
+                                        ui.add_space(4.0);
+                                        ui.horizontal(|ui| {
+                                            if ui
+                                                .add(
+                                                    egui::Button::new(
+                                                        RichText::new(format!(
+                                                            "Variant {}",
+                                                            variant.number
+                                                        ))
+                                                        .font(primer::medium_font(primer::TEXT_SM))
+                                                        .color(p.fg_default),
+                                                    )
+                                                    .frame(false),
+                                                )
+                                                .clicked()
+                                            {
+                                                action = Some(DesignAction::Select(i));
+                                            }
+                                            if selected {
+                                                primer::badge(
+                                                    ui,
+                                                    "selected",
+                                                    p.fg_success,
+                                                    p.bg_success_muted,
+                                                );
+                                            }
+                                        });
+                                        ui.horizontal_wrapped(|ui| {
+                                            primer::badge(
+                                                ui,
+                                                &variant.noise_family,
+                                                p.fg_accent,
+                                                p.bg_accent_muted,
+                                            );
+                                            primer::badge(
+                                                ui,
+                                                &format!("seed {}", variant.seed),
+                                                p.fg_muted,
+                                                p.bg_neutral_muted,
+                                            );
+                                            primer::badge(
+                                                ui,
+                                                &format!("wear {:.0}%", variant.wear * 100.0),
+                                                p.fg_muted,
+                                                p.bg_neutral_muted,
+                                            );
+                                        });
+                                        primer::caption(
+                                            ui,
+                                            format!(
+                                                "{} nodes, {} links",
+                                                variant.project.nodes.len(),
+                                                variant.project.connections.len()
+                                            ),
+                                        );
+                                    });
+                                });
+                        }
+                    });
+                    ui.add_space(6.0);
+                    let count = result.variants.len();
+                    let selected = self.design.selected.min(count.saturating_sub(1));
+                    ui.horizontal(|ui| {
+                        if primer::button_enabled(
+                            ui,
+                            selected > 0,
+                            "Previous variant",
+                            Some("chevron-left-16"),
+                        )
+                        .clicked()
+                        {
+                            action = Some(DesignAction::Select(selected - 1));
+                        }
+                        if primer::button_enabled(
+                            ui,
+                            selected + 1 < count,
+                            "Next variant",
+                            Some("chevron-right-16"),
+                        )
+                        .clicked()
+                        {
+                            action = Some(DesignAction::Select(selected + 1));
+                        }
+                        primer::caption(
+                            ui,
+                            format!("Variant {} of {}", selected + 1, count),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if primer::button_enabled(
+                                ui,
+                                true,
+                                "Replace current graph",
+                                Some("sync-16"),
+                            )
+                            .on_hover_text("Swap the current graph for the selected variant (one undo step)")
+                            .clicked()
+                            {
+                                action = Some(DesignAction::Insert { replace: true });
+                            }
+                            if primer::primary_button_enabled(
+                                ui,
+                                true,
+                                "Insert as new project",
+                                Some("plus-16"),
+                            )
+                            .on_hover_text("Use the selected variant as a new unsaved project (one undo step)")
+                            .clicked()
+                            {
+                                action = Some(DesignAction::Insert { replace: false });
+                            }
+                        });
+                    });
+                    primer::caption(
+                        ui,
+                        "Each insert is one undo step: Ctrl+Z restores the previous project or graph. Variant graphs are complete, valid and editable.",
+                    );
+                    if let Some(note) = &self.design.inserted_note {
+                        ui.add_space(4.0);
+                        primer::notice(ui, primer::NoticeKind::Success, note);
+                    }
+                }
+            }
+        }
+        if let Some(q) = quick {
+            self.design.prompt = q;
+            self.design.auto_insert = None;
+            self.start_design(ctx);
+        } else if do_generate && self.design.status != DesignUiStatus::Loading {
+            self.design.auto_insert = None;
+            self.start_design(ctx);
+        } else if let Some(action) = action {
+            match action {
+                DesignAction::Select(i) => {
+                    self.design.selected = i;
+                }
+                DesignAction::Insert { replace } => {
+                    self.insert_design_variant(replace, ctx);
+                }
+            }
+        }
+    }
+
     fn reuse_panel_ui(&mut self, ui: &mut Ui, _ctx: &egui::Context) {
         let p = primer::pal(ui);
         let mut refresh = false;
@@ -14278,8 +14967,35 @@ impl GlazeApp {
         let cache_last = glaze_core::eval_cache::last_stats();
         let batch_report_jobs = self.batch.report.as_ref().map(|r| r.jobs.len()).unwrap_or(0);
         let queue_summary_jobs = self.queue.summary.as_ref().map(|s| s.jobs.len()).unwrap_or(0);
+        let design_state = self.design.status.as_str();
+        let design_prompt = self.design.prompt.replace('"', "'");
+        let design_recipe = self
+            .design
+            .result
+            .as_ref()
+            .map(|r| r.parsed.recipe_id.clone())
+            .unwrap_or_else(|| "-".to_string());
+        let design_variants = self
+            .design
+            .result
+            .as_ref()
+            .map(|r| r.variants.len())
+            .unwrap_or(0);
+        let design_matched = self
+            .design
+            .result
+            .as_ref()
+            .map(|r| r.parsed.matched)
+            .unwrap_or(false);
+        let design_thumbnails = self
+            .design
+            .thumbnails
+            .iter()
+            .filter(|t| t.is_some())
+            .count();
+        let design_inserted = self.design.inserted_note.is_some();
         let line = format!(
-            "glaze-app smoke: view={} theme={} settings_theme={} frames={} avg_update_ms={:.2} project=\"{}\" nodes={} connections={} layers={} groups={} plugins={} plugin_issues={} packs={} plugin_pack_skips={} selected={} selected_layer={} edited={} dirty={} undo_depth={} redo_depth={} valid={} errors={} preview={} screenshot={} library_entries={} library_loading={} batch_jobs={} batch_status={} batch_progress={}/{} batch_resume={} batch_write_logs={} batch_log_dir=\"{}\" queue_resume={} queue_resume_plan={} queue_log_dir=\"{}\" spill_dir=\"{}\" spill_last_written={} spill_last_peak={} queue_logs_written={} cache_files={} cache_bytes={} cache_dir=\"{}\" threads_used={} settings_threads={} inc_cache_files={} inc_cache_bytes={} inc_cache_dir=\"{}\" cache_last_hits={} cache_last_misses={} batch_report_jobs={} queue_summary_jobs={}",
+            "glaze-app smoke: view={} theme={} settings_theme={} frames={} avg_update_ms={:.2} project=\"{}\" nodes={} connections={} layers={} groups={} plugins={} plugin_issues={} packs={} plugin_pack_skips={} selected={} selected_layer={} edited={} dirty={} undo_depth={} redo_depth={} valid={} errors={} preview={} screenshot={} library_entries={} library_loading={} batch_jobs={} batch_status={} batch_progress={}/{} batch_resume={} batch_write_logs={} batch_log_dir=\"{}\" queue_resume={} queue_resume_plan={} queue_log_dir=\"{}\" spill_dir=\"{}\" spill_last_written={} spill_last_peak={} queue_logs_written={} cache_files={} cache_bytes={} cache_dir=\"{}\" threads_used={} settings_threads={} inc_cache_files={} inc_cache_bytes={} inc_cache_dir=\"{}\" cache_last_hits={} cache_last_misses={} batch_report_jobs={} queue_summary_jobs={} design_state={} design_prompt=\"{}\" design_recipe={} design_variants={} design_matched={} design_thumbnails={} design_inserted={}",
             self.options.view.as_str(),
             self.active_theme.as_str(),
             self.settings.theme.as_str(),
@@ -14336,6 +15052,13 @@ impl GlazeApp {
             cache_last.misses,
             batch_report_jobs,
             queue_summary_jobs,
+            design_state,
+            design_prompt,
+            design_recipe,
+            design_variants,
+            design_matched,
+            design_thumbnails,
+            design_inserted,
         );
         println!("{line}");
         self.report.lock().unwrap().smoke_line = Some(line);
@@ -14352,6 +15075,13 @@ impl GlazeApp {
             && !self.library.worker_done
         {
             ctx.request_repaint_after(std::time::Duration::from_millis(60));
+            return;
+        }
+        if self.options.view == AppView::Design
+            && self.design.status == DesignUiStatus::Loading
+            && !self.design.hold_loading
+        {
+            ctx.request_repaint_after(std::time::Duration::from_millis(40));
             return;
         }
         self.frame += 1;
@@ -14467,6 +15197,9 @@ impl GlazeApp {
         self.poll_preview3d(ctx);
         if self.show_reuse_panel && !self.reuse.refreshed {
             self.refresh_reuse_presets();
+        }
+        if self.show_design_panel {
+            self.poll_design_worker(ctx);
         }
         if ctx.input(|i| i.pointer.primary_released()) {
             // release is handled in the canvas; nothing else to do here
@@ -14885,6 +15618,20 @@ impl GlazeApp {
                     self.packs_panel_ui(ui);
                 });
         }
+        if self.show_design_panel {
+            egui::Window::new("Design")
+                .title_bar(false)
+                .frame(primer::dialog_frame(ctx))
+                .default_pos(egui::pos2(340.0, 64.0))
+                .default_size(egui::vec2(760.0, 640.0))
+                .min_width(660.0)
+                .max_height(720.0)
+                .vscroll(true)
+                .resizable(false)
+                .show(ctx, |ui| {
+                    self.design_panel_ui(ui, ctx);
+                });
+        }
         if self.show_reuse_panel {
             egui::Window::new("Presets")
                 .title_bar(false)
@@ -15124,6 +15871,81 @@ pub fn run_native_window(options: AppOptions) -> Result<RunStatus, String> {
 /// same one-node edit as the v3.0.0 benchmark, then submits a 128 px preview and a
 /// refine at the project resolution to the real live workers and reports wall
 /// times plus cache hits and misses.
+/// Headless benchmark for v3.2.0: measures prompt-to-inserted-graph time in the
+/// real Editor model (recipe parse + graph generation + strict validation +
+/// one undoable insertion). CPU only; prints one JSON line.
+pub fn run_headless_design_bench(options: AppOptions) -> i32 {
+    let prompt = options
+        .design_prompt
+        .clone()
+        .unwrap_or_else(|| "rusty iron plate".to_string());
+    let seed = 1u64;
+    let variants = 3usize;
+    let iterations = 9usize;
+    let mut times_ms: Vec<f64> = Vec::new();
+    let mut node_count = 0usize;
+    let mut connection_count = 0usize;
+    for iter in 0..iterations {
+        let started = std::time::Instant::now();
+        let result = match glaze_core::design::design(&prompt, seed, variants) {
+            Ok(r) => r,
+            Err(e) => {
+                eprintln!("design bench failed: {}", e.one_line());
+                return 1;
+            }
+        };
+        let variant = result.variants[0].clone();
+        node_count = variant.project.nodes.len();
+        connection_count = variant.project.connections.len();
+        let mut editor = Editor::new(starter_project("Design Bench", 512));
+        let mut inserted = variant.project.clone();
+        inserted.base_dir = None;
+        if let Err(e) = editor.mutate_project(|p| {
+            *p = inserted.clone();
+            Ok(())
+        }) {
+            eprintln!("design bench insert failed: {}", e.one_line());
+            return 1;
+        }
+        if !editor.validate().is_empty() {
+            eprintln!("design bench inserted graph is invalid");
+            return 1;
+        }
+        let ms = started.elapsed().as_secs_f64() * 1000.0;
+        if iter > 0 {
+            times_ms.push(ms);
+        }
+    }
+    let mut sorted = times_ms.clone();
+    sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let median = if sorted.is_empty() {
+        0.0
+    } else {
+        sorted[sorted.len() / 2]
+    };
+    let mean = if sorted.is_empty() {
+        0.0
+    } else {
+        sorted.iter().sum::<f64>() / sorted.len() as f64
+    };
+    let min = sorted.first().copied().unwrap_or(0.0);
+    let max = sorted.last().copied().unwrap_or(0.0);
+    println!(
+        "{{\"mode\":\"prompt_to_inserted_graph\",\"prompt\":\"{}\",\"seed\":{},\"variants\":{},\"iterations\":{},\"warmup_discarded\":1,\"median_ms\":{:.3},\"mean_ms\":{:.3},\"min_ms\":{:.3},\"max_ms\":{:.3},\"node_count\":{},\"connection_count\":{},\"valid\":true,\"device\":\"cpu\"}}",
+        prompt.replace('"', "\\\""),
+        seed,
+        variants,
+        iterations,
+        median,
+        mean,
+        min,
+        max,
+        node_count,
+        connection_count
+    );
+    0
+}
+
 pub fn run_headless_ladder_bench(options: AppOptions) -> i32 {
     let ctx = egui::Context::default();
     let mut project = glaze_core::presets::load_preset("painted_metal").unwrap();

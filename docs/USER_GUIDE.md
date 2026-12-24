@@ -624,3 +624,11 @@ See [EXPORT.md](EXPORT.md), [BATCH.md](BATCH.md), [CLI.md](CLI.md), [API.md](API
   serial render; see [CACHE.md](CACHE.md) and the measured v3.1.0 numbers in [BENCHMARKS.md](BENCHMARKS.md).
 - Six 1440x900 screenshots show the cache inspector, live render progress with Cancel and the ladder preview in
   both themes.
+
+
+## v3.2.0 prompt to graph and the Design panel
+
+- The local recipe engine is offline, deterministic and not a language model. It maps a material name or short description (for example `rusty iron plate`, `wet slate roof`, `worn brass`, `painted wood`) to a valid editable graph plus variants that differ by seed, noise family and wear amount. Unknown prompts fall back to a stated closest recipe and still build a valid graph. Full details and limits: [PROMPTS.md](PROMPTS.md).
+- CLI: `glaze design "<prompt>" [--variants N] [--seed N] [--out DIR] [--render] [--size N] [--json]`. MCP: `glaze_design` and `glaze_list_design_recipes`.
+- Editor: open the **Design** tab in the toolbar or start with `glaze-app --view design` (optionally `--design-prompt "<prompt>"`). The panel has a prompt box, seed and variants controls, quick examples, real variant thumbnails, and empty, loading, error, done and fallback states. Use **Previous variant** / **Next variant** or click a card to select; **Insert as new project** uses the variant as a new unsaved project and **Replace current graph** keeps the current project name and path. Both are one undo step (Ctrl+Z restores the previous project or graph).
+- The panel fits 1440x900 and 1280x800 and follows the Primer light and dark themes with Octicons only. Showcase captures `design-{empty,loading,error,done,fallback,inserted}-{dark,light}` at 1440x900.

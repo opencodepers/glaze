@@ -30,3 +30,6 @@ set -euo pipefail
   for name in cache-inspector-dark cache-inspector-light editor-render-progress-dark editor-render-progress-light editor-ladder-dark editor-ladder-light; do
     test -s "assets/screenshots/${name}.png"
   done
+  for name in design-empty-dark design-empty-light design-loading-dark design-loading-light design-error-dark design-error-light design-done-dark design-done-light design-fallback-dark design-fallback-light design-inserted-dark design-inserted-light; do
+    test -s "assets/screenshots/${name}.png"
+  done

@@ -383,3 +383,20 @@ All four parallel cases used 4 threads (`threads_used` = 4) and wrote the same s
 | Fresh serial export 2048 px (`--threads 1`, cache off) | 22,403.9 ms wall, eval 21,017.5 ms, peak RSS 1194.0 MB |
 
 The editor UI frame timing drives the real `GlazeApp::update_ui` code in a headless egui loop (the VM has no display server) while the real background refine worker runs; the ladder rows drive the real live workers on a warmed standard-mode cache. All eight outputs means the seven maps plus `packed.png`.
+
+
+## v3.2.0 benchmarks (CPU timings, VM `nei3k2ikg0`)
+
+`scripts/bench_v320.py` wrote [`benchmarks/v320.json`](../benchmarks/v320.json) on VM `nei3k2ikg0` (AMD Ryzen 7 3800X 8-Core, 4 logical CPUs, kernel 7.0.0-38-generic, 15,988 MiB RAM, no hardware GPU), release build, CPU timings only. No hardware GPU timing and no comparison to other tools.
+
+Prompt `rusty iron plate`, seed 42, three variants; incremental cache disabled (`GLAZE_INCREMENTAL_CACHE=0`) for every run.
+
+| Measurement | Result |
+| --- | --- |
+| Prompt to inserted graph (real Editor model: parse, three-variant generation, strict validation, one undoable insertion; 9 runs, first discarded) | median 0.5 ms, mean 0.585 ms, min 0.456 ms, max 1.29 ms; 24 nodes, 33 links |
+| Generated variant 1 render at 1024 px on CPU (4 threads) | 1.03 s run A / 1.194 s run B; all three variants 3.555 s / 3.459 s wall |
+| Generated variant 1 render at 2048 px on CPU (4 threads) | 4.925 s run A / 5.871 s run B; all three variants 16.638 s / 16.972 s wall |
+| Byte-identical rerenders at 1024 px | true; every `.glaze` and all 8 PNG outputs per variant match by SHA-256 across two runs |
+| Byte-identical rerenders at 2048 px | true; every `.glaze` and all 8 PNG outputs per variant match by SHA-256 across two runs |
+
+Per-variant render seconds include CPU evaluation plus PNG map export (basecolor, height, normal, roughness, metallic, ao, orm and tiled preview). `glaze-app --bench-design-json` measures prompt-to-inserted-graph time in the real `Editor` model. JSON includes the SHA-256 hashes for both runs and sizes.

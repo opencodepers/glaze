@@ -38,6 +38,7 @@ pub mod batch;
 pub mod builtin_library;
 pub mod channel_pack;
 pub mod color;
+pub mod design;
 pub mod error;
 pub mod eval;
 pub mod eval_cache;
@@ -75,6 +76,10 @@ pub use animation::{
 pub use bake::{
     bake_file, bake_file_names, bake_maps, bake_project, BakeFile, BakeFormat, BakeMapInfo,
     BakePreset, BakeReport, BakeRequest, BAKE_MAPS, BAKE_SIZES, EXR_TILE_SIZE,
+};
+pub use design::{
+    design, design_variant, parse_prompt, recipe, DesignResult, DesignSummary, DesignVariant,
+    Finish, ParsedPrompt, Recipe, RECIPES, NOISE_FAMILIES,
 };
 pub use channel_pack::{
     encode_channel_pack_png, render_channel_pack, render_project_channel_pack, ChannelPack,

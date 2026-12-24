@@ -381,3 +381,8 @@ path and reports it:
 - `glaze-app` runs a 128 px Preview worker (no debounce) and a Refine worker at the picked project resolution (180 ms debounce) on background threads. Each stage has one pending slot; a newer edit cancels the running job and replaces the pending job, and job ids drop stale results. The Refine worker reuses the shared incremental cache for untouched branches.
 - The shared on-disk cache is namespaced per project under `namespaces/<project-slug>-<hash8>/` with `meta.json` and a per-namespace cap; see [CACHE.md](CACHE.md) for the key, cap, pruning and exclusions.
 - `MemoryReport` cache hits/misses/timings are reported by the live panel and export worker. The headless `--bench-ui-json` and `--bench-ladder-json` modes drive the real update loop and live workers for `benchmarks/v310.json`; measured numbers are in [BENCHMARKS.md](BENCHMARKS.md).
+
+
+## v3.2.0: prompt-to-graph evaluation
+
+The prompt-to-graph engine is CPU-only and deterministic: it parses the prompt, builds a graph from the built-in recipe library, validates every variant strictly with the normal graph validator, and returns projects that render through the same evaluator as any other `.glaze` file. The editor Design panel evaluates a 160 px base-colour swatch per variant on CPU for its thumbnails; full renders go through the normal map and preview pipeline. No network or model evaluation is involved. See [PROMPTS.md](PROMPTS.md).

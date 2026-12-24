@@ -152,6 +152,8 @@ enum Command {
     Queue(QueueArgs),
     /// Inspect or clear the on-disk image decode and incremental node caches
     Cache(CacheArgs),
+    /// Turn a material prompt into a valid editable graph and variants (offline local recipe engine)
+    Design(DesignArgs),
     /// List built-in material presets or write them to a folder
     Presets {
         /// Write every preset .glaze file into this folder
@@ -196,6 +198,30 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+}
+
+#[derive(Args)]
+struct DesignArgs {
+    /// Material prompt, for example "rusty iron plate" or "wet slate roof"
+    prompt: String,
+    /// Number of variants to generate (1..=8)
+    #[arg(long, default_value_t = 3)]
+    variants: usize,
+    /// Master seed for deterministic variants
+    #[arg(long, default_value_t = 1)]
+    seed: u64,
+    /// Output folder (default: out/design/<prompt-slug>)
+    #[arg(long)]
+    out: Option<PathBuf>,
+    /// Render each generated variant map set on CPU
+    #[arg(long)]
+    render: bool,
+    /// Square render size for --render (default: project resolution)
+    #[arg(long)]
+    size: Option<usize>,
+    /// Print JSON
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(Args)]
@@ -1648,6 +1674,7 @@ fn run(command: Command) -> Result<i32> {
         Command::Packs(args) => cmd_packs_alt(args),
         Command::Queue(args) => cmd_queue(args),
         Command::Cache(args) => cmd_cache(args),
+        Command::Design(args) => cmd_design(args),
         Command::Presets { write, json } => cmd_presets(write, json),
         Command::Eval {
             file,
@@ -6985,6 +7012,142 @@ fn cmd_tile_check(args: TileCheckArgs) -> Result<i32> {
         );
     }
     Ok(if seamless { 0 } else { 1 })
+}
+
+fn design_slug(text: &str) -> String {
+    let mut slug = String::new();
+    let mut last_dash = false;
+    for c in text.to_ascii_lowercase().chars() {
+        if c.is_ascii_alphanumeric() {
+            slug.push(c);
+            last_dash = false;
+        } else if !last_dash && !slug.is_empty() {
+            slug.push('-');
+            last_dash = true;
+        }
+        if slug.len() >= 40 {
+            break;
+        }
+    }
+    let slug = slug.trim_matches('-').to_string();
+    if slug.is_empty() {
+        "material".to_string()
+    } else {
+        slug
+    }
+}
+
+fn cmd_design(args: DesignArgs) -> Result<i32> {
+    let result = glaze_core::design::design(&args.prompt, args.seed, args.variants)?;
+    let out_dir = args
+        .out
+        .clone()
+        .unwrap_or_else(|| PathBuf::from("out/design").join(design_slug(&args.prompt)));
+    std::fs::create_dir_all(&out_dir).map_err(|e| {
+        GlazeError::io(format!(
+            "cannot create output folder '{}': {e}",
+            out_dir.display()
+        ))
+    })?;
+    let mut variant_files = Vec::new();
+    let mut rendered = Vec::new();
+    for (i, variant) in result.variants.iter().enumerate() {
+        let file = glaze_core::design::variant_file_name(i + 1);
+        let path = out_dir.join(&file);
+        save_project(&path, &variant.project)?;
+        variant_files.push(path.display().to_string());
+        if args.render {
+            let size = args.size.unwrap_or(variant.project.resolution as usize);
+            if !(64..=4096).contains(&size) {
+                return Err(GlazeError::usage(
+                    "--size must be between 64 and 4096",
+                ));
+            }
+            let t0 = Instant::now();
+            let ev = evaluate_auto(&variant.project, Some(size))?;
+            let render_dir = out_dir.join(format!("variant-{}", i + 1));
+            let manifest = export::export_map_set(
+                &ev.material,
+                &variant.project.name,
+                variant.project.seed,
+                &render_dir,
+                8,
+                NormalConvention::OpenGl,
+            )?;
+            rendered.push(serde_json::json!({
+                "variant": variant.number,
+                "dir": render_dir.display().to_string(),
+                "size": ev.resolution,
+                "device": "cpu",
+                "seconds": (t0.elapsed().as_secs_f64() * 1000.0).round() / 1000.0,
+                "maps": manifest.files.iter().map(|m| m.file.clone()).collect::<Vec<_>>(),
+                "preview_tiled": manifest.preview_tiled
+            }));
+        }
+    }
+    let mut manifest = serde_json::to_value(result.summary()).unwrap();
+    manifest["prompt"] = serde_json::json!(result.parsed.raw);
+    manifest["engine"] = serde_json::json!("offline local recipe engine (not a language model)");
+    manifest["out"] = serde_json::json!(out_dir.display().to_string());
+    manifest["rendered"] = serde_json::json!(args.render);
+    manifest["renders"] = serde_json::json!(rendered);
+    manifest["variant_files"] = serde_json::json!(variant_files);
+    let manifest_path = out_dir.join("design.json");
+    export::write_bytes(
+        &manifest_path,
+        serde_json::to_string_pretty(&manifest).unwrap().as_bytes(),
+    )?;
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&manifest).unwrap());
+        return Ok(0);
+    }
+    println!(
+        "Designed \"{}\" -> recipe {} ({}){} in {}",
+        result.parsed.raw,
+        result.parsed.recipe_name,
+        result.parsed.recipe_id,
+        if result.parsed.matched {
+            "".to_string()
+        } else {
+            " [closest match fallback]".to_string()
+        },
+        out_dir.display()
+    );
+    if let Some(note) = &result.parsed.fallback {
+        println!("Note: {note}");
+    }
+    println!(
+        "Finish: {}   Scale: {:.2}   Wear: {:.2}   Seed: {}",
+        if result.parsed.finishes.is_empty() {
+            "none".to_string()
+        } else {
+            result.parsed.finishes.join(", ")
+        },
+        result.parsed.scale,
+        result.parsed.wear,
+        result.seed
+    );
+    println!("{}", result.engine_note);
+    for (i, variant) in result.variants.iter().enumerate() {
+        println!(
+            "  variant-{}.glaze  {}  noise={}  seed={}  wear={:.2}  nodes={}  links={}",
+            i + 1,
+            variant.name,
+            variant.noise_family,
+            variant.seed,
+            variant.wear,
+            variant.project.nodes.len(),
+            variant.project.connections.len()
+        );
+    }
+    for r in &rendered {
+        println!(
+            "  render variant {}: {} ({} px, CPU, {}s)",
+            r["variant"], r["dir"].as_str().unwrap_or(""), r["size"], r["seconds"]
+        );
+    }
+    println!("  design.json");
+    Ok(0)
 }
 
 fn cmd_presets(write: Option<PathBuf>, json: bool) -> Result<i32> {

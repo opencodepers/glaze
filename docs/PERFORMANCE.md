@@ -606,3 +606,12 @@ Measured by `scripts/bench_v310.py` on VM `nei3k2ikg0` (AMD Ryzen 7 3800X 8-Core
 - A second render of the same project was served entirely from the project namespace (51 hits, 0 misses, 100% hit rate), 3,141.0 ms wall against 22,125.7 ms first run.
 - Each project keeps its own namespace and cap: engine_trim wrote a separate namespace and painted_metal stayed at 41 files and 131,073,077 bytes.
 - Cached parallel 2048 px export matched the fresh serial render by SHA-256 on all eight outputs (seven maps plus `packed.png`), 4,197.9 ms cached vs 22,403.9 ms fresh serial. No hardware GPU timing or other-tool comparison is claimed.
+
+
+## v3.2.0 prompt-to-graph timings (CPU timings on VM `nei3k2ikg0`)
+
+`scripts/bench_v320.py` wrote `benchmarks/v320.json` on VM `nei3k2ikg0` (AMD Ryzen 7 3800X 8-Core, 4 logical CPUs, kernel 7.0.0-38-generic, 15,988 MiB RAM, no hardware GPU), release build, CPU timings only. No hardware GPU timing and no comparison to other tools is claimed.
+
+- Prompt `rusty iron plate` to inserted graph in the real Editor model (parse, three-variant generation, strict validation, one undoable insertion; 9 runs with first discarded): median 0.5 ms, mean 0.585 ms, min 0.456 ms, max 1.29 ms; 24 nodes and 33 links.
+- Generated variant 1 render with gate-quality maps plus tiled preview on CPU (4 threads, cache off): 1.03 s at 1024 px and 4.925 s at 2048 px. All three variants in one CLI design run: 3.555 s wall at 1024 px and 16.638 s wall at 2048 px.
+- Byte-identical rerenders: every generated `.glaze` and every rendered PNG map matched by SHA-256 between two independent runs at both 1024 px and 2048 px.

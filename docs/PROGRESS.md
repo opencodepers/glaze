@@ -1,6 +1,20 @@
 # Glaze progress
 
-Status of the v3.1.0 line. Everything listed as shipped is covered by tests in the workspace suite and, where a GPU is needed, exercised on the GitHub Actions Ubuntu runner with Mesa llvmpipe (software Vulkan). `glaze_core::VERSION` and the workspace version are `3.1.0`.
+Status of the v3.2.0 line. Everything listed as shipped is covered by tests in the workspace suite and, where a GPU is needed, exercised on the GitHub Actions Ubuntu runner with Mesa llvmpipe (software Vulkan). `glaze_core::VERSION` and the workspace version are `3.2.0`.
+
+## Shipped in v3.2.0
+
+| Item | Status | Where |
+| --- | --- | --- |
+| Offline deterministic prompt-to-graph recipe engine: 12 recipes, six finish adjectives, scale/wear parsing, three variants differing by seed/noise family/wear, stated closest-match fallback, strict validation | Shipped in v3.2.0 | `crates/glaze-core/src/design.rs`, `docs/PROMPTS.md` |
+| CLI `glaze design "<prompt>" [--variants N] [--seed N] [--out DIR] [--render] [--size N] [--json]` and 38 top-level commands | Shipped in v3.2.0 | `crates/glaze-cli/src/main.rs`, `docs/CLI.md` |
+| MCP `glaze_design` and `glaze_list_design_recipes` (88 tools total) | Shipped in v3.2.0 | `crates/glaze-mcp/src/lib.rs`, `docs/MCP.md` |
+| Editor Design panel (Primer tokens, Octicons only, light/dark, prompt/seed/variants, real thumbnails, empty/loading/error/done/fallback, keyboard reach, Insert/Replace with undo) | Shipped in v3.2.0 | `crates/glaze-app/src/{app,main}.rs`, `docs/USER_GUIDE.md` |
+| Rebuilt parity matrix against v3.2.0 with real counts/statuses from published documentation only | Shipped in v3.2.0 | `docs/PARITY.md` |
+| Tests for prompt parser, fallback, variant determinism, byte-identical CLI rerenders, MCP design tools and Design UI states | Shipped in v3.2.0 | `crates/glaze-core/src/design.rs`, `crates/glaze-cli/tests/v320_design.rs`, `crates/glaze-mcp/src/lib.rs`, `crates/glaze-app/tests/ui_smoke.rs` |
+| UI screenshots `design-{empty,loading,error,done,fallback,inserted}-{dark,light}` at 1440x900 | Shipped in v3.2.0 | `assets/screenshots/`, `scripts/showcase-capture.sh`, `scripts/showcase-inventory.sh` |
+| Benchmark `benchmarks/v320.json` from `scripts/bench_v320.py`: prompt to inserted graph, variant renders at 1024/2048 px CPU, byte-identical rerenders | Shipped in v3.2.0 | `scripts/bench_v320.py`, `benchmarks/v320.json`, `docs/BENCHMARKS.md` |
+| Docs, regenerated NODES/MCP, annotated tag `v3.2.0` and GitHub Release with nine assets | Shipped in v3.2.0 | this repo; see [releases/v3.2.0.md](releases/v3.2.0.md) |
 
 ## Shipped in v3.1.0
 

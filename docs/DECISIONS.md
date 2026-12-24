@@ -579,3 +579,14 @@ Mona Sans bundle and curve/path gaps stay open and are listed in ROADMAP.
   worker renders 4096 px. The ladder benchmark drives the real live workers on a warmed standard-mode cache. All
   numbers in `benchmarks/v310.json` are CPU timings on VM `nei3k2ikg0`; no hardware GPU or other-tool comparison is
   claimed.
+
+
+## v3.2.0 decisions
+
+- **Prompt to graph is a deterministic recipe library, not a model.** `glaze-core/src/design.rs` uses keyword noun matching, finish adjective lists, scale and wear words, and a fixed 12-recipe table. This keeps behaviour offline, testable and byte-identical for the same prompt, seed and variant count. Unknown prompts use finish hints then character-bigram similarity to pick a closest recipe and always state that fallback in metadata, the project description and the UI.
+- **Variants differ by three real graph inputs.** Each variant changes the seed (`seed + i * 1009`), cycles the primary noise family through fbm/turbulence/voronoi, and spreads the wear amount around the parsed base wear. Wear drives grime coverage, roughness, height erosion and finish mask thresholds, so variants differ in both structure and rendered appearance.
+- **Generated graphs use ordinary built-in nodes.** Recipes are built from real `fbm`/`turbulence`/`voronoi`/`wave` generators, color ramps, levels, blends, ambient occlusion and `material`; every variant passes `validate_strict` before it is returned. Generated projects are ordinary format v5 `.glaze` files with canvas positions and no special runtime dependency.
+- **CLI, MCP and editor share one engine.** `glaze design`, MCP `glaze_design` and the editor Design panel all call `glaze_core::design::design` and write the same file layout. The editor adds a worker that renders 160 px base-colour swatches for thumbnails and inserts variants through `Editor::mutate_project`, so Insert as new project and Replace current graph each become one undo step.
+- **UI states are real.** Empty, loading, error, done and fallback are driven by the actual worker and parser results (empty prompt and invalid seed are real errors; fallback is the parser's closest-match result); screenshot flags select those states for Showcase capture.
+- **Parity claims use published documentation only.** `docs/PARITY.md` was rebuilt for v3.2.0 and lists only capabilities backed by linked official documentation with the scope in the cell; unverified cells say `Unknown`, and no speed or unsupported competitive claim is made.
+- **Benchmarks measure CPU wall times on the named VM.** `benchmarks/v320.json` records prompt-to-inserted-graph time in the real Editor model, CPU render time at 1024 and 2048 px, and SHA-256 equality of rerenders. No hardware GPU timing is claimed.

@@ -42,6 +42,7 @@ All components are drawn by `primer.rs` with egui's painter so they match Primer
 - **Layers panel:** panel header, tiny Octicon controls, toggles, text inputs and token colours.
 - **Parameter inspector and project settings:** grid rows, text inputs, toggles, reset icon button, semantic notices and badges.
 - **Error list:** danger notice cards with Octicon alert, Locate button with location icon and token-coloured text.
+- **Design panel:** Primer dialog with prompt text input, seed input, variants select, quick prompt buttons, real variant thumbnail cards with selected accent border and badges, Previous/Next buttons, primary Insert and Replace buttons, and Primer info/success/warning/danger notice states. Octicons only; no typed glyphs or emoji.
 - **Library, Batch, Groups and Plugins panels:** panel headers, cards, badges (including Octicon star/heart ratings and favourites), toggles, progress bar, table/grid surfaces, notices and icon buttons.
 - **Export dialog and Settings window:** Primer dialog frame, title row, grid, toggles, cards, progress/notice/result states and icon buttons.
 - **Status bar:** muted info Octicon, status text and zoom/pan caption.

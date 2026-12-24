@@ -1,6 +1,6 @@
 # Glaze CLI reference
 
-Binary: `glaze` (crate `glaze-cli`). Run `glaze --help` or `glaze <command> --help` for the built-in help. `glaze --version` prints `glaze 1.5.0`.
+Binary: `glaze` (crate `glaze-cli`). Run `glaze --help` or `glaze <command> --help` for the built-in help. `glaze --version` prints `glaze 3.2.0`.
 
 The native editor binary `glaze-app` is documented in the [glaze-app section](#glaze-app-editor-binary) at the end of this file.
 
@@ -19,7 +19,7 @@ glaze new [OPTIONS] <PATH>
   --force             Overwrite an existing file
 ```
 
-Creates a validated `.glaze` project (format version 3). Preset ids: `brick_wall`, `wood_planks`, `rusted_metal`, `concrete`, `fabric_weave`, `cobblestone`, `worn_pavement`, `terrazzo_tiles`, `deco_starburst`, `painted_metal`, `engine_trim`, `layered_stone_wall`, `laminated_floor`, `terrain_material`, `brushed_steel`, `cast_iron`, `copper_patina`, `sandstone`, `marble`, `oak_parquet`, `burlap`, `velvet`, `asphalt`, `mossy_ground`, `enamel_paint`, `comic_ink`.
+Creates a validated `.glaze` project (format version 5). Preset ids: `brick_wall`, `wood_planks`, `rusted_metal`, `concrete`, `fabric_weave`, `cobblestone`, `worn_pavement`, `terrazzo_tiles`, `deco_starburst`, `painted_metal`, `engine_trim`, `layered_stone_wall`, `laminated_floor`, `terrain_material`, `brushed_steel`, `cast_iron`, `copper_patina`, `sandstone`, `marble`, `oak_parquet`, `burlap`, `velvet`, `asphalt`, `mossy_ground`, `enamel_paint`, `comic_ink`.
 
 ```bash
 glaze new wall.glaze --preset brick_wall --resolution 1024
@@ -956,3 +956,21 @@ is not supported.
   editor run on a background worker with progress and Cancel.
 - `glaze mcp-docs` emits 86 tools (new `glaze_cache_list`, `glaze_cache_prune`, `glaze_cache_clear`; `glaze_cache`
   accepts `action=list|prune|clear` with optional `project`); `glaze nodes --markdown` still emits 122 nodes.
+
+
+## v3.2.0 CLI notes
+
+- New top-level command `glaze design <PROMPT> [--variants N] [--seed N] [--out DIR] [--render] [--size N] [--json]`.
+  It uses the offline deterministic local recipe engine in `glaze-core/src/design.rs` (12 recipes, six finish
+  adjectives, scale and wear words; not a language model, no network call, no API key). It writes
+  `variant-1.glaze`... and `design.json` into `--out` (default `out/design/<prompt-slug>`), validates every variant
+  strictly, and with `--render` renders each variant map set on CPU at `--size` (64..=4096, default 1024).
+  Same prompt + seed + count produce byte-identical `.glaze` and PNG outputs. Unknown prompts set
+  `parsed.matched=false`, state the closest recipe in `parsed.fallback`, and still write a valid graph.
+  Empty prompts and `--variants` outside 1..=8 are usage errors. See [PROMPTS.md](PROMPTS.md).
+- `glaze mcp-docs` now emits 88 tools: new `glaze_design` (prompt, variants, seed, out, render, size) and
+  `glaze_list_design_recipes`.
+- `glaze-app` gains `--view design` (Design panel), `--design-prompt <TEXT>` and `--design-state
+  empty|loading|error|done|fallback|inserted|replaced` for screenshots and smoke tests, and
+  `--bench-design-json` for the prompt-to-inserted-graph benchmark used by `scripts/bench_v320.py`.
+- Top-level command count is 38 (37 in v3.1.0 plus `design`); `glaze nodes --markdown` still emits 122 nodes.
