@@ -1,6 +1,18 @@
 # Glaze progress
 
-Status of the v3.2.0 line. Everything listed as shipped is covered by tests in the workspace suite and, where a GPU is needed, exercised on the GitHub Actions Ubuntu runner with Mesa llvmpipe (software Vulkan). `glaze_core::VERSION` and the workspace version are `3.2.0`.
+Status of the v3.7.0 line. Everything listed as shipped is covered by tests in the workspace suite and, where a GPU is needed, exercised on the GitHub Actions Ubuntu runner with Mesa llvmpipe (software Vulkan). `glaze_core::VERSION` and the workspace version are `3.7.0`.
+
+## Shipped in v3.7.0
+
+| Item | Status | Where |
+|---|---|---|
+| Live node previews on every canvas node card: 96 px default, Graph header 64/96/128 px and Off, 70 ms debounce + 90 ms UI throttle, dropped stale jobs, loading/error/no-output/disabled states, incremental cache reuse, smooth on 120 nodes, fits 1440x900 and 1280x800 | Shipped in v3.7.0 | `crates/glaze-app/src/{node_previews,canvas,app}.rs` |
+| Levels and histogram editor for `post_levels`, `levels`, `auto_levels` and other level-remapping nodes: real-pixel input histogram, black/white/gamma handles, numeric entry, Auto levels, Reset, one undo step per completed drag, plain unconnected/empty state | Shipped in v3.7.0 | `crates/glaze-app/src/levels.rs`, `crates/glaze-app/src/app.rs` |
+| Real map histograms: CLI `glaze histogram PROJECT --map height --bins N [--json]`, MCP `glaze_map_histogram` (102 tools), preview-panel histogram and statistics for the selected map from real rendered pixels | Shipped in v3.7.0 | `crates/glaze-core/src/histogram.rs`, `crates/glaze-cli/src/main.rs`, `crates/glaze-mcp/src/lib.rs`, `crates/glaze-app/src/app.rs` |
+| Benchmarks `benchmarks/v370.json` on VM `nei3k2ikg0` (CPU only): 120-node previews cold 27.415 ms / warm 7.279 ms (120 cached, 0 evaluated, outputs identical), throttle avg submit 0.016 ms vs direct edit 22.715 ms, levels input histogram 0.504 ms / apply 5.651 ms, histogram 1024 px median 1255.81 ms and 2048 px median 6004.27 ms, byte-identical reruns | Shipped in v3.7.0 | `crates/glaze-app/examples/bench_v370.rs`, `scripts/bench_v370.py`, `benchmarks/v370.json`, `docs/BENCHMARKS.md` |
+| Six new 1440x900 screenshot pairs in both themes: `v370-previews`, `v370-levels`, `v370-histogram`; levels editor and map histogram layout fixed after visual review | Shipped in v3.7.0 | `assets/screenshots/`, `scripts/showcase-capture.sh`, `scripts/showcase-inventory.sh` |
+| Docs and release notes: NODES, CLI, MCP, USER_GUIDE, API, DESIGN, DECISIONS, PROGRESS, CHANGELOG, PARITY, BENCHMARKS, README, ROADMAP and `docs/releases/v3.7.0.md`; `scripts/check-docs.sh` passes | Shipped in v3.7.0 | `docs/`, `README.md` |
+| Annotated tag `v3.7.0` on final main and GitHub Release with nine checksum-verified assets | Shipped in v3.7.0 | this repository; see [releases/v3.7.0.md](releases/v3.7.0.md) |
 
 ## Shipped in v3.6.0
 

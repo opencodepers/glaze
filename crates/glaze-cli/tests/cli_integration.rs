@@ -176,8 +176,8 @@ fn node_library_is_complete_and_documented() {
     assert!(ok);
     assert_eq!(
         out.matches("### `glaze_").count(),
-        101,
-        "101 documented MCP tools"
+        102,
+        "102 documented MCP tools"
     );
     for tool in [
         "glaze_flatten_group",

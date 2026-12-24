@@ -45,3 +45,6 @@ set -euo pipefail
   for name in curve-default-dark curve-default-light curve-edited-dark curve-edited-light curve-empty-dark curve-empty-light curve-invalid-dark curve-invalid-light curve-out-of-range-dark curve-out-of-range-light graph-tidy-confirm-dark graph-tidy-confirm-light graph-tidy-done-dark graph-tidy-done-light graph-unused-dark graph-unused-light graph-collapse-confirm-dark graph-collapse-confirm-light; do
     test -s "assets/screenshots/${name}.png"
   done
+  for name in v370-previews-dark v370-previews-light v370-levels-dark v370-levels-light v370-histogram-dark v370-histogram-light; do
+    test -s "assets/screenshots/${name}.png"
+  done

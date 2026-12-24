@@ -750,3 +750,22 @@ The top toolbar **Graph** menu has three commands, each keyboard reachable:
 - **Collapse to group** opens a confirmation naming the selected nodes and external link count and lets you edit the group name; confirming wraps the selection into one group, reconnects links and exposes ports as one undo step. Select nodes in the Groups panel or on the canvas first.
 
 The same operations are available as `glaze graph tidy|unused|collapse` and MCP `glaze_graph_tidy` / `glaze_graph_unused` / `glaze_graph_collapse`. The top toolbar was also tightened so all controls fit at 1440 px without overlap.
+
+## v3.7.0 quick guide: Node previews, levels editor and map histograms
+
+### Canvas node previews
+
+Every node card on the Graph canvas draws a small live preview of its main output. The default size is 96 px. Use the **Previews** menu in the Graph header to choose **64 px**, **96 px**, **128 px** or **Off**. Previews reuse the incremental node cache, so an unchanged graph shows cached images without re-evaluating; edits are debounced by 70 ms and the UI throttles submits by 90 ms, drops stale results and cancels old work. Cards show loading, error, no-output and disabled states explicitly. Previews sit below the port rows and fit 1440x900 and 1280x800.
+
+### Levels and histogram editor
+
+Select `post_levels`, `levels`, `auto_levels` or another level-remapping node. The inspector opens first and shows **Levels editor** with a real-pixel histogram of the connected input computed from 128 px pixels; it updates when the upstream input changes. Drag the black, white and gamma handles, or type exact values in the numeric fields. **Auto levels** sets the range from input percentiles, **Reset** returns to defaults, and each completed drag is one undo step. An unconnected or empty input shows a plain state with no bars.
+
+### Map histograms
+
+```sh
+glaze histogram examples/materials/brick_wall.glaze --map height --bins 32
+glaze histogram examples/materials/brick_wall.glaze --map basecolor,roughness --bins 64 --json
+```
+
+CLI `glaze histogram` and MCP `glaze_map_histogram` return bin counts, min, max, mean and median per map from real rendered pixels. The editor preview panel shows the same 32-bin histogram and statistics under **Live preview** for the map chosen in the map picker; **2x2 tiled** sits below the lit preview. Screenshots `v370-previews`, `v370-levels` and `v370-histogram` in dark and light show each surface.

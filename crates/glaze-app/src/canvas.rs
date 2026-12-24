@@ -96,8 +96,22 @@ impl CanvasState {
 
 /// Node body size in world units for a port count.
 pub fn node_size_for_ports(inputs: usize, outputs: usize) -> Vec2 {
+    node_size_for_ports_with_preview(inputs, outputs, 0.0)
+}
+
+/// Node body size in world units for a port count, with an optional square
+/// canvas preview area below the port rows (v3.7.0).
+pub fn node_size_for_ports_with_preview(inputs: usize, outputs: usize, preview_px: f32) -> Vec2 {
     let rows = inputs.max(outputs).max(1) as f32;
-    Vec2::new(NODE_WIDTH, HEADER_H + PORTS_TOP + rows * PORT_ROW_H + 8.0)
+    let preview = if preview_px > 0.0 {
+        preview_px.min(NODE_WIDTH - 16.0) + 12.0
+    } else {
+        0.0
+    };
+    Vec2::new(
+        NODE_WIDTH,
+        HEADER_H + PORTS_TOP + rows * PORT_ROW_H + 8.0 + preview,
+    )
 }
 
 /// Node body size in world units for a node spec.
@@ -180,7 +194,12 @@ struct Layout {
     is_plugin: bool,
 }
 
+#[allow(dead_code)]
 fn build_layouts(project: &Project) -> Vec<Layout> {
+    build_layouts_with_preview(project, 0.0)
+}
+
+fn build_layouts_with_preview(project: &Project, preview_px: f32) -> Vec<Layout> {
     let reg = active_registry();
     let positions = auto_positions(project);
     project
@@ -220,7 +239,7 @@ fn build_layouts(project: &Project) -> Vec<Layout> {
                 label: node.label().to_string(),
                 node_type: sub_type,
                 category,
-                size: node_size_for_ports(inputs.len(), outputs.len()),
+                size: node_size_for_ports_with_preview(inputs.len(), outputs.len(), preview_px),
                 pos: Vec2::new(pos[0], pos[1]),
                 input_types: inputs
                     .iter()
@@ -356,10 +375,12 @@ pub fn show(
     editor: &mut Editor,
     state: &mut CanvasState,
     problems: &[Problem],
+    previews: Option<&crate::node_previews::CanvasPreviews>,
+    preview_px: f32,
 ) -> Response {
     let viewing = editor.is_group_view();
     let project = editor.view_project();
-    let layouts = build_layouts(&project);
+    let layouts = build_layouts_with_preview(&project, preview_px);
 
     let (response, painter) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
     let rect = response.rect;
@@ -842,6 +863,101 @@ pub fn show(
                         FontId::proportional(label_size),
                         pal.fg_default,
                     );
+            }
+        }
+    }
+
+    // Node previews (v3.7.0). Each card draws its main output, or a clear
+    // loading, error, no-output or disabled placeholder.
+    if let Some(previews) = previews {
+        if preview_px > 0.0 {
+            use crate::node_previews::NodePreviewStatus;
+            for layout in &layouts {
+                let r = node_screen_rect(layout, origin, state.pan, zoom);
+                let rows = layout.input_types.len().max(layout.output_types.len()).max(1) as f32;
+                let body_top = HEADER_H + PORTS_TOP + rows * PORT_ROW_H + 8.0;
+                let pv = preview_px.min(NODE_WIDTH - 16.0);
+                let side = pv * zoom;
+                if side < 4.0 {
+                    continue;
+                }
+                let area = Rect::from_min_size(
+                    Pos2::new(
+                        r.left() + (r.width() - side) * 0.5,
+                        r.top() + body_top * zoom,
+                    ),
+                    Vec2::new(side, side),
+                );
+                let area = area.intersect(r);
+                let status = previews.status_of(&layout.id);
+                let label_size = (8.4 * zoom).clamp(7.0, 11.0);
+                let label = |text: &str, color: Color32| {
+                    if zoom > 0.42 && area.height() > 16.0 {
+                        painter
+                            .with_clip_rect(area.intersect(painter.clip_rect()))
+                            .text(
+                                area.center(),
+                                Align2::CENTER_CENTER,
+                                text,
+                                FontId::new(label_size, crate::primer::semibold_family()),
+                                color,
+                            );
+                    }
+                };
+                match status {
+                    NodePreviewStatus::Ready => {
+                        if let Some(tex) = previews.texture(&layout.id) {
+                            let uv = Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1.0, 1.0));
+                            painter.with_clip_rect(area.intersect(painter.clip_rect())).image(
+                                tex,
+                                area,
+                                uv,
+                                Color32::WHITE,
+                            );
+                            painter.rect_stroke(
+                                area,
+                                2.0,
+                                Stroke::new(1.0_f32, pal.node_border),
+                            );
+                        } else {
+                            painter.rect_filled(area, 2.0, pal.bg_neutral_muted);
+                            painter.rect_stroke(
+                                area,
+                                2.0,
+                                Stroke::new(1.0_f32, pal.border_muted),
+                            );
+                            label("Loading", pal.fg_muted);
+                        }
+                    }
+                    NodePreviewStatus::Loading => {
+                        painter.rect_filled(area, 2.0, pal.bg_neutral_muted);
+                        painter.rect_stroke(area, 2.0, Stroke::new(1.0_f32, pal.border_muted));
+                        label("Loading", pal.fg_muted);
+                    }
+                    NodePreviewStatus::NoOutput => {
+                        painter.rect_filled(area, 2.0, pal.bg_neutral_muted);
+                        painter.rect_stroke(area, 2.0, Stroke::new(1.0_f32, pal.border_muted));
+                        label("No output", pal.fg_muted);
+                    }
+                    NodePreviewStatus::Error(_) => {
+                        painter.rect_filled(area, 2.0, pal.bg_danger_muted);
+                        painter.rect_stroke(
+                            area,
+                            2.0,
+                            Stroke::new(1.4_f32, pal.fg_danger),
+                        );
+                        label("Error", pal.fg_danger);
+                    }
+                    NodePreviewStatus::Disabled => {
+                        painter.rect_filled(area, 2.0, pal.bg_disabled);
+                        painter.rect_stroke(
+                            area,
+                            2.0,
+                            Stroke::new(1.0_f32, pal.border_disabled),
+                        );
+                        label("Off", pal.fg_disabled);
+                    }
+                }
             }
         }
     }

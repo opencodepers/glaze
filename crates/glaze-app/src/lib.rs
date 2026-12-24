@@ -28,7 +28,9 @@ use std::collections::BTreeMap;
 pub mod app;
 pub mod canvas;
 pub mod export;
+pub mod levels;
 pub mod live_eval;
+pub mod node_previews;
 pub mod primer;
 mod primer_icons;
 pub mod workspace;
@@ -38,6 +40,8 @@ pub use app::{
     AppView, RunStatus,
 };
 pub use canvas::{CanvasState, PendingLink};
+pub use levels::{levels_kind, LevelsKind, LevelsState};
+pub use node_previews::{CanvasPreviewMode, CanvasPreviews, NodePreviewStatus};
 pub use export::{run_export, ExportSettings, ExportSummary};
 pub use primer::{PrimerTheme, ThemeMode};
 

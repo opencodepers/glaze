@@ -47,6 +47,7 @@ pub mod export_preset;
 pub mod graph;
 pub mod graphops;
 pub mod graphviz;
+pub mod histogram;
 pub mod groups;
 pub mod image;
 pub mod image_cache;
@@ -99,6 +100,11 @@ pub use recipe_spec::{
     RecipeVariations, RecipeVariationsReport, VariationRange,
 };
 pub use tile::{seam_check_images, seam_check_maps, seam_check_selected, SeamMapReport, SeamOverall, SeamReport, SEAM_DIFF_THRESHOLD};
+pub use histogram::{
+    auto_levels_points, histogram_image, histogram_report, image_percentile, map_histogram,
+    map_histograms, material_map_image, validate_histogram_bins, HistogramReport, MapHistogram,
+    HISTOGRAM_DEFAULT_BINS, HISTOGRAM_MAX_BINS,
+};
 
 pub use export_preset::{
     apply_export_preset, find_export_preset, list_export_presets, remove_export_preset,

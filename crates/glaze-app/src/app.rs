@@ -11,7 +11,9 @@
 
 use crate::canvas::{self, CanvasState};
 use crate::export::ExportDialog;
+use crate::levels::{self, LevelsHandle, LevelsKind, LevelsState};
 use crate::live_eval::{LiveDone, LiveImage, LiveJob, LiveMsg, LiveProgressMsg, LiveStage, LiveWorker};
+use crate::node_previews::{CanvasPreviewMode, CanvasPreviews, NodePreviewStatus};
 use crate::primer::{self, PrimerTheme, ThemeMode, UiSettings};
 use crate::workspace::{self, RecentEntry, RecoveryMeta};
 use crate::{Editor, InternalGroupPort, Problem};
@@ -229,6 +231,14 @@ pub struct AppOptions {
     pub curve_state: Option<String>,
     /// Graph command state for screenshots/smoke: tidy-confirm, tidy-done, unused, collapse-confirm (`--graph-state`).
     pub graph_state: Option<String>,
+    /// Canvas preview size for screenshots/smoke: off, 64, 96 or 128 (`--canvas-preview`).
+    pub canvas_preview: Option<String>,
+    /// Canvas preview state for screenshots/smoke: loading, error, no-output or disabled (`--preview-state`).
+    pub preview_state: Option<String>,
+    /// Levels editor state for screenshots/smoke: default, edited or unconnected (`--levels-state`).
+    pub levels_state: Option<String>,
+    /// Preview panel map key (`--preview-map`).
+    pub preview_map: Option<String>,
 }
 
 impl Default for AppOptions {
@@ -262,6 +272,10 @@ impl Default for AppOptions {
             seam_state: None,
             curve_state: None,
             graph_state: None,
+            canvas_preview: None,
+            preview_state: None,
+            levels_state: None,
+            preview_map: None,
         }
     }
 }
@@ -616,6 +630,11 @@ struct PreviewState {
     last_edit: Option<std::time::Instant>,
     /// Seam proof for the current preview maps (v3.5.0).
     seam: Option<glaze_core::SeamReport>,
+    /// Final rendered maps from the last live preview (v3.7.0 histogram).
+    final_maps: BTreeMap<String, Image>,
+    hist: Option<glaze_core::MapHistogram>,
+    hist_key: Option<(u64, String)>,
+    generation: u64,
 }
 
 impl PreviewState {
@@ -1266,6 +1285,10 @@ struct GlazeApp {
     curve_error: Option<String>,
     /// Open graph command confirmation or result dialog (v3.6.0).
     graph_dialog: Option<GraphDialog>,
+    canvas_previews: CanvasPreviews,
+    canvas_preview_mode: CanvasPreviewMode,
+    canvas_preview_state: Option<String>,
+    levels: LevelsState,
     settings: UiSettings,
     active_theme: PrimerTheme,
     library: LibraryPanelState,
@@ -1469,6 +1492,17 @@ impl GlazeApp {
         let initial_batch_resume = options.batch_resume;
         let initial_batch_log_dir = options.batch_log_dir.clone();
         let queue_file = default_queue_file(&options);
+        let preview_mode = options
+            .canvas_preview
+            .as_deref()
+            .and_then(CanvasPreviewMode::parse)
+            .unwrap_or_default();
+        let preview_map_index = options
+            .preview_map
+            .as_deref()
+            .and_then(|k| MAP_KEYS.iter().position(|m| m.eq_ignore_ascii_case(k.trim())))
+            .unwrap_or(0);
+        let preview_state_opt = options.preview_state.clone();
         let mut app = Self {
             editor: Editor::new(starter_project("Untitled", 512)),
             path: None,
@@ -1504,7 +1538,7 @@ impl GlazeApp {
             timeline_track_param: String::new(),
             timeline_message: String::new(),
             timeline_add_open: false,
-            preview_map: 0,
+            preview_map: preview_map_index,
             preview_layers: None,
             preview_convention: NormalConvention::OpenGl,
             export_dialog: ExportDialog::default(),
@@ -1558,6 +1592,10 @@ impl GlazeApp {
             curve_active_param: None,
             curve_error: None,
             graph_dialog: None,
+            canvas_previews: CanvasPreviews::new(ctx, preview_mode),
+            canvas_preview_mode: preview_mode,
+            canvas_preview_state: preview_state_opt.clone(),
+            levels: LevelsState::default(),
             settings,
             active_theme,
             packs: PacksPanelState {
@@ -1608,6 +1646,12 @@ impl GlazeApp {
         app.recent = workspace::load_recent(&app.state_dir);
         app.recovery = workspace::recovery_info(&app.state_dir);
         app.setup_initial_state(ctx);
+        if let Some(state) = preview_state_opt.clone() {
+            app.apply_preview_automation(ctx, &state);
+        }
+        if let Some(state) = app.options.levels_state.clone() {
+            app.apply_levels_automation(&state);
+        }
         // CLI flags must survive the view-specific state reload (Batch view reloads
         // the manifest and would otherwise drop `--batch-resume`/`--batch-log-dir`).
         if initial_batch_resume {
@@ -2559,6 +2603,471 @@ impl GlazeApp {
         self.canvas.request_fit();
     }
 
+    /// Canvas preview state for screenshots and smoke tests.
+    fn apply_preview_automation(&mut self, ctx: &egui::Context, state: &str) {
+        let s = state.to_ascii_lowercase();
+        self.canvas_preview_state = Some(s.clone());
+        match s.as_str() {
+            "off" | "disabled" => {
+                self.canvas_preview_mode = CanvasPreviewMode::Off;
+                self.canvas_previews.set_mode(CanvasPreviewMode::Off, ctx);
+                self.canvas_previews
+                    .force_status(NodePreviewStatus::Disabled, ctx);
+            }
+            "loading" => self
+                .canvas_previews
+                .force_status(NodePreviewStatus::Loading, ctx),
+            "error" => self.canvas_previews.force_status(
+                NodePreviewStatus::Error("Preview evaluation failed".to_string()),
+                ctx,
+            ),
+            "no-output" | "no_output" | "nooutput" => self
+                .canvas_previews
+                .force_status(NodePreviewStatus::NoOutput, ctx),
+            _ => {}
+        }
+        self.status = format!(
+            "Canvas previews: {} ({s})",
+            self.canvas_preview_mode.label()
+        );
+    }
+
+    /// Levels editor state for screenshots and smoke tests.
+    fn apply_levels_automation(&mut self, state: &str) {
+        let s = state.to_ascii_lowercase();
+        let project = self.editor.project().clone();
+        let pick = ["post_levels", "levels", "auto_levels"]
+            .iter()
+            .find_map(|ty| project.nodes.iter().find(|n| n.node_type == *ty))
+            .or_else(|| {
+                project
+                    .nodes
+                    .iter()
+                    .find(|n| levels::levels_kind(&n.node_type).is_some())
+            })
+            .map(|n| n.id.clone());
+        let Some(id) = pick else {
+            return;
+        };
+        let _ = self.editor.select(Some(&id));
+        self.show_curves_center = false;
+        self.levels = LevelsState::default();
+        let node_type = self
+            .editor
+            .project()
+            .node(&id)
+            .map(|n| n.node_type.clone())
+            .unwrap_or_default();
+        let kind = levels::levels_kind(&node_type);
+        match s.as_str() {
+            "edited" => {
+                let _ = self.editor.mutate_project(|p| {
+                    if let Some(n) = p.nodes.iter_mut().find(|n| n.id == id) {
+                        match kind {
+                            Some(LevelsKind::AutoLevels) => {
+                                n.params
+                                    .insert("low_percentile".to_string(), json!(12.0));
+                                n.params
+                                    .insert("high_percentile".to_string(), json!(86.0));
+                            }
+                            _ => {
+                                n.params.insert("in_low".to_string(), json!(0.12));
+                                n.params.insert("in_high".to_string(), json!(0.86));
+                                n.params.insert("gamma".to_string(), json!(1.4));
+                            }
+                        }
+                    }
+                    Ok(())
+                });
+            }
+            "unconnected" | "empty" => {
+                if let Some(port) = levels::primary_input(&node_type) {
+                    let _ = self.editor.disconnect(&id, &port);
+                }
+            }
+            _ => {}
+        }
+        self.status = format!("Levels editor: {id} ({s})");
+        self.canvas.request_fit();
+    }
+
+    fn level_val(params: &BTreeMap<String, Json>, name: &str, default: f32) -> f32 {
+        params
+            .get(name)
+            .and_then(|v| v.as_f64())
+            .map(|v| v as f32)
+            .unwrap_or(default)
+    }
+
+    /// Recompute the selected levels node's incoming map histogram only when its
+    /// upstream graph changes. Uses real pixels at 128 px.
+    fn levels_refresh_input(&mut self, node_id: &str, node_type: &str) {
+        let project = self.editor.project().clone();
+        let key = levels::upstream_signature(&project, node_id, 128);
+        if self.levels.input_key.as_deref() == Some(key.as_str()) {
+            return;
+        }
+        self.levels.input_key = Some(key);
+        self.levels.histogram = None;
+        self.levels.image = None;
+        self.levels.error = None;
+        self.levels.drag = None;
+        self.levels.drag_before = None;
+        let Some(port) = levels::primary_input(node_type) else {
+            return;
+        };
+        let Some(conn) = project.input_connection(node_id, &port).cloned() else {
+            return;
+        };
+        match glaze_core::eval::evaluate(&project, Some(128)) {
+            Ok(ev) => match ev
+                .outputs
+                .get(&(conn.from_node.clone(), conn.from_port.clone()))
+            {
+                Some(img) => {
+                    self.levels.image = Some(img.clone());
+                    match glaze_core::histogram_image(&conn.from_port, img, 96) {
+                        Ok(h) => self.levels.histogram = Some(h),
+                        Err(e) => self.levels.error = Some(e.to_string()),
+                    }
+                }
+                None => {
+                    self.levels.error = Some(format!(
+                        "Input {}.{} produced no pixels",
+                        conn.from_node, conn.from_port
+                    ));
+                }
+            },
+            Err(e) => self.levels.error = Some(e.one_line()),
+        }
+    }
+
+    /// Levels editor: real input histogram, draggable black/white/gamma handles,
+    /// numeric entry, Auto levels, Reset and one undo step per completed drag.
+    fn levels_editor_ui(
+        &mut self,
+        ui: &mut Ui,
+        node_id: &str,
+        node_type: &str,
+        params: &BTreeMap<String, Json>,
+    ) {
+        let Some(kind) = levels::levels_kind(node_type) else {
+            return;
+        };
+        self.levels_refresh_input(node_id, node_type);
+        let p = primer::pal(ui);
+        primer::subheading(ui, "Levels editor");
+        ui.horizontal(|ui| {
+            primer::badge(
+                ui,
+                match kind {
+                    LevelsKind::Levels => "levels",
+                    LevelsKind::AutoLevels => "auto levels",
+                },
+                p.fg_accent,
+                p.bg_accent_muted,
+            );
+            primer::caption(ui, "Real pixel histogram at 128 px");
+        });
+        ui.add_space(4.0);
+        if let Some(err) = self.levels.error.clone() {
+            primer::notice(
+                ui,
+                primer::NoticeKind::Danger,
+                &format!("Histogram unavailable: {err}"),
+            );
+            return;
+        }
+        let Some(hist) = self.levels.histogram.clone() else {
+            primer::card(ui)
+                .inner_margin(egui::Margin::same(10.0))
+                .show(ui, |ui| {
+                    primer::muted(
+                        ui,
+                        "Connect an input map to see its real pixel histogram and edit levels.",
+                    );
+                    if let Some(port) = levels::primary_input(node_type) {
+                        primer::caption(ui, &format!("No input connected on {node_id}.{port}."));
+                    }
+                });
+            return;
+        };
+        let (lo, hi) = match kind {
+            LevelsKind::Levels => (
+                Self::level_val(params, "in_low", 0.0),
+                Self::level_val(params, "in_high", 1.0),
+            ),
+            LevelsKind::AutoLevels => (
+                Self::level_val(params, "low_percentile", 2.0) / 100.0,
+                Self::level_val(params, "high_percentile", 98.0) / 100.0,
+            ),
+        };
+        let gamma_max = if node_type == "post_levels" { 4.0 } else { 10.0 };
+        let gamma = Self::level_val(params, "gamma", 1.0).clamp(0.1, gamma_max);
+        let gamma_x = levels::gamma_handle_pos(lo, hi, gamma);
+        let mut markers = vec![
+            levels::HistMarker {
+                pos: lo,
+                color: p.fg_default,
+                width: 2.0,
+            },
+            levels::HistMarker {
+                pos: hi,
+                color: p.fg_accent,
+                width: 2.0,
+            },
+        ];
+        if kind == LevelsKind::Levels {
+            markers.push(levels::HistMarker {
+                pos: gamma_x,
+                color: p.fg_attention,
+                width: 2.0,
+            });
+        }
+        let width = ui.available_width().clamp(180.0, 300.0);
+        let (rect, resp) = ui.allocate_exact_size(
+            egui::vec2(width, 118.0),
+            egui::Sense::click_and_drag(),
+        );
+        levels::paint_histogram(
+            ui.painter(),
+            rect,
+            &p,
+            &hist,
+            Some((lo, hi)),
+            &markers,
+        );
+        let inner_left = rect.left() + 3.0;
+        let inner_w = (rect.width() - 6.0).max(1.0);
+        let to_x = |v: f32| inner_left + v.clamp(0.0, 1.0) * inner_w;
+        let pointer = ui.input(|i| i.pointer.interact_pos());
+        let primary_down = ui.input(|i| i.pointer.primary_down());
+        if (resp.drag_started() || resp.clicked()) && self.levels.drag.is_none() {
+            if let Some(pos) = pointer {
+                let mut choices = vec![
+                    (LevelsHandle::Black, (pos.x - to_x(lo)).abs()),
+                    (LevelsHandle::White, (pos.x - to_x(hi)).abs()),
+                ];
+                if kind == LevelsKind::Levels {
+                    choices.push((LevelsHandle::Gamma, (pos.x - to_x(gamma_x)).abs()));
+                }
+                choices.sort_by(|a, b| a.1.total_cmp(&b.1));
+                if choices[0].1 <= 18.0 {
+                    self.levels.drag = Some(choices[0].0);
+                    self.levels.drag_before = Some(self.editor.project().clone());
+                }
+            }
+        }
+        if let (Some(handle), Some(pos)) = (self.levels.drag, pointer) {
+            if primary_down {
+                if self.levels.drag_before.is_none() {
+                    self.levels.drag_before = Some(self.editor.project().clone());
+                }
+                let t = ((pos.x - inner_left) / inner_w).clamp(0.0, 1.0);
+                let round3 = |v: f32| ((v * 1000.0).round() / 1000.0) as f64;
+                match handle {
+                    LevelsHandle::Black => {
+                        let v = t.min((hi - 0.002).max(0.0));
+                        match kind {
+                            LevelsKind::Levels => {
+                                let _ = self.editor.set_param_live(
+                                    node_id,
+                                    "in_low",
+                                    json!(round3(v)),
+                                );
+                            }
+                            LevelsKind::AutoLevels => {
+                                let pct = ((v * 100.0) * 10.0).round() / 10.0;
+                                let _ = self.editor.set_param_live(
+                                    node_id,
+                                    "low_percentile",
+                                    json!(pct),
+                                );
+                            }
+                        }
+                    }
+                    LevelsHandle::White => {
+                        let v = t.max((lo + 0.002).min(1.0));
+                        match kind {
+                            LevelsKind::Levels => {
+                                let _ = self.editor.set_param_live(
+                                    node_id,
+                                    "in_high",
+                                    json!(round3(v)),
+                                );
+                            }
+                            LevelsKind::AutoLevels => {
+                                let pct = ((v * 100.0) * 10.0).round() / 10.0;
+                                let _ = self.editor.set_param_live(
+                                    node_id,
+                                    "high_percentile",
+                                    json!(pct),
+                                );
+                            }
+                        }
+                    }
+                    LevelsHandle::Gamma => {
+                        let g = levels::gamma_from_handle(t, lo, hi, 0.1, gamma_max);
+                        let _ = self.editor.set_param_live(
+                            node_id,
+                            "gamma",
+                            json!(round3(g)),
+                        );
+                    }
+                    LevelsHandle::OutLow | LevelsHandle::OutHigh => {}
+                }
+            }
+        }
+        if self.levels.drag.is_some() && !primary_down {
+            self.levels.drag = None;
+            if let Some(before) = self.levels.drag_before.take() {
+                self.editor.commit_snapshot(before);
+                self.levels.message = Some("Levels changed (one undo step)".to_string());
+            }
+        }
+        ui.horizontal(|ui| {
+            let range = match kind {
+                LevelsKind::Levels => {
+                    format!("Black {lo:.3}  White {hi:.3}  Gamma {gamma:.2}")
+                }
+                LevelsKind::AutoLevels => {
+                    format!("Low {:.1}%  High {:.1}%", lo * 100.0, hi * 100.0)
+                }
+            };
+            primer::caption(ui, &range);
+        });
+        ui.add_space(4.0);
+        let fields: Vec<(&str, &str, f32, f32, f32)> = match kind {
+            LevelsKind::Levels => vec![
+                ("Black", "in_low", 0.0, 1.0, 0.002),
+                ("White", "in_high", 0.0, 1.0, 0.002),
+                ("Gamma", "gamma", 0.1, gamma_max, 0.01),
+            ],
+            LevelsKind::AutoLevels => vec![
+                ("Low %", "low_percentile", 0.0, 100.0, 0.25),
+                ("High %", "high_percentile", 0.0, 100.0, 0.25),
+            ],
+        };
+        ui.horizontal_wrapped(|ui| {
+            for (label, name, min, max, speed) in fields {
+                ui.label(RichText::new(label).small().color(p.fg_muted));
+                let mut v = Self::level_val(params, name, min);
+                let resp = ui.add(
+                    egui::DragValue::new(&mut v)
+                        .range(min..=max)
+                        .speed(speed)
+                        .max_decimals(3),
+                );
+                if resp.changed() {
+                    let key = (node_id.to_string(), name.to_string());
+                    if self.param_drag_before.is_none() {
+                        self.param_drag_before = Some((key.clone(), self.editor.project().clone()));
+                    }
+                    let rounded = ((v as f64) * 1000.0).round() / 1000.0;
+                    let _ = self
+                        .editor
+                        .set_param_live(node_id, name, json!(rounded));
+                    if !resp.dragged() {
+                        if let Some((pending_key, before)) = self.param_drag_before.take() {
+                            if pending_key == key {
+                                self.editor.commit_snapshot(before);
+                            }
+                        }
+                    }
+                }
+                if resp.drag_stopped() {
+                    if let Some((pending_key, before)) = self.param_drag_before.take() {
+                        if pending_key == (node_id.to_string(), name.to_string()) {
+                            self.editor.commit_snapshot(before);
+                        }
+                    }
+                }
+            }
+        });
+        ui.add_space(4.0);
+        let mut action: Option<&str> = None;
+        ui.horizontal(|ui| {
+            if primer::small_button(ui, "Auto levels").clicked() {
+                action = Some("auto");
+            }
+            if primer::small_button_icon(ui, "Reset", "sync-16").clicked() {
+                action = Some("reset");
+            }
+        });
+        if action == Some("auto") {
+            let img = self.levels.image.clone();
+            if let Some(img) = img {
+                let (lo, hi) = glaze_core::auto_levels_points(&img, 0.5, 99.5);
+                let round3 = |v: f32| ((v * 1000.0).round() / 1000.0) as f64;
+                let _ = self.editor.mutate_project(|p| {
+                    if let Some(n) = p.nodes.iter_mut().find(|n| n.id == node_id) {
+                        match kind {
+                            LevelsKind::Levels => {
+                                n.params.insert("in_low".to_string(), json!(round3(lo)));
+                                n.params
+                                    .insert("in_high".to_string(), json!(round3(hi)));
+                                n.params.insert("gamma".to_string(), json!(1.0));
+                            }
+                            LevelsKind::AutoLevels => {
+                                n.params.insert(
+                                    "low_percentile".to_string(),
+                                    json!(0.5_f32),
+                                );
+                                n.params.insert(
+                                    "high_percentile".to_string(),
+                                    json!(99.5_f32),
+                                );
+                            }
+                        }
+                    }
+                    Ok(())
+                });
+                self.levels.message = Some(format!(
+                    "Auto levels from real pixels: black {lo:.3}, white {hi:.3}"
+                ));
+            }
+        }
+        if action == Some("reset") {
+            let defaults = levels::node_param_defaults(node_type);
+            let _ = self.editor.mutate_project(|p| {
+                if let Some(n) = p.nodes.iter_mut().find(|n| n.id == node_id) {
+                    for (k, v) in defaults {
+                        n.params.insert(k, v);
+                    }
+                }
+                Ok(())
+            });
+            self.levels.message = Some("Reset levels to defaults".to_string());
+        }
+        if let Some(msg) = &self.levels.message {
+            primer::caption(ui, msg);
+        }
+        ui.add_space(4.0);
+    }
+
+    /// Histogram of the selected final preview map, cached per preview generation.
+    fn preview_map_histogram(&mut self, map_key: &str) -> Option<glaze_core::MapHistogram> {
+        let key = (self.preview.generation, map_key.to_string());
+        if self.preview.hist_key.as_ref() == Some(&key) {
+            return self.preview.hist.clone();
+        }
+        let hist = self
+            .preview
+            .final_maps
+            .get(map_key)
+            .and_then(|img| {
+                glaze_core::histogram_image(
+                    map_key,
+                    img,
+                    glaze_core::HISTOGRAM_DEFAULT_BINS,
+                )
+                .ok()
+            });
+        self.preview.hist = hist.clone();
+        self.preview.hist_key = Some(key);
+        hist
+    }
+
     /// Set up a curve inspector state for screenshots and smoke tests.
     fn apply_curve_automation(&mut self, state: &str) {
         let state = state.to_ascii_lowercase();
@@ -3439,6 +3948,8 @@ impl GlazeApp {
                     &seam_images,
                     seam_threshold,
                 ));
+                self.preview.final_maps = maps.iter().cloned().collect();
+                self.preview.generation += 1;
                 let map_key = MAP_KEYS[self.preview_map];
                 let pick = |name: &str| -> Image {
                     maps.iter()
@@ -10336,6 +10847,55 @@ impl GlazeApp {
             });
         });
         ui.add_space(4.0);
+        // Histogram of the selected final map from real rendered pixels (v3.7.0).
+        let map_key = MAP_KEYS[self.preview_map];
+        let p = primer::pal(ui);
+        ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+            primer::paint_icon(ui.painter(), rect, "graph-16", p.fg_muted);
+            ui.add_space(2.0);
+            ui.label(
+                RichText::new("Map histogram")
+                    .font(primer::semibold_font(primer::TEXT_SM))
+                    .color(p.fg_default),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                primer::badge(
+                    ui,
+                    &format!("{} bins", glaze_core::HISTOGRAM_DEFAULT_BINS),
+                    p.fg_muted,
+                    p.bg_neutral_muted,
+                );
+            });
+        });
+        if let Some(err) = &self.preview.eval_error {
+            primer::muted(ui, &format!("No histogram: {}", err.error.message));
+        } else if let Some(hist) = self.preview_map_histogram(map_key) {
+            let width = ui.available_width().clamp(180.0, 300.0);
+            let (rect, _) = ui.allocate_exact_size(
+                egui::vec2(width, 64.0),
+                egui::Sense::hover(),
+            );
+            levels::paint_histogram(ui.painter(), rect, &p, &hist, None, &[]);
+            ui.label(
+                RichText::new(format!(
+                    "{}: min {:.4}  max {:.4}  mean {:.4}  median {:.4}",
+                    hist.map, hist.min, hist.max, hist.mean, hist.median
+                ))
+                .font(egui::FontId::monospace(primer::TEXT_XS))
+                .color(p.fg_muted),
+            );
+            primer::caption(
+                ui,
+                &format!("{} pixels from real rendered pixels", hist.pixels),
+            );
+        } else {
+            primer::muted(ui, "No final map evaluated yet.");
+        }
+        ui.add_space(8.0);
+        primer::thin_rule(ui);
+        ui.add_space(6.0);
+        ui.add_space(4.0);
         if let Some(tex) = &self.preview.lit {
             primer::card(ui)
                 .inner_margin(egui::Margin::same(4.0))
@@ -10603,6 +11163,12 @@ impl GlazeApp {
                 true,
                 220.0,
             );
+        }
+
+        // Levels editor sits before the parameter rows (v3.7.0).
+        if levels::levels_kind(&node.node_type).is_some() {
+            ui.add_space(8.0);
+            self.levels_editor_ui(ui, &node_id, &node.node_type, &node.params);
         }
 
         // Parameters.
@@ -17516,7 +18082,7 @@ impl GlazeApp {
         let export_preset_message = self.export_dialog.preset_message.is_some();
         let export_preset_error = self.export_dialog.preset_name_error.is_some();
         let line = format!(
-            "glaze-app smoke: view={} theme={} settings_theme={} frames={} avg_update_ms={:.2} project=\"{}\" nodes={} connections={} layers={} groups={} plugins={} plugin_issues={} packs={} plugin_pack_skips={} selected={} selected_layer={} edited={} dirty={} undo_depth={} redo_depth={} valid={} errors={} preview={} screenshot={} library_entries={} library_loading={} batch_jobs={} batch_status={} batch_progress={}/{} batch_resume={} batch_write_logs={} batch_log_dir=\"{}\" queue_resume={} queue_resume_plan={} queue_log_dir=\"{}\" spill_dir=\"{}\" spill_last_written={} spill_last_peak={} queue_logs_written={} cache_files={} cache_bytes={} cache_dir=\"{}\" threads_used={} settings_threads={} inc_cache_files={} inc_cache_bytes={} inc_cache_dir=\"{}\" cache_last_hits={} cache_last_misses={} batch_report_jobs={} queue_summary_jobs={} design_state={} design_prompt=\"{}\" design_recipe={} design_variants={} design_matched={} design_thumbnails={} design_inserted={} design_tab={} design_compare={} design_compare_running={} design_compare_error={} design_queue_total={} design_queue_queued={} design_queue_working={} design_queue_done={} design_queue_fallback={} design_queue_failed={} design_recipes={} design_recipes_custom={} design_saved={} design_stars={} design_blend_rows={} design_blend_undo={} design_recipe_saved={} seam_pass={} seam_mean={:.6} seam_max={:.6} seam_threshold={:.4} seam_maps_pass={} seam_maps_total={} seam_popover={} variation_state={} variation_count={} variation_seed={} variation_thumbs={} variation_saved={} variation_error={} variation_save_error={} variation_save_note={} variation_report_count={} variation_hash={} export_presets={} export_preset_selected=\"{}\" export_preset_message={} export_preset_error={}",
+            "glaze-app smoke: view={} theme={} settings_theme={} frames={} avg_update_ms={:.2} project=\"{}\" nodes={} connections={} layers={} groups={} plugins={} plugin_issues={} packs={} plugin_pack_skips={} selected={} selected_layer={} edited={} dirty={} undo_depth={} redo_depth={} valid={} errors={} preview={} canvas_preview={} preview_override={} levels_bins={} levels_pixels={} levels_error={} screenshot={} library_entries={} library_loading={} batch_jobs={} batch_status={} batch_progress={}/{} batch_resume={} batch_write_logs={} batch_log_dir=\"{}\" queue_resume={} queue_resume_plan={} queue_log_dir=\"{}\" spill_dir=\"{}\" spill_last_written={} spill_last_peak={} queue_logs_written={} cache_files={} cache_bytes={} cache_dir=\"{}\" threads_used={} settings_threads={} inc_cache_files={} inc_cache_bytes={} inc_cache_dir=\"{}\" cache_last_hits={} cache_last_misses={} batch_report_jobs={} queue_summary_jobs={} design_state={} design_prompt=\"{}\" design_recipe={} design_variants={} design_matched={} design_thumbnails={} design_inserted={} design_tab={} design_compare={} design_compare_running={} design_compare_error={} design_queue_total={} design_queue_queued={} design_queue_working={} design_queue_done={} design_queue_fallback={} design_queue_failed={} design_recipes={} design_recipes_custom={} design_saved={} design_stars={} design_blend_rows={} design_blend_undo={} design_recipe_saved={} seam_pass={} seam_mean={:.6} seam_max={:.6} seam_threshold={:.4} seam_maps_pass={} seam_maps_total={} seam_popover={} variation_state={} variation_count={} variation_seed={} variation_thumbs={} variation_saved={} variation_error={} variation_save_error={} variation_save_note={} variation_report_count={} variation_hash={} export_presets={} export_preset_selected=\"{}\" export_preset_message={} export_preset_error={}",
             self.options.view.as_str(),
             self.active_theme.as_str(),
             self.settings.theme.as_str(),
@@ -17540,6 +18106,11 @@ impl GlazeApp {
             self.editor.validate().is_empty(),
             self.problems().len(),
             preview_state,
+            self.canvas_preview_mode.label(),
+            self.canvas_preview_state.as_deref().unwrap_or("-"),
+            self.levels.histogram.as_ref().map(|h| h.bins).unwrap_or(0),
+            self.levels.histogram.as_ref().map(|h| h.pixels).unwrap_or(0),
+            self.levels.error.is_some(),
             self.report.lock().unwrap().screenshot_saved.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "-".to_string()),
             self.library.entries.len(),
             self.library.loading,
@@ -17634,6 +18205,14 @@ impl GlazeApp {
             && !self.library.worker_done
         {
             ctx.request_repaint_after(std::time::Duration::from_millis(60));
+            return;
+        }
+        let previews_waiting = self.options.screenshot.is_some()
+            && self.canvas_preview_state.is_none()
+            && self.canvas_preview_mode != CanvasPreviewMode::Off
+            && (self.canvas_previews.applied == 0 || self.canvas_previews.is_busy());
+        if previews_waiting {
+            ctx.request_repaint_after(std::time::Duration::from_millis(25));
             return;
         }
         if self.options.view == AppView::Design && !self.design.hold_loading {
@@ -17787,6 +18366,8 @@ impl GlazeApp {
         self.autosave_tick();
         self.refresh_preview(ctx);
         self.poll_live(ctx);
+        let previews_project = self.editor.project().clone();
+        self.canvas_previews.update(ctx, &previews_project);
         self.poll_preview3d(ctx);
         if self.show_reuse_panel && !self.reuse.refreshed {
             self.refresh_reuse_presets();
@@ -17910,14 +18491,20 @@ impl GlazeApp {
                                 || !glaze_core::nodes::node_curve_params(ty).is_empty()
                         })
                         .unwrap_or(false);
+                    let levels_selected = selected_type
+                        .as_deref()
+                        .map(|ty| levels::levels_kind(ty).is_some())
+                        .unwrap_or(false);
                     let node_first = shape_curve_selected
                         || channel_selected
                         || curve_selected
+                        || levels_selected
                         || self.show_volume_panel
                         || self.options.view == AppView::Iterate;
                     let skip_channels = self.show_volume_panel
                         || self.options.view == AppView::Iterate
-                        || curve_selected;
+                        || curve_selected
+                        || levels_selected;
                     egui::ScrollArea::vertical()
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
@@ -18053,6 +18640,33 @@ impl GlazeApp {
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
+                                    let mut next_mode = self.canvas_preview_mode;
+                                    egui::ComboBox::from_id_salt("canvas-preview-size")
+                                        .selected_text(format!(
+                                            "Previews: {}",
+                                            next_mode.label()
+                                        ))
+                                        .width(112.0)
+                                        .show_ui(ui, |ui| {
+                                            for mode in [
+                                                CanvasPreviewMode::Px(64),
+                                                CanvasPreviewMode::Px(96),
+                                                CanvasPreviewMode::Px(128),
+                                                CanvasPreviewMode::Off,
+                                            ] {
+                                                ui.selectable_value(
+                                                    &mut next_mode,
+                                                    mode,
+                                                    mode.label(),
+                                                );
+                                            }
+                                        });
+                                    if next_mode != self.canvas_preview_mode {
+                                        self.canvas_preview_mode = next_mode;
+                                        self.canvas_preview_state = None;
+                                        self.canvas_previews.set_mode(next_mode, ui.ctx());
+                                        self.canvas.request_fit();
+                                    }
                                     if self.show_timeline {
                                         primer::caption(ui, "Keyframes - 3D preview plays live");
                                     } else if self.show_curves_center {
@@ -18187,7 +18801,14 @@ impl GlazeApp {
                         self.status = "Closed nested group view".to_string();
                     }
                 }
-                let response = canvas::show(ui, &mut self.editor, &mut self.canvas, &problems);
+                let response = canvas::show(
+                    ui,
+                    &mut self.editor,
+                    &mut self.canvas,
+                    &problems,
+                    Some(&self.canvas_previews),
+                    self.canvas_preview_mode.px() as f32,
+                );
                 // Keyboard shortcuts that only make sense over the canvas are handled above.
                 let _ = response;
             });

@@ -1,0 +1,97 @@
+{
+  "version": "3.7.0",
+  "generated_at": "2026-12-24T23:34:49Z",
+  "host": {
+    "hostname": "nei3k2ikg0",
+    "vm": "nei3k2ikg0",
+    "cpu_model": "AMD Ryzen 7 3800X 8-Core Processor",
+    "cpu_count": 4,
+    "kernel": "7.0.0-38-generic",
+    "machine": "x86_64",
+    "memory_total_kb": 16371860,
+    "hardware_gpu": false,
+    "vulkan_adapter": "none used (all timings are CPU timings on this VM)",
+    "threads": 4
+  },
+  "benchmark_helper_wall_ms": 212.26,
+  "canvas_previews": {
+    "cold_cached_nodes": 0,
+    "cold_evaluated_nodes": 120,
+    "cold_ms": 27.415,
+    "warm_cached_nodes": 120,
+    "warm_evaluated_nodes": 0,
+    "warm_ms": 7.279,
+    "warm_outputs_byte_identical": true
+  },
+  "preview_project": {
+    "connections": 128,
+    "name": "Brick Wall",
+    "nodes": 120,
+    "preview_px": 96,
+    "previews_ready": 120
+  },
+  "throttle": {
+    "avg_submit_call_ms": 0.016,
+    "direct_edit_cached_nodes": 10,
+    "direct_edit_eval_ms": 22.715,
+    "direct_edit_evaluated_nodes": 110,
+    "edits_submitted": 12,
+    "submit_call_total_ms": 0.194,
+    "worker_debounce_ms": 70,
+    "worker_evaluations_cancelled": 0,
+    "worker_evaluations_completed": 1,
+    "worker_settle_ms": 99.299
+  },
+  "levels_editor": {
+    "apply_cached_nodes": 18,
+    "apply_evaluated_nodes": 3,
+    "apply_ms": 5.651,
+    "auto_levels_in_high": 1.0,
+    "auto_levels_in_low": 0.4180000126361847,
+    "histogram_bins": 96,
+    "histogram_pixels": 16384,
+    "input_histogram_ms": 0.504
+  },
+  "histogram": {
+    "1024": {
+      "size": 1024,
+      "bins": 32,
+      "maps": 7,
+      "pixels_per_map": 1048576,
+      "runs_ms": [
+        1273.34,
+        1255.81,
+        1139.25
+      ],
+      "min_ms": 1139.25,
+      "median_ms": 1255.81,
+      "mean_ms": 1222.8,
+      "reruns_byte_identical": true,
+      "json_sha256": "e2ca4256e39e7d60b0015673a8e18876e8866c414ab970b3397c86f6d2dec15c"
+    },
+    "2048": {
+      "size": 2048,
+      "bins": 32,
+      "maps": 7,
+      "pixels_per_map": 4194304,
+      "runs_ms": [
+        5977.44,
+        6004.27,
+        6342.28
+      ],
+      "min_ms": 5977.44,
+      "median_ms": 6004.27,
+      "mean_ms": 6108.0,
+      "reruns_byte_identical": true,
+      "json_sha256": "fcfd3b3590a2bdca8efd1a52696c4503bf15e261a6bbc7d9cce3c654f2a60463"
+    }
+  },
+  "byte_identical": {
+    "helper_deterministic_fields_identical": true,
+    "histogram_1024_reruns_identical": true,
+    "histogram_2048_reruns_identical": true,
+    "render_reruns_identical": true,
+    "render_files": 9,
+    "render_manifest_sha256": "e76d533d0bb18cc3c580383bfb4ff6a061ee10414632425bd1c0f01e0e251f0f"
+  }
+}

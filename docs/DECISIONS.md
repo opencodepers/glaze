@@ -638,3 +638,13 @@ Mona Sans bundle and curve/path gaps stay open and are listed in ROADMAP.
 - **Curve drags are live edits plus one snapshot.** Dragging uses `set_param_live` several times and `commit_snapshot` once on release, so one completed drag is one undo step. Dragged x is rounded to 3 decimals and clamped between neighbours by at least 0.001 so the strict validator accepts every intermediate value.
 - **Toolbar spacing and the Preset control absorb the new Graph menu.** Row 2 uses 3 px item spacing and an 84 px Preset control, fitting all controls at 1440 px and removing the pre-existing Export/Design overlap seen in the recaptured screenshots.
 - **Left out on purpose:** FBX export/import, native `.sbs`/`.sbsar`, GPU compute evaluation, Mona Sans bundle, code signing, website repositories and network/API-key dependencies remain open calls for Cudic.
+
+## v3.7.0 decisions
+
+- **One worker, one persistent evaluator.** Canvas previews run on one `NodePreviewWorker` thread that owns a persistent `IncrementalEvaluator`; jobs carry a generation id and stale results are dropped after evaluation, while pending work can be cancelled. A 70 ms debounce on the worker plus a 90 ms UI submit throttle keeps parameter drags responsive (12 submits cost 0.194 ms total vs 22.715 ms for a direct edit).
+- **Preview size is per-canvas UI state, default 96 px.** 64/96/128 px and Off are in the Graph header; cards grow vertically below the port rows rather than overlaying ports or labels.
+- **Histogram math is owned by `glaze_core::histogram`.** Grayscale maps use the channel, colour maps use Rec. 709 luma, values clamp to 0..1, bins are equal-width, and median is exact from sorted samples; CLI, MCP and editor all call the same functions, so the numbers match.
+- **Levels input histogram is keyed by the upstream-only signature.** The signature ignores the levels node's own parameters, so dragging a handle does not recompute the input histogram; changing an upstream connection or parameter does. One snapshot is committed on drag release for one undo step.
+- **Auto levels uses real input percentiles.** `auto_levels` uses its `low_percentile`/`high_percentile`; `post_levels`/`levels` use 200 px/64 px sample windows as exposed in the editor controls.
+- **Histogram previews use stored final preview maps.** The preview-panel histogram is computed from the last evaluated preview map set at 32 bins and cached per preview generation, so it introduces no extra render.
+- **Left out on purpose:** FBX export/import, native `.sbs`/`.sbsar`, GPU compute evaluation, Mona Sans bundle, code signing, website repositories and network/API-key dependencies remain open calls for Cudic.

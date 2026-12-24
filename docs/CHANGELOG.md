@@ -1,5 +1,17 @@
 # Changelog
 
+## [3.7.0] - 2026-12-24
+
+### Added
+- **Node previews on the canvas.** Every node card draws a live preview of its main output from the existing incremental node cache: 96 px default, Graph header menu with 64/96/128 px and Off, one persistent preview worker with a persistent incremental evaluator, 70 ms worker debounce plus 90 ms UI submit throttle, dropped stale jobs, loading/error/no-output/disabled states, and vertical card growth below the port rows. Fits 1440x900 and 1280x800 and stays smooth on a 120-node graph.
+- **Levels and histogram editor.** `post_levels`, `levels`, `auto_levels` and other level-remapping nodes get an inspector editor with a real-pixel histogram of the connected input (128 px sampled, keyed by the upstream-only signature so it updates when the input changes), draggable black/white/gamma handles, exact numeric entry, Auto levels, Reset, plain empty/unconnected state and one undo step per completed drag.
+- **Real map histograms.** `glaze histogram PROJECT --map height --bins N [--json]` and MCP `glaze_map_histogram` (102 tools total) return equal-width bin counts, min, max, mean and exact sorted median for each map from real rendered pixels; grayscale maps sample their channel and colour maps sample Rec. 709 luma. The editor preview panel shows the same 32-bin histogram and statistics for the selected final map.
+- Benchmarks `benchmarks/v370.json` on VM `nei3k2ikg0` (CPU only), six new 1440x900 screenshot pairs in both themes (`v370-previews`, `v370-levels`, `v370-histogram`), and core/CLI/MCP/editor tests for histogram correctness against known images, preview cache reuse, throttle dropping, levels drag/undo and byte-identical output.
+
+### Changed
+- Version 3.7.0 across the workspace; CLI top-level commands: 42 (was 41); MCP tools: 102 (was 101); nodes stay at 122; `.glaze` format stays v6 and existing projects load unchanged.
+- Preview panel shows the selected map histogram above the lit preview; selecting a levels-family node shows the inspector and levels editor first.
+
 ## [3.6.0] - 2026-12-24
 
 ### Added

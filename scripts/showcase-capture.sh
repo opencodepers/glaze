@@ -506,6 +506,31 @@ PY
   ls -l assets/screenshots
 )
 
+# --- Capture v3.7.0 Primer dark and light screenshots (node previews, levels editor, map histogram) ---
+(
+  set -euo pipefail
+  mkdir -p assets/screenshots
+  SHOT37() {
+    name="$1"; shift
+    xvfb-run -a -s "-screen 0 1440x900x24" \
+      bash scripts/capture-shot.sh "assets/screenshots/${name}.png" \
+      ./target/release/glaze-app "$@" \
+        --size 1440x900 --screenshot "assets/screenshots/${name}.png"
+    test -s "assets/screenshots/${name}.png"
+  }
+  for theme in dark light; do
+    export GLAZE_INCREMENTAL_CACHE_DIR="$PWD/target/showcase-v370-cache-${theme}"
+    export GLAZE_SETTINGS_PATH="$PWD/target/showcase-v370-settings-${theme}.json"
+    rm -rf "$GLAZE_INCREMENTAL_CACHE_DIR" "$GLAZE_SETTINGS_PATH"
+    SHOT37 "v370-previews-${theme}" --open examples/materials/painted_metal.glaze --view edit --canvas-preview 96 --theme "${theme}" --frames 20
+    SHOT37 "v370-levels-${theme}" --open examples/nodes/post_levels.glaze --view edit --levels-state edited --preview-map height --theme "${theme}" --frames 20
+    SHOT37 "v370-histogram-${theme}" --preset brick_wall --view open --preview-map height --theme "${theme}" --frames 20
+  done
+  rm -rf target/showcase-v370-cache-dark target/showcase-v370-cache-light target/showcase-v370-settings-dark.json target/showcase-v370-settings-light.json
+  unset GLAZE_INCREMENTAL_CACHE_DIR GLAZE_SETTINGS_PATH
+  ls -l assets/screenshots
+)
+
 # --- Render the animation example to PNG, MP4 and looping GIF ---
 (
   set -euo pipefail

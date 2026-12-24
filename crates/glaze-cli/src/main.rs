@@ -128,6 +128,8 @@ enum Command {
     TileCheck(TileCheckArgs),
     /// Seam proof: real edge continuity error for exported maps
     Check(CheckArgs),
+    /// Histogram and summary statistics for rendered PBR maps
+    Histogram(HistogramArgs),
     /// List, save, apply and remove named export presets stored in a .glaze project
     #[command(name = "export-preset")]
     ExportPresetCmd(ExportPresetArgs),
@@ -1707,6 +1709,24 @@ struct AnimateArgs {
 }
 
 #[derive(Args)]
+struct HistogramArgs {
+    /// Project file (.glaze)
+    file: PathBuf,
+    /// Map key or comma-separated keys: basecolor, height, normal, roughness, metallic, ao, orm, packed (default: all seven canonical maps)
+    #[arg(long)]
+    map: Option<String>,
+    /// Number of histogram bins (2..=1024)
+    #[arg(long, default_value_t = glaze_core::HISTOGRAM_DEFAULT_BINS)]
+    bins: usize,
+    /// Square map size in pixels (default: project resolution)
+    #[arg(long)]
+    size: Option<usize>,
+    /// Print JSON report
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Args)]
 struct CheckArgs {
     #[command(subcommand)]
     command: CheckCommand,
@@ -1923,6 +1943,7 @@ fn run(command: Command) -> Result<i32> {
         Command::Animate(args) => cmd_animate(args),
         Command::TileCheck(args) => cmd_tile_check(args),
         Command::Check(args) => cmd_check(args),
+        Command::Histogram(args) => cmd_histogram(args),
         Command::ExportPresetCmd(args) => cmd_export_preset(args),
         Command::Library(args) => cmd_library(args),
         Command::Batch(args) => cmd_batch_command(&args),
@@ -7350,6 +7371,66 @@ fn cmd_animate(args: AnimateArgs) -> Result<i32> {
     println!("  adapter: {adapter}");
     if software {
         println!("note: the wgpu adapter is a software rasteriser; no hardware GPU acceleration was used.");
+    }
+    Ok(0)
+}
+
+fn cmd_histogram(args: HistogramArgs) -> Result<i32> {
+    glaze_core::validate_histogram_bins(args.bins)?;
+    let project = load_validated(&args.file)?;
+    let ev = evaluate_auto(&project, args.size)?;
+    let selected: Vec<String> = match &args.map {
+        Some(list) => {
+            let mut out = Vec::new();
+            for part in list.split(',') {
+                let key = part.trim();
+                if !key.is_empty() && !out.iter().any(|k: &String| k == key) {
+                    out.push(key.to_string());
+                }
+            }
+            if out.is_empty() {
+                return Err(GlazeError::usage("--map must name at least one map"));
+            }
+            out
+        }
+        None => glaze_core::MAP_KEYS.iter().map(|s| s.to_string()).collect(),
+    };
+    let report = glaze_core::histogram_report(
+        &ev.material,
+        &project.name,
+        ev.resolution,
+        &selected,
+        args.bins,
+    )?;
+    if args.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "path": args.file.display().to_string(),
+                "material": report.material,
+                "resolution": report.resolution,
+                "bins": report.bins,
+                "maps": report.maps
+            }))
+            .unwrap()
+        );
+    } else {
+        println!(
+            "Histogram: \"{}\" at {}x{} ({} bins per map)",
+            report.material, report.resolution, report.resolution, report.bins
+        );
+        println!(
+            "{:<10} {:>9} {:>9} {:>9} {:>9} {:>9}",
+            "map", "pixels", "min", "max", "mean", "median"
+        );
+        for m in &report.maps {
+            println!(
+                "{:<10} {:>9} {:>9.4} {:>9.4} {:>9.4} {:>9.4}",
+                m.map, m.pixels, m.min, m.max, m.mean, m.median
+            );
+            let counts: Vec<String> = m.counts.iter().map(|c| c.to_string()).collect();
+            println!("  bins: {}", counts.join(" "));
+        }
     }
     Ok(0)
 }

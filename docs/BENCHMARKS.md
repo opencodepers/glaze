@@ -455,3 +455,17 @@ Variation seeds were deterministic: 42, 779908, 635141, 415006, 270239, 125472, 
 | Curve-edited graph render | `glaze render curve-edited.glaze --out DIR --size 256 --no-previews` with `curve_gradient.curve = 0,0;0.25,0.08;0.75,0.92;1,1` | 2 | Median **19.0 ms** (run A 19.5 ms, run B 18.5 ms); all **9** produced files (7 maps, `manifest.json`, `preview_tiled.png`) byte-identical by SHA-256 on rerun, same file list. |
 
 Every measurement had `all_checks_passed: true`. The 60-node fixture has no layer stack so all 60 non-terminal nodes can be collapsed into a valid group.
+
+## v3.7.0 node previews, levels editor and histograms (VM `nei3k2ikg0`, CPU only)
+
+Measured on 2026-12-24 on VM `nei3k2ikg0` (AMD Ryzen 7 3800X 8-Core, 4 logical CPUs, kernel 7.0.0-38-generic, 16,371,860 kB RAM, no hardware GPU), release build, 4 threads, CPU timings only. `scripts/bench_v370.py` drives `cargo run --release -p glaze-app --example bench_v370` and the release `glaze` binary; JSON is committed in `benchmarks/v370.json`.
+
+| Measurement | Runs | Result |
+|---|---|---|
+| Canvas previews on 120-node `brick_wall` graph at 96 px | 1 cold + 1 warm | Cold **27.415 ms**, 120 evaluated, 0 cached; warm **7.279 ms**, 120 cached, 0 evaluated, outputs byte-identical. All 120 previews ready, 128 connections. |
+| Throttled preview path vs direct edit | 12 submits | 12 submits in **0.194 ms** total (avg **0.016 ms**), 1 worker completion after 99.299 ms settle; a direct synchronous edit took **22.715 ms** (110 evaluated, 10 cached). |
+| Levels editor | 1 input histogram + 1 apply | Input histogram at 128 px, 96 bins, 16,384 pixels: **0.504 ms**; apply: **5.651 ms** (3 evaluated, 18 cached); Auto levels from real percentiles gives low 0.4180, high 1.0. |
+| CLI histogram over 7 maps, 32 bins | 3 runs per size | 1024 px median **1255.81 ms** (1,273.34 / 1,255.81 / 1,139.25 ms); 2048 px median **6004.27 ms** (5,977.44 / 6,004.27 / 6,342.28 ms). Reruns byte-identical (JSON SHA-256 `e2ca4256…` at 1024 and `fcfd3b35…` at 2048). |
+| Render reruns | 2 | 9 files byte-identical, manifest SHA-256 `e76d533d0bb18cc3c580383bfb4ff6a061ee10414632425bd1c0f01e0e251f0f`. |
+
+All rerun checks (`histogram_1024_reruns_identical`, `histogram_2048_reruns_identical`, `render_reruns_identical`, `warm_outputs_byte_identical`) were true.

@@ -30,7 +30,7 @@ fn write_preset(work: &Path, name: &str) -> PathBuf {
 fn v350_tool_definitions_and_recipe_variations_tool() {
     let defs = glaze_mcp::tool_definitions();
     assert_eq!(defs.len(), glaze_mcp::TOOL_COUNT);
-    assert_eq!(glaze_mcp::TOOL_COUNT, 101);
+    assert_eq!(glaze_mcp::TOOL_COUNT, 102);
     for name in [
         "glaze_recipe_variations",
         "glaze_check_seam",

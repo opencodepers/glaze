@@ -1,6 +1,6 @@
 # Glaze CLI reference
 
-Binary: `glaze` (crate `glaze-cli`). Run `glaze --help` or `glaze <command> --help` for the built-in help. `glaze --version` prints `glaze 3.5.0`.
+Binary: `glaze` (crate `glaze-cli`). Run `glaze --help` or `glaze <command> --help` for the built-in help. `glaze --version` prints `glaze 3.7.0`.
 
 The native editor binary `glaze-app` is documented in the [glaze-app section](#glaze-app-editor-binary) at the end of this file.
 
@@ -1035,3 +1035,9 @@ is not supported.
 - `glaze migrate` migrates v1-v5 projects losslessly to format v6.
 - `glaze-app` adds `--design-state variations-empty|variations-working|variations-error|variations-done|variations-saved`, `--seam-state pass|fail|details|fail-details`, and `--export-state presets|preset-apply|preset-save|preset-error|preset-saved|preset-deleted`.
 - `glaze --help` lists 41 top-level commands and `glaze mcp-docs` emits 98 tools. Node count stays at 122.
+
+## v3.7.0 CLI notes
+
+- `glaze histogram PROJECT --map height --bins N [--json]` evaluates the project at its preview size and computes a real-pixel histogram for each requested map. `--map` accepts one map name or a comma-separated list (`basecolor`, `height`, `normal`, `roughness`, `metallic`, `ao`, `orm`, `packed`); default is all seven canonical maps. `--bins N` is 1..=1024 and defaults to 32. JSON returns per-map `bins` counts over equal-width 0..1 ranges, `pixels`, `min`, `max`, `mean`, `median` and `bin_edges`; grayscale maps sample the channel, colour maps sample Rec. 709 luma.
+- `glaze mcp-docs` emits 102 tools, including `glaze_map_histogram`. `glaze --help` lists 42 top-level commands. Node count stays at 122; `.glaze` format stays v6.
+- `glaze-app` adds `--canvas-preview 64|96|128|off` (default 96 px), `--preview-state ready|loading|error|no-output|disabled`, `--levels-state default|edited|unconnected` and `--preview-map NAME` for screenshots and smoke tests.

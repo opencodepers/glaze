@@ -32,6 +32,10 @@ fn usage() -> String {
   --seam-state <STATE>    Seam status row state for screenshots/smoke: pass, fail, details, fail-details (details opens the per-map popover)
   --curve-state <STATE>   Curve inspector state for screenshots/smoke: default, edited, empty, invalid, out-of-range
   --graph-state <STATE>   Graph command state for screenshots/smoke: tidy-confirm, tidy-done, unused, collapse-confirm
+  --canvas-preview <MODE> Canvas node preview size: off, 64, 96 (default) or 128
+  --preview-state <STATE> Canvas preview state for screenshots/smoke: loading, error, no-output, disabled
+  --levels-state <STATE>  Levels editor state for screenshots/smoke: default, edited, unconnected
+  --preview-map <MAP>     Preview panel map for the histogram: basecolor, height, normal, roughness, metallic, ao, orm
   --screenshot <PNG>   Save a real window screenshot to PNG and exit
   --size <WxH>         Window size in pixels (default 1280x800)
   --frames <N>         Close automatically after N frames (automation/smoke tests)
@@ -132,6 +136,10 @@ fn parse_args(args: &[String]) -> Result<Option<AppOptions>, String> {
             "--seam-state" => options.seam_state = Some(next("--seam-state")?),
             "--curve-state" => options.curve_state = Some(next("--curve-state")?),
             "--graph-state" => options.graph_state = Some(next("--graph-state")?),
+            "--canvas-preview" => options.canvas_preview = Some(next("--canvas-preview")?),
+            "--preview-state" => options.preview_state = Some(next("--preview-state")?),
+            "--levels-state" => options.levels_state = Some(next("--levels-state")?),
+            "--preview-map" => options.preview_map = Some(next("--preview-map")?),
             "--screenshot" => options.screenshot = Some(PathBuf::from(next("--screenshot")?)),
             "--size" => {
                 let (w, h) = parse_size(&next("--size")?)?;

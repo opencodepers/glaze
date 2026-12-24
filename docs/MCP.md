@@ -1,6 +1,6 @@
 # Glaze MCP server
 
-The `glaze-mcp` binary (also available as `glaze mcp`) is a Model Context Protocol server over stdio. It implements protocol revision `2024-11-05` and exposes **101 tools**.
+The `glaze-mcp` binary (also available as `glaze mcp`) is a Model Context Protocol server over stdio. It implements protocol revision `2024-11-05` and exposes **102 tools**.
 
 ## Transport and startup
 
@@ -508,6 +508,19 @@ Seam proof: compute real edge continuity error for every selected exported map b
 | `size` | integer | no | Square map size in pixels (default: project resolution). |
 | `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 | `threshold` | number | no | Per-pixel absolute RGB difference threshold. Default: 0.06. |
+
+### `glaze_map_histogram`
+
+Compute a real pixel histogram over rendered PBR maps and return bin counts, min, max, mean, median and pixel count per map. Grayscale maps use their channel; colour maps use Rec. 709 luma. Values are clamped to 0..1 and each pixel lands in one of the equal-width bins from 0 to 1. Defaults to all seven canonical maps and 32 bins.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `bins` | integer | no | Number of equal-width bins per map. Default: 32. |
+| `map` | string | no | Single map key (or comma-separated keys): basecolor, height, normal, roughness, metallic, ao, orm, packed. |
+| `maps` | array | no | Maps to histogram (default: all seven canonical maps). |
+| `path` | string (.glaze) | yes | Path to a .glaze project file. |
+| `size` | integer | no | Square map size in pixels (default: project resolution). |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_graph_tidy`
 
@@ -1330,6 +1343,10 @@ Bake the five standard PBR maps (basecolor, normal, roughness, metalness, ao) in
 - Curve and point-list parameters (`curve`, `points`, `path`, `curve_r`..`curve_a` and Bezier handles `p0`..`p3`) are validated strictly by `glaze_set_param`, `glaze_validate_project` and every save. Unsorted x, duplicate x, fewer than two points and values outside 0..1 are rejected with the failing point index named; x values are never silently reordered. Old projects with valid curves load unchanged.
 - `glaze_graph_tidy` places every node by dependency depth with fixed spacing and no overlaps, then saves the project. `glaze_graph_unused` lists nodes outside every path to a material or channel output. `glaze_graph_collapse` wraps selected top-level nodes into one saved group with external links reconnected and inputs exposed.
 
+## Node previews, levels editor and histograms (v3.7.0)
+
+- `glaze_map_histogram` evaluates the project and computes a real pixel histogram for each requested map: bin counts over equal-width 0..1 bins plus min, max, mean and median. Grayscale maps sample their channel, colour maps sample Rec. 709 luma; default is all seven canonical maps with 32 bins. The same numbers appear in `glaze histogram` and the editor preview panel.
+
 ## Limits
 
 - Paths only: there is no tool that returns an image inline; render tools write PNG files and return their paths.
@@ -1338,4 +1355,4 @@ Bake the five standard PBR maps (basecolor, normal, roughness, metalness, ao) in
 - A single server process handles one request at a time in arrival order.
 - Node reference for tool responses: see `docs/NODES.md` (generated from the same registry).
 
-<!-- Generated with `glaze mcp-docs` (122 node types, 101 tools). -->
+<!-- Generated with `glaze mcp-docs` (122 node types, 102 tools). -->

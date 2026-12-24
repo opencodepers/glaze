@@ -2378,3 +2378,114 @@ fn window_shows_v360_curve_editor_and_graph_tools() {
         let _ = std::fs::remove_file(&shot);
     }
 }
+
+#[test]
+fn window_shows_v370_node_previews_levels_editor_and_histograms() {
+    if !have_display() {
+        return;
+    }
+    // Three new 1440x900 screenshot pairs in both themes.
+    for theme in ["dark", "light"] {
+        let shot = temp_out(&format!("v370-previews-{theme}"));
+        let stdout = run_automated(&[
+            "--open", "examples/materials/painted_metal.glaze", "--view", "edit", "--theme", theme,
+            "--canvas-preview", "96", "--size", "1440x900", "--frames", "15",
+            "--screenshot", shot.to_str().unwrap(),
+        ]);
+        let f = smoke_line(&stdout);
+        assert_eq!(f.get("valid").map(String::as_str), Some("true"), "{stdout}");
+        assert_eq!(f.get("canvas_preview").map(String::as_str), Some("96"));
+        assert_real_ui_screenshot(&shot, 1440, 900);
+        let _ = std::fs::remove_file(&shot);
+
+        let shot = temp_out(&format!("v370-levels-{theme}"));
+        let stdout = run_automated(&[
+            "--open", "examples/nodes/post_levels.glaze", "--view", "edit",
+            "--theme", theme, "--levels-state", "edited", "--preview-map", "height",
+            "--size", "1440x900", "--frames", "15",
+            "--screenshot", shot.to_str().unwrap(),
+        ]);
+        let f = smoke_line(&stdout);
+        assert_eq!(f.get("valid").map(String::as_str), Some("true"), "{stdout}");
+        assert!(
+            f.get("levels_bins").and_then(|v| v.parse::<usize>().ok()).unwrap_or(0) > 0,
+            "levels editor must compute a real input histogram: {stdout}"
+        );
+        assert_eq!(f.get("levels_error").map(String::as_str), Some("false"));
+        assert_real_ui_screenshot(&shot, 1440, 900);
+        let _ = std::fs::remove_file(&shot);
+
+        let shot = temp_out(&format!("v370-histogram-{theme}"));
+        let stdout = run_automated(&[
+            "--preset", "brick_wall", "--view", "open", "--theme", theme,
+            "--preview-map", "height", "--size", "1440x900", "--frames", "15",
+            "--screenshot", shot.to_str().unwrap(),
+        ]);
+        let f = smoke_line(&stdout);
+        assert_eq!(f.get("valid").map(String::as_str), Some("true"), "{stdout}");
+        assert_real_ui_screenshot(&shot, 1440, 900);
+        let _ = std::fs::remove_file(&shot);
+    }
+    // Fit 1280x800 with 128 px previews and with the levels editor open.
+    for (name, args) in [
+        (
+            "v370-previews-1280",
+            vec![
+                "--open", "examples/materials/painted_metal.glaze", "--view", "edit", "--theme", "dark",
+                "--canvas-preview", "128", "--size", "1280x800", "--frames", "15",
+            ],
+        ),
+        (
+            "v370-levels-1280",
+            vec![
+                "--open", "examples/nodes/post_levels.glaze", "--view", "edit",
+                "--theme", "light", "--levels-state", "edited", "--preview-map", "height",
+                "--size", "1280x800", "--frames", "15",
+            ],
+        ),
+    ] {
+        let shot = temp_out(name);
+        let mut full = args.clone();
+        full.push("--screenshot");
+        full.push(shot.to_str().unwrap());
+        let stdout = run_automated(&full);
+        let f = smoke_line(&stdout);
+        assert_eq!(f.get("valid").map(String::as_str), Some("true"), "{stdout}");
+        assert_real_ui_screenshot(&shot, 1280, 800);
+        let _ = std::fs::remove_file(&shot);
+    }
+    // Loading, error, no-output and disabled preview states; unconnected levels state.
+    for state in ["loading", "error", "no-output", "disabled"] {
+        let stdout = run_automated(&[
+            "--open", "examples/materials/painted_metal.glaze", "--view", "edit", "--theme", "dark",
+            "--preview-state", state, "--size", "1280x800", "--frames", "15",
+        ]);
+        let f = smoke_line(&stdout);
+        assert_eq!(f.get("valid").map(String::as_str), Some("true"), "{stdout}");
+        assert_eq!(f.get("preview_override").map(String::as_str), Some(state));
+        if state == "disabled" {
+            assert_eq!(f.get("canvas_preview").map(String::as_str), Some("Off"));
+        }
+    }
+    for state in ["default", "edited", "unconnected"] {
+        let stdout = run_automated(&[
+            "--open", "examples/nodes/post_levels.glaze", "--view", "edit",
+            "--theme", "dark", "--levels-state", state, "--size", "1280x800",
+            "--frames", "15",
+        ]);
+        let f = smoke_line(&stdout);
+        if state == "unconnected" {
+            assert_eq!(
+                f.get("levels_bins").map(String::as_str),
+                Some("0"),
+                "unconnected input shows the plain state: {stdout}"
+            );
+        } else {
+            assert_eq!(f.get("valid").map(String::as_str), Some("true"), "{stdout}");
+            assert!(
+                f.get("levels_bins").and_then(|v| v.parse::<usize>().ok()).unwrap_or(0) > 0,
+                "state {state}: {stdout}"
+            );
+        }
+    }
+}

@@ -65,7 +65,7 @@ Compact HTML-ready table for a website (copy as-is; the same statuses as the mat
 
 ```html
 <table>
-  <thead><tr><th>Feature</th><th>Glaze 3.6.0</th><th>Blender</th><th>Substance 3D Designer</th><th>Material Maker</th><th>ArmorPaint</th></tr></thead>
+  <thead><tr><th>Feature</th><th>Glaze 3.7.0</th><th>Blender</th><th>Substance 3D Designer</th><th>Material Maker</th><th>ArmorPaint</th></tr></thead>
   <tbody>
     <tr><td>Node-graph procedural materials</td><td>Yes (122 built-in nodes)</td><td>Documented</td><td>Documented</td><td>Documented</td><td>Unknown</td></tr>
     <tr><td>Offline prompt to editable material graph</td><td>Yes (local recipe engine, not a language model)</td><td>Unknown</td><td>Unknown</td><td>Unknown</td><td>Unknown</td></tr>
@@ -75,7 +75,7 @@ Compact HTML-ready table for a website (copy as-is; the same statuses as the mat
     <tr><td>Engine presets (Unity, Unreal, glTF, USD)</td><td>Yes</td><td>Unknown</td><td>Unknown</td><td>Unknown</td><td>Unknown</td></tr>
     <tr><td>Material layer stacks</td><td>Yes</td><td>Unknown</td><td>Unknown</td><td>Unknown</td><td>Documented (paint layers)</td></tr>
     <tr><td>Reusable groups</td><td>Yes</td><td>Documented</td><td>Unknown</td><td>Unknown</td><td>Unknown</td></tr>
-    <tr><td>CLI and MCP server</td><td>Yes (41 CLI commands, 101 MCP tools)</td><td>Documented (CLI; MCP Unknown)</td><td>Unknown</td><td>Unknown</td><td>Unknown</td></tr>
+    <tr><td>CLI and MCP server</td><td>Yes (42 CLI commands, 102 MCP tools)</td><td>Documented (CLI; MCP Unknown)</td><td>Unknown</td><td>Unknown</td><td>Unknown</td></tr>
     <tr><td>GPU compute material evaluation</td><td>Not shipped (open item)</td><td>Documented (GPU support; compute details not reviewed here)</td><td>Documented (GPU-accelerated authoring; compute details not reviewed here)</td><td>Unknown</td><td>Unknown</td></tr>
   </tbody>
 </table>
@@ -88,3 +88,10 @@ Compact HTML-ready table for a website (copy as-is; the same statuses as the mat
 - **Visual curve editor:** the node inspector edits `curve_gradient.curve`, `curve.points`, `curve_remap.points`, `value_processor.curve_r/g/b/a`, path point lists and `bezier_curve` handles with drag, add, remove, Shift snap, Reset, presets, arrow keys, exact text entry and one undo step per drag. Curve parameters reject unsorted x, duplicate x, fewer than two points and values outside 0..1 in CLI, MCP and editor with the failing index named.
 - **Graph tools:** CLI `glaze graph tidy|unused|collapse`, MCP `glaze_graph_tidy|glaze_graph_unused|glaze_graph_collapse` and editor **Graph** menu commands with confirmation dialogs, deterministic layered layout and one undo step for tidy and collapse.
 - **Counts:** 122 built-in nodes, 41 top-level CLI commands, 101 MCP tools, `.glaze` format v6, 26 presets. Measured benchmarks on VM `nei3k2ikg0` are in [BENCHMARKS.md](BENCHMARKS.md).
+
+## v3.7.0 additions
+
+- **Canvas node previews:** every node card draws a live 96 px preview of its main output (64/96/128 px or Off in the Graph header) from the incremental cache, with throttled background evaluation and loading/error/no-output/disabled states.
+- **Levels and histogram editor:** `post_levels`, `levels`, `auto_levels` and other level-remapping nodes get an inspector editor with a real-pixel input histogram, draggable black/white/gamma handles, numeric entry, Auto levels, Reset and one undo step per drag.
+- **Real map histograms:** CLI `glaze histogram PROJECT --map height --bins N [--json]`, MCP `glaze_map_histogram` and the editor preview panel return bin counts, min, max, mean and median from real rendered pixels.
+- **Counts:** 122 built-in nodes, 42 top-level CLI commands, 102 MCP tools, `.glaze` format v6, 26 presets. Measured benchmarks on VM `nei3k2ikg0` are in [BENCHMARKS.md](BENCHMARKS.md).

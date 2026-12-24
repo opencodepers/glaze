@@ -40,7 +40,7 @@ pub const PROTOCOL_VERSION: &str = "2024-11-05";
 /// Server name reported in `initialize`.
 pub const SERVER_NAME: &str = "glaze";
 /// Number of tools exposed through `tools/list`.
-pub const TOOL_COUNT: usize = 101;
+pub const TOOL_COUNT: usize = 102;
 
 /// Run the stdio JSON-RPC loop until stdin closes.
 pub fn serve_stdio() -> std::io::Result<()> {
@@ -579,6 +579,17 @@ pub fn tool_definitions() -> Vec<Json> {
             "size": {"type": "integer", "minimum": 64, "maximum": 4096, "description": "Square map size in pixels (default: project resolution)."},
             "maps": {"type": "array", "items": {"type": "string", "enum": ["basecolor", "height", "normal", "roughness", "metallic", "ao", "orm", "packed"]}, "description": "Maps to check (default: all seven canonical maps, plus packed when defined)."},
             "threshold": {"type": "number", "minimum": 0.000001, "default": 0.06, "description": "Per-pixel absolute RGB difference threshold."}
+        }), &["path"]),
+    );
+    add(
+        "glaze_map_histogram",
+        "Compute a real pixel histogram over rendered PBR maps and return bin counts, min, max, mean, median and pixel count per map. Grayscale maps use their channel; colour maps use Rec. 709 luma. Values are clamped to 0..1 and each pixel lands in one of the equal-width bins from 0 to 1. Defaults to all seven canonical maps and 32 bins.",
+        schema(json!({
+            "path": path,
+            "map": {"type": "string", "description": "Single map key (or comma-separated keys): basecolor, height, normal, roughness, metallic, ao, orm, packed."},
+            "maps": {"type": "array", "items": {"type": "string", "enum": ["basecolor", "height", "normal", "roughness", "metallic", "ao", "orm", "packed"]}, "description": "Maps to histogram (default: all seven canonical maps)."},
+            "bins": {"type": "integer", "minimum": 2, "maximum": 1024, "default": 32, "description": "Number of equal-width bins per map."},
+            "size": {"type": "integer", "minimum": 64, "maximum": 4096, "description": "Square map size in pixels (default: project resolution)."}
         }), &["path"]),
     );
     add(
@@ -3805,6 +3816,69 @@ fn call_tool_inner(name: &str, args: &Json) -> Result<Json> {
                 "maps": report.maps
             }))
         }
+        "glaze_map_histogram" => {
+            let path = PathBuf::from(arg_str(args, "path")?);
+            let bins = match opt_u64(args, "bins")? {
+                Some(v) => v as usize,
+                None => glaze_core::HISTOGRAM_DEFAULT_BINS,
+            };
+            glaze_core::validate_histogram_bins(bins)?;
+            let (project, maps, res) = evaluate_at(&path, opt_size(args, "size")?)?;
+            let selected: Vec<String> = match args.get("maps") {
+                Some(v) if !v.is_null() => {
+                    let arr = v
+                        .as_array()
+                        .ok_or_else(|| GlazeError::usage("maps must be an array of map names"))?;
+                    let mut out = Vec::new();
+                    for item in arr {
+                        let key = item
+                            .as_str()
+                            .ok_or_else(|| GlazeError::usage("each map name must be a string"))?
+                            .trim()
+                            .to_string();
+                        if !out.contains(&key) {
+                            out.push(key);
+                        }
+                    }
+                    if out.is_empty() {
+                        return Err(GlazeError::usage("maps must name at least one map"));
+                    }
+                    out
+                }
+                _ => match opt_str(args, "map") {
+                    Some(text) => {
+                        let mut out = Vec::new();
+                        for part in text.split(',') {
+                            let key = part.trim();
+                            if !key.is_empty() && !out.iter().any(|k: &String| k == key) {
+                                out.push(key.to_string());
+                            }
+                        }
+                        if out.is_empty() {
+                            return Err(GlazeError::usage("map must name at least one map"));
+                        }
+                        out
+                    }
+                    None => {
+                        let mut out: Vec<String> =
+                            glaze_core::MAP_KEYS.iter().map(|s| s.to_string()).collect();
+                        if project.channel_pack.is_some() {
+                            out.push("packed".to_string());
+                        }
+                        out
+                    }
+                },
+            };
+            let report =
+                glaze_core::histogram_report(&maps, &project.name, res, &selected, bins)?;
+            Ok(json!({
+                "path": path.display().to_string(),
+                "material": report.material,
+                "resolution": report.resolution,
+                "bins": report.bins,
+                "maps": report.maps
+            }))
+        }
         "glaze_graph_tidy" => {
             let path = PathBuf::from(arg_str(args, "path")?);
             let out = opt_str(args, "out").map(PathBuf::from);
@@ -4561,6 +4635,8 @@ pub fn tools_markdown() -> String {
     s.push_str("## Curve validation, graph tidy and collapse (v3.6.0)\n\n");
     s.push_str("- Curve and point-list parameters (`curve`, `points`, `path`, `curve_r`..`curve_a` and Bezier handles `p0`..`p3`) are validated strictly by `glaze_set_param`, `glaze_validate_project` and every save. Unsorted x, duplicate x, fewer than two points and values outside 0..1 are rejected with the failing point index named; x values are never silently reordered. Old projects with valid curves load unchanged.\n");
     s.push_str("- `glaze_graph_tidy` places every node by dependency depth with fixed spacing and no overlaps, then saves the project. `glaze_graph_unused` lists nodes outside every path to a material or channel output. `glaze_graph_collapse` wraps selected top-level nodes into one saved group with external links reconnected and inputs exposed.\n\n");
+    s.push_str("## Node previews, levels editor and histograms (v3.7.0)\n\n");
+    s.push_str("- `glaze_map_histogram` evaluates the project and computes a real pixel histogram for each requested map: bin counts over equal-width 0..1 bins plus min, max, mean and median. Grayscale maps sample their channel, colour maps sample Rec. 709 luma; default is all seven canonical maps with 32 bins. The same numbers appear in `glaze histogram` and the editor preview panel.\n\n");
     s.push_str("## Limits\n\n");
     s.push_str("- Paths only: there is no tool that returns an image inline; render tools write PNG files and return their paths.\n");
     s.push_str("- No undo history is kept by the MCP server; the client owns rollback.\n");
