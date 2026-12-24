@@ -19,8 +19,10 @@ set -euo pipefail
   mkdir -p assets/screenshots
   SHOT17() {
     name="$1"; shift
-    xvfb-run -a -s "-screen 0 1440x900x24" ./target/release/glaze-app "$@" \
-      --size 1440x900 --screenshot "assets/screenshots/${name}.png"
+    xvfb-run -a -s "-screen 0 1440x900x24" \
+      bash scripts/capture-shot.sh "assets/screenshots/${name}.png" \
+      ./target/release/glaze-app "$@" \
+        --size 1440x900 --screenshot "assets/screenshots/${name}.png"
     test -s "assets/screenshots/${name}.png"
   }
   for theme in dark light; do
@@ -42,8 +44,10 @@ set -euo pipefail
   ./target/release/glaze reuse list
   SHOT18() {
     name="$1"; shift
-    xvfb-run -a -s "-screen 0 1440x900x24" ./target/release/glaze-app "$@" \
-      --size 1440x900 --screenshot "assets/screenshots/${name}.png"
+    xvfb-run -a -s "-screen 0 1440x900x24" \
+      bash scripts/capture-shot.sh "assets/screenshots/${name}.png" \
+      ./target/release/glaze-app "$@" \
+        --size 1440x900 --screenshot "assets/screenshots/${name}.png"
     test -s "assets/screenshots/${name}.png"
   }
   for theme in dark light; do
@@ -60,8 +64,10 @@ set -euo pipefail
   mkdir -p assets/screenshots
   SHOT19() {
     name="$1"; shift
-    xvfb-run -a -s "-screen 0 1440x900x24" ./target/release/glaze-app "$@" \
-      --size 1440x900 --screenshot "assets/screenshots/${name}.png"
+    xvfb-run -a -s "-screen 0 1440x900x24" \
+      bash scripts/capture-shot.sh "assets/screenshots/${name}.png" \
+      ./target/release/glaze-app "$@" \
+        --size 1440x900 --screenshot "assets/screenshots/${name}.png"
     test -s "assets/screenshots/${name}.png"
   }
   for theme in dark light; do
@@ -81,8 +87,10 @@ set -euo pipefail
   GLAZE_LIBRARY_DIR="$LIB20" ./target/release/glaze packs install examples/packs/studio
   SHOT20() {
     name="$1"; shift
-    xvfb-run -a -s "-screen 0 1440x900x24" ./target/release/glaze-app "$@" \
-      --size 1440x900 --screenshot "assets/screenshots/${name}.png"
+    xvfb-run -a -s "-screen 0 1440x900x24" \
+      bash scripts/capture-shot.sh "assets/screenshots/${name}.png" \
+      ./target/release/glaze-app "$@" \
+        --size 1440x900 --screenshot "assets/screenshots/${name}.png"
     test -s "assets/screenshots/${name}.png"
   }
   for theme in dark light; do
@@ -104,8 +112,10 @@ set -euo pipefail
   GLAZE_LIBRARY_DIR="$LIB21" ./target/release/glaze packs install examples/packs/studio
   SHOT21() {
     name="$1"; shift
-    xvfb-run -a -s "-screen 0 1440x900x24" ./target/release/glaze-app "$@" \
-      --size 1440x900 --screenshot "assets/screenshots/${name}.png"
+    xvfb-run -a -s "-screen 0 1440x900x24" \
+      bash scripts/capture-shot.sh "assets/screenshots/${name}.png" \
+      ./target/release/glaze-app "$@" \
+        --size 1440x900 --screenshot "assets/screenshots/${name}.png"
     test -s "assets/screenshots/${name}.png"
   }
   for theme in dark light; do
@@ -122,8 +132,10 @@ set -euo pipefail
   mkdir -p assets/screenshots
   SHOT22() {
     name="$1"; shift
-    xvfb-run -a -s "-screen 0 1440x900x24" ./target/release/glaze-app "$@" \
-      --size 1440x900 --screenshot "assets/screenshots/${name}.png"
+    xvfb-run -a -s "-screen 0 1440x900x24" \
+      bash scripts/capture-shot.sh "assets/screenshots/${name}.png" \
+      ./target/release/glaze-app "$@" \
+        --size 1440x900 --screenshot "assets/screenshots/${name}.png"
     test -s "assets/screenshots/${name}.png"
   }
   for theme in dark light; do
