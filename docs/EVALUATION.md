@@ -334,6 +334,33 @@ path and reports it:
   converted from bytes to KiB. It is `null` only on platforms where the OS gives no
   value. It is a process-wide high-water mark, not a per-evaluation counter.
 
+## v3.0.0: parallel branches, disk incremental re-render and thread control
+
+- **Parallel inside one job.** Ready nodes of a wave evaluate on up to the configured CPU thread pool inside one
+  job, not only whole jobs in parallel. Results merge in deterministic wave/id order, so every map and the
+  packed map are byte-identical to serial evaluation (`--threads 1`). Spill files from the streamed path go
+  into the existing `SpillSession` folder and are removed with the evaluation on drop and on error.
+- **Disk incremental re-render.** An on-disk content-hash cache stores evaluated node output sets keyed by the
+  node graph hash (node id, type, parameters and upstream keys), resolution, project seed and evaluation mode
+  (`standard` or `stream`). Re-rendering after a small parameter edit loads unchanged branches from disk and
+  re-evaluates only the edited branch and its descendants. Raw `f32` samples are stored, so cached output is
+  byte-identical to a fresh render. The cache is size-capped (default 1024 MiB, oldest entries pruned first),
+  corrupt entries are dropped, and it is user-clearable with `glaze cache clear` or Settings **Clear cache**.
+  `GLAZE_INCREMENTAL_CACHE_DIR`, `GLAZE_INCREMENTAL_CACHE_MAX_MB` and `GLAZE_INCREMENTAL_CACHE=0` configure it.
+  Image nodes also fold their resolved canonical path and file content SHA-256 into the key; keys are salted
+  with the engine version and key scheme, and feedback subgraphs (`graph_iterate`) bypass the disk cache so
+  each iteration reads the real previous result.
+- **Thread control.** `--threads N` (CLI and `glaze-app`), `GLAZE_THREADS`, an optional MCP `threads` argument,
+  and the Settings thread picker with **Default**. Precedence is explicit flag/argument, then `GLAZE_THREADS`,
+  then legacy `GLAZE_EVAL_THREADS`, then available CPU parallelism. Reports carry the real `threads_used`.
+- **Reporting.** `MemoryReport` adds `threads_used`, `cache_hits`, `cache_misses`, `cache_hit_ms` and
+  `cache_store_ms`; `glaze eval --json` reports them in `memory` and in every `passes[]` row; batch and queue
+  reports carry them per job; MCP `glaze_eval_incremental` reports them per pass; the editor Settings panel
+  shows the incremental cache size, Clear cache, last hit/miss readout and thread count.
+- **Measured benchmark.** `scripts/bench_v300.py` writes `benchmarks/v300.json` on the named VM. See
+  [BENCHMARKS.md](BENCHMARKS.md) for the measured serial vs parallel and incremental rerun tables; all timings
+  are CPU only and no hardware GPU claim is made.
+
 ## v2.9.0: streamed batch, queue and export, spill control and memory reporting
 
 - CPU work at 2048 px and above now uses the row-streamed plan in batch jobs, queue jobs (sequential and

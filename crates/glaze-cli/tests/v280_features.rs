@@ -100,7 +100,12 @@ fn cache_info_clear_and_eval_disk_cache_hit_miss_timings() {
     let cache = dir.join("image-cache");
     let cache_s = cache.to_str().unwrap();
     let project = "examples/materials/v260_image_relative.glaze";
-    let env = [("GLAZE_IMAGE_CACHE_DIR", cache_s)];
+    // This test covers the image decode cache in isolation; keep the v3.0.0
+    // incremental node cache off so the second eval still decodes through it.
+    let env = [
+        ("GLAZE_IMAGE_CACHE_DIR", cache_s),
+        ("GLAZE_INCREMENTAL_CACHE", "0"),
+    ];
 
     let (ok, stdout, stderr) = run_env(&["cache", "info", "--json"], &env);
     assert!(ok, "cache info failed: {stderr}");

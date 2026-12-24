@@ -576,6 +576,16 @@ Cold vs warm saves 2.3 ms wall time in this tiny 128 px evaluation; the disk tim
 - Windows: `K32GetProcessMemoryInfo(GetCurrentProcess()).PeakWorkingSetSize` (bytes) converted to KiB.
 - `MemoryReport.peak_rss_kb` is `null` only where the OS gives no value; it is a process-wide high-water mark.
 
+## v3.0.0: parallel branches and incremental re-render (CPU timings on VM `nei3k2ikg0`)
+
+`python3 scripts/bench_v300.py` writes `benchmarks/v300.json` on VM `nei3k2ikg0`, AMD Ryzen 7 3800X 8-Core,
+4 logical CPUs, kernel 7.0.0-38-generic, x86_64, 15,988 MiB RAM, no hardware GPU. Every timing is CPU only; no
+hardware GPU timing and no comparison to other tools is claimed. The serial baseline uses `--threads 1` and
+`GLAZE_INCREMENTAL_CACHE=0`; the parallel path uses `--threads 4` and `GLAZE_INCREMENTAL_CACHE=0`; the
+incremental rerun uses the disk cache after one uniform parameter edit and is compared with a fresh serial render
+of the edited project. Every PNG map and `packed.png` is SHA-256 compared against the serial render. See
+[BENCHMARKS.md](BENCHMARKS.md) for the measured table.
+
 ## v2.9.0: streamed batch, queue and export (CPU timings on VM `nei3k2ikg0`)
 
 `bash scripts/bench_v290.sh` / `python3 scripts/bench_v290.py` writes `benchmarks/v290.json`. Benchmark VM:

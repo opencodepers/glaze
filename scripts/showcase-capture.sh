@@ -275,6 +275,50 @@ set -euo pipefail
   ls -l assets/screenshots
 )
 
+# --- Capture v3.0.0 Primer dark and light screenshots (threads picker, incremental cache, batch/queue reuse) ---
+(
+  set -euo pipefail
+  mkdir -p assets/screenshots target/showcase-v300-cache target/showcase-v300-spill target/showcase-v300-batch-logs target/showcase-v300-queue-logs
+  SHOT30() {
+    name="$1"; shift
+    xvfb-run -a -s "-screen 0 1440x900x24" \
+      bash scripts/capture-shot.sh "assets/screenshots/${name}.png" \
+      ./target/release/glaze-app "$@" \
+        --size 1440x900 --screenshot "assets/screenshots/${name}.png"
+    test -s "assets/screenshots/${name}.png"
+  }
+  rm -rf target/showcase-v300-cache target/showcase-v300-spill target/showcase-v300-batch-logs target/showcase-v300-queue-logs target/showcase-v300-batch-out target/showcase-v300-queue-out examples/queue/out examples/queue/jobs.state.json examples/queue/batch-logs target/showcase-v300-settings.json target/showcase-v300-painted.glaze target/showcase-v300-batch.json
+  export GLAZE_INCREMENTAL_CACHE_DIR="$PWD/target/showcase-v300-cache"
+  export GLAZE_INCREMENTAL_CACHE_MAX_MB=128
+  export GLAZE_SPILL_DIR="$PWD/target/showcase-v300-spill"
+  export GLAZE_SETTINGS_PATH="$PWD/target/showcase-v300-settings.json"
+  ./target/release/glaze new target/showcase-v300-painted.glaze --preset painted_metal --force >/dev/null
+  ./target/release/glaze eval target/showcase-v300-painted.glaze --size 256 --device cpu --threads 2 --json >/dev/null
+  python3 - <<'PY'
+import json, pathlib
+root = pathlib.Path.cwd()
+jobs = []
+for jid, project, target, fmt, maps in [
+    ('brick_gltf_v300', 'brick_wall.glaze', 'gltf', 'png16', ['basecolor','height','normal','roughness','metallic','ao','orm']),
+    ('painted_unity_v300', 'painted_metal.glaze', 'unity', 'png8', ['basecolor','normal','orm','height']),
+    ('engine_usd_v300', 'engine_trim.glaze', 'usd', 'png8', ['basecolor','height','normal','roughness','metallic','ao']),
+]:
+    jobs.append({'id': jid, 'project': str(root / 'examples/materials' / project), 'out': str(root / 'target/showcase-v300-batch-out' / jid), 'target': target, 'format': fmt, 'size': 64, 'maps': maps, 'material': True})
+(root / 'target/showcase-v300-batch.json').write_text(json.dumps({'jobs': jobs}, indent=2))
+PY
+  ./target/release/glaze batch run target/showcase-v300-batch.json --threads 2 --logs target/showcase-v300-batch-logs >/dev/null
+  ./target/release/glaze batch run target/showcase-v300-batch.json --threads 2 --logs target/showcase-v300-batch-logs >/dev/null
+  ./target/release/glaze queue run examples/queue/jobs.json --threads 2 --queue-log-dir target/showcase-v300-queue-logs --json >/dev/null
+  ./target/release/glaze queue run examples/queue/jobs.json --threads 2 --queue-log-dir target/showcase-v300-queue-logs --json >/dev/null
+  for theme in dark light; do
+    SHOT30 "settings-threads-${theme}" --preset painted_metal --view settings --settings-threads --threads 2 --spill-dir target/showcase-v300-spill --theme "${theme}"
+    SHOT30 "batch-threads-${theme}" --preset brick_wall --view batch --jobs-file target/showcase-v300-batch.json --batch-log-dir target/showcase-v300-batch-logs --threads 2 --theme "${theme}"
+    SHOT30 "queue-threads-${theme}" --preset brick_wall --view queue --queue-file examples/queue/jobs.json --queue-resume --queue-summary --queue-log-dir target/showcase-v300-queue-logs --threads 2 --theme "${theme}"
+  done
+  rm -rf target/showcase-v300-cache target/showcase-v300-spill target/showcase-v300-batch-logs target/showcase-v300-queue-logs target/showcase-v300-batch-out target/showcase-v300-queue-out target/showcase-v300-batch.json target/showcase-v300-batch-report.json target/batch-report.json examples/queue/out examples/queue/jobs.state.json examples/queue/batch-logs target/showcase-v300-settings.json target/showcase-v300-painted.glaze target/batch-logs
+  ls -l assets/screenshots
+)
+
 # --- Render the animation example to PNG, MP4 and looping GIF ---
 (
   set -euo pipefail

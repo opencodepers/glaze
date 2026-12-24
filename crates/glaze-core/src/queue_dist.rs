@@ -1350,6 +1350,11 @@ fn export_tiles(
             peak_rss_kb: peak,
             spill_bytes_written: 0,
             peak_spill_bytes: 0,
+            threads_used: 1,
+            cache_hits: 0,
+            cache_misses: 0,
+            cache_hit_ms: 0.0,
+            cache_store_ms: 0.0,
         }),
         log: None,
     }
@@ -1615,7 +1620,7 @@ pub fn run_queue_on_listener_with_security(
                 });
             }
             let batch_job = job.to_batch_job(job_index);
-            let result = batch::execute_job(&batch_job, &id, &base, 1);
+            let result = batch::execute_job(&batch_job, &id, &base, crate::eval::default_eval_threads());
             let mut record = record_from_batch(job, &id, result);
             ensure_record_log(&log_dir, &mut record)?;
             total_export_ms += record.export_ms;

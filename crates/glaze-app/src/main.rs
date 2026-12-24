@@ -23,6 +23,8 @@ fn usage() -> String {
   --settings-cache     Scroll the Settings panel to the Image decode cache section
   --spill-dir <DIR>    Use DIR as the streamed evaluation spill folder
   --settings-spill     Scroll the Settings panel to the streamed spill folder section
+  --settings-threads   Scroll the Settings panel to the threads and incremental cache section
+  --threads <N>        CPU threads for parallel evaluation inside one job (default: GLAZE_THREADS or CPU count)
   --queue-summary      Scroll the Queue panel to the Summary section
   --screenshot <PNG>   Save a real window screenshot to PNG and exit
   --size <WxH>         Window size in pixels (default 1280x800)
@@ -106,6 +108,17 @@ fn parse_args(args: &[String]) -> Result<Option<AppOptions>, String> {
             "--settings-cache" => options.settings_cache = true,
             "--spill-dir" => options.spill_dir = Some(next("--spill-dir")?),
             "--settings-spill" => options.settings_spill = true,
+            "--settings-threads" => options.settings_threads = true,
+            "--threads" => {
+                let value = next("--threads")?;
+                let n = value
+                    .parse::<usize>()
+                    .map_err(|_| format!("invalid --threads '{value}': expected an integer between 1 and 256"))?;
+                if n == 0 || n > 256 {
+                    return Err("--threads must be between 1 and 256".to_string());
+                }
+                options.threads = Some(n);
+            }
             "--queue-summary" => options.queue_summary = true,
             "--screenshot" => options.screenshot = Some(PathBuf::from(next("--screenshot")?)),
             "--size" => {

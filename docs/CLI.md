@@ -352,7 +352,7 @@ glaze batch <LEGACY-JOBS.json>
 The batch farm runs interchange export jobs from a strict JSON job file. Each job has `project`, `out`, `target`, `format`, `size`, `maps` and optional `id` and `material`. Relative paths resolve against the folder that contains the job file.
 
 - `batch validate <jobs.json>` checks JSON shape, unknown fields, ids, project paths (loads and validates each project without rendering), output paths (not an existing regular file), target, format, size, map names and duplicates. It creates no files or folders. Valid files print `VALID batch job file ...`; invalid files print every issue and exit non-zero.
-- `batch run <jobs.json> [--jobs N]` validates first, then runs every job. `--jobs N` (default 1) runs up to N independent jobs at the same time. With one worker a job evaluates independent graph nodes on available CPU threads (`GLAZE_EVAL_THREADS=N`, `1` forces serial); with N above 1 each job stays on one thread so workers do not oversubscribe. `run` prints per-job status, wall time, export time, file count, output bytes and output folder, then summary counts and the report path. It writes `batch-report.json` next to the job file with per-job status, timings, output sizes and FNV-1a 64 hashes of every exported file. A failed job is recorded and the other jobs still run; the command exits non-zero at the end if any job failed. Results and report order follow the job file order, and per-job output hashes are identical for `--jobs 1` and `--jobs N`.
+- `batch run <jobs.json> [--jobs N]` validates first, then runs every job. `--jobs N` (default 1) runs up to N independent jobs at the same time. With one worker a job evaluates independent graph nodes on the `--threads N` / `GLAZE_THREADS` CPU pool (default all available CPU threads; `1` forces serial); with N above 1 each job stays on one thread so workers do not oversubscribe. Batch and queue reports include each job's `threads_used` and incremental cache hit/miss timings. `run` prints per-job status, wall time, export time, file count, output bytes and output folder, then summary counts and the report path. It writes `batch-report.json` next to the job file with per-job status, timings, output sizes and FNV-1a 64 hashes of every exported file. A failed job is recorded and the other jobs still run; the command exits non-zero at the end if any job failed. Results and report order follow the job file order, and per-job output hashes are identical for `--jobs 1` and `--jobs N`.
 - `--resume` reuses an `ok` job from the recorded `batch-report.json` when its settings match and every output file still exists with the same size; reused jobs print `[ok/resumed]` and are marked `resumed: true`. `--logs <dir>` writes one log per job (default `batch-logs/` next to the job file); `--no-logs` disables logs. `--progress` prints `[start i/n] <id>` and `[done i/n] <id>` lines.
 - `batch <legacy-jobs.json>` keeps the v0.3–v0.6 op-based runner. Each legacy job has an `op` (`render`/`export`, `preview`, `tile-check`, `graph`) and runs sequentially; the summary prints `[ok]`/`[fail]` per job and `Batch finished: N ok, M failed, T total.`
 
@@ -899,6 +899,28 @@ is not supported.
   lists these flags.
 - `glaze mcp-docs` emits 83 tools (new `glaze_cache` with `action=info|clear`);
   `glaze nodes --markdown` still emits 122 nodes.
+
+## v3.0.0 CLI notes
+
+- Global flag `--threads N` (1..=256) sets the CPU thread pool for parallel graph evaluation inside one job.
+  Precedence: explicit `--threads` (or MCP argument), then `GLAZE_THREADS`, then legacy `GLAZE_EVAL_THREADS`,
+  then available CPU parallelism. `glaze batch run` also accepts `--threads N` after the subcommand.
+- Every evaluation reports the effective `threads_used` value. `MemoryReport` adds `threads_used`, `cache_hits`,
+  `cache_misses`, `cache_hit_ms` and `cache_store_ms`; `glaze eval --json` puts them in `memory` and in every
+  `passes[]` row. `glaze eval --json` on the normal paths also reports disk cache hit/miss counts and timings.
+- The on-disk incremental node cache stores evaluated node output sets keyed by node graph hash, node parameters,
+  resolution, project seed and evaluation mode (standard or streamed). A re-render after a small edit reuses
+  unchanged branches; loaded pixels are the raw `f32` samples so output stays byte-identical to a fresh render.
+  Default cap 1024 MiB; `GLAZE_INCREMENTAL_CACHE_DIR` sets the folder, `GLAZE_INCREMENTAL_CACHE_MAX_MB` the cap
+  and `GLAZE_INCREMENTAL_CACHE=0` disables it. Oldest entries are pruned first; corrupt entries are removed.
+- `glaze cache info [--json]` reports both caches (`image_decode` and `incremental`: folder, entries, bytes, cap);
+  `glaze cache clear [--json]` clears both and reports files/bytes removed for each.
+- `glaze batch run`, `glaze queue run|drain`, `glaze worker` and `glaze export` accept the global `--threads N`.
+  Batch and queue reports carry per-job `memory.threads_used`, `cache_hits`, `cache_misses`, `cache_hit_ms` and
+  `cache_store_ms`; batch jobs with more than one worker keep one evaluation thread per job.
+- `glaze-app` gains `--threads N` and `--settings-threads` (scroll Settings to the threads and incremental cache
+  section), plus the Settings thread picker with **Default**, incremental cache size, **Clear cache** and last
+  hit/miss readout. Batch and Queue panels show threads used and cache reuse per job.
 
 ## v2.9.0 CLI notes
 

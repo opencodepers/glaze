@@ -307,3 +307,15 @@ A wgpu adapter (Vulkan, Metal or DX12) is needed for `preview3d` and `preview --
 | Spill folder control (`--spill-dir`, `GLAZE_SPILL_DIR`, Settings Browse/Default), file refusal, guaranteed cleanup, spill byte/peak reporting | Shipped in v2.9.0 | `crates/glaze-core/src/{stream_maps,eval}.rs`, `crates/glaze-cli/src/main.rs`, `crates/glaze-app/src/{primer,app,main}.rs` |
 | Six new Primer 1440x900 screenshots both themes (`settings-spill`, `queue-logs`, `queue-logs-default`) | Shipped in v2.9.0 | `assets/screenshots/`, `scripts/showcase-capture.sh`, `scripts/showcase-inventory.sh` |
 | Benchmark, docs, annotated tag `v2.9.0`, GitHub Release with Windows/macOS/Linux/source and checksums | Shipped in v2.9.0 | this repo; see [releases/v2.9.0.md](releases/v2.9.0.md) |
+
+## Shipped in v3.0.0
+
+| Item | Status | Where |
+| --- | --- | --- |
+| Deterministic parallel CPU evaluation inside one job with spill session cleanup | Shipped in v3.0.0 | `crates/glaze-core/src/eval.rs`, `crates/glaze-core/tests/v300_features.rs` |
+| On-disk content-hash incremental node cache, size cap, clear, hit/miss/timing reports | Shipped in v3.0.0 | `crates/glaze-core/src/eval_cache.rs`, `crates/glaze-core/src/eval.rs`, `crates/glaze-cli/src/main.rs` |
+| Thread control: `--threads N`, `GLAZE_THREADS`, MCP `threads`, editor picker with Default, real `threads_used` | Shipped in v3.0.0 | `crates/glaze-core/src/eval.rs`, `crates/glaze-cli/src/main.rs`, `crates/glaze-mcp/src/lib.rs`, `crates/glaze-app/src/{primer,app,main}.rs` |
+| Full-quality Settings, Batch and Queue UI with threads, cache size, Clear cache and hit/miss readout | Shipped in v3.0.0 | `crates/glaze-app/src/{app,primer}.rs`, `crates/glaze-app/tests/ui_smoke.rs` |
+| Six new Primer 1440x900 screenshots both themes (`settings-threads`, `batch-threads`, `queue-threads`) | Shipped in v3.0.0 | `assets/screenshots/`, `scripts/showcase-capture.sh`, `scripts/showcase-inventory.sh` |
+| `benchmarks/v300.json`: serial vs parallel at 2048/4096, incremental rerun after edit, peak RSS, SHA-256 equality | Shipped in v3.0.0 | `scripts/bench_v300.py`, `benchmarks/v300.json`, `docs/BENCHMARKS.md` |
+| Docs, regenerated NODES/MCP, release notes, annotated tag `v3.0.0`, GitHub Release with nine assets | Shipped in v3.0.0 | this repo; see [releases/v3.0.0.md](releases/v3.0.0.md) |

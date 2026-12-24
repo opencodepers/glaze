@@ -540,3 +540,22 @@ Mona Sans bundle and curve/path gaps stay open and are listed in ROADMAP.
   resolved folder; custom folder wins over `GLAZE_QUEUE_LOG_DIR`, which wins over `batch-logs/` next to the queue
   file. They share `batch::write_job_log` and the batch log text format, with both `document` and `project`
   lines plus memory/spill values; resume rewrites logs into the current folder and names the path in every record.
+
+## v3.0.0 decisions
+
+- **Incremental cache is on by default and stores node output sets per node key.** A key covers node id, type,
+  compiled parameter fingerprint, connected input keys, resolution, project seed and evaluation mode. Storing
+  each node's output set (not just final maps) is what lets an edit reuse unchanged branches; raw `f32` samples
+  keep cached output byte-identical to a fresh render. The default cap is 1024 MiB with oldest-first pruning;
+  `GLAZE_INCREMENTAL_CACHE=0` disables it for fresh benchmark timings. `glaze cache info|clear` manage both the
+  image decode cache and the incremental node cache.
+- **`threads_used` is the resolved effective thread count for the job, not the peak number of workers spawned.**
+  Reports always carry at least 1 and reflect the explicit flag/argument, `GLAZE_THREADS`, legacy
+  `GLAZE_EVAL_THREADS` or available CPU parallelism. Batch jobs with multiple workers keep `threads_used = 1`;
+  queue jobs run sequentially and use the configured pool.
+- **MCP thread override is per call.** The wrapper applies the optional `threads` argument before dispatching
+  and restores the previous override afterwards, so one client request cannot change later requests. Every tool
+  schema advertises the argument.
+- **No hardware GPU claim in v3.0.0 benchmarks.** All `benchmarks/v300.json` timings are CPU wall times on VM
+  `nei3k2ikg0`, with peak RSS from `MemoryReport.peak_rss_kb` and SHA-256 equality checked for all seven maps and
+  `packed.png`. Optional GPU compute stays out and open.

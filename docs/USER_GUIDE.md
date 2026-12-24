@@ -594,3 +594,16 @@ See [EXPORT.md](EXPORT.md), [BATCH.md](BATCH.md), [CLI.md](CLI.md), [API.md](API
   `glaze eval --json` and batch/queue reports include `spill_bytes_written` and `peak_spill_bytes`.
 - `glaze-app --spill-dir DIR` and `--settings-spill` set the spill folder and scroll Settings for screenshots;
   `--queue-log-dir DIR` sets the Queue panel log folder.
+
+## v3.0.0 threads and incremental re-render
+
+- Independent material branches run on a CPU thread pool inside one job and merge in deterministic order; every
+  map and the packed map stay byte-identical to a serial run. `--threads N` (CLI or `glaze-app`), `GLAZE_THREADS`,
+  the MCP `threads` argument and Settings **CPU threads** (with **Default**) choose the pool. Reports carry the
+  real `threads_used`.
+- The incremental node cache on disk (default cap 1024 MiB; `GLAZE_INCREMENTAL_CACHE_DIR`,
+  `GLAZE_INCREMENTAL_CACHE_MAX_MB`, `GLAZE_INCREMENTAL_CACHE=0` disables) reuses unchanged branches after a small
+  edit and keeps output byte-identical to a fresh render. `glaze cache info` shows both caches, `glaze cache
+  clear` clears them, and Settings shows cache size, **Clear cache** and the last hit/miss/timing readout.
+- Batch and Queue panels show threads used and cache reuse per job. `glaze-app --threads N`,
+  `--settings-threads` scroll Settings to the new section; six 1440x900 screenshots show the controls in both themes.

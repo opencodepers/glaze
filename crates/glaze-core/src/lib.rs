@@ -40,6 +40,7 @@ pub mod channel_pack;
 pub mod color;
 pub mod error;
 pub mod eval;
+pub mod eval_cache;
 pub mod export;
 pub mod graph;
 pub mod graphviz;

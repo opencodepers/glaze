@@ -708,6 +708,10 @@ pub struct UiSettings {
     /// system temp folder (v2.9.0).
     #[serde(default)]
     pub spill_dir: String,
+    /// CPU threads for parallel graph evaluation. 0 means Default (GLAZE_THREADS,
+    /// then all available CPU threads). Added in v3.0.0.
+    #[serde(default)]
+    pub threads: usize,
 }
 
 impl Default for UiSettings {
@@ -716,12 +720,13 @@ impl Default for UiSettings {
             theme: ThemeMode::System,
             eval_device: glaze_core::eval::EvalDevice::Auto,
             spill_dir: String::new(),
+            threads: 0,
         }
     }
 }
 
 fn theme_serde() -> serde_json::Value {
-    serde_json::json!({ "theme": "system", "eval_device": "auto", "spill_dir": "" })
+    serde_json::json!({ "theme": "system", "eval_device": "auto", "spill_dir": "", "threads": 0 })
 }
 
 pub fn settings_path() -> PathBuf {
@@ -776,10 +781,16 @@ pub(crate) fn parse_settings(value: &serde_json::Value) -> UiSettings {
         .unwrap_or("")
         .trim()
         .to_string();
+    let threads = value
+        .get("threads")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0)
+        .clamp(0, 256) as usize;
     UiSettings {
         theme,
         eval_device,
         spill_dir,
+        threads,
     }
 }
 
@@ -805,6 +816,10 @@ pub fn save_settings(settings: &UiSettings) -> Result<(), String> {
             m.insert(
                 "spill_dir".to_string(),
                 serde_json::Value::String(settings.spill_dir.clone()),
+            );
+            m.insert(
+                "threads".to_string(),
+                serde_json::Value::Number(serde_json::Number::from(settings.threads)),
             );
             serde_json::Value::Object(m)
         })
@@ -1897,6 +1912,7 @@ mod tests {
             theme: ThemeMode::Light,
             eval_device: EvalDevice::Gpu,
             spill_dir: String::new(),
+            threads: 0,
         });
         assert_eq!(saved["eval_device"], "gpu");
     }

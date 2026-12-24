@@ -24,3 +24,6 @@ set -euo pipefail
   for name in settings-cache-dark settings-cache-light queue-resume-dark queue-resume-light queue-resume-default-dark queue-resume-default-light settings-spill-dark settings-spill-light queue-logs-dark queue-logs-light queue-logs-default-dark queue-logs-default-light; do
     test -s "assets/screenshots/${name}.png"
   done
+  for name in settings-threads-dark settings-threads-light batch-threads-dark batch-threads-light queue-threads-dark queue-threads-light; do
+    test -s "assets/screenshots/${name}.png"
+  done

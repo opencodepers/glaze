@@ -1678,6 +1678,143 @@ fn window_shows_v290_spill_settings_and_queue_logs() {
     let _ = std::fs::remove_dir_all(&work);
 }
 
+#[test]
+fn window_shows_v300_threads_and_incremental_cache() {
+    if !have_display() {
+        return;
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let work = std::env::temp_dir().join(format!("glaze-app-v300-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&work);
+    std::fs::create_dir_all(&work).unwrap();
+    let cache_dir = work.join("inc-cache");
+    let spill_dir = work.join("spill");
+    let settings = work.join("settings.json");
+    let batch_logs = work.join("batch-logs");
+    let queue_logs = work.join("queue-logs");
+    let cache_s = cache_dir.to_string_lossy().to_string();
+    let spill_s = spill_dir.to_string_lossy().to_string();
+    let settings_s = settings.to_string_lossy().to_string();
+    let logs_s = batch_logs.to_string_lossy().to_string();
+    let qlogs_s = queue_logs.to_string_lossy().to_string();
+    let envs = [
+        ("GLAZE_INCREMENTAL_CACHE_DIR", cache_s.as_str()),
+        ("GLAZE_INCREMENTAL_CACHE_MAX_MB", "64"),
+        ("GLAZE_SPILL_DIR", spill_s.as_str()),
+        ("GLAZE_SETTINGS_PATH", settings_s.as_str()),
+    ];
+    for (k, v) in envs {
+        std::env::set_var(k, v);
+    }
+
+    // Real data: run a real batch and a real queue into the cache first.
+    let project = root.join("examples/materials/painted_metal.glaze");
+    let manifest = work.join("jobs.json");
+    std::fs::write(
+        &manifest,
+        serde_json::to_string_pretty(&serde_json::json!({
+            "jobs": [
+                {"id": "v300_batch_a", "project": project.display().to_string(), "out": work.join("batch-out/a").display().to_string(), "target": "generic", "format": "png8", "size": 64, "maps": ["basecolor", "normal"]},
+                {"id": "v300_batch_b", "project": project.display().to_string(), "out": work.join("batch-out/b").display().to_string(), "target": "unity", "format": "png8", "size": 64, "maps": ["basecolor", "orm"]}
+            ]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    glaze_core::eval::set_threads_override(Some(2));
+    let batch_opts = glaze_core::batch::BatchRunOptions {
+        resume: false,
+        log_dir: Some(batch_logs.clone()),
+        progress: None,
+        report_path: None,
+    };
+    let _ = glaze_core::batch::run_batch_file_with_options(&manifest, 1, None, &batch_opts).unwrap();
+    let _ = glaze_core::batch::run_batch_file_with_options(&manifest, 1, None, &batch_opts).unwrap();
+
+    let queue = work.join("queue.json");
+    std::fs::write(
+        &queue,
+        serde_json::to_string_pretty(&serde_json::json!({
+            "format": "glaze-queue",
+            "version": 1,
+            "jobs": [{"id": "v300_queue", "document": project.display().to_string(), "out": work.join("queue-out").display().to_string(), "target": "generic", "format": "png8", "size": 80, "maps": ["basecolor"]}]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let queue_opts = glaze_core::queue::QueueRunOptions {
+        log_dir: Some(queue_logs.clone()),
+    };
+    let _ = glaze_core::queue::run_queue_file_with_options(&queue, None, false, None, None, &queue_opts).unwrap();
+    let _ = glaze_core::queue::run_queue_file_with_options(&queue, None, false, None, None, &queue_opts).unwrap();
+
+    for theme in ["dark", "light"] {
+        // v3.0.0 Settings: thread picker with Default, incremental cache size, Clear cache and hit/miss readout.
+        let (shot, keep) = showcase_or_temp(&format!("settings-threads-{theme}"));
+        let stdout = run_automated_env(
+            &[
+                "--preset", "painted_metal", "--view", "settings", "--settings-threads",
+                "--threads", "2", "--spill-dir", &spill_s, "--theme", theme,
+                "--size", "1440x900", "--frames", "30", "--screenshot", shot.to_str().unwrap(),
+            ],
+            &[],
+        );
+        let fields = smoke_line(&stdout);
+        assert_eq!(fields.get("view").map(String::as_str), Some("settings"));
+        assert_eq!(fields.get("threads_used").map(String::as_str), Some("2"));
+        assert_eq!(fields.get("settings_threads").map(String::as_str), Some("2"));
+        assert_eq!(fields.get("inc_cache_dir").map(String::as_str), Some(cache_s.as_str()));
+        assert!(fields["inc_cache_files"].parse::<u64>().unwrap() > 0, "settings must show real cache files");
+        assert_real_ui_screenshot(&shot, 1440, 900);
+        if !keep {
+            let _ = std::fs::remove_file(&shot);
+        }
+
+        // v3.0.0 Batch panel: per-job threads used and cache reuse from the real report.
+        let (shot, keep) = showcase_or_temp(&format!("batch-threads-{theme}"));
+        let stdout = run_automated_env(
+            &[
+                "--preset", "brick_wall", "--view", "batch", "--jobs-file", manifest.to_str().unwrap(),
+                "--batch-log-dir", &logs_s, "--threads", "2", "--theme", theme,
+                "--size", "1440x900", "--frames", "20", "--screenshot", shot.to_str().unwrap(),
+            ],
+            &[],
+        );
+        let fields = smoke_line(&stdout);
+        assert_eq!(fields.get("view").map(String::as_str), Some("batch"));
+        assert_eq!(fields.get("batch_jobs").map(String::as_str), Some("2"));
+        assert_eq!(fields.get("batch_report_jobs").map(String::as_str), Some("2"));
+        assert_real_ui_screenshot(&shot, 1440, 900);
+        if !keep {
+            let _ = std::fs::remove_file(&shot);
+        }
+
+        // v3.0.0 Queue panel summary: per-job threads used and cache reuse.
+        let (shot, keep) = showcase_or_temp(&format!("queue-threads-{theme}"));
+        let stdout = run_automated_env(
+            &[
+                "--preset", "brick_wall", "--view", "queue", "--queue-file", queue.to_str().unwrap(),
+                "--queue-resume", "--queue-summary", "--queue-log-dir", &qlogs_s, "--threads", "2",
+                "--theme", theme, "--size", "1440x900", "--frames", "20", "--screenshot", shot.to_str().unwrap(),
+            ],
+            &[],
+        );
+        let fields = smoke_line(&stdout);
+        assert_eq!(fields.get("view").map(String::as_str), Some("queue"));
+        assert_eq!(fields.get("queue_summary_jobs").map(String::as_str), Some("1"));
+        assert_eq!(fields.get("queue_logs_written").map(String::as_str), Some("1"));
+        assert_real_ui_screenshot(&shot, 1440, 900);
+        if !keep {
+            let _ = std::fs::remove_file(&shot);
+        }
+    }
+    glaze_core::eval::set_threads_override(None);
+    for (k, _) in envs {
+        std::env::remove_var(k);
+    }
+    let _ = std::fs::remove_dir_all(&work);
+}
+
 fn batch_default_log_dir(job_file: &Path) -> PathBuf {
     match job_file.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent.join("batch-logs"),

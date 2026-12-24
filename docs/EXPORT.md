@@ -442,3 +442,14 @@ per-channel overrides.
   `manifest.json` as `export_target`; Unity, Unreal and glTF presets use `export_preset_streamed`.
 - `--spill-dir DIR` (or `GLAZE_SPILL_DIR`) selects the spill folder. `--json` memory reports include
   `spill_bytes_written` and `peak_spill_bytes`; the per-run spill subfolder is removed after export.
+
+## v3.0.0: threads and incremental export
+
+- `glaze export --threads N` (or global `--threads`, `GLAZE_THREADS`) sets the CPU pool for parallel graph
+  branches inside one export job; independent branches merge deterministically and every PNG map equals the
+  serial render.
+- The disk incremental node cache reuses unchanged branches on a re-export after a parameter edit; loaded node
+  outputs are raw `f32` samples, so maps stay byte-identical to a fresh render. `export --json` reports
+  `memory.threads_used`, `cache_hits`, `cache_misses`, `cache_hit_ms` and `cache_store_ms`.
+- `glaze cache info` shows the incremental cache beside the image cache, `glaze cache clear` clears both, and
+  `GLAZE_INCREMENTAL_CACHE=0` disables the node cache for fresh timings.

@@ -1011,6 +1011,25 @@ pub fn tool_definitions() -> Vec<Json> {
             "normal_convention": {"type": "string", "enum": ["opengl", "directx"], "default": "opengl"}
         }), &["path", "mesh", "out_dir"]),
     );
+    // v3.0.0: every tool accepts an optional CPU thread count for parallel
+    // evaluation inside one job. The call wrapper applies it for the call only.
+    for tool in &mut out {
+        if let Some(props) = tool
+            .get_mut("inputSchema")
+            .and_then(|s| s.get_mut("properties"))
+            .and_then(|p| p.as_object_mut())
+        {
+            props.insert(
+                "threads".to_string(),
+                json!({
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 256,
+                    "description": "Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count)."
+                }),
+            );
+        }
+    }
     out
 }
 
@@ -1332,8 +1351,29 @@ fn filter_preview(args: &Json, node_type: &str) -> Result<Json> {
     }))
 }
 /// Execute one tool by name with JSON arguments. Errors become `isError: true` results
-/// in the JSON-RPC layer.
+/// in the JSON-RPC layer. An optional `threads` argument overrides the CPU thread
+/// count for this call only.
 pub fn call_tool(name: &str, args: &Json) -> Result<Json> {
+    let prev = glaze_core::eval::threads_override();
+    let mut changed = false;
+    if let Some(v) = args.get("threads") {
+        let n = v
+            .as_u64()
+            .ok_or_else(|| GlazeError::usage("threads must be an integer between 1 and 256"))?;
+        if n == 0 || n > 256 {
+            return Err(GlazeError::usage("threads must be an integer between 1 and 256"));
+        }
+        glaze_core::eval::set_threads_override(Some(n as usize));
+        changed = true;
+    }
+    let result = call_tool_inner(name, args);
+    if changed {
+        glaze_core::eval::set_threads_override(prev);
+    }
+    result
+}
+
+fn call_tool_inner(name: &str, args: &Json) -> Result<Json> {
     match name {
         "glaze_list_nodes" => {
             let cat = opt_str(args, "category");
@@ -1672,15 +1712,22 @@ pub fn call_tool(name: &str, args: &Json) -> Result<Json> {
             let passes = opt_u64(args, "passes")?.unwrap_or(2).clamp(1, 20);
             let mut inc = glaze_core::eval::IncrementalEvaluator::new();
             let mut rows = Vec::new();
+            let mut last_memory = None;
             for pass in 0..passes {
                 let started = std::time::Instant::now();
                 let ev = inc.evaluate(&project, size)?;
                 let stats = inc.stats();
+                last_memory = Some(ev.memory.clone());
                 rows.push(json!({
                     "pass": pass,
                     "evaluated_nodes": stats.evaluated,
                     "cached_nodes": stats.cached,
                     "total_nodes": stats.total,
+                    "threads_used": ev.memory.threads_used,
+                    "cache_hits": stats.cache_hits,
+                    "cache_misses": stats.cache_misses,
+                    "cache_hit_ms": stats.cache_hit_ms,
+                    "cache_store_ms": stats.cache_store_ms,
                     "ms": (started.elapsed().as_secs_f64() * 1000.0 * 1000.0).round() / 1000.0,
                     "resolution": ev.resolution
                 }));
@@ -1688,7 +1735,9 @@ pub fn call_tool(name: &str, args: &Json) -> Result<Json> {
             Ok(json!({
                 "path": path.display().to_string(),
                 "project": project.name,
+                "threads_used": glaze_core::eval::default_eval_threads(),
                 "passes": rows,
+                "memory": last_memory,
                 "cache_entries": inc.cached_entries()
             }))
         }

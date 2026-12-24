@@ -482,3 +482,14 @@ Tests: `crates/glaze-cli/tests/v240_bake.rs`.
   queue report/state names each path in `jobs[].log`.
 - `--spill-dir` / `GLAZE_SPILL_DIR` select the streamed spill folder; a file path is refused and the per-run
   `glaze-stream-*` subfolder is always removed after the job.
+
+## v3.0.0: threads and incremental cache in batch and queue reports
+
+- Each batch job and queue job carries the real `threads_used` plus `cache_hits`, `cache_misses`, `cache_hit_ms`
+  and `cache_store_ms` in its `memory` block (`batch-report.json`, queue state and JSON summary).
+- `--threads N` (global CLI flag or after `glaze batch run`) and `GLAZE_THREADS` set the per-job CPU pool when one
+  worker runs; with more than one worker each job stays on one thread. The queue runs jobs sequentially, so each
+  job uses the configured thread pool.
+- The on-disk incremental node cache is shared across batch and queue runs by default. A rerun after no edit or
+  one small parameter edit reports cache hits and load/store timings; `GLAZE_INCREMENTAL_CACHE=0` disables it for
+  fresh timings and `glaze cache clear` clears it.

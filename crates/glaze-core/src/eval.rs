@@ -105,7 +105,7 @@ impl MaterialMaps {
 /// `getrusage(RUSAGE_SELF).ru_maxrss` on macOS (bytes converted to KiB), and
 /// `PeakWorkingSetSize` from `GetProcessMemoryInfo` on Windows (bytes converted
 /// to KiB). It is a process-wide high-water mark, not per-evaluation counter.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct MemoryReport {
     /// Evaluation memory mode: `streaming+tiled`, `standard` or `gpu-compute`.
     pub mode: String,
@@ -133,6 +133,21 @@ pub struct MemoryReport {
     /// Peak live spill file size in bytes during this evaluation (v2.9.0).
     #[serde(default)]
     pub peak_spill_bytes: u64,
+    /// Effective CPU threads used for graph evaluation in this job (v3.0.0).
+    #[serde(default)]
+    pub threads_used: usize,
+    /// Node output sets reused from the in-memory or on-disk incremental cache (v3.0.0).
+    #[serde(default)]
+    pub cache_hits: usize,
+    /// Node output sets evaluated because no cached entry existed (v3.0.0).
+    #[serde(default)]
+    pub cache_misses: usize,
+    /// Total time spent loading cache hits in milliseconds (v3.0.0).
+    #[serde(default)]
+    pub cache_hit_ms: f64,
+    /// Total time spent storing evaluated node outputs in milliseconds (v3.0.0).
+    #[serde(default)]
+    pub cache_store_ms: f64,
 }
 
 impl MemoryReport {
@@ -150,8 +165,30 @@ impl MemoryReport {
             peak_rss_kb: process_peak_rss_kb(),
             spill_bytes_written: 0,
             peak_spill_bytes: 0,
+            threads_used: 1,
+            cache_hits: 0,
+            cache_misses: 0,
+            cache_hit_ms: 0.0,
+            cache_store_ms: 0.0,
         }
     }
+}
+
+/// Totals for one incremental node cache run (v3.0.0).
+#[derive(Debug, Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct CacheRunStats {
+    pub hits: usize,
+    pub misses: usize,
+    pub hit_ms: f64,
+    pub store_ms: f64,
+    pub bytes_written: u64,
+}
+
+fn apply_cache_stats(memory: &mut MemoryReport, cache: CacheRunStats) {
+    memory.cache_hits = cache.hits;
+    memory.cache_misses = cache.misses;
+    memory.cache_hit_ms = (cache.hit_ms * 1000.0).round() / 1000.0;
+    memory.cache_store_ms = (cache.store_ms * 1000.0).round() / 1000.0;
 }
 
 /// Process high-water RSS in KiB.
@@ -328,7 +365,7 @@ impl EvalDevice {
 
 /// Counts for one evaluation pass. Cached nodes reuse stored outputs from an
 /// earlier pass; evaluated nodes ran their node code.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct EvalStats {
     /// Nodes whose outputs were computed in this pass.
     pub evaluated: usize,
@@ -336,6 +373,14 @@ pub struct EvalStats {
     pub cached: usize,
     /// Total nodes in the expanded graph.
     pub total: usize,
+    /// Incremental cache hits (in-memory or on-disk) in this pass (v3.0.0).
+    pub cache_hits: usize,
+    /// Incremental cache misses in this pass (v3.0.0).
+    pub cache_misses: usize,
+    /// Time loading cache hits in milliseconds (v3.0.0).
+    pub cache_hit_ms: f64,
+    /// Time storing evaluated outputs in milliseconds (v3.0.0).
+    pub cache_store_ms: f64,
 }
 
 /// Incremental evaluator that caches node outputs across edits.
@@ -387,7 +432,8 @@ impl IncrementalEvaluator {
         let flat = crate::plugins::expand_plugins(&grouped, &reg)?;
         flat.validate_strict_with_registry(&reg)?;
         let mut stats = EvalStats::default();
-        let ev = evaluate_flat(
+        crate::eval_cache::begin_run("standard");
+        let result = evaluate_flat(
             &flat,
             resolution,
             default_eval_threads(),
@@ -396,7 +442,16 @@ impl IncrementalEvaluator {
             Some(&mut self.order),
             &mut stats,
             None,
-        )?;
+        );
+        let cache = crate::eval_cache::end_run();
+        let mut ev = result?;
+        stats.cache_hits = stats.cached.max(cache.hits);
+        stats.cache_misses = cache.misses;
+        stats.cache_hit_ms = (cache.hit_ms * 1000.0).round() / 1000.0;
+        stats.cache_store_ms = (cache.store_ms * 1000.0).round() / 1000.0;
+        apply_cache_stats(&mut ev.memory, cache);
+        ev.memory.cache_hits = stats.cache_hits;
+        ev.memory.threads_used = default_eval_threads().max(1);
         self.stats = stats;
         self.prune();
         Ok(ev)
@@ -437,9 +492,35 @@ impl IncrementalEvaluator {
     }
 }
 
+static THREADS_OVERRIDE: std::sync::Mutex<Option<usize>> = std::sync::Mutex::new(None);
+
+/// Set or clear the process-wide CPU thread override used by every evaluation.
+pub fn set_threads_override(threads: Option<usize>) {
+    if let Ok(mut guard) = THREADS_OVERRIDE.lock() {
+        *guard = threads.map(|n| n.max(1));
+    }
+}
+
+/// Current CPU thread override, if set.
+pub fn threads_override() -> Option<usize> {
+    THREADS_OVERRIDE.lock().ok().and_then(|g| *g)
+}
+
 /// Default number of CPU threads for evaluating independent graph nodes in one job.
-/// `GLAZE_EVAL_THREADS=1` disables parallel evaluation; `0` or an invalid value is ignored.
+/// Precedence: explicit `--threads`/MCP override, `GLAZE_THREADS`, legacy
+/// `GLAZE_EVAL_THREADS`, then available CPU parallelism. `1` disables parallel
+/// evaluation; `0` or an invalid value is ignored.
 pub fn default_eval_threads() -> usize {
+    if let Some(n) = threads_override() {
+        return n.max(1);
+    }
+    if let Ok(value) = std::env::var("GLAZE_THREADS") {
+        if let Ok(n) = value.trim().parse::<usize>() {
+            if n > 0 {
+                return n;
+            }
+        }
+    }
     if let Ok(value) = std::env::var("GLAZE_EVAL_THREADS") {
         if let Ok(n) = value.trim().parse::<usize>() {
             if n > 0 {
@@ -561,7 +642,8 @@ fn evaluate_with_threads_mode(
     let flat = crate::plugins::expand_plugins(&grouped, &reg)?;
     flat.validate_strict_with_registry(&reg)?;
     let mut stats = EvalStats::default();
-    evaluate_flat(
+    crate::eval_cache::begin_run("standard");
+    let result = evaluate_flat(
         &flat,
         resolution,
         threads.max(1),
@@ -570,7 +652,12 @@ fn evaluate_with_threads_mode(
         None,
         &mut stats,
         None,
-    )
+    );
+    let cache = crate::eval_cache::end_run();
+    let mut ev = result?;
+    ev.memory.threads_used = threads.max(1);
+    apply_cache_stats(&mut ev.memory, cache);
+    Ok(ev)
 }
 
 /// Evaluate a validated project and return a row-streamed map plan. Pinned
@@ -587,6 +674,20 @@ pub fn evaluate_streamed_maps(
 
 /// Row-streamed map evaluation with an explicit CPU thread count.
 pub fn evaluate_streamed_maps_with_threads(
+    project: &Project,
+    resolution: Option<usize>,
+    threads: usize,
+) -> Result<StreamedEvaluation> {
+    crate::eval_cache::begin_run("stream");
+    let result = evaluate_streamed_maps_inner(project, resolution, threads);
+    let cache = crate::eval_cache::end_run();
+    let mut ev = result?;
+    ev.memory.threads_used = threads.max(1);
+    apply_cache_stats(&mut ev.memory, cache);
+    Ok(ev)
+}
+
+fn evaluate_streamed_maps_inner(
     project: &Project,
     resolution: Option<usize>,
     threads: usize,
@@ -742,6 +843,11 @@ pub fn evaluate_streamed_maps_with_threads(
             peak_rss_kb: process_peak_rss_kb(),
             spill_bytes_written,
             peak_spill_bytes,
+            threads_used: threads.max(1),
+            cache_hits: 0,
+            cache_misses: 0,
+            cache_hit_ms: 0.0,
+            cache_store_ms: 0.0,
         };
         let maps = crate::stream_maps::StreamedMaps {
             width: size,
@@ -877,6 +983,11 @@ pub fn evaluate_streamed_maps_with_threads(
         peak_rss_kb: process_peak_rss_kb(),
         spill_bytes_written,
         peak_spill_bytes,
+        threads_used: threads.max(1),
+        cache_hits: 0,
+        cache_misses: 0,
+        cache_hit_ms: 0.0,
+        cache_store_ms: 0.0,
     };
     let width = size;
     let maps = crate::stream_maps::StreamedMaps {
@@ -1061,7 +1172,7 @@ fn evaluate_graph_outputs(
     // connected input. A changed node changes its own key and the keys of all nodes
     // downstream of it; unrelated branches keep their old keys.
     let mut node_keys: BTreeMap<String, u64> = BTreeMap::new();
-    if cache.is_some() {
+    if cache.is_some() || crate::eval_cache::disk_cache_allowed() {
         for node_id in &order {
             let (spec, params) = compiled.get(node_id).ok_or_else(|| {
                 GlazeError::evaluation(format!("no compiled params for '{node_id}'"))
@@ -1069,9 +1180,33 @@ fn evaluate_graph_outputs(
             let mut key = FNV_OFFSET;
             hash_bytes(&mut key, &(size as u64).to_le_bytes());
             hash_bytes(&mut key, &(project_seed as u64).to_le_bytes());
+            hash_bytes(&mut key, crate::eval_cache::mode_tag().as_bytes());
+            // Salt with the engine version and key scheme so cached entries from
+            // another evaluator version can never be served for this build.
+            hash_bytes(
+                &mut key,
+                concat!("glaze-node-key/", env!("CARGO_PKG_VERSION"), "/2").as_bytes(),
+            );
             hash_bytes(&mut key, node_id.as_bytes());
             hash_bytes(&mut key, spec.id.as_bytes());
             hash_bytes(&mut key, params.fingerprint(spec).as_bytes());
+            if spec.id == "image" {
+                // Image node output depends on the resolved file identity, not only
+                // the raw path parameter. Hash the canonical path and file content so
+                // a moved project or an edited texture never reuses stale samples.
+                let raw = params.text("path").trim();
+                if !raw.is_empty() {
+                    let resolved = crate::image_input::resolve_image_path(image_base, raw);
+                    let canonical = std::fs::canonicalize(&resolved).unwrap_or(resolved);
+                    hash_bytes(&mut key, canonical.to_string_lossy().as_bytes());
+                    match crate::image_cache::sha256_file_hex(&canonical) {
+                        Ok(hash) => hash_bytes(&mut key, hash.as_bytes()),
+                        Err(_) => hash_bytes(&mut key, b"<unreadable>"),
+                    }
+                } else {
+                    hash_bytes(&mut key, b"<empty-image-path>");
+                }
+            }
             for port in spec.inputs {
                 hash_bytes(&mut key, port.name.as_bytes());
                 if let Some(conn) = project.input_connection(node_id, port.name) {
@@ -1172,6 +1307,17 @@ fn evaluate_graph_outputs(
                     if cached.len() == spec.outputs.len() {
                         produced_slots[wave_index] = Some(Ok(cached.clone()));
                         stats.cached += 1;
+                        stats.cache_hits += 1;
+                        continue;
+                    }
+                }
+            }
+            if crate::eval_cache::disk_cache_allowed() {
+                if let Some(key) = node_keys.get(node_id) {
+                    if let Some(cached) = crate::eval_cache::lookup(*key, spec.outputs.len(), size) {
+                        produced_slots[wave_index] = Some(Ok(cached));
+                        stats.cached += 1;
+                        stats.cache_hits += 1;
                         continue;
                     }
                 }
@@ -1253,6 +1399,7 @@ fn evaluate_graph_outputs(
         };
         let mut job_iter = job_indices.into_iter().zip(job_results);
         for (wave_index, node_id) in wave.iter().enumerate() {
+            let evaluated_now = produced_slots[wave_index].is_none();
             let (spec, _) = compiled.get(node_id).ok_or_else(|| {
                 GlazeError::evaluation(format!("no compiled params for '{node_id}'"))
             })?;
@@ -1265,6 +1412,11 @@ fn evaluate_graph_outputs(
                 Err(GlazeError::evaluation("evaluation produced no node result"))
             };
             let produced = result?;
+            if evaluated_now && crate::eval_cache::disk_cache_allowed() {
+                if let Some(key) = node_keys.get(node_id) {
+                    crate::eval_cache::store(*key, &produced);
+                }
+            }
             if let (Some(cache_ref), Some(key)) = (cache.as_deref_mut(), node_keys.get(node_id)) {
                 if !cache_ref.contains_key(key) {
                     cache_ref.insert(*key, produced.clone());
@@ -1508,6 +1660,11 @@ fn evaluate_flat(
         peak_rss_kb: process_peak_rss_kb(),
         spill_bytes_written: 0,
         peak_spill_bytes: 0,
+        threads_used: threads.max(1),
+        cache_hits: 0,
+        cache_misses: 0,
+        cache_hit_ms: 0.0,
+        cache_store_ms: 0.0,
     };
     Ok(Evaluation {
         resolution: size,
@@ -4978,6 +5135,7 @@ fn eval_node<'a>(
                     let prev =
                         ITERATE_FEEDBACK.with(|cell| cell.replace(Some((color.clone(), gray))));
                     let mut stats = EvalStats::default();
+                    let guard = crate::eval_cache::suspend();
                     let evaluated = evaluate_flat(
                         &inner,
                         Some(w),
@@ -4988,6 +5146,7 @@ fn eval_node<'a>(
                         &mut stats,
                         Some(image_cache),
                     );
+                    drop(guard);
                     ITERATE_FEEDBACK.with(|cell| {
                         cell.replace(prev);
                     });

@@ -46,6 +46,7 @@ List or search the node library. Returns id, category, doc and parameters for ea
 | `category` | string | no |  Values: generator, mask, filter, adjustment, operation, color, post, pbr. |
 | `full` | boolean | no | Include ports and parameter metadata. Default true. |
 | `search` | string | no | Case-insensitive text matched against id, doc and params. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_get_node`
 
@@ -54,12 +55,15 @@ Get the full documentation, ports and parameters of one node type.
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `id` | string | yes | Node type id, for example 'bricks'. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_list_presets`
 
 List the built-in example materials that ship with Glaze.
 
-Arguments: none.
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_create_project`
 
@@ -73,6 +77,7 @@ Create a new .glaze project. Uses the starter graph or a built-in preset. Fails 
 | `preset` | string | no |  Values: brick_wall, wood_planks, rusted_metal, concrete, fabric_weave, cobblestone, worn_pavement, terrazzo_tiles, deco_starburst, painted_metal, engine_trim, layered_stone_wall, terrain_material, laminated_floor, brushed_steel, cast_iron, copper_patina, sandstone, marble, oak_parquet, burlap, velvet, asphalt, mossy_ground, enamel_paint, comic_ink. |
 | `resolution` | integer | no |  Default: 512. |
 | `seed` | integer | no |  |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_read_project`
 
@@ -81,6 +86,7 @@ Read a .glaze project file. Returns the project JSON plus validation status.
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `path` | string (.glaze) | yes | Path to a .glaze project file. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_project_info`
 
@@ -89,6 +95,7 @@ Summarise a project: metadata, node list, connections, output node and validatio
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `path` | string (.glaze) | yes | Path to a .glaze project file. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_validate_project`
 
@@ -97,6 +104,7 @@ Validate a .glaze project strictly: format, parameters, ports, type compatibilit
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `path` | string (.glaze) | yes | Path to a .glaze project file. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_add_node`
 
@@ -108,6 +116,7 @@ Add a node to a project file. Fails on duplicate id or unknown type. The file is
 | `name` | string | no |  |
 | `params` | object | no |  |
 | `path` | string (.glaze) | yes | Path to a .glaze project file. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 | `type` | string | yes |  |
 
 ### `glaze_remove_node`
@@ -118,6 +127,7 @@ Remove a node and its connections from a project file, then validate.
 |---|---|---|---|
 | `id` | string | yes |  |
 | `path` | string (.glaze) | yes | Path to a .glaze project file. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_set_param`
 
@@ -128,6 +138,7 @@ Set a parameter value on a node in a project file, then validate and save.
 | `node` | string | yes |  |
 | `param` | string | yes |  |
 | `path` | string (.glaze) | yes | Path to a .glaze project file. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 | `value` | object | yes | JSON value: number, bool, enum string, hex colour, or stops/points text. |
 
 ### `glaze_connect`
@@ -139,6 +150,7 @@ Connect an output port to an input port in a project file. An existing connectio
 | `from_node` | string | yes |  |
 | `from_port` | string | yes |  |
 | `path` | string (.glaze) | yes | Path to a .glaze project file. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 | `to_node` | string | yes |  |
 | `to_port` | string | yes |  |
 
@@ -149,6 +161,7 @@ Remove the connection feeding an input port in a project file. Validates and sav
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `path` | string (.glaze) | yes | Path to a .glaze project file. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 | `to_node` | string | yes |  |
 | `to_port` | string | yes |  |
 
@@ -163,6 +176,7 @@ Update project metadata: name, description, resolution or seed. Validates and sa
 | `path` | string (.glaze) | yes | Path to a .glaze project file. |
 | `resolution` | integer | no |  |
 | `seed` | integer | no |  |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_list_layers`
 
@@ -171,6 +185,7 @@ List the material layer stack of a project, including blend mode, opacity, mask,
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `path` | string (.glaze) | yes | Path to a .glaze project file. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_add_layer`
 
@@ -185,6 +200,7 @@ Add a layer to a project. Without material, a starter layer graph is created wit
 | `name` | string | no |  |
 | `opacity` | number | no |  Default: 1. |
 | `path` | string (.glaze) | yes | Path to a .glaze project file. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_remove_layer`
 
@@ -194,6 +210,7 @@ Remove a layer and prune the nodes used only by that layer graph. Validates and 
 |---|---|---|---|
 | `id` | string | yes |  |
 | `path` | string (.glaze) | yes | Path to a .glaze project file. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_reorder_layer`
 
@@ -204,6 +221,7 @@ Move a layer to a new stack index (0 = first layer over the base). Validates and
 | `id` | string | yes |  |
 | `index` | integer | yes |  |
 | `path` | string (.glaze) | yes | Path to a .glaze project file. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_set_layer`
 
@@ -219,6 +237,7 @@ Change layer properties: name, blend mode, opacity, mask (node.port, or 'none' t
 | `opacity` | number | no |  |
 | `path` | string (.glaze) | yes | Path to a .glaze project file. |
 | `solo` | boolean | no |  |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_render`
 
@@ -233,6 +252,7 @@ Evaluate a project and render one map to PNG. Set tiled=true for a 2x2 tiled ima
 | `out` | string | yes | Output PNG path. |
 | `path` | string (.glaze) | yes | Path to a .glaze project file. |
 | `size` | integer | no | Override project resolution. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 | `tiled` | boolean | no |  Default: false. |
 
 ### `glaze_eval_device`
@@ -244,6 +264,7 @@ Evaluate a project with the optional GPU compute path or the CPU path and report
 | `device` | string | no | Evaluation device: auto, cpu or gpu. Values: auto, cpu, gpu. |
 | `path` | string (.glaze) | yes | Path to a .glaze project file. |
 | `size` | integer | no | Override project resolution. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_preview`
 
@@ -256,6 +277,7 @@ Render a lit PBR preview PNG with wgpu using the material maps (2x2 tiles, PBR s
 | `path` | string (.glaze) | yes | Path to a .glaze project file. |
 | `preview_size` | integer | no |  Default: 768. |
 | `size` | integer | no | Map resolution to evaluate at. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_export_channels`
 
@@ -269,6 +291,7 @@ Export the resolved graph channel set (basecolor, roughness, metallic, height, n
 | `packed` | boolean | no | Write one <name>_channels.zip instead of separate files. Default: false. |
 | `path` | string (.glaze) | yes | Path to a .glaze project file. |
 | `size` | integer | no | Override project resolution; 2048 and 4096 use streaming evaluation. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_export_preset`
 
@@ -287,6 +310,7 @@ One-click engine preset export for unity, unreal or gltf. Writes base colour (sR
 | `path` | string (.glaze) | yes | Path to a .glaze project file. |
 | `preset` | string | yes |  Values: unity, unreal, gltf. |
 | `size` | integer | no | Output resolution (default: project resolution). Values: . |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_bake_texture_set`
 
@@ -300,6 +324,7 @@ Bake a PBR texture set from the material graph at 256, 512, 1024 or 2048 px: bas
 | `path` | string (.glaze) | yes | Path to a .glaze project file. |
 | `preset` | string | no | Optional bake preset selecting 256, 512, 1024 or 2048 px. Values: draft, game, hero, film. |
 | `size` | integer | no | Square bake size in pixels (default: preset size or 512). Values: . |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_render_3d`
 
@@ -316,6 +341,7 @@ Render the channel set on a 3D mesh (sphere, plane, cube) with the wgpu PBR shad
 | `path` | string (.glaze) | yes | Path to a .glaze project file. |
 | `preview_size` | integer | no |  Default: 768. |
 | `size` | integer | no | Map resolution to evaluate at. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_export_mesh`
 
@@ -333,6 +359,7 @@ Export a displaced 3D mesh with its PBR material: OBJ + MTL or glTF 2.0 + BIN, p
 | `out_dir` | string | yes | Output folder for mesh, material and texture files. |
 | `path` | string (.glaze) | yes | Path to a .glaze project file. |
 | `size` | integer | no | Map resolution to evaluate at. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_animate`
 
@@ -355,6 +382,7 @@ Render a project's keyframed animation timeline to a PNG sequence and optionally
 | `path` | string (.glaze) | yes | Path to a .glaze project file. |
 | `preview_size` | integer | no |  Default: 512. |
 | `size` | integer | no | Map resolution to evaluate at. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_library`
 
@@ -367,6 +395,7 @@ Browse and export the built-in v1.7.0 material library (26 finished material gra
 | `id` | string | no | Material id to export (default: all matched materials). |
 | `out_dir` | string | no | Folder for exported editable .glaze files (export action). |
 | `query` | string | no | Case-insensitive text over name, description, tags, category and id. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_batch`
 
@@ -379,6 +408,7 @@ Validate or run a Glaze batch manifest (JSON or TOML) that renders .glaze projec
 | `mode` | string | no |  Values: run, validate. |
 | `report_path` | string | no | Optional report path instead of batch-report.json next to the manifest. |
 | `resume` | boolean | no | Skip jobs already finished in the previous report. Default: false. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 | `workers` | integer | no | Parallel jobs (0 uses the manifest workers field). Default: 1. |
 
 ### `glaze_tile_check`
@@ -389,6 +419,7 @@ Check seamless tiling of all PBR maps by comparing wrap-seam jumps with the wors
 |---|---|---|---|
 | `path` | string (.glaze) | yes | Path to a .glaze project file. |
 | `size` | integer | no |  |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_export`
 
@@ -403,12 +434,15 @@ Export the full PBR map set (basecolor, height, normal, roughness, metallic, ao,
 | `preview_size` | integer | no |  Default: 768. |
 | `previews` | boolean | no |  Default: true. |
 | `size` | integer | no |  |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_list_export_targets`
 
 List export targets (generic, unity, unreal, gltf, usd) with their normal convention, naming and channel-packing notes.
 
-Arguments: none.
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_export_interchange`
 
@@ -426,6 +460,7 @@ Export engine-ready PBR maps for a target (generic, unity, unreal, gltf, usd) as
 | `path` | string (.glaze) | yes | Path to a .glaze project file. |
 | `size` | integer | no |  |
 | `target` | string | no |  Values: generic, unity, unreal, gltf, usd. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_read_material`
 
@@ -434,6 +469,7 @@ Read a portable Glaze material description (.gltf JSON or .usda ASCII) and retur
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `path` | string (.glaze) | yes | Path to a Glaze .gltf or .usda material description. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_import_material`
 
@@ -444,6 +480,7 @@ Read a Glaze glTF or USD material description back as a valid starter .glaze pro
 | `name` | string | no | Optional material name override. |
 | `out` | string | yes | Output .glaze project path. |
 | `path` | string (.glaze) | yes |  |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_list_plugins`
 
@@ -452,6 +489,7 @@ List installed declarative plugins from the plugins folder (or an explicit plugi
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `plugins_dir` | string | no | Optional plugins folder; defaults to GLAZE_PLUGINS_DIR or ./plugins. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_plugin_pack_list`
 
@@ -460,6 +498,7 @@ List the installed plugin pack registry: every installed pack with its id, name,
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `library_dir` | string | no | Library folder; defaults to GLAZE_LIBRARY_DIR or .glaze-library. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_plugin_pack_import`
 
@@ -469,6 +508,7 @@ Strictly validate and import a pack folder carrying materials, groups, node pres
 |---|---|---|---|
 | `library_dir` | string | no | Library folder; defaults to GLAZE_LIBRARY_DIR or .glaze-library. |
 | `path` | string (.glaze) | yes | Pack folder containing pack.json. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_plugin_pack_export`
 
@@ -479,6 +519,7 @@ Export an installed pack to a portable folder with deterministic sorted files: e
 | `id` | string | yes | Installed pack id, for example starter. |
 | `library_dir` | string | no | Library folder; defaults to GLAZE_LIBRARY_DIR or .glaze-library. |
 | `out_dir` | string | yes | Empty output folder for the exported pack. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_validate_plugin`
 
@@ -487,6 +528,7 @@ Validate one declarative plugin JSON spec strictly. Returns valid=true with plug
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `path` | string (.glaze) | yes | Path to a plugin JSON spec file. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_create_group`
 
@@ -499,6 +541,7 @@ Create a saved node group from a set of top-level node ids in a .glaze project. 
 | `overwrite` | boolean | no | Allow replacing an existing out_path. Default: false. |
 | `path` | string (.glaze) | yes | Path to a .glaze project file. |
 | `select` | array | yes | Top-level node ids to group. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_expand_group`
 
@@ -510,6 +553,7 @@ Deterministically expand groups into a flat graph. By default expands every grou
 | `out_path` | string | no | Optional output .glaze path for the expanded graph. |
 | `overwrite` | boolean | no | Allow replacing an existing out_path. Default: false. |
 | `path` | string (.glaze) | yes | Path to a .glaze project file. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_flatten_group`
 
@@ -521,6 +565,7 @@ Flatten one group instance (or every group instance when node is omitted) into p
 | `out_path` | string | no | Optional output .glaze path (default: overwrite the input). |
 | `overwrite` | boolean | no | Allow replacing an existing out_path. Default: false. |
 | `path` | string (.glaze) | yes | Path to a .glaze project file. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_list_packs`
 
@@ -529,6 +574,7 @@ List installed packs under <library_dir>/packs with their enabled state, materia
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `library_dir` | string | no | Library folder; defaults to GLAZE_LIBRARY_DIR or .glaze-library. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_install_pack`
 
@@ -538,6 +584,7 @@ Install a pack folder (pack.json plus material projects, group presets, node pre
 |---|---|---|---|
 | `library_dir` | string | no | Library folder; defaults to GLAZE_LIBRARY_DIR or .glaze-library. |
 | `path` | string (.glaze) | no | Pack folder containing pack.json; omit to install the bundled starter pack. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_verify_pack`
 
@@ -546,6 +593,7 @@ Verify a pack folder before install without changing anything on disk. Checks th
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `path` | string (.glaze) | yes | Pack folder containing pack.json. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_export_pack`
 
@@ -559,6 +607,7 @@ Save a .glaze project, or one saved group inside it, as a new pack folder (mater
 | `name` | string | no | Display name; defaults to the project name. |
 | `out_dir` | string | yes | Path to a .glaze project file. |
 | `path` | string (.glaze) | yes | Source .glaze project file. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 | `thumbnail` | string | no | Optional preview image (png, jpg or webp) copied into the pack. |
 
 ### `glaze_insert_group_preset`
@@ -573,6 +622,7 @@ Insert a group preset from an installed pack into a .glaze project as a new grou
 | `pack` | string | yes | Installed pack id. |
 | `path` | string (.glaze) | yes | Target .glaze project file. |
 | `preset` | string | yes | Group preset id inside the pack. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 | `x` | number | no | Optional canvas x position for the new group node. |
 | `y` | number | no | Optional canvas y position for the new group node. |
 
@@ -584,6 +634,7 @@ Remove an installed pack by id from <library_dir>/packs. Returns the removed pac
 |---|---|---|---|
 | `id` | string | yes | Installed pack id, for example starter. |
 | `library_dir` | string | no | Library folder; defaults to GLAZE_LIBRARY_DIR or .glaze-library. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_apply_node_preset`
 
@@ -598,6 +649,7 @@ Apply a node preset from an installed pack to a node in a .glaze project. The no
 | `pack` | string | yes | Installed pack id, for example starter. |
 | `path` | string (.glaze) | yes | Path to a .glaze project file. |
 | `preset` | string | yes | Node preset id inside the pack, for example fine_value_noise. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_pack_material`
 
@@ -610,6 +662,7 @@ Write a material preset from an installed pack as a standalone .glaze project af
 | `overwrite` | boolean | no | Allow replacing an existing output file. Default: false. |
 | `pack` | string | yes | Installed pack id, for example starter. |
 | `path` | string (.glaze) | yes | Path to a .glaze project file. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_scan_library`
 
@@ -619,6 +672,7 @@ Scan the material library: index all built-in presets, every .glaze project unde
 |---|---|---|---|
 | `library_dir` | string | no | Library cache/index folder; defaults to GLAZE_LIBRARY_DIR or .glaze-library. |
 | `source_dir` | string | no | Folder to scan recursively for .glaze projects; defaults to examples/library when present, otherwise the working directory. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_list_library`
 
@@ -634,6 +688,7 @@ List and search material library entries in deterministic order. Scans first whe
 | `scan` | boolean | no | Scan source_dir before listing. Default: false. |
 | `source_dir` | string | no | Folder scanned when the index is missing or scan=true. |
 | `tag` | string | no | Exact tag filter. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_get_library_entry`
 
@@ -645,6 +700,7 @@ Get one material library entry's metadata by id, including source hash, tags, gr
 | `library_dir` | string | no | Library cache/index folder; defaults to GLAZE_LIBRARY_DIR or .glaze-library. |
 | `scan` | boolean | no | Scan source_dir before reading the entry. Default: false. |
 | `source_dir` | string | no | Folder scanned when the index is missing or scan=true. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_create_project_from_library`
 
@@ -658,6 +714,7 @@ Create a new .glaze project from a library entry (preset, project file or saved 
 | `path` | string (.glaze) | yes | Path to a .glaze project file. |
 | `scan` | boolean | no | Scan source_dir before creating the project. Default: false. |
 | `source_dir` | string | no | Folder scanned when the index is missing or scan=true. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_eval_incremental`
 
@@ -668,6 +725,7 @@ Evaluate a project with the incremental evaluator. Run one or more passes over t
 | `passes` | integer | no | Number of evaluation passes on the same graph. Default: 2. |
 | `path` | string (.glaze) | yes | Path to a .glaze project file. |
 | `size` | integer | no | Optional output resolution override. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_list_reuse_presets`
 
@@ -676,6 +734,7 @@ List reusable material and graph presets stored in the presets folder. Returns k
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `dir` | string | no | Presets folder; defaults to GLAZE_REUSE_DIR or <library>/reuse-presets. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_save_reuse_preset`
 
@@ -691,6 +750,7 @@ Save a reusable preset from a project: pass a material node id to save the compl
 | `nodes` | array | no | Node ids to save (alternative to node). |
 | `out` | string | no | Also write the portable preset file to this path. |
 | `path` | string (.glaze) | yes | Path to a .glaze project file. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_apply_reuse_preset`
 
@@ -703,6 +763,7 @@ Apply a stored reusable preset to a project. Material presets replace the projec
 | `out` | string | no | Output project path; defaults to path. |
 | `path` | string (.glaze) | yes | Path to a .glaze project file. |
 | `replace` | boolean | no | Material presets replace the graph when true and are inserted as a top layer when false. Default: true. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_export_reuse_preset`
 
@@ -713,6 +774,7 @@ Export a stored reusable preset to a portable .glazepreset file that can be impo
 | `dir` | string | no | Presets folder; defaults to GLAZE_REUSE_DIR or <library>/reuse-presets. |
 | `name` | string | yes | Preset name or file slug. |
 | `out` | string | yes | Output preset file path. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_import_reuse_preset`
 
@@ -722,6 +784,7 @@ Import a .glazepreset file into the presets folder. The file is validated strict
 |---|---|---|---|
 | `dir` | string | no | Presets folder; defaults to GLAZE_REUSE_DIR or <library>/reuse-presets. |
 | `path` | string (.glaze) | yes | Preset file (.glazepreset) to import. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_remove_reuse_preset`
 
@@ -731,6 +794,7 @@ Remove a stored reusable preset from the presets folder.
 |---|---|---|---|
 | `dir` | string | no | Presets folder; defaults to GLAZE_REUSE_DIR or <library>/reuse-presets. |
 | `name` | string | yes | Preset name or file slug. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_flatten_layers`
 
@@ -741,6 +805,7 @@ Flatten a layered .glaze project into one baked material node. The base material
 | `out_path` | string | no | Optional output .glaze path (default: overwrite the input). |
 | `overwrite` | boolean | no | Allow replacing an existing out_path. Default: false. |
 | `path` | string (.glaze) | yes | Path to a .glaze project file. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_enable_pack`
 
@@ -750,6 +815,7 @@ Enable an installed pack. Its plugin specs load into the active plugin registry;
 |---|---|---|---|
 | `id` | string | yes | Installed pack id. |
 | `library_dir` | string | no | Library folder; defaults to GLAZE_LIBRARY_DIR or .glaze-library. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_disable_pack`
 
@@ -759,6 +825,7 @@ Disable an installed pack without removing it. Its plugin specs stop loading int
 |---|---|---|---|
 | `id` | string | yes | Installed pack id. |
 | `library_dir` | string | no | Library folder; defaults to GLAZE_LIBRARY_DIR or .glaze-library. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_edit_group`
 
@@ -778,6 +845,7 @@ Free-form group editing: rename a group definition, expose or unexpose an intern
 | `overwrite` | boolean | no | Allow replacing an existing out_path. Default: false. |
 | `path` | string (.glaze) | yes | Path to a .glaze project file. |
 | `port` | string | no | Internal port name for expose. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_queue_run`
 
@@ -794,6 +862,7 @@ Run a resumable render queue file headlessly. Each job names a document, out fol
 | `secret` | string | no | Optional shared secret required by workers when workers is set. |
 | `stale_timeout_ms` | integer | no | Optional stale-worker timeout in milliseconds (default: GLAZE_QUEUE_STALE_WORKER_TIMEOUT_MS or 5000). |
 | `state_path` | string | no | Optional state file path (default: <queue stem>.state.json next to the queue file). |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 | `tls_ca` | string | no | Optional CA/certificate PEM path local workers use to verify the coordinator (default: tls_cert). |
 | `tls_cert` | string | no | Optional TLS certificate PEM path for the local coordinator (requires tls_key). |
 | `tls_key` | string | no | Optional TLS private key PEM path for the local coordinator (requires tls_cert). |
@@ -808,6 +877,7 @@ Show recorded job states of a render queue file without rendering anything. Retu
 |---|---|---|---|
 | `path` | string (.glaze) | yes | Queue file (.json). |
 | `state_path` | string | no | Optional state file path. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_cache`
 
@@ -816,6 +886,7 @@ Inspect or clear the on-disk image decode cache for image nodes. The cache is ke
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `action` | string | no | info shows the cache folder, entries, size and cap; clear removes all cached decoded images. Values: info, clear. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_queue_drain`
 
@@ -829,6 +900,7 @@ Drain a render queue: finish every remaining job (reusing intact ok jobs), write
 | `secret` | string | no | Optional shared secret required by local workers. |
 | `stale_timeout_ms` | integer | no | Optional stale-worker timeout in milliseconds (default: GLAZE_QUEUE_STALE_WORKER_TIMEOUT_MS or 5000). |
 | `state_path` | string | no | Optional state file path. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 | `tls_ca` | string | no | Optional CA/certificate PEM path local workers use to verify the coordinator (default: tls_cert). |
 | `tls_cert` | string | no | Optional TLS certificate PEM path for the local coordinator (requires tls_key). |
 | `tls_key` | string | no | Optional TLS private key PEM path for the local coordinator (requires tls_cert). |
@@ -845,6 +917,7 @@ Auto Levels filter preview: stretches a gray input using low/high percentiles wi
 | `output` | string | no | Output port to preview when the node has several outputs (default: first output). |
 | `params` | object | no | Node parameter overrides validated against the node spec. |
 | `size` | integer | no |  Default: 512. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_filter_histogram_scan`
 
@@ -856,6 +929,7 @@ Histogram Scan filter preview: ranks pixels by cumulative histogram and threshol
 | `output` | string | no | Output port to preview when the node has several outputs (default: first output). |
 | `params` | object | no | Node parameter overrides validated against the node spec. |
 | `size` | integer | no |  Default: 512. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_filter_distance`
 
@@ -867,6 +941,7 @@ Distance and Angle filter preview: outputs the wrapped distance falloff (`out`) 
 | `output` | string | no | Output port to preview when the node has several outputs (default: first output). |
 | `params` | object | no | Node parameter overrides validated against the node spec. |
 | `size` | integer | no |  Default: 512. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_filter_flood_fill`
 
@@ -878,6 +953,7 @@ Flood Fill preview: grows seeded regions inside a colour tolerance on a generate
 | `output` | string | no | Output port to preview when the node has several outputs (default: first output). |
 | `params` | object | no | Node parameter overrides validated against the node spec. |
 | `size` | integer | no |  Default: 512. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_filter_flood_fill_random_grayscale`
 
@@ -889,6 +965,7 @@ Flood Fill to Random Grayscale preview: fills every connected region of a thresh
 | `output` | string | no | Output port to preview when the node has several outputs (default: first output). |
 | `params` | object | no | Node parameter overrides validated against the node spec. |
 | `size` | integer | no |  Default: 512. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_filter_warp`
 
@@ -900,6 +977,7 @@ Warp filter preview: displaces a gray source by wrapped displacement maps and re
 | `output` | string | no | Output port to preview when the node has several outputs (default: first output). |
 | `params` | object | no | Node parameter overrides validated against the node spec. |
 | `size` | integer | no |  Default: 512. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_filter_value_processor`
 
@@ -911,6 +989,7 @@ Value Processor preview: applies separate editable curves to the R, G, B and A c
 | `output` | string | no | Output port to preview when the node has several outputs (default: first output). |
 | `params` | object | no | Node parameter overrides validated against the node spec. |
 | `size` | integer | no |  Default: 512. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_filter_splatter_circular`
 
@@ -922,6 +1001,7 @@ Splatter Circular preview: scatters deterministic shapes on concentric rings and
 | `output` | string | no | Output port to preview when the node has several outputs (default: first output). |
 | `params` | object | no | Node parameter overrides validated against the node spec. |
 | `size` | integer | no |  Default: 512. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_bake_mesh_ao`
 
@@ -935,6 +1015,7 @@ Bake real 3D mesh ambient occlusion from a Wavefront OBJ file with a BVH ray tes
 | `out` | string | yes | Output AO PNG path. |
 | `samples` | integer | no |  Default: 64. |
 | `size` | integer | no |  Default: 512. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_set_image_path`
 
@@ -948,6 +1029,7 @@ Set or clear the file path of an `image` node in a project, and optionally its c
 | `out_path` | string | no | Optional output project path (default: overwrite the input path). |
 | `overwrite` | boolean | no |  Default: false. |
 | `path` | string (.glaze) | yes | Path to a .glaze project file. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 | `wrap` | string | no | Optional wrap override: tile (default) or clamp. Values: tile, clamp. |
 
 ### `glaze_render_channel_pack`
@@ -968,6 +1050,7 @@ Render the project's custom packed RGBA map (or override the four channel source
 | `path` | string (.glaze) | yes | Path to a .glaze project file. |
 | `r` | string | no | Optional red channel source override. |
 | `size` | integer | no | Square output size in pixels (default: project resolution). |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_set_channel_pack`
 
@@ -988,6 +1071,7 @@ Save a custom packed-map channel pack in the project document: up to four source
 | `overwrite` | boolean | no |  Default: false. |
 | `path` | string (.glaze) | yes | Path to a .glaze project file. |
 | `r` | string | no | Red source: map name or node:port; empty for constant. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ### `glaze_bake_mesh_uv`
 
@@ -1004,6 +1088,7 @@ Bake the five standard PBR maps (basecolor, normal, roughness, metalness, ao) in
 | `padding` | integer | no |  Default: 4. |
 | `path` | string (.glaze) | yes | Path to a .glaze project file. |
 | `size` | integer | no |  Default: 1024. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
 ## Graph editing behaviour
 

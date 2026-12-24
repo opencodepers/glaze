@@ -196,6 +196,10 @@ pub struct AppOptions {
     pub spill_dir: Option<String>,
     /// Scroll the Settings panel to the spill folder section (`--settings-spill`).
     pub settings_spill: bool,
+    /// Scroll the Settings panel to the thread and incremental cache section (`--settings-threads`).
+    pub settings_threads: bool,
+    /// CPU thread count override for this run (`--threads`).
+    pub threads: Option<usize>,
     /// Scroll the Queue panel to the Summary section (`--queue-summary`).
     pub queue_summary: bool,
 }
@@ -222,6 +226,8 @@ impl Default for AppOptions {
             settings_cache: false,
             spill_dir: None,
             settings_spill: false,
+            settings_threads: false,
+            threads: None,
             queue_summary: false,
         }
     }
@@ -1070,6 +1076,14 @@ impl GlazeApp {
         if let Some(dir) = &options.spill_dir {
             settings.spill_dir = dir.trim().to_string();
         }
+        if let Some(n) = options.threads {
+            settings.threads = n.clamp(1, 256);
+        }
+        glaze_core::eval::set_threads_override(if settings.threads == 0 {
+            None
+        } else {
+            Some(settings.threads)
+        });
         let initial_spill = settings.spill_dir.trim().to_string();
         glaze_core::stream_maps::set_spill_dir_override(if initial_spill.is_empty() {
             None
@@ -2231,6 +2245,7 @@ impl GlazeApp {
                         evaluated: total,
                         cached: 0,
                         total,
+                        ..EvalStats::default()
                     };
                     self.preview.backend = Some(if out.backend.used == EvalDevice::Gpu {
                         let mut line = format!(
@@ -3541,6 +3556,188 @@ impl GlazeApp {
                 "The evaluation device applies to the preview, 3D preview, mesh export and map export. CLI: --device auto|cpu|gpu or GLAZE_EVAL_DEVICE.",
             );
         });
+        ui.add_space(12.0);
+        let threads_top = ui.cursor().min.y;
+        ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+            primer::paint_icon(ui.painter(), rect, "cpu-16", p.fg_muted);
+            ui.add_space(2.0);
+            ui.label(
+                RichText::new("Threads and incremental cache")
+                    .font(primer::semibold_font(primer::TEXT_SM))
+                    .color(p.fg_default),
+            );
+        });
+        primer::caption(
+            ui,
+            "Independent material branches evaluate on a thread pool inside one job and merge in deterministic order. The incremental cache stores evaluated node outputs on disk, keyed by node graph hash, parameters, resolution and evaluation mode.",
+        );
+        ui.add_space(8.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("CPU threads").small().color(p.fg_muted));
+            let choices: &[usize] = &[0, 1, 2, 4, 8];
+            for &choice in choices {
+                let selected = self.settings.threads == choice;
+                let label = if choice == 0 {
+                    "Default".to_string()
+                } else {
+                    choice.to_string()
+                };
+                if primer::tab(ui, selected, &label, "cpu-16").clicked() && !selected {
+                    self.settings.threads = choice;
+                    glaze_core::eval::set_threads_override(if choice == 0 {
+                        None
+                    } else {
+                        Some(choice)
+                    });
+                    let mut save_note = String::new();
+                    if !self.options.automated() {
+                        if let Err(e) = primer::save_settings(&self.settings) {
+                            save_note = format!(" · settings not saved: {e}");
+                        }
+                    }
+                    self.preview.key = None;
+                    self.status = format!(
+                        "CPU threads: {} ({} active){}",
+                        label,
+                        glaze_core::eval::default_eval_threads(),
+                        save_note
+                    );
+                }
+            }
+            primer::badge(
+                ui,
+                &format!("{} active", glaze_core::eval::default_eval_threads()),
+                p.fg_accent,
+                p.bg_accent_muted,
+            );
+        });
+        primer::caption(
+            ui,
+            format!(
+                "Default uses GLAZE_THREADS, then all available CPU threads ({} on this machine). One job with one worker uses this pool; multiple batch workers keep one thread per job. CLI: --threads N; env: GLAZE_THREADS.",
+                std::thread::available_parallelism()
+                    .map(|n| n.get())
+                    .unwrap_or(1)
+            ),
+        );
+        ui.add_space(8.0);
+        let last_cache = glaze_core::eval_cache::last_stats();
+        primer::card(ui).show(ui, |ui| {
+            match glaze_core::eval_cache::incremental_cache_info() {
+                Ok(info) => {
+                    ui.horizontal_wrapped(|ui| {
+                        primer::badge(
+                            ui,
+                            &format!(
+                                "{} cached node output set{}",
+                                info.files,
+                                if info.files == 1 { "" } else { "s" }
+                            ),
+                            p.fg_accent,
+                            p.bg_accent_muted,
+                        );
+                        primer::badge(
+                            ui,
+                            &format!(
+                                "{:.1} / {:.0} MiB used",
+                                info.bytes as f64 / (1024.0 * 1024.0),
+                                info.max_mb
+                            ),
+                            p.fg_muted,
+                            p.bg_neutral_muted,
+                        );
+                        primer::badge(
+                            ui,
+                            if info.exists { "folder ready" } else { "folder not created" },
+                            if info.exists { p.fg_success } else { p.fg_muted },
+                            if info.exists { p.bg_success_muted } else { p.bg_neutral_muted },
+                        );
+                    });
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new(format!("Cache folder: {}", info.dir))
+                            .small()
+                            .color(p.fg_default),
+                    );
+                    primer::caption(
+                        ui,
+                        format!(
+                            "Content-hash cache · key: node graph hash, node parameters, resolution and evaluation mode · cap {:.0} MiB · env: GLAZE_INCREMENTAL_CACHE_DIR, GLAZE_INCREMENTAL_CACHE_MAX_MB, GLAZE_INCREMENTAL_CACHE=0 disables",
+                            info.max_bytes as f64 / (1024.0 * 1024.0)
+                        ),
+                    );
+                    ui.add_space(6.0);
+                    ui.horizontal_wrapped(|ui| {
+                        primer::badge(
+                            ui,
+                            &format!("hits {}", last_cache.hits),
+                            p.fg_success,
+                            p.bg_success_muted,
+                        );
+                        primer::badge(
+                            ui,
+                            &format!("misses {}", last_cache.misses),
+                            p.fg_attention,
+                            p.bg_attention_muted,
+                        );
+                        primer::badge(
+                            ui,
+                            &format!("load {:.1} ms", last_cache.hit_ms),
+                            p.fg_muted,
+                            p.bg_neutral_muted,
+                        );
+                        primer::badge(
+                            ui,
+                            &format!("store {:.1} ms", last_cache.store_ms),
+                            p.fg_muted,
+                            p.bg_neutral_muted,
+                        );
+                        primer::badge(
+                            ui,
+                            &format!("{} thread(s) used", glaze_core::eval::default_eval_threads()),
+                            p.fg_accent,
+                            p.bg_accent_muted,
+                        );
+                    });
+                    primer::caption(
+                        ui,
+                        "Last evaluation in this window · reported as cache_hits, cache_misses, cache_hit_ms, cache_store_ms and threads_used in MemoryReport, batch and queue reports, and glaze eval --json.",
+                    );
+                    ui.add_space(6.0);
+                    if primer::button_with_icon(ui, "Clear cache", "trash-16").clicked() {
+                        match glaze_core::eval_cache::clear_incremental_cache() {
+                            Ok(cleared) => {
+                                self.status = format!(
+                                    "Incremental cache cleared: {} file(s), {:.1} MiB removed from {}",
+                                    cleared.files_removed,
+                                    cleared.bytes_removed as f64 / (1024.0 * 1024.0),
+                                    cleared.dir
+                                );
+                            }
+                            Err(e) => {
+                                self.status = format!("Incremental cache clear failed: {}", e.one_line());
+                            }
+                        }
+                    }
+                }
+                Err(e) => {
+                    primer::notice(
+                        ui,
+                        primer::NoticeKind::Danger,
+                        &format!("Incremental cache info failed: {}", e.one_line()),
+                    );
+                }
+            }
+        });
+        if self.options.settings_threads {
+            let bottom = ui.cursor().min.y;
+            let rect = egui::Rect::from_min_max(
+                egui::pos2(ui.max_rect().left(), threads_top),
+                egui::pos2(ui.max_rect().right(), bottom),
+            );
+            ui.scroll_to_rect(rect, Some(egui::Align::Center));
+        }
         ui.add_space(12.0);
         ui.horizontal(|ui| {
             let (rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
@@ -12354,12 +12551,23 @@ impl GlazeApp {
                                 primer::badge(ui, job.status.as_str(), fg, bg);
                                 ui.label(
                                     RichText::new(format!(
-                                        "{} wall {} ms, export {} ms, {} bytes, {} file(s)",
+                                        "{} wall {} ms, export {} ms, {} bytes, {} file(s){}{}",
                                         job.id,
                                         job.wall_ms,
                                         job.export_ms,
                                         job.output_bytes,
-                                        job.files.len()
+                                        job.files.len(),
+                                        job.memory
+                                            .as_ref()
+                                            .map(|m| format!(" · threads {} used", m.threads_used))
+                                            .unwrap_or_default(),
+                                        job.memory
+                                            .as_ref()
+                                            .map(|m| format!(
+                                                " · cache {} hit / {} miss (load {:.1} ms, store {:.1} ms)",
+                                                m.cache_hits, m.cache_misses, m.cache_hit_ms, m.cache_store_ms
+                                            ))
+                                            .unwrap_or_default()
                                     ))
                                     .small()
                                     .color(p.fg_default),
@@ -12936,6 +13144,17 @@ impl GlazeApp {
         primer::subheading(ui, "Summary");
         ui.add_space(4.0);
         if let Some(summary) = self.queue.summary.clone() {
+            // v3.0.0: show the threads and cache reuse of the first job in the header.
+            if let Some(first) = summary.jobs.first().and_then(|j| j.memory.as_ref()) {
+                primer::caption(
+                    ui,
+                    format!(
+                        "Threads {} used per job · last job cache {} hit / {} miss ({:.1} ms load, {:.1} ms store)",
+                        first.threads_used, first.cache_hits, first.cache_misses, first.cache_hit_ms, first.cache_store_ms
+                    ),
+                );
+                ui.add_space(4.0);
+            }
             primer::card(ui).show(ui, |ui| {
                 ui.label(
                     RichText::new(format!(
@@ -12996,8 +13215,13 @@ impl GlazeApp {
                                 primer::caption(
                                     ui,
                                     format!(
-                                        "memory: {} · spill {:.1} MiB written, {:.1} MiB peak{}",
+                                        "memory: {} · threads {} used · cache {} hit / {} miss (load {:.1} ms, store {:.1} ms) · spill {:.1} MiB written, {:.1} MiB peak{}",
                                         m.mode,
+                                        m.threads_used,
+                                        m.cache_hits,
+                                        m.cache_misses,
+                                        m.cache_hit_ms,
+                                        m.cache_store_ms,
                                         m.spill_bytes_written as f64 / (1024.0 * 1024.0),
                                         m.peak_spill_bytes as f64 / (1024.0 * 1024.0),
                                         job.peak_rss_kb
@@ -13202,8 +13426,15 @@ impl GlazeApp {
             .map(|c| c.dir.clone())
             .unwrap_or_default();
         let queue_resume_plan = glaze_core::queue::default_state_path(&self.queue.queue_file).is_file();
+        let inc_info = glaze_core::eval_cache::incremental_cache_info().ok();
+        let inc_cache_files = inc_info.as_ref().map(|c| c.files).unwrap_or(0);
+        let inc_cache_bytes = inc_info.as_ref().map(|c| c.bytes).unwrap_or(0);
+        let inc_cache_dir = inc_info.as_ref().map(|c| c.dir.clone()).unwrap_or_default();
+        let cache_last = glaze_core::eval_cache::last_stats();
+        let batch_report_jobs = self.batch.report.as_ref().map(|r| r.jobs.len()).unwrap_or(0);
+        let queue_summary_jobs = self.queue.summary.as_ref().map(|s| s.jobs.len()).unwrap_or(0);
         let line = format!(
-            "glaze-app smoke: view={} theme={} settings_theme={} frames={} avg_update_ms={:.2} project=\"{}\" nodes={} connections={} layers={} groups={} plugins={} plugin_issues={} packs={} plugin_pack_skips={} selected={} selected_layer={} edited={} dirty={} undo_depth={} redo_depth={} valid={} errors={} preview={} screenshot={} library_entries={} library_loading={} batch_jobs={} batch_status={} batch_progress={}/{} batch_resume={} batch_write_logs={} batch_log_dir=\"{}\" queue_resume={} queue_resume_plan={} queue_log_dir=\"{}\" spill_dir=\"{}\" spill_last_written={} spill_last_peak={} queue_logs_written={} cache_files={} cache_bytes={} cache_dir=\"{}\"",
+            "glaze-app smoke: view={} theme={} settings_theme={} frames={} avg_update_ms={:.2} project=\"{}\" nodes={} connections={} layers={} groups={} plugins={} plugin_issues={} packs={} plugin_pack_skips={} selected={} selected_layer={} edited={} dirty={} undo_depth={} redo_depth={} valid={} errors={} preview={} screenshot={} library_entries={} library_loading={} batch_jobs={} batch_status={} batch_progress={}/{} batch_resume={} batch_write_logs={} batch_log_dir=\"{}\" queue_resume={} queue_resume_plan={} queue_log_dir=\"{}\" spill_dir=\"{}\" spill_last_written={} spill_last_peak={} queue_logs_written={} cache_files={} cache_bytes={} cache_dir=\"{}\" threads_used={} settings_threads={} inc_cache_files={} inc_cache_bytes={} inc_cache_dir=\"{}\" cache_last_hits={} cache_last_misses={} batch_report_jobs={} queue_summary_jobs={}",
             self.options.view.as_str(),
             self.active_theme.as_str(),
             self.settings.theme.as_str(),
@@ -13251,6 +13482,15 @@ impl GlazeApp {
             cache_files,
             cache_bytes,
             cache_dir,
+            glaze_core::eval::default_eval_threads(),
+            self.settings.threads,
+            inc_cache_files,
+            inc_cache_bytes,
+            inc_cache_dir,
+            cache_last.hits,
+            cache_last.misses,
+            batch_report_jobs,
+            queue_summary_jobs,
         );
         println!("{line}");
         self.report.lock().unwrap().smoke_line = Some(line);

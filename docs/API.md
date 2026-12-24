@@ -421,3 +421,27 @@ See [releases/v1.9.0.md](releases/v1.9.0.md), [EVALUATION.md](EVALUATION.md) and
 - **Editor:** `glaze-app --spill-dir <DIR>` and `--settings-spill`; Settings **Spill folder** card with Browse,
   Default, active root, directory-check danger notice and written/peak spill badges; Queue summary shows each
   job's log path and memory line.
+
+## v3.0.0 API additions
+
+- **Thread control (`glaze_core::eval`):** `set_threads_override(Option<usize>)` and `threads_override()`;
+  `default_eval_threads()` now resolves explicit override, then `GLAZE_THREADS`, then legacy
+  `GLAZE_EVAL_THREADS`, then available CPU parallelism. `EvalStats` adds `cache_hits`, `cache_misses`,
+  `cache_hit_ms` and `cache_store_ms`. Independent graph branches evaluate on a thread pool inside one job and
+  merge in deterministic wave/id order; spill files use the existing `SpillSession`.
+- **On-disk incremental cache (`glaze_core::eval_cache`):** `IncrementalCacheConfig { dir, max_bytes, enabled }`
+  with `from_env` (`GLAZE_INCREMENTAL_CACHE_DIR`, `GLAZE_INCREMENTAL_CACHE_MAX_MB`,
+  `GLAZE_INCREMENTAL_CACHE=0`), `begin_run`, `end_run`, `lookup`, `store`, `last_stats`,
+  `incremental_cache_info`, `incremental_cache_info_for`, `clear_incremental_cache`,
+  `clear_incremental_cache_for`, `IncrementalCacheInfo`, `IncrementalCacheCleared`, `CacheRunStats`.
+  Entries are content-keyed by the node graph hash, parameters, resolution, seed and mode, size-capped
+  oldest-first, and verified when read. `MemoryReport` adds `threads_used`, `cache_hits`, `cache_misses`,
+  `cache_hit_ms` and `cache_store_ms` (serde default 0).
+- **Reports:** batch (`BatchJobResult.memory`), queue (`QueueJobRecord.memory`), `glaze eval --json` (`memory` and
+  `passes[]`) and MCP `glaze_eval_incremental` carry the new fields. CLI `--threads N`, `glaze-app --threads N`
+  and `--settings-threads`; `glaze cache info|clear` manage both caches.
+- **MCP:** every tool schema accepts the optional `threads` argument; the call wrapper applies it to that call
+  only and restores the previous override. `glaze_eval_incremental` reports `threads_used` and per-pass cache
+  hit/miss counts and timings.
+- **Editor:** `UiSettings.threads` (0 = Default), thread picker in Settings, incremental cache size, Clear cache
+  and last hit/miss readout; Batch and Queue panels show threads used and cache reuse per job.

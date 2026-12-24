@@ -125,7 +125,7 @@ impl QueueJob {
 }
 
 /// Result of one queue job as recorded in the queue state file.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct QueueJobRecord {
     pub id: String,
     pub document: String,
@@ -190,7 +190,7 @@ impl QueueJobRecord {
 }
 
 /// Queue state file written after every job.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct QueueState {
     pub format: String,
     pub version: u32,
@@ -220,7 +220,7 @@ pub struct QueueState {
 }
 
 /// Summary printed or returned by a queue run.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct QueueRunSummary {
     pub queue_file: String,
     pub state_file: String,
@@ -296,7 +296,7 @@ pub enum QueueProgress {
 }
 
 /// Queue status report: the queue definition plus the latest recorded state.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct QueueStatus {
     pub queue_file: String,
     pub state_file: String,
@@ -841,7 +841,7 @@ pub fn run_queue_file_with_options(
             });
         }
         let batch_job = job.to_batch_job(index);
-        let result = batch::execute_job(&batch_job, &id, &base, 1);
+        let result = batch::execute_job(&batch_job, &id, &base, crate::eval::default_eval_threads());
         total_export_ms += result.export_ms;
         let status = result.status.as_str().to_string();
         let mut record = QueueJobRecord {

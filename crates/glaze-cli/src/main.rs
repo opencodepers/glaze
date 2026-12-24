@@ -51,6 +51,9 @@ struct Cli {
     /// (fallback: GLAZE_SPILL_DIR, then the system temp folder)
     #[arg(long, global = true, value_name = "DIR")]
     spill_dir: Option<PathBuf>,
+    /// CPU threads for parallel graph evaluation inside one job (fallback: GLAZE_THREADS, then CPU count)
+    #[arg(long, global = true, value_name = "N")]
+    threads: Option<usize>,
     #[command(subcommand)]
     command: Command,
 }
@@ -147,7 +150,7 @@ enum Command {
     Packs(PacksAltArgs),
     /// Run, inspect and validate a resumable batch render queue
     Queue(QueueArgs),
-    /// Inspect or clear the on-disk image decode cache (content-hash keyed, size-capped)
+    /// Inspect or clear the on-disk image decode and incremental node caches
     Cache(CacheArgs),
     /// List built-in material presets or write them to a folder
     Presets {
@@ -1542,6 +1545,13 @@ enum CacheCommand {
 
 fn main() {
     let cli = Cli::parse();
+    if let Some(n) = cli.threads {
+        if n == 0 || n > 256 {
+            eprintln!("error: --threads must be between 1 and 256");
+            std::process::exit(2);
+        }
+        glaze_core::eval::set_threads_override(Some(n));
+    }
     if let Some(dir) = &cli.spill_dir {
         if let Err(e) = glaze_core::stream_maps::check_spill_dir(dir) {
             eprintln!("error: {}", e.one_line());
@@ -2297,7 +2307,7 @@ fn parse_batch_run_args(rest: &[String]) -> Result<Option<BatchRunArgs>> {
             println!("{}", batch_help_text());
             return Ok(None);
         }
-        if arg == "--jobs" || arg == "--logs" {
+        if arg == "--jobs" || arg == "--logs" || arg == "--threads" {
             i += 1;
             let value = rest
                 .get(i)
@@ -2309,6 +2319,14 @@ fn parse_batch_run_args(rest: &[String]) -> Result<Option<BatchRunArgs>> {
                 if workers == 0 {
                     return Err(GlazeError::usage("--jobs must be at least 1"));
                 }
+            } else if arg == "--threads" {
+                let n = value
+                    .parse::<usize>()
+                    .map_err(|_| GlazeError::usage(format!("invalid --threads value '{value}'")))?;
+                if n == 0 || n > 256 {
+                    return Err(GlazeError::usage("--threads must be between 1 and 256"));
+                }
+                glaze_core::eval::set_threads_override(Some(n));
             } else {
                 logs_override = Some(PathBuf::from(value));
             }
@@ -2321,6 +2339,14 @@ fn parse_batch_run_args(rest: &[String]) -> Result<Option<BatchRunArgs>> {
             }
         } else if let Some(value) = arg.strip_prefix("--logs=") {
             logs_override = Some(PathBuf::from(value));
+        } else if let Some(value) = arg.strip_prefix("--threads=") {
+            let n = value
+                .parse::<usize>()
+                .map_err(|_| GlazeError::usage(format!("invalid --threads value '{value}'")))?;
+            if n == 0 || n > 256 {
+                return Err(GlazeError::usage("--threads must be between 1 and 256"));
+            }
+            glaze_core::eval::set_threads_override(Some(n));
         } else if arg == "--resume" {
             resume = true;
         } else if arg == "--progress" {
@@ -4464,6 +4490,9 @@ fn cmd_queue(args: QueueArgs) -> Result<i32> {
                     let mut children = Vec::new();
                     for i in 0..n {
                         let mut cmd = std::process::Command::new(&exe);
+                        if let Some(t) = glaze_core::eval::threads_override() {
+                            cmd.arg("--threads").arg(t.to_string());
+                        }
                         cmd.arg("queue")
                             .arg("worker")
                             .arg("--coordinator")
@@ -5206,8 +5235,14 @@ fn cmd_cache(args: CacheArgs) -> Result<i32> {
     match args.command {
         CacheCommand::Info { json } => {
             let info = glaze_core::image_cache::image_cache_info()?;
+            let incremental = glaze_core::eval_cache::incremental_cache_info()?;
             if json {
-                println!("{}", serde_json::to_string_pretty(&info).unwrap());
+                let mut value = serde_json::to_value(&info).unwrap();
+                if let Some(obj) = value.as_object_mut() {
+                    obj.insert("image_decode".to_string(), serde_json::to_value(&info).unwrap());
+                    obj.insert("incremental".to_string(), serde_json::to_value(&incremental).unwrap());
+                }
+                println!("{}", serde_json::to_string_pretty(&value).unwrap());
                 return Ok(0);
             }
             println!("Image decode cache: {}", info.dir);
@@ -5222,12 +5257,30 @@ fn cmd_cache(args: CacheArgs) -> Result<i32> {
             println!(
                 "  key: SHA-256 of the source file content   clear: glaze cache clear   env: GLAZE_IMAGE_CACHE_DIR, GLAZE_IMAGE_CACHE_MAX_MB"
             );
+            println!("Incremental node cache: {}", incremental.dir);
+            println!(
+                "  entries: {}   size: {} ({:.1} MiB)   cap: {} ({:.0} MiB)",
+                incremental.files,
+                incremental.bytes,
+                incremental.bytes as f64 / (1024.0 * 1024.0),
+                incremental.max_bytes,
+                incremental.max_mb
+            );
+            println!(
+                "  key: node graph hash + parameters + resolution + evaluation mode   env: GLAZE_INCREMENTAL_CACHE_DIR, GLAZE_INCREMENTAL_CACHE_MAX_MB, GLAZE_INCREMENTAL_CACHE=0 disables"
+            );
             Ok(0)
         }
         CacheCommand::Clear { json } => {
             let cleared = glaze_core::image_cache::clear_image_cache()?;
+            let incremental = glaze_core::eval_cache::clear_incremental_cache()?;
             if json {
-                println!("{}", serde_json::to_string_pretty(&cleared).unwrap());
+                let mut value = serde_json::to_value(&cleared).unwrap();
+                if let Some(obj) = value.as_object_mut() {
+                    obj.insert("image_decode".to_string(), serde_json::to_value(&cleared).unwrap());
+                    obj.insert("incremental".to_string(), serde_json::to_value(&incremental).unwrap());
+                }
+                println!("{}", serde_json::to_string_pretty(&value).unwrap());
                 return Ok(0);
             }
             println!(
@@ -5235,6 +5288,12 @@ fn cmd_cache(args: CacheArgs) -> Result<i32> {
                 cleared.dir,
                 cleared.files_removed,
                 cleared.bytes_removed as f64 / (1024.0 * 1024.0)
+            );
+            println!(
+                "Cleared incremental node cache {} ({} file(s), {:.1} MiB removed)",
+                incremental.dir,
+                incremental.files_removed,
+                incremental.bytes_removed as f64 / (1024.0 * 1024.0)
             );
             Ok(0)
         }
@@ -7094,6 +7153,7 @@ fn cmd_eval(
             let ev = inc.evaluate(&project, size)?;
             let ms = t.elapsed().as_secs_f64() * 1000.0;
             let stats = inc.stats();
+            memory_report = Some(ev.memory.clone());
             let (image_decodes, image_cache_hits) =
                 glaze_core::image_input::image_decode_counters();
             rows.push(serde_json::json!({
@@ -7101,6 +7161,11 @@ fn cmd_eval(
                 "evaluated_nodes": stats.evaluated,
                 "cached_nodes": stats.cached,
                 "total_nodes": stats.total,
+                "threads_used": ev.memory.threads_used,
+                "cache_hits": stats.cache_hits,
+                "cache_misses": stats.cache_misses,
+                "cache_hit_ms": stats.cache_hit_ms,
+                "cache_store_ms": stats.cache_store_ms,
                 "ms": (ms * 1000.0).round() / 1000.0,
                 "resolution": ev.resolution,
                 "cache_entries": inc.cached_entries(),
@@ -7127,13 +7192,23 @@ fn cmd_eval(
         // Keep the eval JSON material-map byte figure populated for scripts that
         // read it, while streamed_maps reports the row-streamed evaluator.
         memory.material_map_bytes = (ev.resolution as u64) * (ev.resolution as u64) * 64;
+        let cache_hits = memory.cache_hits;
+        let cache_misses = memory.cache_misses;
+        let cache_hit_ms = memory.cache_hit_ms;
+        let cache_store_ms = memory.cache_store_ms;
+        let threads_used = memory.threads_used;
         memory_report = Some(memory);
         let (image_decodes, image_cache_hits) = glaze_core::image_input::image_decode_counters();
         rows.push(serde_json::json!({
             "pass": 0,
             "evaluated_nodes": ev.order.len(),
-            "cached_nodes": 0,
+            "cached_nodes": cache_hits,
             "total_nodes": ev.order.len(),
+            "threads_used": threads_used,
+            "cache_hits": cache_hits,
+            "cache_misses": cache_misses,
+            "cache_hit_ms": cache_hit_ms,
+            "cache_store_ms": cache_store_ms,
             "ms": (ms * 1000.0).round() / 1000.0,
             "resolution": ev.resolution,
             "cache_entries": 0,
@@ -7145,6 +7220,11 @@ fn cmd_eval(
         let t = Instant::now();
         let out = glaze_render::evaluate_project(&project, size, requested)?;
         let ev = out.evaluation;
+        let cache_hits = ev.memory.cache_hits;
+        let cache_misses = ev.memory.cache_misses;
+        let cache_hit_ms = ev.memory.cache_hit_ms;
+        let cache_store_ms = ev.memory.cache_store_ms;
+        let threads_used = ev.memory.threads_used;
         memory_report = Some(ev.memory.clone());
         backend = out.backend;
         let ms = t.elapsed().as_secs_f64() * 1000.0;
@@ -7152,8 +7232,13 @@ fn cmd_eval(
         rows.push(serde_json::json!({
             "pass": 0,
             "evaluated_nodes": ev.order.len(),
-            "cached_nodes": 0,
+            "cached_nodes": cache_hits,
             "total_nodes": ev.order.len(),
+            "threads_used": threads_used,
+            "cache_hits": cache_hits,
+            "cache_misses": cache_misses,
+            "cache_hit_ms": cache_hit_ms,
+            "cache_store_ms": cache_store_ms,
             "ms": (ms * 1000.0).round() / 1000.0,
             "resolution": ev.resolution,
             "cache_entries": 0,

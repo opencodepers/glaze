@@ -333,3 +333,36 @@ example queue at 128 px (3 runs).
 | `queue_example_128_logs` | 3 | 103.9 | 23.1 | - | - | - | - |
 
 All values are CPU wall timings and peak RSS on VM `nei3k2ikg0` (AMD Ryzen 7 3800X 8-Core, 4 logical CPUs, 15,988 MiB RAM, no hardware GPU). No hardware GPU timing and no comparison to other tools is claimed. JSON: `benchmarks/v290.json`.
+
+## v3.0.0 benchmarks (CPU timings, VM `nei3k2ikg0`)
+
+`python3 scripts/bench_v300.py` wrote `benchmarks/v300.json`. VM: `nei3k2ikg0`, AMD Ryzen 7 3800X 8-Core Processor,
+4 logical CPUs, kernel 7.0.0-38-generic, x86_64, 15,988 MiB RAM, no hardware GPU. All timings are CPU wall-clock
+measurements from the CLI JSON reports (`eval_ms`, `export_ms`, `wall_ms`) and `peak_rss_kb` is
+`MemoryReport.peak_rss_kb`; no hardware-GPU timing and no comparison to other tools is claimed. The benchmark
+projects are copies of `examples/materials/painted_metal.glaze` and `engine_trim.glaze` with the default channel
+pack enabled so all seven maps plus `packed.png` are exported and SHA-256 compared. Serial uses `--threads 1` and
+`GLAZE_INCREMENTAL_CACHE=0`; parallel uses `--threads 4` and `GLAZE_INCREMENTAL_CACHE=0`; the incremental case
+populates the disk cache with `--threads 4`, edits `base_metal` `value` by −0.2, reruns with the same cache, and
+compares every output SHA-256 with a fresh serial render of the edited project. No hardware GPU timing is measured
+or claimed.
+
+**Parallel evaluation (fresh render, disk cache off)**
+
+| Case | Serial eval ms (1 thread) | Parallel eval ms (4 threads) | Eval speedup | Serial wall ms | Parallel wall ms | Serial peak RSS MB | Parallel peak RSS MB | Outputs SHA-256 equal |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| `painted_metal 2048 px` | 23,857.7 | 17,658.1 | 1.351x | 25,424.6 | 19,579.8 | 1,194.0 | 1,226.2 | 8/8 true |
+| `painted_metal 4096 px` | 184,087.0 | 137,341.2 | 1.340x | 192,863.7 | 144,513.8 | 4,746.1 | 4,554.3 | 8/8 true |
+| `engine_trim 2048 px` | 24,499.1 | 18,547.7 | 1.321x | 26,323.8 | 20,219.5 | 1,193.9 | 1,178.1 | 8/8 true |
+| `engine_trim 4096 px` | 156,768.8 | 120,145.0 | 1.305x | 163,234.0 | 127,479.5 | 4,745.9 | 4,554.3 | 8/8 true |
+
+**Incremental rerun after one edit (`base_metal` `value` 0.94 → 0.74)**
+
+| Case | Cold eval ms | Rerun eval ms | Fresh serial eval ms | Rerun speedup vs fresh serial | Hits | Misses | Cache load ms | Cache store ms | Rerun peak RSS MB | Fresh serial peak RSS MB | Rerun wall ms | Outputs SHA-256 equal |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| `painted_metal 2048 px` | 29,512.6 | 8,347.3 | 26,356.7 | 3.158x | 38 | 3 | 1,827.8 | 3,746.0 | 1,001.6 | 1,194.1 | 10,756.4 | 8/8 true |
+| `painted_metal 4096 px` | 164,449.4 | 28,938.9 | 168,539.2 | 5.824x | 38 | 3 | 19,157.6 | 3,960.2 | 3,977.6 | 4,746.1 | 37,692.4 | 8/8 true |
+| `engine_trim 2048 px` | 22,225.2 | 5,352.0 | 25,738.3 | 4.809x | 38 | 3 | 1,860.1 | 2,430.8 | 1,001.6 | 1,193.9 | 7,475.0 | 8/8 true |
+| `engine_trim 4096 px` | 155,819.3 | 28,209.0 | 157,800.5 | 5.594x | 38 | 3 | 17,615.3 | 4,309.2 | 3,977.7 | 4,746.0 | 37,102.6 | 8/8 true |
+
+All four parallel cases used 4 threads (`threads_used` = 4) and wrote the same spill volume as serial (768.0 MB at 2048 px, 3072.0 MB at 4096 px); streamed spill folders were cleaned after each run. Every one of the eight outputs (seven maps plus `packed.png`) matched the serial render by SHA-256 in all four parallel cases and matched the fresh serial edited render by SHA-256 in all four incremental cases. Incremental reruns loaded 38 cached node outputs and evaluated 3 (`cache_hits` = 38, `cache_misses` = 3); cache load time was 1,827.8 ms / 19,157.6 ms / 1,860.1 ms / 17,615.3 ms and cache store time was 3,746.0 ms / 3,960.2 ms / 2,430.8 ms / 4,309.2 ms for painted_metal 2048 / 4096 and engine_trim 2048 / 4096. Parallel speedup is limited by the sequential depth of each material graph and by the 4 logical CPUs of the VM; it is a CPU-only measurement. No hardware GPU timing and no comparison to other tools is claimed. JSON: `benchmarks/v300.json`.

@@ -223,7 +223,7 @@ pub struct BatchFile {
 }
 
 /// Result of one batch job.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BatchJobResult {
     pub id: String,
     /// Project path as written in the job file.
@@ -292,7 +292,7 @@ pub struct BatchRunOptions {
 }
 
 /// Summary report written to `batch-report.json` next to the job file.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BatchReport {
     pub version: u32,
     /// Job file path as given to the runner.
