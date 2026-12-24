@@ -3570,7 +3570,7 @@ impl GlazeApp {
         });
         primer::caption(
             ui,
-            "Independent material branches evaluate on a thread pool inside one job and merge in deterministic order. The incremental cache stores evaluated node outputs on disk, keyed by node graph hash, parameters, resolution and evaluation mode.",
+            "Branches run on the thread pool; unchanged branches reuse the on-disk incremental cache.",
         );
         ui.add_space(8.0);
         ui.horizontal_wrapped(|ui| {
@@ -3615,7 +3615,7 @@ impl GlazeApp {
         primer::caption(
             ui,
             format!(
-                "Default uses GLAZE_THREADS, then all available CPU threads ({} on this machine). One job with one worker uses this pool; multiple batch workers keep one thread per job. CLI: --threads N; env: GLAZE_THREADS.",
+                "Default uses GLAZE_THREADS, then all CPU threads ({} on this machine). CLI: --threads N.",
                 std::thread::available_parallelism()
                     .map(|n| n.get())
                     .unwrap_or(1)
@@ -3656,18 +3656,19 @@ impl GlazeApp {
                     });
                     ui.add_space(4.0);
                     ui.label(
-                        RichText::new(format!("Cache folder: {}", info.dir))
-                            .small()
-                            .color(p.fg_default),
+                        RichText::new(format!(
+                            "Cache folder: {} · cap {:.0} MiB",
+                            info.dir,
+                            info.max_bytes as f64 / (1024.0 * 1024.0)
+                        ))
+                        .small()
+                        .color(p.fg_default),
                     );
                     primer::caption(
                         ui,
-                        format!(
-                            "Content-hash cache · key: node graph hash, node parameters, resolution and evaluation mode · cap {:.0} MiB · env: GLAZE_INCREMENTAL_CACHE_DIR, GLAZE_INCREMENTAL_CACHE_MAX_MB, GLAZE_INCREMENTAL_CACHE=0 disables",
-                            info.max_bytes as f64 / (1024.0 * 1024.0)
-                        ),
+                        "Key: graph hash + params + resolution + mode · env GLAZE_INCREMENTAL_CACHE_DIR, _MAX_MB, =0 off",
                     );
-                    ui.add_space(6.0);
+                    ui.add_space(4.0);
                     ui.horizontal_wrapped(|ui| {
                         primer::badge(
                             ui,
@@ -3702,9 +3703,9 @@ impl GlazeApp {
                     });
                     primer::caption(
                         ui,
-                        "Last evaluation in this window · reported as cache_hits, cache_misses, cache_hit_ms, cache_store_ms and threads_used in MemoryReport, batch and queue reports, and glaze eval --json.",
+                        "Last evaluation above · also in MemoryReport, batch and queue reports and glaze eval --json.",
                     );
-                    ui.add_space(6.0);
+                    ui.add_space(4.0);
                     if primer::button_with_icon(ui, "Clear cache", "trash-16").clicked() {
                         match glaze_core::eval_cache::clear_incremental_cache() {
                             Ok(cleared) => {
@@ -12440,11 +12441,11 @@ impl GlazeApp {
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
                         egui::Grid::new("batch-queue-grid")
-                            .num_columns(6)
+                            .num_columns(7)
                             .striped(true)
                             .spacing([14.0, 6.0])
                             .show(ui, |ui| {
-                                for h in ["ID", "Project", "Target", "Format", "Size", "Status"] {
+                                for h in ["ID", "Project", "Target", "Format", "Size", "Status", "Threads / cache"] {
                                     ui.label(
                                         RichText::new(h)
                                             .font(primer::semibold_font(primer::TEXT_XS))
@@ -12461,7 +12462,7 @@ impl GlazeApp {
                                         .cloned()
                                         .unwrap_or_else(|| "pending".to_string());
                                     ui.label(
-                                        RichText::new(id).small().monospace().color(p.fg_default),
+                                        RichText::new(&id).small().monospace().color(p.fg_default),
                                     );
                                     ui.label(
                                         RichText::new(
@@ -12488,6 +12489,22 @@ impl GlazeApp {
                                         _ => (p.fg_muted, p.bg_neutral_muted),
                                     };
                                     primer::badge(ui, &status, fg, bg);
+                                    let mem = self
+                                        .batch
+                                        .report
+                                        .as_ref()
+                                        .and_then(|r| r.jobs.iter().find(|rj| rj.id == id))
+                                        .and_then(|rj| rj.memory.as_ref());
+                                    match mem {
+                                        Some(m) => primer::caption(
+                                            ui,
+                                            format!(
+                                                "threads {} · cache {} hit / {} miss",
+                                                m.threads_used, m.cache_hits, m.cache_misses
+                                            ),
+                                        ),
+                                        None => primer::caption(ui, "—"),
+                                    };
                                     ui.end_row();
                                 }
                             });
@@ -13144,13 +13161,13 @@ impl GlazeApp {
         primer::subheading(ui, "Summary");
         ui.add_space(4.0);
         if let Some(summary) = self.queue.summary.clone() {
-            // v3.0.0: show the threads and cache reuse of the first job in the header.
-            if let Some(first) = summary.jobs.first().and_then(|j| j.memory.as_ref()) {
+            // v3.0.0: show the threads and cache reuse of the last job in the header.
+            if let Some(last) = summary.jobs.iter().rev().find_map(|j| j.memory.as_ref()) {
                 primer::caption(
                     ui,
                     format!(
                         "Threads {} used per job · last job cache {} hit / {} miss ({:.1} ms load, {:.1} ms store)",
-                        first.threads_used, first.cache_hits, first.cache_misses, first.cache_hit_ms, first.cache_store_ms
+                        last.threads_used, last.cache_hits, last.cache_misses, last.cache_hit_ms, last.cache_store_ms
                     ),
                 );
                 ui.add_space(4.0);
@@ -13208,6 +13225,15 @@ impl GlazeApp {
                                         .color(p.fg_danger),
                                 );
                             }
+                            if let Some(m) = &job.memory {
+                                primer::caption(
+                                    ui,
+                                    format!(
+                                        "threads {} used · cache {} hit / {} miss (load {:.1} ms, store {:.1} ms)",
+                                        m.threads_used, m.cache_hits, m.cache_misses, m.cache_hit_ms, m.cache_store_ms
+                                    ),
+                                );
+                            }
                             if let Some(log) = &job.log {
                                 primer::caption(ui, format!("log: {log}"));
                             }
@@ -13215,13 +13241,8 @@ impl GlazeApp {
                                 primer::caption(
                                     ui,
                                     format!(
-                                        "memory: {} · threads {} used · cache {} hit / {} miss (load {:.1} ms, store {:.1} ms) · spill {:.1} MiB written, {:.1} MiB peak{}",
+                                        "memory: {} · spill {:.1} MiB written, {:.1} MiB peak{}",
                                         m.mode,
-                                        m.threads_used,
-                                        m.cache_hits,
-                                        m.cache_misses,
-                                        m.cache_hit_ms,
-                                        m.cache_store_ms,
                                         m.spill_bytes_written as f64 / (1024.0 * 1024.0),
                                         m.peak_spill_bytes as f64 / (1024.0 * 1024.0),
                                         job.peak_rss_kb
