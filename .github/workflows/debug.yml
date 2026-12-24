@@ -1,0 +1,29 @@
+name: Debug
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        required: true
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  logs:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch failing job logs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/${{ github.repository }}/actions/runs/${{ inputs.run_id }}/logs > /tmp/logs.zip
+          unzip -q -o /tmp/logs.zip -d /tmp/logs
+          for f in /tmp/logs/*/*.txt; do
+            if grep -qE 'FAILED|panicked|error\[|Process completed with exit code [1-9]' "$f"; then
+              echo "=== $f"
+              grep -n -E 'FAILED|panicked|assertion|assertion.*failed|left:|right:|Error:|error\[|Process completed' -A 20 -B 3 "$f" | tail -n 100 || true
+            fi
+          done
