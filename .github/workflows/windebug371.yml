@@ -1,0 +1,33 @@
+name: windebug371
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  debug:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Run tests
+        shell: bash
+        run: |
+          set +e
+          cargo test --workspace --locked --no-fail-fast > test.log 2>&1
+          echo "exit=$?" > failures.txt
+          grep -n -E "FAILED|failures:|panicked at|assertion|test result: FAILED|error\[E" -C 5 test.log | tail -500 >> failures.txt
+          tail -60 test.log >> failures.txt
+      - name: Publish log branch
+        shell: bash
+        run: |
+          git config user.name Cudic
+          git config user.email opencodepers@proton.me
+          cp failures.txt /tmp/failures.txt
+          git checkout --orphan debug-win-log
+          git rm -rf --cached . >/dev/null
+          cp /tmp/failures.txt failures.txt
+          git add -f failures.txt
+          git commit -m "debug: windows v3.7.0 failures"
+          git push -f origin HEAD:refs/heads/debug-win-log
