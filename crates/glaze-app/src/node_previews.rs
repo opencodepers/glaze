@@ -576,6 +576,9 @@ impl CanvasPreviews {
                         self.status
                             .insert(node.id.clone(), NodePreviewStatus::Error(e.clone()));
                     }
+                    // An error is a completed result: screenshots and smoke automation
+                    // must not wait for a successful batch that will never arrive.
+                    self.applied += 1;
                 }
             }
             ctx.request_repaint();
