@@ -42,8 +42,25 @@ pub const SERVER_NAME: &str = "glaze";
 /// Number of tools exposed through `tools/list`.
 pub const TOOL_COUNT: usize = 102;
 
+/// Stack size for the stdio server thread. Windows gives the main thread a
+/// 1 MiB stack, and a debug-build tools/call frame for the baking tools can
+/// exceed it; a dedicated thread with a fixed 16 MiB stack keeps every
+/// platform on the same footing.
+const SERVE_STACK_BYTES: usize = 16 * 1024 * 1024;
+
 /// Run the stdio JSON-RPC loop until stdin closes.
 pub fn serve_stdio() -> std::io::Result<()> {
+    let worker = std::thread::Builder::new()
+        .name("glaze-mcp-stdio".to_string())
+        .stack_size(SERVE_STACK_BYTES)
+        .spawn(serve_stdio_loop)?;
+    match worker.join() {
+        Ok(result) => result,
+        Err(_) => Err(std::io::Error::other("glaze-mcp stdio worker panicked")),
+    }
+}
+
+fn serve_stdio_loop() -> std::io::Result<()> {
     let _ = glaze_core::plugins::reload_active_plugins();
     let stdin = std::io::stdin();
     let stdout = std::io::stdout();
