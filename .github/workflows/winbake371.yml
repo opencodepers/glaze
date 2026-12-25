@@ -1,0 +1,33 @@
+name: winbake371
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  debug:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Run bake test
+        shell: bash
+        run: |
+          set +e
+          sed -i 's/.stderr(Stdio::null())/.stderr(Stdio::inherit())/' crates/glaze-mcp/tests/v240_bake.rs
+          RUST_BACKTRACE=1 cargo test -p glaze-mcp --test v240_bake mcp_bake_texture_set -- --nocapture > bake.log 2>&1
+          echo "exit=$?" > bake-failure.txt
+          tail -200 bake.log >> bake-failure.txt
+      - name: Publish log branch
+        shell: bash
+        run: |
+          git config user.name Cudic
+          git config user.email opencodepers@proton.me
+          cp bake-failure.txt /tmp/f
+          git checkout --orphan winbake-log
+          git rm -rf --cached . >/dev/null
+          cp /tmp/f bake-failure.txt
+          git add -f bake-failure.txt
+          git commit -m "debug: windows bake output"
+          git push -f origin HEAD:refs/heads/winbake-log
