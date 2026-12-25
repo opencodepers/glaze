@@ -48,3 +48,6 @@ set -euo pipefail
   for name in v370-previews-dark v370-previews-light v370-levels-dark v370-levels-light v370-histogram-dark v370-histogram-light; do
     test -s "assets/screenshots/${name}.png"
   done
+  for name in v380-flatten-before-dark v380-flatten-before-light v380-flatten-after-dark v380-flatten-after-light v380-flatten-refused-dark v380-flatten-refused-light v380-group-edit-dark v380-group-edit-light; do
+    test -s "assets/screenshots/${name}.png"
+  done

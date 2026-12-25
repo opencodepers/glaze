@@ -1,6 +1,19 @@
 # Glaze progress
 
-Status of the v3.7.0 line. Everything listed as shipped is covered by tests in the workspace suite and, where a GPU is needed, exercised on the GitHub Actions Ubuntu runner with Mesa llvmpipe (software Vulkan). `glaze_core::VERSION` and the workspace version are `3.7.0`.
+Status of the v3.8.0 line. Everything listed as shipped is covered by tests in the workspace suite and, where a GPU is needed, exercised on the GitHub Actions Ubuntu runner with Mesa llvmpipe (software Vulkan). `glaze_core::VERSION` and the workspace version are `3.7.0`.
+
+## Shipped in v3.8.0
+
+| Item | Status | Where |
+|---|---|---|
+| Plain-node layer stack flatten: `layers::flatten_stack`, `FlattenStackReport`, new `layer_blend` node, `normal_from_height` helpers, final `material`, pruning, group expansion, strict validation, new node ids; byte-identical maps at 64 and 512 px for every built-in preset and starter-pack material; clear refusals | Shipped in v3.8.0 | `crates/glaze-core/src/{layers,nodes,eval}.rs`, `crates/glaze-core/tests/v380_features.rs` |
+| CLI `glaze layers flatten FILE [--out FILE] [--json]` (43 top-level commands) and MCP `glaze_flatten_stack` (103 tools), legacy baked flatten kept | Shipped in v3.8.0 | `crates/glaze-cli/src/main.rs`, `crates/glaze-mcp/src/lib.rs`, `crates/glaze-{cli,mcp}/tests/v380_features.rs` |
+| Editor Layers panel **Flatten stack** action, one undo step, Primer notice with counts before/after, clear refusal, final material selected and preview refreshed | Shipped in v3.8.0 | `crates/glaze-app/src/{app,lib}.rs` |
+| Free-form nested group editing: move, connect, disconnect, add, delete edit the definition and all instances, one undo step each, overrides preserved, strict validation, exposed-node delete cleanup, group flatten identical after edits | Shipped in v3.8.0 | `crates/glaze-app/src/lib.rs`, `crates/glaze-core/src/groups.rs` |
+| Benchmarks `benchmarks/v380.json` on VM `nei3k2ikg0` (CPU only): flatten 0.402-0.655 ms, maps identical 64/512 px, CLI flatten median 2.79-5.47 ms with identical 512 px PNG hashes, four group edits 0.133 ms total with undo restore | Shipped in v3.8.0 | `crates/glaze-app/examples/bench_v380.rs`, `scripts/bench_v380.py`, `benchmarks/v380.json`, `docs/BENCHMARKS.md` |
+| Eight new 1440x900 screenshots in both themes: `v380-flatten-before`, `v380-flatten-after`, `v380-flatten-refused`, `v380-group-edit`; inspected at full size | Shipped in v3.8.0 | `assets/screenshots/`, `scripts/showcase-capture.sh`, `scripts/showcase-inventory.sh` |
+| Docs and release notes: LAYERS (new), GROUPS, CLI, API, MCP (regenerated), NODES (regenerated), USER_GUIDE, ROADMAP (both gaps ticked), CHANGELOG, README, DESIGN, DECISIONS, PROGRESS, PARITY, BENCHMARKS, `docs/releases/v3.8.0.md`; `scripts/check-docs.sh` passes | Shipped in v3.8.0 | `docs/`, `README.md` |
+| Annotated tag `v3.8.0` on final main and GitHub Release with nine checksum-verified assets | Shipped in v3.8.0 | this repository; see [releases/v3.8.0.md](releases/v3.8.0.md) |
 
 ## Shipped in v3.7.0
 

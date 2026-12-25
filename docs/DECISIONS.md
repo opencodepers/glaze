@@ -648,3 +648,13 @@ Mona Sans bundle and curve/path gaps stay open and are listed in ROADMAP.
 - **Auto levels uses real input percentiles.** `auto_levels` uses its `low_percentile`/`high_percentile`; `post_levels`/`levels` use 200 px/64 px sample windows as exposed in the editor controls.
 - **Histogram previews use stored final preview maps.** The preview-panel histogram is computed from the last evaluated preview map set at 32 bins and cached per preview generation, so it introduces no extra render.
 - **Left out on purpose:** FBX export/import, native `.sbs`/`.sbsar`, GPU compute evaluation, Mona Sans bundle, code signing, website repositories and network/API-key dependencies remain open calls for Cudic.
+
+## v3.8.0 decisions
+
+- **Plain-node flatten is separate from the legacy baked flatten.** `flatten_stack` / `layer_blend` / `glaze layers flatten` / `glaze_flatten_stack` are new; `flatten_layer_stack`, `FlattenLayersReport`, `baked_material`, `glaze layer flatten`, `glaze_flatten_layers` and `Editor::flatten_layers` stay for compatibility and existing tests.
+- **One `layer_blend` node per active layer.** It consumes all six base maps, all six top maps and an optional mask, so modes, opacity and masks compose exactly like the live stack; the final `material` node packs ORM. Muted layers are skipped; solo limits to solo layers.
+- **Refuse rather than guess.** No layers, `baked_material` layers, invalid stacks and disconnected material inputs produce clear validation errors with no mutation; unlayered built-in and starter materials are tested for refusal and unchanged bytes.
+- **Animation is cleared, not remapped.** Timeline tracks refer to replaced nodes and node ids; flattening reports `animation_cleared` in the report and notice rather than writing broken tracks.
+- **Free-form edits route through `Editor::apply_view`.** Moving, connecting, disconnecting, adding and deleting in a nested view edit the definition copy; `apply_view` first merges edits to other definitions, then writes the open definition's nodes and connections, never letting the view's stale group copy overwrite edits.
+- **Exposed-node deletion cleans interfaces recursively.** `groups::delete_node_in_group` removes exposed ports/params that reference the node and scrubs parent definitions and instance connections/overrides recursively; deleting the last node is refused. Terminal/output member types stay forbidden inside definitions via public `groups::is_forbidden_group_member`.
+- **UI feedback.** Layers **Flatten stack** is on its own row to fit 1440 px; Group edit notices moved to the top of the Groups panel. Nested group screenshots use previews Off because group internals have no standalone output to preview.

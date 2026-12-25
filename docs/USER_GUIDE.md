@@ -130,7 +130,7 @@ Measured numbers, the benchmark VM name and hardware/software labels are in [BEN
 
 ## 10. Scripting and MCP
 
-`glaze mcp` serves 42 tools over stdio; `glaze mcp-docs` prints the reference in [MCP.md](MCP.md). Packs have seven MCP tools (`glaze_list_packs`, `glaze_install_pack`, `glaze_export_pack`, `glaze_remove_pack`, `glaze_apply_node_preset`, `glaze_insert_group_preset`, `glaze_pack_material`) and flattening has `glaze_flatten_group`. Rust library entry points are in [API.md](API.md).
+`glaze mcp` serves 103 tools over stdio; `glaze mcp-docs` prints the reference in [MCP.md](MCP.md). Packs have seven MCP tools (`glaze_list_packs`, `glaze_install_pack`, `glaze_export_pack`, `glaze_remove_pack`, `glaze_apply_node_preset`, `glaze_insert_group_preset`, `glaze_pack_material`) and flattening has `glaze_flatten_group`. Rust library entry points are in [API.md](API.md).
 
 For a headless or remote machine, `glaze worker run <jobs.json> --report <path> --json` runs one job file and writes the stable atomic report; exit `0` means every job is ok, `2` means failed/cancelled jobs, `1` means usage or validation errors. It does not provide a queue or leasing. See [BATCH.md](BATCH.md).
 
@@ -148,7 +148,7 @@ For a headless or remote machine, `glaze worker run <jobs.json> --report <path> 
 - macOS and Windows builds are built by CI but not launched on those systems. All release binaries are unsigned.
 - The Primer UI is a native port of Primer tokens and the components the editor uses; Primer React is not embedded. Mona Sans is not bundled (the Primer system font stack with egui fallbacks is used, so glyph shapes vary slightly by OS), and native OS file dialogs do not follow Primer colours. See [DESIGN.md](DESIGN.md).
 - Parallel evaluation helps independent graph branches. A serial chain (for example `enamel_paint` at 4K) and layer blending stay serial; an optional GPU compute path with CPU fallback is still open. See the "After v1.3.0" list in [ROADMAP.md](ROADMAP.md).
-- `glaze worker run` is a single job-file worker with an atomic report and stable exit codes; it has no queue server, leasing, heartbeat or network protocol. Packs hold material projects and node presets only, with no remote registry or plugin specs. Flattening a layer stack into one material and free-form editing inside group definitions remain open.
+- `glaze worker run` is a single job-file worker with an atomic report and stable exit codes; it has no queue server, leasing, heartbeat or network protocol. Packs hold material projects and node presets only, with no remote registry or plugin specs. Flattening a layer stack into plain nodes and free-form editing inside group definitions are available from v3.8.0 (see [LAYERS.md](LAYERS.md)).
 - Streaming evaluation still keeps the seven final maps at full resolution. A measured 4K `brick_wall` run with streaming completed on VM `kfmwklmh6q` (15 GiB visible RAM) in 31.88 s evaluation with peak RSS about 4.6 GiB; see [PERFORMANCE.md](PERFORMANCE.md). Older whole-graph numbers use the six-node `enamel_paint` preset (see [BENCHMARKS.md](BENCHMARKS.md)).
 - Export interchange targets are validated by tests and parsers, not inside Unity, Unreal Engine or USD tools.
 
@@ -769,3 +769,13 @@ glaze histogram examples/materials/brick_wall.glaze --map basecolor,roughness --
 ```
 
 CLI `glaze histogram` and MCP `glaze_map_histogram` return bin counts, min, max, mean and median per map from real rendered pixels. The editor preview panel shows the same 32-bin histogram and statistics under **Live preview** for the map chosen in the map picker; **2x2 tiled** sits below the lit preview. Screenshots `v370-previews`, `v370-levels` and `v370-histogram` in dark and light show each surface.
+
+## v3.8.0 quick guide: Flatten stack and free-form group editing
+
+### Flatten a layer stack
+
+Open a layered material (for example `painted_metal`, `engine_trim`, `laminated_floor` or `layered_stone_wall`) and open the **Layers** panel. The **Flatten stack** button below the panel header merges the layer stack into plain wired nodes: one `layer_blend` per active layer, a `normal_from_height` helper where needed and one final `material` node. The success notice reports layer count, node counts and connection counts before and after plus pruned nodes, and the canvas shows the new chain. This is one undo step; Undo brings the full layer stack back. A stack with no layers or with `baked_material` layers shows a danger notice explaining the refusal and leaves the project unchanged. The same operation is `glaze layers flatten FILE [--out FILE] [--json]` and MCP `glaze_flatten_stack`. Every map is byte-identical before and after at 64 and 512 px.
+
+### Edit inside a group definition
+
+Open **Groups**, then **Open** a group instance (or double-click it on the canvas) to enter the nested view. Move, connect, disconnect, add and delete nodes directly on the canvas: each edit is saved into the definition and changes every instance, one undo step per edit. Instance parameter values stay on their own instances. Delete an exposed internal node to remove its exposed port/parameter and the parent wires or overrides that used it. Group flatten after an edit still matches byte for byte. See [LAYERS.md](LAYERS.md) and [GROUPS.md](GROUPS.md); screenshots `v380-flatten-before`, `v380-flatten-after`, `v380-flatten-refused` and `v380-group-edit` show each surface in dark and light.

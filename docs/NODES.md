@@ -1,8 +1,8 @@
 # Glaze node reference
 
-Generated from the `glaze-core` node registry for Glaze v3.7.0. Do not edit by hand; run `scripts/gen-nodes-doc.sh`.
+Generated from the `glaze-core` node registry for Glaze v3.8.0. Do not edit by hand; run `scripts/gen-nodes-doc.sh`.
 
-The library has **122 node types** in eight categories. Port types are `gray` (single channel linear data) and `color` (RGB). A `gray` output can connect to a `color` input (it is promoted by replication); a `color` output cannot connect to a `gray` input.
+The library has **123 node types** in eight categories. Port types are `gray` (single channel linear data) and `color` (RGB). A `gray` output can connect to a `color` input (it is promoted by replication); a `color` output cannot connect to a `gray` input.
 
 All generators tile on the unit square. Pixel-sized parameters (blur radii, AO radius) are specified at 512 px and scaled to the render resolution.
 
@@ -2069,6 +2069,42 @@ Grayscale blend with an optional mask, using the same modes as the colour blend.
 | `mode` | enum | mix | mix, add, multiply, screen, overlay, subtract, difference, min, max, darken, lighten, soft_light, hard_light | Blend mode. |
 | `opacity` | float | 1 | 0..=1 | Blend strength before the mask. |
 
+### `layer_blend`
+
+Layer stack blend: combines the six source maps of a base material with the six source maps of one layer using the layer blend modes (normal, add, multiply, overlay, screen, max, min, height), opacity and optional gray mask, with decoded-vector normal mixing and renormalisation. Used by plain-node layer stack flattening so the merged graph matches the live stack byte for byte.
+
+**Inputs:**
+
+- `base_color` (`color`) - Base accumulated base colour.
+- `base_height` (`gray`) - Base accumulated height.
+- `base_normal` (`color`) - Base accumulated tangent-space normal.
+- `base_roughness` (`gray`) - Base accumulated roughness.
+- `base_metallic` (`gray`) - Base accumulated metallic.
+- `base_ao` (`gray`) - Base accumulated ambient occlusion.
+- `top_color` (`color`) - Layer base colour.
+- `top_height` (`gray`) - Layer height.
+- `top_normal` (`color`) - Layer tangent-space normal.
+- `top_roughness` (`gray`) - Layer roughness.
+- `top_metallic` (`gray`) - Layer metallic.
+- `top_ao` (`gray`) - Layer ambient occlusion.
+- `mask` (`gray`, optional) - Optional per-pixel layer mask; unconnected means full strength.
+
+**Outputs:**
+
+- `base_color` (`color`) - Blended base colour.
+- `height` (`gray`) - Blended height; in height mode it also drives the per-pixel weight.
+- `normal` (`color`) - Blended and renormalised tangent-space normal.
+- `roughness` (`gray`) - Blended roughness.
+- `metallic` (`gray`) - Blended metallic.
+- `ao` (`gray`) - Blended ambient occlusion.
+
+**Parameters:**
+
+| Name | Type | Default | Range / values | Description |
+|---|---|---|---|---|
+| `mode` | enum | normal | normal, add, multiply, overlay, screen, max, min, height | Layer blend mode. |
+| `opacity` | float | 1 | 0..=1 | Layer opacity before the mask. |
+
 ### `warp`
 
 Warp a grayscale image using one or two wrapped displacement maps. Displacement is (map - 0.5) * amount * 2 in tile units. Without warp_y the warp_x map is sampled transposed as the vertical field.
@@ -2782,4 +2818,4 @@ Seamless checker-style tile height and mask. Composes the built-in tiles generat
 | `bevel` | float | 0.06 | 0.01..=0.25 | Bevel width from the mortar edge to the tile top. |
 | `variation` | float | 0.25 | 0..=0.8 | Per-tile height variation. |
 
-Generated from the active registry for Glaze v3.7.0.
+Generated from the active registry for Glaze v3.8.0.

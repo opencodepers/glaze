@@ -41,7 +41,7 @@ fn new_nodes_are_registered_with_docs_and_examples() {
     }
     let count = glaze_core::node_count();
     assert_eq!(
-        count, 122,
+        count, 123,
         "built-in node library including v2.2.0 iterator, scatter, shape, scripting, mesh AO and volumetric nodes"
     );
 }

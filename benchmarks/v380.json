@@ -1,0 +1,370 @@
+{
+  "version": "3.8.0",
+  "generated_at": "2026-12-25T01:51:47Z",
+  "host": {
+    "hostname": "nei3k2ikg0",
+    "vm": "nei3k2ikg0",
+    "cpu_model": "AMD Ryzen 7 3800X 8-Core Processor",
+    "cpu_count": 4,
+    "kernel": "7.0.0-38-generic",
+    "machine": "x86_64",
+    "memory_total_kb": 16371860,
+    "hardware_gpu": false,
+    "vulkan_adapter": "none used (all timings are CPU timings on this VM)",
+    "threads": 4
+  },
+  "benchmark_helper_wall_ms": 6895.14,
+  "flatten_stack": [
+    {
+      "active_layers": 2,
+      "animation_cleared": false,
+      "blend_node_ids": 2,
+      "connections_after": 70,
+      "connections_before": 52,
+      "flat_eval_512_ms": 460.619,
+      "flat_eval_512_ok": true,
+      "flatten_ms": 0.548,
+      "groups_expanded": false,
+      "layers": 2,
+      "live_eval_512_ms": 554.703,
+      "live_eval_512_ok": true,
+      "maps_identical_512": true,
+      "maps_identical_64": true,
+      "new_node_ids": 5,
+      "nodes_after": 43,
+      "nodes_before": 41,
+      "nodes_pruned": 3,
+      "preset": "painted_metal"
+    },
+    {
+      "active_layers": 2,
+      "animation_cleared": false,
+      "blend_node_ids": 2,
+      "connections_after": 70,
+      "connections_before": 52,
+      "flat_eval_512_ms": 475.938,
+      "flat_eval_512_ok": true,
+      "flatten_ms": 0.655,
+      "groups_expanded": false,
+      "layers": 2,
+      "live_eval_512_ms": 537.679,
+      "live_eval_512_ok": true,
+      "maps_identical_512": true,
+      "maps_identical_64": true,
+      "new_node_ids": 5,
+      "nodes_after": 43,
+      "nodes_before": 41,
+      "nodes_pruned": 3,
+      "preset": "engine_trim"
+    },
+    {
+      "active_layers": 2,
+      "animation_cleared": false,
+      "blend_node_ids": 2,
+      "connections_after": 66,
+      "connections_before": 46,
+      "flat_eval_512_ms": 357.35,
+      "flat_eval_512_ok": true,
+      "flatten_ms": 0.451,
+      "groups_expanded": false,
+      "layers": 2,
+      "live_eval_512_ms": 340.613,
+      "live_eval_512_ok": true,
+      "maps_identical_512": true,
+      "maps_identical_64": true,
+      "new_node_ids": 6,
+      "nodes_after": 41,
+      "nodes_before": 38,
+      "nodes_pruned": 3,
+      "preset": "laminated_floor"
+    },
+    {
+      "active_layers": 1,
+      "animation_cleared": false,
+      "blend_node_ids": 1,
+      "connections_after": 48,
+      "connections_before": 37,
+      "flat_eval_512_ms": 281.724,
+      "flat_eval_512_ok": true,
+      "flatten_ms": 0.402,
+      "groups_expanded": false,
+      "layers": 1,
+      "live_eval_512_ms": 345.863,
+      "live_eval_512_ok": true,
+      "maps_identical_512": true,
+      "maps_identical_64": true,
+      "new_node_ids": 4,
+      "nodes_after": 29,
+      "nodes_before": 27,
+      "nodes_pruned": 2,
+      "preset": "layered_stone_wall"
+    }
+  ],
+  "group_edits": {
+    "avg_edit_ms": 0.033,
+    "definition": "stone_base",
+    "edit_total_ms": 0.133,
+    "edited_eval_64_ms": 4.464,
+    "edited_eval_64_ok": true,
+    "edits": [
+      "add_node",
+      "connect",
+      "move_node",
+      "delete_node"
+    ],
+    "instances": 2,
+    "preset": "terrain_material",
+    "undo_count": 4,
+    "undo_restored_baseline": true,
+    "undo_steps": 4
+  },
+  "cli_layers_flatten": [
+    {
+      "preset": "painted_metal",
+      "runs_ms": [
+        3.25,
+        3.58,
+        3.19
+      ],
+      "min_ms": 3.19,
+      "median_ms": 3.25,
+      "mean_ms": 3.34,
+      "reruns_byte_identical": true,
+      "json_sha256": "bc905882550fe1a47a32870fe0e8954109d3c8f8e6ce147d3da17501e9a26928",
+      "report": {
+        "active_layers": 2,
+        "animation_cleared": false,
+        "blend_node_ids": [
+          "layer_blend",
+          "layer_blend_2"
+        ],
+        "connections_after": 70,
+        "connections_before": 52,
+        "groups_expanded": false,
+        "layer_count": 2,
+        "material_node_id": "material_flat",
+        "new_node_ids": [
+          "layer_normal",
+          "layer_blend",
+          "layer_normal_2",
+          "layer_blend_2",
+          "material_flat"
+        ],
+        "nodes_after": 43,
+        "nodes_before": 41,
+        "nodes_pruned": 3
+      },
+      "export_512": {
+        "maps": 7,
+        "live_ms": 533.07,
+        "flattened_ms": 581.59,
+        "all_png_hashes_identical": true,
+        "live_hashes": {
+          "ao.png": "4bb0ec961877668365b1f186ab425beada7871fbb93a948a979b1fe60b2e7788",
+          "basecolor.png": "5a1cf8ff0b40fda7b974df1f73ee00bf52c32c734174957c48ab4b3e321355cc",
+          "height.png": "545611b62dfc7f5a87ada41da4a1abdd4b16a8596d47bade81427cc62c958efc",
+          "metallic.png": "103761ab112ec11d6defcc074874b6869e2e359a532bc5d6e150494cf687ef37",
+          "normal.png": "000dbd49c058376ded82c5173c3ddf14145d7467d272030158e71099ccfd22ad",
+          "orm.png": "f50522c322de4d5b162e929ab77e7f28a3f2b7d341bec488d3c5152c3da16be0",
+          "roughness.png": "a6db49b2faff940ed58a5d374a44ee97eb688562171fb373aaedd380f6df6bf8"
+        },
+        "flattened_hashes": {
+          "ao.png": "4bb0ec961877668365b1f186ab425beada7871fbb93a948a979b1fe60b2e7788",
+          "basecolor.png": "5a1cf8ff0b40fda7b974df1f73ee00bf52c32c734174957c48ab4b3e321355cc",
+          "height.png": "545611b62dfc7f5a87ada41da4a1abdd4b16a8596d47bade81427cc62c958efc",
+          "metallic.png": "103761ab112ec11d6defcc074874b6869e2e359a532bc5d6e150494cf687ef37",
+          "normal.png": "000dbd49c058376ded82c5173c3ddf14145d7467d272030158e71099ccfd22ad",
+          "orm.png": "f50522c322de4d5b162e929ab77e7f28a3f2b7d341bec488d3c5152c3da16be0",
+          "roughness.png": "a6db49b2faff940ed58a5d374a44ee97eb688562171fb373aaedd380f6df6bf8"
+        }
+      }
+    },
+    {
+      "preset": "engine_trim",
+      "runs_ms": [
+        5.47,
+        3.27,
+        8.61
+      ],
+      "min_ms": 3.27,
+      "median_ms": 5.47,
+      "mean_ms": 5.78,
+      "reruns_byte_identical": true,
+      "json_sha256": "c2408dd5b61d1c74709009297b6b6748324bea2cef0981565836cfeac3857025",
+      "report": {
+        "active_layers": 2,
+        "animation_cleared": false,
+        "blend_node_ids": [
+          "layer_blend",
+          "layer_blend_2"
+        ],
+        "connections_after": 70,
+        "connections_before": 52,
+        "groups_expanded": false,
+        "layer_count": 2,
+        "material_node_id": "material_flat",
+        "new_node_ids": [
+          "layer_normal",
+          "layer_blend",
+          "layer_normal_2",
+          "layer_blend_2",
+          "material_flat"
+        ],
+        "nodes_after": 43,
+        "nodes_before": 41,
+        "nodes_pruned": 3
+      },
+      "export_512": {
+        "maps": 7,
+        "live_ms": 485.81,
+        "flattened_ms": 476.18,
+        "all_png_hashes_identical": true,
+        "live_hashes": {
+          "ao.png": "d538bfcb0941a6ffdcee589a252be1776a6456bee8695fdcb77257d52126e3e2",
+          "basecolor.png": "5d9c5f3917a054652bc527a819e135aa6a5e6e72d5aff7a10b9155be93d51c57",
+          "height.png": "1f2c7dc204112a13aef366f48f087706ba3ae6f748cb482e34c6a66e6d1001e8",
+          "metallic.png": "1af64319414dc6ae5bf32a1a0b199a992ea8c94498f9c8d9d6cc5bbebdbd1c22",
+          "normal.png": "f086eb0df4e650adc2682578b4a6aa14c13d3b314564be78b9309f5487ce9fe2",
+          "orm.png": "ae8315cb7b3909e3b019f0825a6a855b5386b3d851385e27489c3993c06490b8",
+          "roughness.png": "219174ffa9370b74801d8c7c5fdae8759a13ab9c4b3579e7032f3d294f562976"
+        },
+        "flattened_hashes": {
+          "ao.png": "d538bfcb0941a6ffdcee589a252be1776a6456bee8695fdcb77257d52126e3e2",
+          "basecolor.png": "5d9c5f3917a054652bc527a819e135aa6a5e6e72d5aff7a10b9155be93d51c57",
+          "height.png": "1f2c7dc204112a13aef366f48f087706ba3ae6f748cb482e34c6a66e6d1001e8",
+          "metallic.png": "1af64319414dc6ae5bf32a1a0b199a992ea8c94498f9c8d9d6cc5bbebdbd1c22",
+          "normal.png": "f086eb0df4e650adc2682578b4a6aa14c13d3b314564be78b9309f5487ce9fe2",
+          "orm.png": "ae8315cb7b3909e3b019f0825a6a855b5386b3d851385e27489c3993c06490b8",
+          "roughness.png": "219174ffa9370b74801d8c7c5fdae8759a13ab9c4b3579e7032f3d294f562976"
+        }
+      }
+    },
+    {
+      "preset": "laminated_floor",
+      "runs_ms": [
+        3.52,
+        5.24,
+        4.23
+      ],
+      "min_ms": 3.52,
+      "median_ms": 4.23,
+      "mean_ms": 4.33,
+      "reruns_byte_identical": true,
+      "json_sha256": "66d1c1d4fd5c786b884d02394193c6186a357c9d4506f3da9990b49359b212ea",
+      "report": {
+        "active_layers": 2,
+        "animation_cleared": false,
+        "blend_node_ids": [
+          "layer_blend",
+          "layer_blend_2"
+        ],
+        "connections_after": 66,
+        "connections_before": 46,
+        "groups_expanded": false,
+        "layer_count": 2,
+        "material_node_id": "material_flat",
+        "new_node_ids": [
+          "layer_normal",
+          "layer_normal_2",
+          "layer_blend",
+          "layer_normal_3",
+          "layer_blend_2",
+          "material_flat"
+        ],
+        "nodes_after": 41,
+        "nodes_before": 38,
+        "nodes_pruned": 3
+      },
+      "export_512": {
+        "maps": 7,
+        "live_ms": 383.76,
+        "flattened_ms": 407.43,
+        "all_png_hashes_identical": true,
+        "live_hashes": {
+          "ao.png": "5bc1d46f4e831f1d7d1d818582647bbf08601b93d23776064b64b1fada05cc2e",
+          "basecolor.png": "dc1709af06e8a64a2acb97b0e9f11bd8dd89fc19f494bba8f26994cc8cc2cd10",
+          "height.png": "f804c8413a0caaf098b72cd778497759937f19cbb4925397cc7c7d48fc0dcc6f",
+          "metallic.png": "ca0b4d0125db0e89a08fcd6812e6967c3cb4bd012a39cccd59604657bae8f77f",
+          "normal.png": "1059e45c378f858e4c45817b9ffcddd00704d06a8aa5413f522743cf99bbc51b",
+          "orm.png": "15c3c6359830f46957ed471fdabaf5bb530c8e245a6adbdac56d287f99fec4c1",
+          "roughness.png": "3ab58a91c487c791e88545e31165c2d381b7295fba91fe7e80a911f3b4d6bbe1"
+        },
+        "flattened_hashes": {
+          "ao.png": "5bc1d46f4e831f1d7d1d818582647bbf08601b93d23776064b64b1fada05cc2e",
+          "basecolor.png": "dc1709af06e8a64a2acb97b0e9f11bd8dd89fc19f494bba8f26994cc8cc2cd10",
+          "height.png": "f804c8413a0caaf098b72cd778497759937f19cbb4925397cc7c7d48fc0dcc6f",
+          "metallic.png": "ca0b4d0125db0e89a08fcd6812e6967c3cb4bd012a39cccd59604657bae8f77f",
+          "normal.png": "1059e45c378f858e4c45817b9ffcddd00704d06a8aa5413f522743cf99bbc51b",
+          "orm.png": "15c3c6359830f46957ed471fdabaf5bb530c8e245a6adbdac56d287f99fec4c1",
+          "roughness.png": "3ab58a91c487c791e88545e31165c2d381b7295fba91fe7e80a911f3b4d6bbe1"
+        }
+      }
+    },
+    {
+      "preset": "layered_stone_wall",
+      "runs_ms": [
+        3.02,
+        2.79,
+        2.57
+      ],
+      "min_ms": 2.57,
+      "median_ms": 2.79,
+      "mean_ms": 2.8,
+      "reruns_byte_identical": true,
+      "json_sha256": "f20f29acef2bb1e0861d213f51e62db65d6305333b56f04449ffcd15196e1ae2",
+      "report": {
+        "active_layers": 1,
+        "animation_cleared": false,
+        "blend_node_ids": [
+          "layer_blend"
+        ],
+        "connections_after": 48,
+        "connections_before": 37,
+        "groups_expanded": false,
+        "layer_count": 1,
+        "material_node_id": "material_flat",
+        "new_node_ids": [
+          "layer_normal",
+          "layer_normal_2",
+          "layer_blend",
+          "material_flat"
+        ],
+        "nodes_after": 29,
+        "nodes_before": 27,
+        "nodes_pruned": 2
+      },
+      "export_512": {
+        "maps": 7,
+        "live_ms": 369.0,
+        "flattened_ms": 427.34,
+        "all_png_hashes_identical": true,
+        "live_hashes": {
+          "ao.png": "0f5794b336d81d4a7ce3790693447baddaea5f7e6e245fa1312328e4ee163304",
+          "basecolor.png": "7116a362a4ef919c9577da3f13d4d580f7c0fe46dddc42c37cce9b261622ac6b",
+          "height.png": "65697dc29873aeff2c52971c6398d40fc4990b335d7201f6c94fad337156e44a",
+          "metallic.png": "ca0b4d0125db0e89a08fcd6812e6967c3cb4bd012a39cccd59604657bae8f77f",
+          "normal.png": "eb90b9ea0c8e8378bea09436625b63b2181b8cc381dbf0cf9af7ffe21b1094de",
+          "orm.png": "a942cf437e9173993b5476f004c20f7ac9d66ab04a819aabd1a2a008b4976688",
+          "roughness.png": "cf7a5f973a99834165d87878d38a4a8f471760adcb2d3e30c7359c8e9db3ecf4"
+        },
+        "flattened_hashes": {
+          "ao.png": "0f5794b336d81d4a7ce3790693447baddaea5f7e6e245fa1312328e4ee163304",
+          "basecolor.png": "7116a362a4ef919c9577da3f13d4d580f7c0fe46dddc42c37cce9b261622ac6b",
+          "height.png": "65697dc29873aeff2c52971c6398d40fc4990b335d7201f6c94fad337156e44a",
+          "metallic.png": "ca0b4d0125db0e89a08fcd6812e6967c3cb4bd012a39cccd59604657bae8f77f",
+          "normal.png": "eb90b9ea0c8e8378bea09436625b63b2181b8cc381dbf0cf9af7ffe21b1094de",
+          "orm.png": "a942cf437e9173993b5476f004c20f7ac9d66ab04a819aabd1a2a008b4976688",
+          "roughness.png": "cf7a5f973a99834165d87878d38a4a8f471760adcb2d3e30c7359c8e9db3ecf4"
+        }
+      }
+    }
+  ],
+  "byte_identical": {
+    "helper_flatten_fields_identical": true,
+    "helper_group_fields_identical": true,
+    "cli_flatten_reruns_identical": true,
+    "all_preset_flatten_maps_identical_64": true,
+    "all_preset_flatten_maps_identical_512": true,
+    "all_preset_export_512_png_identical": true
+  }
+}

@@ -6,7 +6,7 @@ use crate::nodes::{DataType, PortInfo};
 use crate::plugins::{active_registry, NodeLookup, PluginRegistry};
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// Node type used by a group instance on the canvas.
 pub const GROUP_NODE_TYPE: &str = "group";
@@ -189,7 +189,8 @@ fn ports_compatible(from: DataType, to: DataType) -> bool {
     from == to || (from == DataType::Gray && to == DataType::Color)
 }
 
-fn is_forbidden_group_member(node_type: &str) -> bool {
+/// True for output/terminal node types that a group definition may not contain.
+pub fn is_forbidden_group_member(node_type: &str) -> bool {
     crate::nodes::is_material_node_type(node_type)
         || node_type.starts_with("pbr_")
         || node_type == "map_splitter"
@@ -1977,6 +1978,139 @@ pub fn dissolve_group(project: &mut Project, group_id: &str) -> Result<Vec<Strin
         return Err(e);
     }
     Ok(ids)
+}
+
+/// Delete one node from a group definition and keep exposed interfaces consistent:
+/// exposed ports and parameters that targeted the node are removed, parent definitions
+/// and instance connections to the removed ports are cleaned, and removed parameter
+/// overrides are dropped from instances. The group must keep at least one node.
+pub fn delete_node_in_group(project: &mut Project, group_id: &str, node_id: &str) -> Result<()> {
+    let (removed_inputs, removed_outputs, removed_params) = {
+        let def = project
+            .groups
+            .iter_mut()
+            .find(|g| g.id == group_id)
+            .ok_or_else(|| GlazeError::not_found(format!("group '{group_id}' does not exist")))?;
+        if !def.nodes.iter().any(|n| n.id == node_id) {
+            return Err(GlazeError::not_found(format!(
+                "node '{node_id}' does not exist in group '{}'",
+                def.name
+            )));
+        }
+        if def.nodes.len() <= 1 {
+            return Err(GlazeError::validation(
+                "a group must contain at least one node; dissolve the group instead",
+            ));
+        }
+        let rin: BTreeSet<String> = def
+            .inputs
+            .iter()
+            .filter(|p| p.node == node_id)
+            .map(|p| p.name.clone())
+            .collect();
+        let rout: BTreeSet<String> = def
+            .outputs
+            .iter()
+            .filter(|p| p.node == node_id)
+            .map(|p| p.name.clone())
+            .collect();
+        let rpar: BTreeSet<String> = def
+            .params
+            .iter()
+            .filter(|p| p.node == node_id)
+            .map(|p| p.name.clone())
+            .collect();
+        def.inputs.retain(|p| p.node != node_id);
+        def.outputs.retain(|p| p.node != node_id);
+        def.params.retain(|p| p.node != node_id);
+        def.nodes.retain(|n| n.id != node_id);
+        def.connections
+            .retain(|c| c.from_node != node_id && c.to_node != node_id);
+        (rin, rout, rpar)
+    };
+    let mut queue: VecDeque<(String, BTreeSet<String>, BTreeSet<String>, BTreeSet<String>)> =
+        VecDeque::new();
+    queue.push_back((
+        group_id.to_string(),
+        removed_inputs,
+        removed_outputs,
+        removed_params,
+    ));
+    while let Some((gid, rin, rout, rpar)) = queue.pop_front() {
+        let (nodes, connections) = (&mut project.nodes, &mut project.connections);
+        for node in nodes.iter_mut() {
+            if node.node_type == GROUP_NODE_TYPE && node.group.as_deref() == Some(gid.as_str()) {
+                node.params.retain(|k, _| !rpar.contains(k));
+            }
+        }
+        let top_instances: BTreeSet<String> = nodes
+            .iter()
+            .filter(|n| n.node_type == GROUP_NODE_TYPE && n.group.as_deref() == Some(gid.as_str()))
+            .map(|n| n.id.clone())
+            .collect();
+        connections.retain(|c| {
+            !((top_instances.contains(&c.from_node) && rout.contains(&c.from_port))
+                || (top_instances.contains(&c.to_node) && rin.contains(&c.to_port)))
+        });
+        for i in 0..project.groups.len() {
+            if project.groups[i].id == gid {
+                continue;
+            }
+            let def = &mut project.groups[i];
+            let instances: BTreeSet<String> = def
+                .nodes
+                .iter()
+                .filter(|n| {
+                    n.node_type == GROUP_NODE_TYPE && n.group.as_deref() == Some(gid.as_str())
+                })
+                .map(|n| n.id.clone())
+                .collect();
+            if instances.is_empty() {
+                continue;
+            }
+            for node in def.nodes.iter_mut() {
+                if instances.contains(&node.id) {
+                    node.params.retain(|k, _| !rpar.contains(k));
+                }
+            }
+            def.connections.retain(|c| {
+                !((instances.contains(&c.from_node) && rout.contains(&c.from_port))
+                    || (instances.contains(&c.to_node) && rin.contains(&c.to_port)))
+            });
+            let mut lost_in = BTreeSet::new();
+            def.inputs.retain(|gp| {
+                if instances.contains(&gp.node) && rin.contains(&gp.port) {
+                    lost_in.insert(gp.name.clone());
+                    false
+                } else {
+                    true
+                }
+            });
+            let mut lost_out = BTreeSet::new();
+            def.outputs.retain(|gp| {
+                if instances.contains(&gp.node) && rout.contains(&gp.port) {
+                    lost_out.insert(gp.name.clone());
+                    false
+                } else {
+                    true
+                }
+            });
+            let mut lost_par = BTreeSet::new();
+            def.params.retain(|gp| {
+                if instances.contains(&gp.node) && rpar.contains(&gp.param) {
+                    lost_par.insert(gp.name.clone());
+                    false
+                } else {
+                    true
+                }
+            });
+            if !lost_in.is_empty() || !lost_out.is_empty() || !lost_par.is_empty() {
+                let parent_id = project.groups[i].id.clone();
+                queue.push_back((parent_id, lost_in, lost_out, lost_par));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// List group definitions in a project.

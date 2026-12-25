@@ -237,6 +237,10 @@ pub struct AppOptions {
     pub preview_state: Option<String>,
     /// Levels editor state for screenshots/smoke: default, edited or unconnected (`--levels-state`).
     pub levels_state: Option<String>,
+    /// Layers panel stack flatten state for screenshots/smoke: before, after or refused (`--layers-state`).
+    pub layers_state: Option<String>,
+    /// Nested group view state for screenshots/smoke: editing (`--group-state`).
+    pub group_state: Option<String>,
     /// Preview panel map key (`--preview-map`).
     pub preview_map: Option<String>,
 }
@@ -275,6 +279,8 @@ impl Default for AppOptions {
             canvas_preview: None,
             preview_state: None,
             levels_state: None,
+            layers_state: None,
+            group_state: None,
             preview_map: None,
         }
     }
@@ -1259,6 +1265,8 @@ struct GlazeApp {
     group_name_buffer: String,
     group_message: String,
     group_message_error: bool,
+    flatten_notice: Option<String>,
+    flatten_notice_error: bool,
     expose_name_buffers: HashMap<String, String>,
     plugins_message: String,
     plugin_packs: Vec<glaze_core::packs::PackRegistryEntry>,
@@ -1568,6 +1576,8 @@ impl GlazeApp {
             show_packs_panel: false,
             group_name_buffer: "Stone Base Group".to_string(),
             group_message: String::new(),
+            flatten_notice: None,
+            flatten_notice_error: false,
             group_message_error: false,
             expose_name_buffers: HashMap::new(),
             plugins_message: String::new(),
@@ -1651,6 +1661,12 @@ impl GlazeApp {
         }
         if let Some(state) = app.options.levels_state.clone() {
             app.apply_levels_automation(&state);
+        }
+        if let Some(state) = app.options.layers_state.clone() {
+            app.apply_layers_automation(&state);
+        }
+        if let Some(state) = app.options.group_state.clone() {
+            app.apply_group_automation(&state);
         }
         // CLI flags must survive the view-specific state reload (Batch view reloads
         // the manifest and would otherwise drop `--batch-resume`/`--batch-log-dir`).
@@ -3069,6 +3085,129 @@ impl GlazeApp {
     }
 
     /// Set up a curve inspector state for screenshots and smoke tests.
+    /// Layers panel stack-flatten state for screenshots and smoke tests.
+    fn apply_layers_automation(&mut self, state: &str) {
+        let s = state.to_ascii_lowercase();
+        match s.as_str() {
+            "after" => match self.editor.flatten_stack() {
+                Ok(report) => {
+                    self.preview_layers = None;
+                    self.preview.key = None;
+                    self.refresh_buffers();
+                    self.canvas.request_fit();
+                    let msg = format!(
+                        "Flattened {} layer(s) ({} active) into plain nodes: {} -> {} nodes, {} -> {} connections ({} pruned). Undo restores the stack.",
+                        report.layer_count,
+                        report.active_layers,
+                        report.nodes_before,
+                        report.nodes_after,
+                        report.connections_before,
+                        report.connections_after,
+                        report.nodes_pruned
+                    );
+                    self.flatten_notice = Some(msg.clone());
+                    self.flatten_notice_error = false;
+                    self.status = msg;
+                }
+                Err(e) => {
+                    let msg = format!("Cannot flatten stack: {}", e.one_line());
+                    self.flatten_notice = Some(msg.clone());
+                    self.flatten_notice_error = true;
+                    self.status = msg;
+                }
+            },
+            "refused" => {
+                // Flatten once so the stack is already merged, then request a second
+                // flatten to show the clear refusal notice on a plain graph.
+                let _ = self.editor.flatten_stack();
+                match self.editor.flatten_stack() {
+                    Ok(_) => {}
+                    Err(e) => {
+                        let msg = format!("Cannot flatten stack: {}", e.one_line());
+                        self.flatten_notice = Some(msg.clone());
+                        self.flatten_notice_error = true;
+                        self.status = msg;
+                        self.preview_layers = None;
+                        self.preview.key = None;
+                        self.refresh_buffers();
+                        self.canvas.request_fit();
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Nested group editing state for screenshots and smoke tests.
+    fn apply_group_automation(&mut self, state: &str) {
+        if state.to_ascii_lowercase() != "editing" {
+            return;
+        }
+        if !self.editor.is_group_view() {
+            let first = self
+                .editor
+                .project()
+                .nodes
+                .iter()
+                .find(|n| n.node_type == GROUP_NODE_TYPE)
+                .map(|n| n.id.clone());
+            if let Some(id) = first {
+                let _ = self.editor.open_group_node(&id);
+            }
+        }
+        let Some(gid) = self.editor.group_view_stack().last().cloned() else {
+            return;
+        };
+        let Some(def) = self
+            .editor
+            .project()
+            .groups
+            .iter()
+            .find(|g| g.id == gid)
+            .cloned()
+        else {
+            return;
+        };
+        let exposed: std::collections::BTreeSet<String> = def
+            .inputs
+            .iter()
+            .map(|p| p.node.clone())
+            .chain(def.outputs.iter().map(|p| p.node.clone()))
+            .chain(def.params.iter().map(|p| p.node.clone()))
+            .collect();
+        let target = def
+            .nodes
+            .iter()
+            .find(|n| !exposed.contains(&n.id))
+            .or_else(|| def.nodes.iter().find(|n| n.node_type != GROUP_NODE_TYPE))
+            .or_else(|| def.nodes.first())
+            .cloned();
+        let Some(node) = target else {
+            return;
+        };
+        let pos = node.position.unwrap_or([280.0, 220.0]);
+        if let Err(e) = self.editor.move_node(&node.id, pos[0] + 96.0, pos[1] + 54.0) {
+            self.status = e.one_line();
+            return;
+        }
+        let _ = self.editor.select(Some(&node.id));
+        let instances = self
+            .editor
+            .project()
+            .nodes
+            .iter()
+            .filter(|n| n.node_type == GROUP_NODE_TYPE && n.group.as_deref() == Some(gid.as_str()))
+            .count();
+        let msg = format!(
+            "Edited group definition '{}': moved node '{}' inside the nested view. All {} instance(s) use this definition and update together; one undo step restores it.",
+            def.name, node.id, instances
+        );
+        self.group_message = msg.clone();
+        self.group_message_error = false;
+        self.status = msg;
+        self.canvas.request_fit();
+    }
+
     fn apply_curve_automation(&mut self, state: &str) {
         let state = state.to_ascii_lowercase();
         if state.is_empty() {
@@ -6992,19 +7131,31 @@ impl GlazeApp {
                 {
                     action = Some(Act::Add);
                 }
-                if primer::small_button_enabled(
-                    ui,
-                    !project.layers.is_empty(),
-                    "Flatten",
-                    Some("container-16"),
-                )
-                .on_hover_text("Bake every layer, mask, opacity and blend mode into one baked material node (one undo step)")
-                .clicked()
-                {
-                    action = Some(Act::Flatten);
-                }
             });
         });
+        ui.add_space(4.0);
+        if primer::button_enabled(
+            ui,
+            !project.layers.is_empty(),
+            "Flatten stack",
+            Some("container-16"),
+        )
+        .on_hover_text("Merge every layer, mask, opacity and blend mode into plain wired layer_blend nodes and one material node (one undo step)")
+        .clicked()
+        {
+            action = Some(Act::Flatten);
+        }
+        if let Some(notice) = self.flatten_notice.clone() {
+            primer::notice(
+                ui,
+                if self.flatten_notice_error {
+                    primer::NoticeKind::Danger
+                } else {
+                    primer::NoticeKind::Success
+                },
+                &notice,
+            );
+        }
         let reg = active_registry();
         let outputs: Vec<(String, String)> = project
             .nodes
@@ -7308,18 +7459,32 @@ impl GlazeApp {
                 Ok(()) => self.status = format!("Updated layer '{id}' mask"),
                 Err(e) => self.status = e.one_line(),
             },
-            Some(Act::Flatten) => match self.editor.flatten_layers() {
+            Some(Act::Flatten) => match self.editor.flatten_stack() {
                 Ok(report) => {
                     self.preview_layers = None;
                     self.preview.key = None;
                     self.refresh_buffers();
                     self.canvas.request_fit();
-                    self.status = format!(
-                        "Flattened {} layer(s) ({} active) into baked material node '{}' ({} bytes); undo restores the stack",
-                        report.layer_count, report.active_layers, report.node_id, report.stack_bytes
+                    let msg = format!(
+                        "Flattened {} layer(s) ({} active) into plain nodes: {} -> {} nodes, {} -> {} connections ({} pruned). Undo restores the stack.",
+                        report.layer_count,
+                        report.active_layers,
+                        report.nodes_before,
+                        report.nodes_after,
+                        report.connections_before,
+                        report.connections_after,
+                        report.nodes_pruned
                     );
+                    self.flatten_notice = Some(msg.clone());
+                    self.flatten_notice_error = false;
+                    self.status = msg;
                 }
-                Err(e) => self.status = e.one_line(),
+                Err(e) => {
+                    let msg = format!("Cannot flatten stack: {}", e.one_line());
+                    self.flatten_notice = Some(msg.clone());
+                    self.flatten_notice_error = true;
+                    self.status = msg;
+                }
             },
             None => {}
         }
@@ -11993,6 +12158,18 @@ impl GlazeApp {
             ui,
             "Saved subgraphs stored in the .glaze document. Group nodes draw as one node with their exposed ports.",
         );
+        if !self.group_message.is_empty() {
+            ui.add_space(6.0);
+            primer::notice(
+                ui,
+                if self.group_message_error {
+                    primer::NoticeKind::Danger
+                } else {
+                    primer::NoticeKind::Success
+                },
+                &self.group_message,
+            );
+        }
         if let Some(gid) = &current_group {
             let def = project.groups.iter().find(|g| &g.id == gid);
             let gname = def.map(|g| g.name.clone()).unwrap_or_else(|| gid.clone());
@@ -12275,18 +12452,6 @@ impl GlazeApp {
                     action = Some(Act::Flatten(n.id.clone()));
                 }
             });
-        }
-        if !self.group_message.is_empty() {
-            ui.add_space(6.0);
-            primer::notice(
-                ui,
-                if self.group_message_error {
-                    primer::NoticeKind::Danger
-                } else {
-                    primer::NoticeKind::Success
-                },
-                &self.group_message,
-            );
         }
         ui.add_space(6.0);
         primer::caption(

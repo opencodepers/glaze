@@ -1,6 +1,6 @@
 # Glaze CLI reference
 
-Binary: `glaze` (crate `glaze-cli`). Run `glaze --help` or `glaze <command> --help` for the built-in help. `glaze --version` prints `glaze 3.7.0`.
+Binary: `glaze` (crate `glaze-cli`). Run `glaze --help` or `glaze <command> --help` for the built-in help. `glaze --version` prints `glaze 3.8.0`.
 
 The native editor binary `glaze-app` is documented in the [glaze-app section](#glaze-app-editor-binary) at the end of this file.
 
@@ -1041,3 +1041,10 @@ is not supported.
 - `glaze histogram PROJECT --map height --bins N [--json]` evaluates the project at its preview size and computes a real-pixel histogram for each requested map. `--map` accepts one map name or a comma-separated list (`basecolor`, `height`, `normal`, `roughness`, `metallic`, `ao`, `orm`, `packed`); default is all seven canonical maps. `--bins N` is 1..=1024 and defaults to 32. JSON returns per-map `bins` counts over equal-width 0..1 ranges, `pixels`, `min`, `max`, `mean`, `median` and `bin_edges`; grayscale maps sample the channel, colour maps sample Rec. 709 luma.
 - `glaze mcp-docs` emits 102 tools, including `glaze_map_histogram`. `glaze --help` lists 42 top-level commands. Node count stays at 122; `.glaze` format stays v6.
 - `glaze-app` adds `--canvas-preview 64|96|128|off` (default 96 px), `--preview-state ready|loading|error|no-output|disabled`, `--levels-state default|edited|unconnected` and `--preview-map NAME` for screenshots and smoke tests.
+
+## v3.8.0 CLI notes
+
+- `glaze layers flatten FILE [--out FILE] [--json]` flattens the whole layer/blend stack into plain nodes: one `layer_blend` node per active layer (mode, opacity, mask), `normal_from_height` helpers where a layer material has no explicit normal and one final `material` node. Unused layer nodes are pruned, groups expand first, the graph is validated strictly and the new node ids are returned. `--out` leaves the input untouched; without it the file is rewritten in place. `--json` prints `{path, project, report}` with `material_node_id`, `new_node_ids`, `blend_node_ids`, layer/active counts, node and connection counts before/after, `nodes_pruned`, `groups_expanded` and `animation_cleared`. Unlayered projects and `baked_material` stacks are refused without writing.
+- `glaze layer flatten FILE [--out FILE] [--json]` remains the legacy baked flatten into one `baked_material` node.
+- `glaze mcp-docs` emits 103 tools including `glaze_flatten_stack`; `glaze --help` lists 43 top-level commands. Node count is 123 (new `layer_blend` in Operation). `.glaze` format stays v6.
+- `glaze-app` adds `--layers-state before|after|refused` and `--group-state editing` for screenshots and smoke tests.

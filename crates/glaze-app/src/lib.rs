@@ -131,6 +131,7 @@ pub struct Editor {
     group_selection: Vec<String>,
     group_view: Vec<String>,
     max_history: usize,
+    last_flatten_report: Option<layers::FlattenStackReport>,
 }
 
 impl Editor {
@@ -148,6 +149,7 @@ impl Editor {
             group_selection: Vec::new(),
             group_view: Vec::new(),
             max_history: 200,
+            last_flatten_report: None,
         }
     }
 
@@ -162,6 +164,7 @@ impl Editor {
         self.selected_group = None;
         self.group_selection.clear();
         self.group_view.clear();
+        self.last_flatten_report = None;
     }
 
     /// Current project state.
@@ -225,6 +228,32 @@ impl Editor {
             }
             n += 1;
         }
+    }
+
+    /// Flatten the whole layer stack into plain graph nodes (layer_blend chain and
+    /// one final material node) as a single undo step. Unused layer nodes are pruned.
+    pub fn flatten_stack(&mut self) -> Result<layers::FlattenStackReport> {
+        let before = self.project.clone();
+        let report = match layers::flatten_stack(&mut self.project) {
+            Ok(report) => report,
+            Err(e) => {
+                self.project = before;
+                return Err(e);
+            }
+        };
+        self.commit_snapshot(before);
+        self.selected_layer = None;
+        self.selected_group = None;
+        self.group_selection.clear();
+        self.group_view.clear();
+        self.selected = Some(report.material_node_id.clone());
+        self.last_flatten_report = Some(report.clone());
+        Ok(report)
+    }
+
+    /// Report of the last successful plain-node stack flatten in this editor session.
+    pub fn last_flatten_report(&self) -> Option<&layers::FlattenStackReport> {
+        self.last_flatten_report.as_ref()
     }
 
     /// Flatten the whole layer stack into one baked material node as a single undo step.
@@ -418,6 +447,17 @@ impl Editor {
         if let Some(gid) = self.group_view.last().cloned() {
             let mut view = self.view_project();
             let value = edit(&mut view)?;
+            // Keep edits the view made to nested group definitions, but never let
+            // the view's stale copy of the open definition overwrite the node and
+            // connection edits made above.
+            for edited in view.groups {
+                if edited.id == gid {
+                    continue;
+                }
+                if let Some(g) = self.project.groups.iter_mut().find(|g| g.id == edited.id) {
+                    *g = edited;
+                }
+            }
             let def = self
                 .project
                 .groups
@@ -426,7 +466,6 @@ impl Editor {
                 .expect("open group exists");
             def.nodes = std::mem::take(&mut view.nodes);
             def.connections = std::mem::take(&mut view.connections);
-            self.project.groups = view.groups;
             Ok(value)
         } else {
             edit(&mut self.project)
@@ -515,6 +554,12 @@ impl Editor {
                 node.node_type
             )));
         }
+        if self.is_group_view() && groups::is_forbidden_group_member(&node.node_type) {
+            return Err(GlazeError::validation(format!(
+                "node type '{}' is an output/terminal node and cannot be inside a group definition",
+                node.node_type
+            )));
+        }
         self.with_graph(|project| {
             if project.node(&node.id).is_some() {
                 return Err(
@@ -544,17 +589,23 @@ impl Editor {
         }
     }
 
-    /// Remove a node and all connections that touch it in the current view.
+    /// Remove a node and all connections that touch it in the current view. Inside a
+    /// nested group view this edits the group definition, cleans exposed ports and
+    /// parameters that targeted the node in every instance, and records one undo step.
     pub fn remove_node(&mut self, id: &str) -> Result<()> {
-        let in_group = self.is_group_view();
+        if let Some(gid) = self.group_view.last().cloned() {
+            let before = self.project.clone();
+            if let Err(e) = groups::delete_node_in_group(&mut self.project, &gid, id) {
+                self.project = before;
+                return Err(e);
+            }
+            self.commit_snapshot(before);
+            self.repair_selection();
+            return Ok(());
+        }
         self.with_graph(|project| {
             if project.node(id).is_none() {
                 return Err(GlazeError::not_found(format!("node '{id}' does not exist")));
-            }
-            if in_group && project.nodes.len() <= 1 && project.nodes.iter().any(|n| n.id == id) {
-                return Err(GlazeError::validation(
-                    "a group must contain at least one node; dissolve the group instead",
-                ));
             }
             project.nodes.retain(|n| n.id != id);
             project
@@ -1953,5 +2004,254 @@ mod tests {
         assert!(!ed.is_dirty());
         assert_eq!(ed.selected(), None);
         assert_eq!(ed.undo_depth(), 0);
+    }
+
+    fn maps_equal(a: &glaze_core::graph::Project, b: &glaze_core::graph::Project, size: usize) -> bool {
+        let ea = glaze_core::eval::evaluate_auto(a, Some(size)).unwrap();
+        let eb = glaze_core::eval::evaluate_auto(b, Some(size)).unwrap();
+        for key in glaze_core::MAP_KEYS {
+            let ia = ea.material.map(key).unwrap();
+            let ib = eb.material.map(key).unwrap();
+            if glaze_core::export::encode_png(ia, 8, true).unwrap()
+                != glaze_core::export::encode_png(ib, 8, true).unwrap()
+            {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn expanded_instance_png(
+        project: &glaze_core::graph::Project,
+        top_node: &str,
+        input: &str,
+        size: usize,
+    ) -> Vec<u8> {
+        let expanded = glaze_core::groups::expand_groups(project).unwrap();
+        let conn = expanded
+            .connections
+            .iter()
+            .find(|c| c.to_node == top_node && c.to_port == input)
+            .unwrap_or_else(|| panic!("expanded connection into {top_node}.{input}"));
+        let ev = glaze_core::eval::evaluate_auto(&expanded, Some(size)).unwrap();
+        let image = ev
+            .outputs
+            .get(&(conn.from_node.clone(), conn.from_port.clone()))
+            .unwrap_or_else(|| panic!("expanded output {}.{}", conn.from_node, conn.from_port));
+        glaze_core::export::encode_png(image, 8, true).unwrap()
+    }
+
+    #[test]
+    fn nested_group_definition_edit_changes_all_instances_and_undo_restores() {
+        // Two instances of one definition with identical parameters change identically.
+        let mut ed = Editor::new(glaze_core::presets::load_preset("terrain_material").unwrap());
+        for inst in ["lower_stone", "upper_stone"] {
+            for param in ["rows", "gap", "variation", "tone"] {
+                ed.reset_param(inst, param).unwrap();
+            }
+        }
+        ed.mark_saved();
+        let baseline = ed.project().clone();
+        let lower_before = expanded_instance_png(&baseline, "color", "a", 64);
+        let upper_before = expanded_instance_png(&baseline, "color", "b", 64);
+        ed.open_group_node("lower_stone").unwrap();
+        let depth = ed.undo_depth();
+        let uid = ed.unique_node_id("uniform");
+        ed.add_node(Node::new(&uid, "uniform").with_param("value", 0.25))
+            .unwrap();
+        assert_eq!(ed.undo_depth(), depth + 1, "add node is one undo step");
+        assert!(ed
+            .project()
+            .nodes
+            .iter()
+            .all(|n| n.id != uid), "add edits the definition, not the top-level graph");
+        assert!(ed
+            .project()
+            .groups
+            .iter()
+            .find(|g| g.id == "stone_base")
+            .unwrap()
+            .nodes
+            .iter()
+            .any(|n| n.id == uid));
+        ed.disconnect("height", "b").unwrap();
+        ed.connect(&uid, "out", "height", "b").unwrap();
+        assert_eq!(ed.undo_depth(), depth + 3, "disconnect and connect are one step each");
+        let edited = ed.project().clone();
+        let lower_after = expanded_instance_png(&edited, "color", "a", 64);
+        let upper_after = expanded_instance_png(&edited, "color", "b", 64);
+        assert_ne!(lower_before, lower_after, "the definition edit changes the first instance");
+        assert_ne!(upper_before, upper_after, "the same definition edit changes the second instance");
+        // Both instances expand from the same edited definition, so their graph
+        // structure matches: the same node set and the same wire into height.b.
+        let ex_before = glaze_core::groups::expand_groups(&baseline).unwrap();
+        let ex_after = glaze_core::groups::expand_groups(&edited).unwrap();
+        assert_eq!(
+            ex_after.nodes.len(),
+            ex_before.nodes.len() + 2,
+            "one new internal node per instance"
+        );
+        assert_eq!(ex_after.connections.len(), ex_before.connections.len(), "same wire count");
+        let edited_uniforms = |p: &glaze_core::graph::Project| {
+            p.nodes
+                .iter()
+                .filter(|n| {
+                    n.node_type == "uniform"
+                        && n.params.get("value") == Some(&json!(0.25))
+                })
+                .count()
+        };
+        assert_eq!(edited_uniforms(&ex_before), 0);
+        assert_eq!(edited_uniforms(&ex_after), 2, "both instances carry the new node");
+        assert!(ed.validate().is_empty(), "{:?}", ed.validate());
+        // Group flatten still matches the edited project byte for byte.
+        let mut flat = edited.clone();
+        let ids = glaze_core::groups::flatten_group(&mut flat, "lower_stone").unwrap();
+        assert!(!ids.is_empty());
+        let ids2 = glaze_core::groups::flatten_group(&mut flat, "upper_stone").unwrap();
+        assert!(!ids2.is_empty());
+        assert!(maps_equal(&edited, &flat, 64));
+        // Undo each edit back to the untouched baseline.
+        assert!(ed.undo());
+        assert!(ed.undo());
+        assert!(ed.undo());
+        assert_eq!(ed.project(), &baseline);
+        assert_eq!(ed.undo_depth(), depth);
+        assert!(!ed.is_dirty());
+    }
+
+    #[test]
+    fn nested_group_free_form_edits_keep_overrides_validate_and_undo() {
+        let mut ed = Editor::new(glaze_core::presets::load_preset("terrain_material").unwrap());
+        // A per-instance override must survive every definition edit.
+        ed.set_param("lower_stone", "rows", json!(11)).unwrap();
+        let baseline = ed.project().clone();
+        assert_eq!(
+            ed.project().node("lower_stone").unwrap().params.get("rows"),
+            Some(&json!(11))
+        );
+        assert_eq!(
+            ed.project().node("upper_stone").unwrap().params.get("rows"),
+            Some(&json!(5)),
+            "upper_stone keeps its own rows override"
+        );
+        ed.open_group_node("lower_stone").unwrap();
+        let depth = ed.undo_depth();
+        let check_override = |ed: &Editor| {
+            assert_eq!(
+                ed.project().node("lower_stone").unwrap().params.get("rows"),
+                Some(&json!(11)),
+                "lower_stone override survives"
+            );
+            assert_eq!(
+                ed.project().node("upper_stone").unwrap().params.get("rows"),
+                Some(&json!(5)),
+                "upper_stone override survives"
+            );
+            assert_eq!(
+                ed.project().node("upper_stone").unwrap().params.get("gap"),
+                Some(&json!(0.1)),
+                "every other override survives too"
+            );
+        };
+        // Move: changes the definition position, does not change rendered maps.
+        ed.move_node("grain", 900.0, 640.0).unwrap();
+        assert_eq!(ed.undo_depth(), depth + 1);
+        assert_eq!(ed.node("grain").unwrap().position, Some([900.0, 640.0]));
+        check_override(&ed);
+        let moved = ed.project().clone();
+        assert!(maps_equal(&baseline, &moved, 64), "moving a node keeps maps identical");
+        assert!(ed.undo());
+        assert_eq!(ed.project(), &baseline);
+        // Disconnect then reconnect a different source: both are single undo steps.
+        assert!(ed.disconnect("height", "b").unwrap());
+        assert_eq!(ed.undo_depth(), depth + 1);
+        assert!(ed
+            .view_project()
+            .connections
+            .iter()
+            .all(|c| !(c.to_node == "height" && c.to_port == "b")));
+        check_override(&ed);
+        assert!(ed.undo());
+        assert_eq!(ed.project(), &baseline);
+        let uid = ed.unique_node_id("uniform");
+        ed.add_node(Node::new(&uid, "uniform").with_param("value", 0.8))
+            .unwrap();
+        ed.connect(&uid, "out", "height", "b").unwrap();
+        assert_eq!(ed.undo_depth(), depth + 2);
+        check_override(&ed);
+        assert!(ed.validate().is_empty(), "{:?}", ed.validate());
+        assert!(!maps_equal(&baseline, ed.project(), 64));
+        // Delete the now-unused internal node: one undo step, strict definition stays valid.
+        let before_delete = ed.project().clone();
+        ed.remove_node("grain").unwrap();
+        assert_eq!(ed.undo_depth(), depth + 3, "delete node is one undo step");
+        assert!(ed.node("grain").is_none());
+        check_override(&ed);
+        assert!(ed.validate().is_empty(), "{:?}", ed.validate());
+        assert!(maps_equal(&before_delete, ed.project(), 64), "deleting an unused node keeps maps identical");
+        assert!(ed.undo());
+        assert_eq!(ed.project(), &before_delete);
+        // A group definition cannot receive terminal material nodes.
+        let before_bad = ed.project().clone();
+        let bad_depth = ed.undo_depth();
+        assert!(ed.add_node(Node::new("bad_material", "material")).is_err());
+        assert_eq!(ed.undo_depth(), bad_depth);
+        assert_eq!(ed.project(), &before_bad);
+        // Deleting an exposed interface node cleans exposed ports and parent wires
+        // while leaving the group definitions valid; undo restores everything.
+        let before_rough = ed.project().clone();
+        ed.remove_node("rough").unwrap();
+        assert!(!ed
+            .project()
+            .groups
+            .iter()
+            .find(|g| g.id == "stone_base")
+            .unwrap()
+            .outputs
+            .iter()
+            .any(|p| p.node == "rough"));
+        assert!(
+            glaze_core::groups::validate_groups(
+                ed.project(),
+                &glaze_core::plugins::active_registry()
+            )
+            .is_empty(),
+            "definitions stay valid after deleting an exposed node"
+        );
+        check_override(&ed);
+        assert!(ed.undo());
+        assert_eq!(ed.project(), &before_rough);
+        check_override(&ed);
+    }
+
+    #[test]
+    fn flatten_stack_editor_action_is_one_undo_step_with_counts_and_identical_maps() {
+        for preset in ["painted_metal", "layered_stone_wall"] {
+            let mut ed = Editor::new(glaze_core::presets::load_preset(preset).unwrap());
+            let live = ed.project().clone();
+            let depth = ed.undo_depth();
+            let report = ed.flatten_stack().unwrap();
+            assert_eq!(ed.undo_depth(), depth + 1, "{preset}: flatten stack is one undo step");
+            assert_eq!(ed.selected(), Some(report.material_node_id.as_str()));
+            assert_eq!(ed.last_flatten_report().map(|r| r.nodes_after), Some(report.nodes_after));
+            assert!(ed.project().layers.is_empty());
+            assert!(ed
+                .project()
+                .nodes
+                .iter()
+                .any(|n| n.node_type == "layer_blend"));
+            assert!(ed.project().nodes.iter().all(|n| n.node_type != "baked_material"));
+            assert!(ed.validate().is_empty(), "{:?}", ed.validate());
+            let flat = ed.project().clone();
+            for size in [64usize, 128] {
+                assert!(maps_equal(&live, &flat, size), "{preset} {size}px maps identical");
+            }
+            assert!(ed.undo());
+            assert_eq!(ed.project(), &live);
+            assert_eq!(ed.undo_depth(), depth);
+            assert!(ed.redo());
+            assert_eq!(ed.project(), &flat);
+        }
     }
 }

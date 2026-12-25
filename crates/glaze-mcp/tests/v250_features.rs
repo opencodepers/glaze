@@ -76,7 +76,7 @@ fn mcp_tools_cover_image_channel_pack_and_bake_mesh_uv() {
             .collect();
         (tools.len(), names)
     };
-    assert_eq!(count, 102, "tool count");
+    assert_eq!(count, 103, "tool count");
     for want in [
         "glaze_set_image_path",
         "glaze_render_channel_pack",

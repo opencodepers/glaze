@@ -1,6 +1,6 @@
 # Glaze MCP server
 
-The `glaze-mcp` binary (also available as `glaze mcp`) is a Model Context Protocol server over stdio. It implements protocol revision `2024-11-05` and exposes **102 tools**.
+The `glaze-mcp` binary (also available as `glaze mcp`) is a Model Context Protocol server over stdio. It implements protocol revision `2024-11-05` and exposes **103 tools**.
 
 ## Transport and startup
 
@@ -973,6 +973,17 @@ Remove a stored reusable preset from the presets folder.
 | `name` | string | yes | Preset name or file slug. |
 | `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
+### `glaze_flatten_stack`
+
+Flatten a layered .glaze project into plain wired graph nodes: one final material node, one layer_blend node per active layer (with normal helpers when a layer material has no explicit normal), unused layer nodes pruned, groups expanded and the graph validated strictly. Every map renders byte-identical to the live layer stack at 64 and 512 px. Returns the new node ids, final material id, blend node ids and before/after counts. Refuses stacks with no layers or baked_material layers.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `out_path` | string | no | Optional output .glaze path (default: overwrite the input). |
+| `overwrite` | boolean | no | Allow replacing an existing out_path. Default: false. |
+| `path` | string (.glaze) | yes | Path to a .glaze project file. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
+
 ### `glaze_flatten_layers`
 
 Flatten a layered .glaze project into one baked material node. The base material, every layer with its mask, opacity and blend mode and the nodes that feed them are baked into a single baked_material node; layers, connections, groups and timeline animation are removed. The flattened project renders byte-identical maps to the live stack.
@@ -1347,6 +1358,11 @@ Bake the five standard PBR maps (basecolor, normal, roughness, metalness, ao) in
 
 - `glaze_map_histogram` evaluates the project and computes a real pixel histogram for each requested map: bin counts over equal-width 0..1 bins plus min, max, mean and median. Grayscale maps sample their channel, colour maps sample Rec. 709 luma; default is all seven canonical maps with 32 bins. The same numbers appear in `glaze histogram` and the editor preview panel.
 
+## Layer stack flatten and free-form groups (v3.8.0)
+
+- `glaze_flatten_stack` merges the whole layer/blend stack of a material into plain wired nodes: one `layer_blend` node per active layer (layer mode, opacity and mask wired into the blend), `normal_from_height` helpers where a layer material has no explicit normal, and one final `material` node. Unused layer nodes are pruned, groups expand first, the graph is validated strictly and the new node ids, final material id, blend ids and before/after counts are returned. Every map renders byte-identical to the live layer stack at 64 and 512 px. Stacks with no layers or `baked_material` layers are refused without writing. The older `glaze_flatten_layers` still bakes to one `baked_material` node.
+- `glaze_edit_group` keeps its rename/expose/unexpose/reorder/dissolve actions; free-form edits inside a group definition (move, connect, disconnect, add, delete nodes) are made with the node/connection tools over the group view in the editor and change every instance at once. The editor Layers panel **Flatten stack** action is one undo step and shows a Primer notice with node counts before and after, or a clear refusal.
+
 ## Limits
 
 - Paths only: there is no tool that returns an image inline; render tools write PNG files and return their paths.
@@ -1355,4 +1371,4 @@ Bake the five standard PBR maps (basecolor, normal, roughness, metalness, ao) in
 - A single server process handles one request at a time in arrival order.
 - Node reference for tool responses: see `docs/NODES.md` (generated from the same registry).
 
-<!-- Generated with `glaze mcp-docs` (122 node types, 102 tools). -->
+<!-- Generated with `glaze mcp-docs` (123 node types, 103 tools). -->

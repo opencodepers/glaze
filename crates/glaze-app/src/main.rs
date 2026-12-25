@@ -35,6 +35,8 @@ fn usage() -> String {
   --canvas-preview <MODE> Canvas node preview size: off, 64, 96 (default) or 128
   --preview-state <STATE> Canvas preview state for screenshots/smoke: loading, error, no-output, disabled
   --levels-state <STATE>  Levels editor state for screenshots/smoke: default, edited, unconnected
+  --layers-state <STATE>  Layers panel stack flatten state: before, after, refused
+  --group-state <STATE>   Nested group view state: editing (moves an internal node in the definition)
   --preview-map <MAP>     Preview panel map for the histogram: basecolor, height, normal, roughness, metallic, ao, orm
   --screenshot <PNG>   Save a real window screenshot to PNG and exit
   --size <WxH>         Window size in pixels (default 1280x800)
@@ -139,6 +141,8 @@ fn parse_args(args: &[String]) -> Result<Option<AppOptions>, String> {
             "--canvas-preview" => options.canvas_preview = Some(next("--canvas-preview")?),
             "--preview-state" => options.preview_state = Some(next("--preview-state")?),
             "--levels-state" => options.levels_state = Some(next("--levels-state")?),
+            "--layers-state" => options.layers_state = Some(next("--layers-state")?),
+            "--group-state" => options.group_state = Some(next("--group-state")?),
             "--preview-map" => options.preview_map = Some(next("--preview-map")?),
             "--screenshot" => options.screenshot = Some(PathBuf::from(next("--screenshot")?)),
             "--size" => {

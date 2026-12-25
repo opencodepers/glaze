@@ -10,6 +10,7 @@ use crate::eval::MaterialMaps;
 use crate::graph::{Connection, Layer, Node, PortRef, Project};
 use crate::image::Image;
 use crate::nodes::node_spec;
+use std::collections::{BTreeSet, VecDeque};
 
 /// Blend modes accepted on layers. `height` derives its per-pixel weight from the
 /// height difference between the layer and the accumulated result, then mixes normally.
@@ -409,9 +410,10 @@ fn blend_channel(a: f32, b: f32, mode: &str, eff: f32) -> f32 {
     a + (clamp01(f) - a) * eff
 }
 
-/// Blend one layer's map set over `base` in place. Normals are mixed as decoded vectors
-/// and renormalised; ORM is repacked after the blend.
-pub fn blend_layer_into(
+/// Blend one layer's six source maps over `base` in place without repacking ORM.
+/// Shared by live layer-stack evaluation and by the `layer_blend` node that flattened
+/// stacks use, so both paths run the exact same per-pixel arithmetic.
+pub fn blend_layer_maps(
     base: &mut MaterialMaps,
     top: &MaterialMaps,
     mode: &str,
@@ -484,6 +486,21 @@ pub fn blend_layer_into(
             1.0,
         ];
     }
+    Ok(())
+}
+
+/// Blend one layer's map set over `base` in place. Normals are mixed as decoded vectors
+/// and renormalised; ORM is repacked after the blend.
+pub fn blend_layer_into(
+    base: &mut MaterialMaps,
+    top: &MaterialMaps,
+    mode: &str,
+    opacity: f32,
+    mask: Option<&Image>,
+) -> Result<()> {
+    blend_layer_maps(base, top, mode, opacity, mask)?;
+    let w = base.base_color.width;
+    let h = base.base_color.height;
     base.orm = crate::eval::pack_orm(&base.ao, &base.roughness, &base.metallic, w, h);
     Ok(())
 }
@@ -571,6 +588,356 @@ pub fn flatten_layer_stack(project: &mut Project) -> Result<FlattenLayersReport>
         connections_before,
         connections_after: project.connections.len(),
         stack_bytes: stack_json.len(),
+        animation_cleared,
+    })
+}
+
+/// Result of flattening a layer stack into plain graph nodes.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct FlattenStackReport {
+    /// Id of the single final `material` node.
+    pub material_node_id: String,
+    /// Every new node id in creation order: normal helpers, `layer_blend` nodes and the final material.
+    pub new_node_ids: Vec<String>,
+    /// Ids of the `layer_blend` nodes, in stack order.
+    pub blend_node_ids: Vec<String>,
+    /// Number of layers in the stack before flattening.
+    pub layer_count: usize,
+    /// Number of active (unmuted, and solo when any layer is solo) layers that were merged.
+    pub active_layers: usize,
+    /// Graph node count before flattening.
+    pub nodes_before: usize,
+    /// Graph node count after flattening.
+    pub nodes_after: usize,
+    /// Connection count before flattening.
+    pub connections_before: usize,
+    /// Connection count after flattening.
+    pub connections_after: usize,
+    /// Original nodes removed by flattening (old material nodes and unused layer nodes).
+    pub nodes_pruned: usize,
+    /// True when group instances were expanded before merging.
+    pub groups_expanded: bool,
+    /// True when a timeline animation was cleared because its tracks referred to replaced nodes.
+    pub animation_cleared: bool,
+}
+
+#[derive(Clone)]
+struct MapSources {
+    color: (String, String),
+    height: (String, String),
+    normal: (String, String),
+    roughness: (String, String),
+    metallic: (String, String),
+    ao: (String, String),
+}
+
+fn next_node_id(used: &BTreeSet<String>, base: &str) -> String {
+    if !used.contains(base) {
+        return base.to_string();
+    }
+    let mut n = 2;
+    loop {
+        let id = format!("{base}_{n}");
+        if !used.contains(&id) {
+            return id;
+        }
+        n += 1;
+    }
+}
+
+fn material_map_sources(
+    project: &Project,
+    material: &Node,
+    used: &mut BTreeSet<String>,
+    created: &mut Vec<Node>,
+    added_connections: &mut Vec<Connection>,
+) -> Result<MapSources> {
+    if material.node_type != "material" {
+        return Err(GlazeError::validation(format!(
+            "material node '{}' is a '{}' and cannot be flattened into plain nodes",
+            material.id, material.node_type
+        )));
+    }
+    let source = |port: &str| -> Result<(String, String)> {
+        project
+            .connections
+            .iter()
+            .find(|c| c.to_node == material.id && c.to_port == port)
+            .map(|c| (c.from_node.clone(), c.from_port.clone()))
+            .ok_or_else(|| {
+                GlazeError::validation(format!(
+                    "material node '{}' input '{}' is not connected; the stack cannot be flattened",
+                    material.id, port
+                ))
+            })
+    };
+    let color = source("base_color")?;
+    let height = source("height")?;
+    let roughness = source("roughness")?;
+    let metallic = source("metallic")?;
+    let ao = source("ao")?;
+    let normal = match project
+        .connections
+        .iter()
+        .find(|c| c.to_node == material.id && c.to_port == "normal")
+    {
+        Some(c) => (c.from_node.clone(), c.from_port.clone()),
+        None => {
+            let id = next_node_id(used, "layer_normal");
+            used.insert(id.clone());
+            let strength = material
+                .params
+                .get("normal_strength")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(4.0);
+            created.push(
+                Node::new(&id, "normal_from_height")
+                    .with_param("strength", strength),
+            );
+            added_connections.push(Connection::new(
+                height.0.clone(),
+                height.1.clone(),
+                id.clone(),
+                "height",
+            ));
+            (id, "normal".to_string())
+        }
+    };
+    Ok(MapSources {
+        color,
+        height,
+        normal,
+        roughness,
+        metallic,
+        ao,
+    })
+}
+
+/// Flatten the whole layer stack into plain graph nodes: one `layer_blend` node per
+/// active layer wired over the base material's source maps, then one final `material`
+/// node. Group instances are expanded, unused layer nodes and old material nodes are
+/// pruned, the result is validated strictly, and the new node ids are returned.
+///
+/// The merged graph renders byte-identical maps to the live layer stack because the
+/// `layer_blend` node calls the same `blend_layer_maps` code as live evaluation.
+pub fn flatten_stack(project: &mut Project) -> Result<FlattenStackReport> {
+    if project.layers.is_empty() {
+        return Err(GlazeError::validation(
+            "project has no layer stack to flatten; add a layer first",
+        ));
+    }
+    project.validate_strict()?;
+    let nodes_before = project.nodes.len();
+    let connections_before = project.connections.len();
+    let layer_count = project.layers.len();
+    let groups_expanded = !project.groups.is_empty();
+    let animation_cleared = project.animation.is_some();
+    let mut work = if groups_expanded {
+        crate::groups::expand_groups(project)?
+    } else {
+        project.clone()
+    };
+    let any_solo = work.layers.iter().any(|l| l.solo);
+    let active_layers = work
+        .layers
+        .iter()
+        .filter(|l| !l.muted && (!any_solo || l.solo))
+        .count();
+    let base_mat = work.base_material_node().cloned().ok_or_else(|| {
+        GlazeError::validation("no base material node to flatten into plain nodes")
+    })?;
+    let mut used: BTreeSet<String> = work.nodes.iter().map(|n| n.id.clone()).collect();
+    let mut created: Vec<Node> = Vec::new();
+    let mut added_connections: Vec<Connection> = Vec::new();
+    let base_sources = material_map_sources(
+        &work,
+        &base_mat,
+        &mut used,
+        &mut created,
+        &mut added_connections,
+    )?;
+    let mut current = base_sources;
+    let mut blend_ids: Vec<String> = Vec::new();
+    let base_pos = base_mat.position.unwrap_or([240.0, 240.0]);
+    let mut index = 0usize;
+    for layer in &work.layers {
+        if layer.muted || (any_solo && !layer.solo) {
+            continue;
+        }
+        let top_mat = work.node(&layer.material).cloned().ok_or_else(|| {
+            GlazeError::validation(format!(
+                "layer material node '{}' does not exist",
+                layer.material
+            ))
+        })?;
+        let top = material_map_sources(
+            &work,
+            &top_mat,
+            &mut used,
+            &mut created,
+            &mut added_connections,
+        )?;
+        let id = next_node_id(&used, "layer_blend");
+        used.insert(id.clone());
+        let offset = 80.0 + 40.0 * index as f32;
+        created.push(
+            Node::new(&id, "layer_blend")
+                .with_param("mode", layer.mode.clone())
+                .with_param("opacity", layer.opacity as f64)
+                .with_position(base_pos[0] + offset, base_pos[1] + offset),
+        );
+        blend_ids.push(id.clone());
+        let wires = [
+            ("base_color", &current.color),
+            ("base_height", &current.height),
+            ("base_normal", &current.normal),
+            ("base_roughness", &current.roughness),
+            ("base_metallic", &current.metallic),
+            ("base_ao", &current.ao),
+            ("top_color", &top.color),
+            ("top_height", &top.height),
+            ("top_normal", &top.normal),
+            ("top_roughness", &top.roughness),
+            ("top_metallic", &top.metallic),
+            ("top_ao", &top.ao),
+        ];
+        for (port, (from_node, from_port)) in wires {
+            added_connections.push(Connection::new(
+                from_node.clone(),
+                from_port.clone(),
+                id.clone(),
+                port,
+            ));
+        }
+        if let Some(mask) = &layer.mask {
+            added_connections.push(Connection::new(
+                mask.from_node.clone(),
+                mask.from_port.clone(),
+                id.clone(),
+                "mask",
+            ));
+        }
+        current = MapSources {
+            color: (id.clone(), "base_color".to_string()),
+            height: (id.clone(), "height".to_string()),
+            normal: (id.clone(), "normal".to_string()),
+            roughness: (id.clone(), "roughness".to_string()),
+            metallic: (id.clone(), "metallic".to_string()),
+            ao: (id.clone(), "ao".to_string()),
+        };
+        index += 1;
+    }
+    let material_id = next_node_id(&used, "material_flat");
+    used.insert(material_id.clone());
+    let mut final_node = Node::new(&material_id, "material");
+    if let Some(name) = &base_mat.name {
+        final_node = final_node.with_name(name.clone());
+    }
+    final_node = final_node.with_position(base_pos[0], base_pos[1]);
+    for (input, (from_node, from_port)) in [
+        ("base_color", &current.color),
+        ("height", &current.height),
+        ("normal", &current.normal),
+        ("roughness", &current.roughness),
+        ("metallic", &current.metallic),
+        ("ao", &current.ao),
+    ] {
+        added_connections.push(Connection::new(
+            from_node.clone(),
+            from_port.clone(),
+            material_id.clone(),
+            input,
+        ));
+    }
+    created.push(final_node);
+    let created_order: Vec<String> = created.iter().map(|n| n.id.clone()).collect();
+    let created_ids: BTreeSet<String> = created.iter().map(|n| n.id.clone()).collect();
+    let removed_materials: BTreeSet<String> = work
+        .nodes
+        .iter()
+        .filter(|n| crate::nodes::is_material_node_type(&n.node_type))
+        .map(|n| n.id.clone())
+        .collect();
+    let mut new_connections: Vec<Connection> = work
+        .connections
+        .iter()
+        .filter(|c| {
+            !removed_materials.contains(&c.from_node) && !removed_materials.contains(&c.to_node)
+        })
+        .cloned()
+        .collect();
+    new_connections.extend(added_connections);
+    // Keep only nodes that feed the final material (active layers, base material,
+    // masks and shared helpers). Inactive layer graphs and old material nodes drop.
+    let all_nodes: Vec<Node> = work
+        .nodes
+        .iter()
+        .filter(|n| !removed_materials.contains(&n.id))
+        .cloned()
+        .chain(created)
+        .collect();
+    let mut incoming: std::collections::BTreeMap<String, Vec<String>> =
+        std::collections::BTreeMap::new();
+    for c in &new_connections {
+        incoming
+            .entry(c.to_node.clone())
+            .or_default()
+            .push(c.from_node.clone());
+    }
+    let mut keep: BTreeSet<String> = BTreeSet::new();
+    let mut queue: VecDeque<String> = VecDeque::new();
+    keep.insert(material_id.clone());
+    queue.push_back(material_id.clone());
+    while let Some(id) = queue.pop_front() {
+        if let Some(inputs) = incoming.get(&id) {
+            for from in inputs {
+                if keep.insert(from.clone()) {
+                    queue.push_back(from.clone());
+                }
+            }
+        }
+    }
+    let original_kept = keep
+        .iter()
+        .filter(|id| !created_ids.contains(*id))
+        .count();
+    let nodes_pruned = work.nodes.len().saturating_sub(original_kept);
+    let mut kept_nodes: Vec<Node> = all_nodes
+        .into_iter()
+        .filter(|n| keep.contains(&n.id))
+        .collect();
+    kept_nodes.sort_by_key(|n| {
+        if n.id == material_id {
+            (2usize, 0usize)
+        } else if created_ids.contains(&n.id) {
+            (1usize, 0usize)
+        } else {
+            (0usize, 0usize)
+        }
+    });
+    new_connections.retain(|c| keep.contains(&c.from_node) && keep.contains(&c.to_node));
+    work.nodes = kept_nodes;
+    work.connections = new_connections;
+    work.layers.clear();
+    work.groups.clear();
+    work.animation = None;
+    work.version = crate::graph::CURRENT_VERSION;
+    work.validate_strict()?;
+    let nodes_after = work.nodes.len();
+    let connections_after = work.connections.len();
+    *project = work;
+    Ok(FlattenStackReport {
+        material_node_id: material_id,
+        new_node_ids: created_order,
+        blend_node_ids: blend_ids,
+        layer_count,
+        active_layers,
+        nodes_before,
+        nodes_after,
+        connections_before,
+        connections_after,
+        nodes_pruned,
+        groups_expanded,
         animation_cleared,
     })
 }

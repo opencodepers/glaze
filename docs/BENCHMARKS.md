@@ -469,3 +469,19 @@ Measured on 2026-12-24 on VM `nei3k2ikg0` (AMD Ryzen 7 3800X 8-Core, 4 logical C
 | Render reruns | 2 | 9 files byte-identical, manifest SHA-256 `e76d533d0bb18cc3c580383bfb4ff6a061ee10414632425bd1c0f01e0e251f0f`. |
 
 All rerun checks (`histogram_1024_reruns_identical`, `histogram_2048_reruns_identical`, `render_reruns_identical`, `warm_outputs_byte_identical`) were true.
+
+## v3.8.0 layer stack flatten and free-form groups (VM `nei3k2ikg0`, CPU only)
+
+Measured on VM `nei3k2ikg0` (AMD Ryzen 7 3800X 8-Core, 4 logical CPUs, kernel 7.0.0-38-generic, 16371860 kB RAM, no hardware GPU), release build, `GLAZE_THREADS=4`, incremental cache disabled, CPU timings only; no hardware GPU claim. Harness `scripts/bench_v380.py`, helper `crates/glaze-app/examples/bench_v380.rs`, JSON `benchmarks/v380.json`.
+
+| Measurement | Result |
+|---|---|
+| Flatten `painted_metal` (2 layers, 41 -> 43 nodes, 52 -> 70 connections, 3 pruned, 5 new ids) | 0.548 ms; maps identical at 64 and 512 px |
+| Flatten `engine_trim` (2 layers, 41 -> 43 nodes, 3 pruned, 5 new ids) | 0.655 ms; maps identical at 64 and 512 px |
+| Flatten `laminated_floor` (2 layers, 38 -> 41 nodes, 3 pruned, 6 new ids) | 0.451 ms; maps identical at 64 and 512 px |
+| Flatten `layered_stone_wall` (1 layer, 27 -> 29 nodes, 2 pruned, 4 new ids) | 0.402 ms; maps identical at 64 and 512 px |
+| CLI `glaze layers flatten --json` median (painted_metal / engine_trim / laminated_floor / layered_stone_wall) | 3.25 / 5.47 / 4.23 / 2.79 ms; JSON reruns byte-identical |
+| 512 px export, live vs flattened, all seven PNG hashes identical | all four presets |
+| Group definition edits in `terrain_material` (`stone_base`, 2 instances): add, connect, move, delete | 0.133 ms total, 0.033 ms average; 4 undo steps restore baseline; both instances updated |
+
+Deterministic fields matched between two helper runs; CLI flatten JSON reruns and all 512 px PNG hashes matched.

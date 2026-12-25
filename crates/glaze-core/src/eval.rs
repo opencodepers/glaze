@@ -3645,6 +3645,39 @@ fn eval_node<'a>(
             }
             out
         }
+        "layer_blend" => {
+            let mut base = MaterialMaps {
+                base_color: req("base_color")?.to_rgba(),
+                height: req("base_height")?.clone(),
+                normal: req("base_normal")?.to_rgba(),
+                roughness: req("base_roughness")?.clone(),
+                metallic: req("base_metallic")?.clone(),
+                ao: req("base_ao")?.clone(),
+                orm: Image::new_gray(w, h, 0.0),
+                packed: None,
+            };
+            let top = MaterialMaps {
+                base_color: req("top_color")?.to_rgba(),
+                height: req("top_height")?.clone(),
+                normal: req("top_normal")?.to_rgba(),
+                roughness: req("top_roughness")?.clone(),
+                metallic: req("top_metallic")?.clone(),
+                ao: req("top_ao")?.clone(),
+                orm: Image::new_gray(w, h, 0.0),
+                packed: None,
+            };
+            let mode = p.text("mode").to_string();
+            let opacity = p.float("opacity");
+            crate::layers::blend_layer_maps(&mut base, &top, &mode, opacity, input("mask"))?;
+            return Ok(vec![
+                base.base_color,
+                base.height,
+                base.normal,
+                base.roughness,
+                base.metallic,
+                base.ao,
+            ]);
+        }
         "warp" | "warp_color" => {
             let is_color = spec.id == "warp_color";
             let img = req("image")?.to_rgba();

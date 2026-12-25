@@ -27,7 +27,7 @@ fn copy_example(dir: &Path, name: &str) -> PathBuf {
 fn v370_tool_definitions_include_map_histogram() {
     let defs = glaze_mcp::tool_definitions();
     assert_eq!(defs.len(), glaze_mcp::TOOL_COUNT);
-    assert_eq!(glaze_mcp::TOOL_COUNT, 102);
+    assert_eq!(glaze_mcp::TOOL_COUNT, 103);
     let def = defs
         .iter()
         .find(|d| d["name"] == "glaze_map_histogram")

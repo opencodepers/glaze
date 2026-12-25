@@ -2,7 +2,7 @@
 
 This matrix compares **Glaze 3.6.0** with established material authoring tools using **published official documentation only**, reviewed in December 2026. `Documented` means the linked official documentation describes the capability (with the scope stated in the cell). `Unknown` means this review did not verify the capability in the published documentation; it is **not** a claim that the tool lacks it. No speed comparison is made, and no performance numbers or benchmark claims for other tools are reproduced.
 
-Glaze claims are backed by this repository's docs, tests and fixtures: 122 built-in nodes ([NODES.md](NODES.md)), 41 top-level CLI commands ([CLI.md](CLI.md)), 101 MCP tools ([MCP.md](MCP.md)), `.glaze` format v6 ([FORMAT.md](FORMAT.md)), 26 built-in material presets ([LIBRARY.md](LIBRARY.md)), and the prompt-to-graph local recipe engine ([PROMPTS.md](PROMPTS.md)), custom `glaze-recipe` v1 recipes, recipe variations, Save as recipe, recipe packs and N-way (2-4 material) blends ([RECIPES.md](RECIPES.md), [PROMPTS.md](PROMPTS.md)), real edge-continuity seam proof ([EXPORT.md](EXPORT.md)), named export presets stored inside `.glaze` ([EXPORT.md](EXPORT.md)), a visual curve editor with strict shared curve validation, and graph tidy, unused-node scan and collapse-to-group tools ([CLI.md](CLI.md), [USER_GUIDE.md](USER_GUIDE.md)).
+Glaze claims are backed by this repository's docs, tests and fixtures: 123 built-in nodes ([NODES.md](NODES.md)), 43 top-level CLI commands ([CLI.md](CLI.md)), 103 MCP tools ([MCP.md](MCP.md)), `.glaze` format v6 ([FORMAT.md](FORMAT.md)), 26 built-in material presets ([LIBRARY.md](LIBRARY.md)), and the prompt-to-graph local recipe engine ([PROMPTS.md](PROMPTS.md)), custom `glaze-recipe` v1 recipes, recipe variations, Save as recipe, recipe packs and N-way (2-4 material) blends ([RECIPES.md](RECIPES.md), [PROMPTS.md](PROMPTS.md)), real edge-continuity seam proof ([EXPORT.md](EXPORT.md)), named export presets stored inside `.glaze` ([EXPORT.md](EXPORT.md)), a visual curve editor with strict shared curve validation, and graph tidy, unused-node scan and collapse-to-group tools ([CLI.md](CLI.md), [USER_GUIDE.md](USER_GUIDE.md)).
 
 Sources reviewed (official documentation entry points, December 2026):
 
@@ -15,7 +15,7 @@ Sources reviewed (official documentation entry points, December 2026):
 
 | Capability | Glaze 3.4.0 | Blender | Substance 3D Designer | Material Maker | ArmorPaint |
 |---|---|---|---|---|---|
-| Node-graph procedural material authoring | Documented — 122 built-in tileable nodes in eight categories ([NODES.md](NODES.md)), typed gray/color ports, groups, layers and declarative JSON plugins | Documented (shader node editor) | Documented (node graphs) | Documented (node-based PBR materials) | Unknown |
+| Node-graph procedural material authoring | Documented — 123 built-in tileable nodes in eight categories ([NODES.md](NODES.md)), typed gray/color ports, groups, layers and declarative JSON plugins | Documented (shader node editor) | Documented (node graphs) | Documented (node-based PBR materials) | Unknown |
 | Prompt to editable material graph, offline and deterministic | Documented — local recipe engine with 12 recipes, finish/scale/wear parsing, three variants per prompt, CLI/MCP/editor Design panel; no network call, no API key, not a language model ([PROMPTS.md](PROMPTS.md)) | Unknown | Unknown | Unknown | Unknown |
 | Tileable / seamless map generation | Documented (`glaze tile-check`, seamless periodic evaluation) | Documented (procedural shader nodes; baking) | Documented (procedural graphs) | Documented (tileable textures) | Unknown |
 | PBR map outputs (base colour, height, normal, roughness, metallic, AO, ORM) | Documented ([FORMAT.md](FORMAT.md), [EXPORT.md](EXPORT.md)) | Documented (shader and bake outputs) | Documented (PBR map export) | Documented (PBR maps) | Unknown |
@@ -52,8 +52,8 @@ Sources reviewed (official documentation entry points, December 2026):
 ## Glaze verified scope (what backs the "Documented" cells)
 
 - `.glaze` format v6 with strict validation, deterministic topological evaluation, groups, layers, channel packs, animation and lossless migration from v1–v4.
-- 122 built-in node types generated into [NODES.md](NODES.md), plus the example declarative plugin.
-- 41 top-level CLI commands and 101 MCP tools; the MCP reference is generated from the server definitions into [MCP.md](MCP.md).
+- 123 built-in node types generated into [NODES.md](NODES.md), plus the example declarative plugin.
+- 43 top-level CLI commands and 103 MCP tools; the MCP reference is generated from the server definitions into [MCP.md](MCP.md).
 - Offline prompt-to-graph: 12 built-in recipes, six finish adjectives, scale and wear parsing, three deterministic variants per prompt (different seed, noise family and wear amount), stated closest-match fallback for unknown prompts, and byte-identical rerenders. See [PROMPTS.md](PROMPTS.md) and `benchmarks/v320.json`.
 - Native editor in GitHub Primer tokens and Octicons only, light and dark modes, verified by UI smoke tests and 1440x900 Showcase screenshots.
 - Committed benchmarks and tests for deterministic output, seamless tiling, migration, batch/queue, export interchange, prompt parsing and byte-identical rerenders. CPU benchmark numbers live in [BENCHMARKS.md](BENCHMARKS.md) and `benchmarks/v320.json`.
@@ -65,9 +65,9 @@ Compact HTML-ready table for a website (copy as-is; the same statuses as the mat
 
 ```html
 <table>
-  <thead><tr><th>Feature</th><th>Glaze 3.7.0</th><th>Blender</th><th>Substance 3D Designer</th><th>Material Maker</th><th>ArmorPaint</th></tr></thead>
+  <thead><tr><th>Feature</th><th>Glaze 3.8.0</th><th>Blender</th><th>Substance 3D Designer</th><th>Material Maker</th><th>ArmorPaint</th></tr></thead>
   <tbody>
-    <tr><td>Node-graph procedural materials</td><td>Yes (122 built-in nodes)</td><td>Documented</td><td>Documented</td><td>Documented</td><td>Unknown</td></tr>
+    <tr><td>Node-graph procedural materials</td><td>Yes (123 built-in nodes)</td><td>Documented</td><td>Documented</td><td>Documented</td><td>Unknown</td></tr>
     <tr><td>Offline prompt to editable material graph</td><td>Yes (local recipe engine, not a language model)</td><td>Unknown</td><td>Unknown</td><td>Unknown</td><td>Unknown</td></tr>
     <tr><td>Multi-channel graphs (base colour, roughness, metallic, height, normal)</td><td>Yes</td><td>Unknown</td><td>Documented</td><td>Unknown</td><td>Unknown</td></tr>
     <tr><td>Real 3D mesh preview (wgpu PBR, draggable light)</td><td>Yes (llvmpipe only; no hardware GPU verified)</td><td>Documented</td><td>Documented</td><td>Documented</td><td>Documented</td></tr>
@@ -87,11 +87,17 @@ Compact HTML-ready table for a website (copy as-is; the same statuses as the mat
 
 - **Visual curve editor:** the node inspector edits `curve_gradient.curve`, `curve.points`, `curve_remap.points`, `value_processor.curve_r/g/b/a`, path point lists and `bezier_curve` handles with drag, add, remove, Shift snap, Reset, presets, arrow keys, exact text entry and one undo step per drag. Curve parameters reject unsorted x, duplicate x, fewer than two points and values outside 0..1 in CLI, MCP and editor with the failing index named.
 - **Graph tools:** CLI `glaze graph tidy|unused|collapse`, MCP `glaze_graph_tidy|glaze_graph_unused|glaze_graph_collapse` and editor **Graph** menu commands with confirmation dialogs, deterministic layered layout and one undo step for tidy and collapse.
-- **Counts:** 122 built-in nodes, 41 top-level CLI commands, 101 MCP tools, `.glaze` format v6, 26 presets. Measured benchmarks on VM `nei3k2ikg0` are in [BENCHMARKS.md](BENCHMARKS.md).
+- **Counts:** 123 built-in nodes, 43 top-level CLI commands, 103 MCP tools, `.glaze` format v6, 26 presets. Measured benchmarks on VM `nei3k2ikg0` are in [BENCHMARKS.md](BENCHMARKS.md).
 
 ## v3.7.0 additions
 
 - **Canvas node previews:** every node card draws a live 96 px preview of its main output (64/96/128 px or Off in the Graph header) from the incremental cache, with throttled background evaluation and loading/error/no-output/disabled states.
 - **Levels and histogram editor:** `post_levels`, `levels`, `auto_levels` and other level-remapping nodes get an inspector editor with a real-pixel input histogram, draggable black/white/gamma handles, numeric entry, Auto levels, Reset and one undo step per drag.
 - **Real map histograms:** CLI `glaze histogram PROJECT --map height --bins N [--json]`, MCP `glaze_map_histogram` and the editor preview panel return bin counts, min, max, mean and median from real rendered pixels.
-- **Counts:** 122 built-in nodes, 42 top-level CLI commands, 102 MCP tools, `.glaze` format v6, 26 presets. Measured benchmarks on VM `nei3k2ikg0` are in [BENCHMARKS.md](BENCHMARKS.md).
+- **Counts:** 123 built-in nodes, 43 top-level CLI commands, 103 MCP tools, `.glaze` format v6, 26 presets. Measured benchmarks on VM `nei3k2ikg0` are in [BENCHMARKS.md](BENCHMARKS.md).
+
+## v3.8.0 additions
+
+- 123 built-in node types (new `layer_blend`), 43 top-level CLI commands and 103 MCP tools.
+- Plain-node layer stack flatten: `glaze layers flatten`, MCP `glaze_flatten_stack`, editor Layers panel **Flatten stack**; byte-identical maps at 64 and 512 px; clear refusals for unlayered and `baked_material` stacks.
+- Free-form editing inside nested group definitions: move, connect, disconnect, add and delete change the definition and every instance, one undo step per edit, instance overrides preserved, group flatten identical after edits. See [LAYERS.md](LAYERS.md).

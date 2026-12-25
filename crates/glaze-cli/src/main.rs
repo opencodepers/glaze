@@ -96,6 +96,8 @@ enum Command {
     Nodes(NodesArgs),
     /// Inspect or edit the material layer stack (add, remove, reorder, blend mode, opacity, mask)
     Layer(LayerArgs),
+    /// Flatten a whole layer stack into plain wired graph nodes (v3.8.0)
+    Layers(LayersArgs),
     /// Render a full PBR map set (PNG + manifest + previews)
     Render(RenderArgs),
     /// Export engine-ready maps and an optional portable material (Unity, Unreal, glTF, USD, generic)
@@ -1255,6 +1257,27 @@ struct LayerArgs {
     command: LayerCommand,
 }
 
+#[derive(Args)]
+struct LayersArgs {
+    #[command(subcommand)]
+    command: LayersCommand,
+}
+
+#[derive(Subcommand)]
+enum LayersCommand {
+    /// Merge the layer stack into plain layer_blend nodes and one material node
+    Flatten {
+        /// Project file (.glaze)
+        file: PathBuf,
+        /// Write the flattened project here instead of replacing the input
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
+}
+
 #[derive(Subcommand)]
 #[command(rename_all = "kebab-case")]
 enum LayerCommand {
@@ -1927,6 +1950,7 @@ fn run(command: Command) -> Result<i32> {
         Command::Graph(args) => cmd_graph(args),
         Command::Nodes(args) => cmd_nodes(args),
         Command::Layer(args) => cmd_layer(args),
+        Command::Layers(args) => cmd_layers(args),
         Command::Render(args) => cmd_render(args),
         Command::Export(args) => cmd_export(args),
         Command::Import(args) => cmd_import(args),
@@ -5296,6 +5320,53 @@ fn layer_mask_arg(text: Option<&str>) -> Result<Option<Option<glaze_core::graph:
         None => Ok(None),
         Some(t) if t.trim().eq_ignore_ascii_case("none") => Ok(Some(None)),
         Some(t) => Ok(Some(Some(layers::parse_mask(t)?))),
+    }
+}
+
+fn cmd_layers(args: LayersArgs) -> Result<i32> {
+    match args.command {
+        LayersCommand::Flatten { file, out, json } => {
+            let mut project = load_validated(&file)?;
+            let report = layers::flatten_stack(&mut project)?;
+            let dest = out.unwrap_or_else(|| file.clone());
+            save_project(&dest, &project)?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "path": dest.display().to_string(),
+                        "project": project.name,
+                        "report": report
+                    }))
+                    .unwrap()
+                );
+            } else {
+                println!(
+                    "Flattened {} layer(s) ({} active) into {} plain node(s) in {}: {} -> {} node(s), {} -> {} connection(s), {} node(s) pruned.",
+                    report.layer_count,
+                    report.active_layers,
+                    report.new_node_ids.len(),
+                    dest.display(),
+                    report.nodes_before,
+                    report.nodes_after,
+                    report.connections_before,
+                    report.connections_after,
+                    report.nodes_pruned
+                );
+                println!(
+                    "  new nodes: {}; final material '{}'.",
+                    report.new_node_ids.join(", "),
+                    report.material_node_id
+                );
+                if report.groups_expanded {
+                    println!("  note: group instances were expanded into plain nodes first.");
+                }
+                if report.animation_cleared {
+                    println!("  note: the timeline animation was cleared because its tracks referred to replaced nodes.");
+                }
+            }
+            Ok(0)
+        }
     }
 }
 

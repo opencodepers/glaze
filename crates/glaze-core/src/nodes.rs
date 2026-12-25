@@ -1772,6 +1772,38 @@ const OPERATIONS: &[NodeSpec] = &[
         ],
     },
     NodeSpec {
+        id: "layer_blend",
+        category: NodeCategory::Operation,
+        doc: "Layer stack blend: combines the six source maps of a base material with the six source maps of one layer using the layer blend modes (normal, add, multiply, overlay, screen, max, min, height), opacity and optional gray mask, with decoded-vector normal mixing and renormalisation. Used by plain-node layer stack flattening so the merged graph matches the live stack byte for byte.",
+        inputs: &[
+            input("base_color", DataType::Color, false, "Base accumulated base colour."),
+            input("base_height", DataType::Gray, false, "Base accumulated height."),
+            input("base_normal", DataType::Color, false, "Base accumulated tangent-space normal."),
+            input("base_roughness", DataType::Gray, false, "Base accumulated roughness."),
+            input("base_metallic", DataType::Gray, false, "Base accumulated metallic."),
+            input("base_ao", DataType::Gray, false, "Base accumulated ambient occlusion."),
+            input("top_color", DataType::Color, false, "Layer base colour."),
+            input("top_height", DataType::Gray, false, "Layer height."),
+            input("top_normal", DataType::Color, false, "Layer tangent-space normal."),
+            input("top_roughness", DataType::Gray, false, "Layer roughness."),
+            input("top_metallic", DataType::Gray, false, "Layer metallic."),
+            input("top_ao", DataType::Gray, false, "Layer ambient occlusion."),
+            input("mask", DataType::Gray, true, "Optional per-pixel layer mask; unconnected means full strength."),
+        ],
+        outputs: &[
+            output("base_color", DataType::Color, "Blended base colour."),
+            output("height", DataType::Gray, "Blended height; in height mode it also drives the per-pixel weight."),
+            output("normal", DataType::Color, "Blended and renormalised tangent-space normal."),
+            output("roughness", DataType::Gray, "Blended roughness."),
+            output("metallic", DataType::Gray, "Blended metallic."),
+            output("ao", DataType::Gray, "Blended ambient occlusion."),
+        ],
+        params: &[
+            pe("mode", &["normal", "add", "multiply", "overlay", "screen", "max", "min", "height"], "normal", "Layer blend mode."),
+            pf("opacity", 0.0, 1.0, 1.0, "Layer opacity before the mask."),
+        ],
+    },
+    NodeSpec {
         id: "warp",
         category: NodeCategory::Operation,
         doc: "Warp a grayscale image using one or two wrapped displacement maps. Displacement is (map - 0.5) * amount * 2 in tile units. Without warp_y the warp_x map is sampled transposed as the vertical field.",
@@ -3069,7 +3101,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(specs.len(), 122, "node count");
+        assert_eq!(specs.len(), 123, "node count");
         assert!(node_spec("image").is_some());
         assert!(node_spec("channel_split").is_some());
     }

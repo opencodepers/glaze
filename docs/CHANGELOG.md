@@ -1,5 +1,19 @@
 # Changelog
 
+## [3.8.0] - 2026-12-25
+
+### Added
+- **Plain-node layer stack flatten.** `glaze_core::layers::flatten_stack` merges a material's whole layer/blend stack into plain wired nodes: one `layer_blend` node per active layer (mode, opacity, optional mask), `normal_from_height` helpers when a layer material has no explicit normal and one final `material` node; prunes old material and unused layer nodes, expands groups first, clears layers and timeline animation (reported), validates strictly and returns `FlattenStackReport` with the new node ids. Every map is byte-identical before and after at 64 and 512 px for all 26 built-in presets and starter-pack materials; unlayered projects, `baked_material` stacks and invalid graphs are refused without mutation. Legacy `flatten_layer_stack` / `baked_material` stay available.
+- **New built-in node `layer_blend`** (Operation): six base maps and six top maps plus optional mask, layer mode (`normal, add, multiply, overlay, screen, max, min, height`) and opacity, outputs base color, height, normal, roughness, metallic and AO using the shared live layer math (`layers::blend_layer_maps`).
+- **CLI and MCP:** `glaze layers flatten FILE [--out FILE] [--json]` and MCP `glaze_flatten_stack` (returns report, new node ids, final material id and nodes; protects an existing different `out_path` unless `overwrite=true`).
+- **Editor Layers panel:** **Flatten stack** action below the panel header, one undo step, selects the final material, shows a Primer success notice with layer count and node/connection counts before and after, and a clear Primer danger notice for refused stacks; preview, channels and histogram refresh.
+- **Free-form editing inside group definitions:** nested group view move, connect, disconnect, add and delete edit the definition and every instance, one undo step per edit; instance parameter overrides survive; terminal/group nodes are refused inside definitions; deleting an exposed node cleans exposed ports/params and recursive parent references (`groups::delete_node_in_group`); group flatten after edits still produces identical maps. Fixed `Editor::apply_view` so definition edits are no longer overwritten by the view's stale group copy.
+- **Benchmarks** `benchmarks/v380.json` on VM `nei3k2ikg0` (CPU only), eight new 1440x900 screenshots in both themes (`v380-flatten-before`, `v380-flatten-after`, `v380-flatten-refused`, `v380-group-edit`), and core/CLI/MCP/editor tests.
+
+### Changed
+- Version 3.8.0 across the workspace; CLI top-level commands: 43 (was 42); MCP tools: 103 (was 102); built-in nodes: 123 (was 122); `.glaze` format stays v6 and existing projects load unchanged.
+- Layers panel header now puts **Flatten stack** on its own row so the title and **Add layer** fit at 1440 px; Groups panel shows its success/danger notice at the top where edits are visible.
+
 ## [3.7.0] - 2026-12-24
 
 ### Added

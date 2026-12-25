@@ -531,6 +531,32 @@ PY
   ls -l assets/screenshots
 )
 
+# --- Capture v3.8.0 Primer dark and light screenshots (flatten stack before/after/refused, group editing) ---
+(
+  set -euo pipefail
+  mkdir -p assets/screenshots
+  SHOT38() {
+    name="$1"; shift
+    xvfb-run -a -s "-screen 0 1440x900x24" \
+      bash scripts/capture-shot.sh "assets/screenshots/${name}.png" \
+      ./target/release/glaze-app "$@" \
+        --size 1440x900 --screenshot "assets/screenshots/${name}.png"
+    test -s "assets/screenshots/${name}.png"
+  }
+  for theme in dark light; do
+    export GLAZE_INCREMENTAL_CACHE_DIR="$PWD/target/showcase-v380-cache-${theme}"
+    export GLAZE_SETTINGS_PATH="$PWD/target/showcase-v380-settings-${theme}.json"
+    rm -rf "$GLAZE_INCREMENTAL_CACHE_DIR" "$GLAZE_SETTINGS_PATH"
+    SHOT38 "v380-flatten-before-${theme}" --open examples/materials/painted_metal.glaze --view layers --layers-state before --theme "${theme}" --frames 20
+    SHOT38 "v380-flatten-after-${theme}" --open examples/materials/painted_metal.glaze --view layers --layers-state after --theme "${theme}" --frames 20
+    SHOT38 "v380-flatten-refused-${theme}" --open examples/materials/painted_metal.glaze --view layers --layers-state refused --theme "${theme}" --frames 20
+    SHOT38 "v380-group-edit-${theme}" --open examples/materials/terrain_material.glaze --view groups --group-state editing --canvas-preview off --theme "${theme}" --frames 20
+  done
+  rm -rf target/showcase-v380-cache-dark target/showcase-v380-cache-light target/showcase-v380-settings-dark.json target/showcase-v380-settings-light.json
+  unset GLAZE_INCREMENTAL_CACHE_DIR GLAZE_SETTINGS_PATH
+  ls -l assets/screenshots
+)
+
 # --- Render the animation example to PNG, MP4 and looping GIF ---
 (
   set -euo pipefail

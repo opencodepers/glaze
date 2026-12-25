@@ -33,7 +33,7 @@ Start here, then follow the links. Every document is checked in CI for required 
 
 ## Reference
 
-- [Node reference](NODES.md) — generated full reference for all 122 built-in nodes, example plugin nodes and remaining Substance Designer gaps.
+- [Node reference](NODES.md) — generated full reference for all 123 built-in nodes, example plugin nodes and remaining Substance Designer gaps.
 - [MCP tool reference](MCP.md) — generated reference for the 90 MCP tools.
 - [Performance](PERFORMANCE.md) — evaluation model, measured timings, memory notes and limits.
 - [Benchmarks](BENCHMARKS.md) — public benchmark suite, committed baseline, CI regression gate and measured 4K target.

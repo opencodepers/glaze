@@ -258,3 +258,15 @@ A group definition can be edited as a nested graph without ungrouping it.
   checkboxes and rename/unexpose controls. All controls use Primer tokens and real
   Octicons in light and dark; screenshots are `assets/screenshots/groups-nested-dark.png`
   and `groups-nested-light.png`.
+
+## v3.8.0: free-form editing in nested group definitions
+
+When a nested group view is open, the canvas edits the group's definition, not the top-level graph. Moving, connecting, disconnecting, adding and deleting nodes inside the view changes the definition and therefore every instance in the top level and in other definitions:
+
+- **Move** changes the definition node position only; rendered maps stay identical.
+- **Connect / disconnect** rewires the definition with the usual replace-input rule.
+- **Add node** adds a built-in or plugin node to the definition. Terminal/output nodes and group instances are refused inside a definition; instantiate groups from the Groups panel.
+- **Delete node** removes the node from the definition. If the node was used by an exposed input, output or parameter, those interface entries are removed, and parent definitions or instance connections and parameter overrides that referenced the removed exposed port are cleaned up recursively. Deleting the last node in a definition is refused.
+- Every edit above is **one undo step**. Undo restores the definition and all top-level wires and overrides.
+
+Instance parameter overrides stay on the instance node and are never rewritten by definition edits. Definitions keep strict validation, and flattening an instance after a definition edit still produces identical maps. Tests: `nested_group_definition_edit_changes_all_instances_and_undo_restores` and `nested_group_free_form_edits_keep_overrides_validate_and_undo` in `crates/glaze-app/src/lib.rs`. See [LAYERS.md](LAYERS.md) for the full guide and known limits.

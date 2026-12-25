@@ -27,7 +27,7 @@ fn copy_example(dir: &Path, name: &str) -> PathBuf {
 fn v360_tool_definitions_include_graph_ops() {
     let defs = glaze_mcp::tool_definitions();
     assert_eq!(defs.len(), glaze_mcp::TOOL_COUNT);
-    assert_eq!(glaze_mcp::TOOL_COUNT, 102);
+    assert_eq!(glaze_mcp::TOOL_COUNT, 103);
     for name in ["glaze_graph_tidy", "glaze_graph_unused", "glaze_graph_collapse"] {
         assert!(defs.iter().any(|d| d["name"] == name), "missing {name}");
     }

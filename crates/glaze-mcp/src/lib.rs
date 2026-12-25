@@ -40,7 +40,7 @@ pub const PROTOCOL_VERSION: &str = "2024-11-05";
 /// Server name reported in `initialize`.
 pub const SERVER_NAME: &str = "glaze";
 /// Number of tools exposed through `tools/list`.
-pub const TOOL_COUNT: usize = 102;
+pub const TOOL_COUNT: usize = 103;
 
 /// Stack size for the stdio server thread. Windows gives the main thread a
 /// 1 MiB stack, and a debug-build tools/call frame for the baking tools can
@@ -974,6 +974,15 @@ pub fn tool_definitions() -> Vec<Json> {
             }),
             &["name"],
         ),
+    );
+    add(
+        "glaze_flatten_stack",
+        "Flatten a layered .glaze project into plain wired graph nodes: one final material node, one layer_blend node per active layer (with normal helpers when a layer material has no explicit normal), unused layer nodes pruned, groups expanded and the graph validated strictly. Every map renders byte-identical to the live layer stack at 64 and 512 px. Returns the new node ids, final material id, blend node ids and before/after counts. Refuses stacks with no layers or baked_material layers.",
+        schema(json!({
+            "path": path,
+            "out_path": {"type": "string", "description": "Optional output .glaze path (default: overwrite the input)."},
+            "overwrite": {"type": "boolean", "default": false, "description": "Allow replacing an existing out_path."}
+        }), &["path"]),
     );
     add(
         "glaze_flatten_layers",
@@ -3228,6 +3237,32 @@ fn call_tool_inner(name: &str, args: &Json) -> Result<Json> {
                 "evaluation_seconds": (out.eval_seconds * 1_000_000.0).round() / 1_000_000.0
             }))
         }
+        "glaze_flatten_stack" => {
+            let path = PathBuf::from(arg_str(args, "path")?);
+            let mut project = load_validated(&path)?;
+            let out_path = opt_str(args, "out_path").map(PathBuf::from);
+            if let Some(p) = &out_path {
+                if *p != path && p.exists() && !opt_bool(args, "overwrite", false)? {
+                    return Err(GlazeError::io(format!(
+                        "'{}' already exists; pass overwrite=true to replace it",
+                        p.display()
+                    )));
+                }
+            }
+            let report = layers::flatten_stack(&mut project)?;
+            let dest = out_path.unwrap_or(path);
+            save_project(&dest, &project)?;
+            let mut out = edit_result(&project);
+            out["path"] = json!(dest.display().to_string());
+            out["report"] = json!(report);
+            out["new_node_ids"] = json!(report.new_node_ids);
+            out["nodes"] = json!(project
+                .nodes
+                .iter()
+                .map(|n| json!({"id": n.id, "type": n.node_type}))
+                .collect::<Vec<_>>());
+            Ok(out)
+        }
         "glaze_flatten_layers" => {
             let path = PathBuf::from(arg_str(args, "path")?);
             let mut project = load_validated(&path)?;
@@ -4654,6 +4689,9 @@ pub fn tools_markdown() -> String {
     s.push_str("- `glaze_graph_tidy` places every node by dependency depth with fixed spacing and no overlaps, then saves the project. `glaze_graph_unused` lists nodes outside every path to a material or channel output. `glaze_graph_collapse` wraps selected top-level nodes into one saved group with external links reconnected and inputs exposed.\n\n");
     s.push_str("## Node previews, levels editor and histograms (v3.7.0)\n\n");
     s.push_str("- `glaze_map_histogram` evaluates the project and computes a real pixel histogram for each requested map: bin counts over equal-width 0..1 bins plus min, max, mean and median. Grayscale maps sample their channel, colour maps sample Rec. 709 luma; default is all seven canonical maps with 32 bins. The same numbers appear in `glaze histogram` and the editor preview panel.\n\n");
+    s.push_str("## Layer stack flatten and free-form groups (v3.8.0)\n\n");
+    s.push_str("- `glaze_flatten_stack` merges the whole layer/blend stack of a material into plain wired nodes: one `layer_blend` node per active layer (layer mode, opacity and mask wired into the blend), `normal_from_height` helpers where a layer material has no explicit normal, and one final `material` node. Unused layer nodes are pruned, groups expand first, the graph is validated strictly and the new node ids, final material id, blend ids and before/after counts are returned. Every map renders byte-identical to the live layer stack at 64 and 512 px. Stacks with no layers or `baked_material` layers are refused without writing. The older `glaze_flatten_layers` still bakes to one `baked_material` node.\n");
+    s.push_str("- `glaze_edit_group` keeps its rename/expose/unexpose/reorder/dissolve actions; free-form edits inside a group definition (move, connect, disconnect, add, delete nodes) are made with the node/connection tools over the group view in the editor and change every instance at once. The editor Layers panel **Flatten stack** action is one undo step and shows a Primer notice with node counts before and after, or a clear refusal.\n\n");
     s.push_str("## Limits\n\n");
     s.push_str("- Paths only: there is no tool that returns an image inline; render tools write PNG files and return their paths.\n");
     s.push_str("- No undo history is kept by the MCP server; the client owns rollback.\n");

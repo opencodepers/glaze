@@ -68,7 +68,7 @@ fn solid_name(name: &str, img: &Image) {
 
 #[test]
 fn curve_gap_nodes_are_registered_with_docs() {
-    assert_eq!(node_count(), 122);
+    assert_eq!(node_count(), 123);
     for id in [
         "bezier_curve",
         "curve_spline",
