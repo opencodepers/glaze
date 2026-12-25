@@ -664,3 +664,22 @@ These items remain open and are not half-built:
 - [ ] Remote or headless render workers and a distributed queue (the batch farm runs locally).
 - [x] 4K preset coverage for heavier presets on low-memory machines (memory-aware tiling or streaming evaluation). **Shipped in v1.3.0 (streaming) and completed in v2.7.0: moved-not-cloned streaming path, row-streamed tiled output, memory report and 4096 px heavy preset tests with SHA-256 proofs.**
 - [x] Editor Batch panel controls for resume and log folders (the editor runs all queued jobs fresh and does not expose `--resume` or `--logs` yet; the CLI and core expose them). **Shipped in v1.3.0 (controls) and completed in v2.7.0 (Browse/Default pickers, resolved log path, resume plan, validation, resumed count, CLI flags and MCP `log_dir`).**
+
+## Browser application (planned; not shipped unless checked off)
+
+The native desktop application remains the primary full-capability product. A continuously updated browser version is also a product goal, not merely a marketing page or static demo.
+
+- [ ] Establish a real browser application with its own documented build and deployment pipeline.
+- [ ] Keep the browser build continuously updated from approved changes to this repository; use preview deployments for testing and a stable release channel for users.
+- [ ] Show the browser app's version/build identifier and make release status clear.
+- [ ] Support browser-native project creation, editing, saving, import and export wherever the underlying feature can run safely in a browser.
+- [ ] Use WebAssembly and WebGPU where they are supported and appropriate; provide a clear fallback or explain the limitation when a browser lacks a required capability.
+- [ ] Keep browser work local-first. Do not make an account, subscription, paid service or cloud storage mandatory.
+- [ ] Add browser-specific automated tests and smoke tests, including project round-trips and representative workflows.
+- [ ] Track browser support and limitations explicitly. Do not mark a feature complete merely because the desktop implementation exists; verify it in the browser build.
+- [ ] Preserve the native desktop application and its existing workflows. Browser limitations must not silently reduce desktop functionality.
+- [ ] Do not claim desktop/browser feature parity until each relevant workflow has been tested in both environments.
+
+### Agent instructions
+
+Treat this file as the canonical roadmap for this repository. Update the existing sections and checkboxes in place; do not create a competing roadmap or copy this roadmap into another file. Preserve the current release history, evidence requirements, known limitations and project-specific scope. Never mark work as done without implementation and verification evidence. Browser work is planned until the relevant checkbox is checked with proof. Do not infer that a browser version already exists from this roadmap entry.
