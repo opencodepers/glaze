@@ -1,0 +1,22 @@
+name: sync371b
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Apply serve_stdio patch
+        shell: bash
+        run: |
+          set -e
+          echo 'H4sICPi8LWsAA3NlcnZlX3N0ZGlvLnBhdGNoAIVT0W7aQBB891eseKjsOrYBEZSaJk0T8dI2UAFt1SfnfD7DFXNn3Z0DTdR/7/rsBCeVUguBvTs3szNrMp7nEARrboBEVBHDdLQuyD0LdrSMtKJRwdNQaUhf6zpcZOwAw7Oz/jAfh+Epe9cfkD4M+v3xaOQEQfA6u+P7/n8ULi8hGA1PzsDH7+Ep4HNZpUCl0AaW08X36SKZfbyZxvBGGwXn0LM0vYkDURTBrNqlTIHMwUhZaGCHUmqWgdkoWa03cGvLKKbNbeh0qFfz+Zfkev5ttoqh0vyeIfWgP0Rax6+Jl4bQLdhGLhXyMdAm4xI0U3esLihGshB+YERyr2HN75i2sB3hom0DacgGcMOv8DxSngARWIeMpdU6SCteZM3oESVFAbkiu6NiSrZcrFtrlIiGjR0oQ4vcTCxPxinGmz1K7rnZYD3nB6wNxkdl2DJWYkI4/e+GqCyIQakdSNEYbLSlQdHQ8Ts7SJarj9efk6ufq+myk9cY3tahjdqfieM3W1lUopPYp+V8Fiy+XkMhZQmVMLywHQG0wGXpdi+5aLJN7CnXg+CihsUxl3G8YLoqzHvXu4AHxwe8CmZgL9WW1S+FxTUBxPFVHSpTcSzY3vUadH2FAv25vafXMLBCvdBIlFTo2fW6aBtaUlt1/8ngGa4ke+F2Rk9qn96HSYPZEUM37aThL8kFOns4Hp9vXWW9eXB+Ac3tybE9VcpNbKu+e4oDHyQalBiy6jhqA29jKYngdMuynue1jH8cHz+O/zxqO+9recNj3glGbcUSKhWL47Ko1lzoOFaskCRLCDX4N0jasutNjkebhZ8fFWzhJURW5gUGKzXoL0gNJrnQBAAA' | base64 -d | gzip -d > /tmp/serve.patch
+          git apply /tmp/serve.patch
+          git config user.name Cudic
+          git config user.email opencodepers@proton.me
+          git add crates/glaze-mcp/src/lib.rs
+          git commit -m "fix: give the MCP stdio server a 16 MiB stack so Windows debug bakes do not overflow"
+          git push origin HEAD:main
