@@ -557,6 +557,31 @@ PY
   ls -l assets/screenshots
 )
 
+# --- Capture v3.9.0 Primer dark and light screenshots (node profiler: done, sorted, empty, working, error) ---
+(
+  set -euo pipefail
+  mkdir -p assets/screenshots
+  SHOT39() {
+    name="$1"; shift
+    xvfb-run -a -s "-screen 0 1440x900x24" \
+      bash scripts/capture-shot.sh "assets/screenshots/${name}.png" \
+      ./target/release/glaze-app "$@" \
+        --size 1440x900 --screenshot "assets/screenshots/${name}.png"
+    test -s "assets/screenshots/${name}.png"
+  }
+  for theme in dark light; do
+    export GLAZE_INCREMENTAL_CACHE_DIR="$PWD/target/showcase-v390-cache-${theme}"
+    export GLAZE_SETTINGS_PATH="$PWD/target/showcase-v390-settings-${theme}.json"
+    for state in done sorted empty working error; do
+      rm -rf "$GLAZE_INCREMENTAL_CACHE_DIR" "$GLAZE_SETTINGS_PATH"
+      SHOT39 "v390-profiler-${state}-${theme}" --open examples/materials/painted_metal.glaze --view profiler --profile-state "$state" --theme "${theme}" --frames 20
+    done
+  done
+  rm -rf target/showcase-v390-cache-dark target/showcase-v390-cache-light target/showcase-v390-settings-dark.json target/showcase-v390-settings-light.json
+  unset GLAZE_INCREMENTAL_CACHE_DIR GLAZE_SETTINGS_PATH
+  ls -l assets/screenshots
+)
+
 # --- Render the animation example to PNG, MP4 and looping GIF ---
 (
   set -euo pipefail

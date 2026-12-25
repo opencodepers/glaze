@@ -40,7 +40,7 @@ pub const PROTOCOL_VERSION: &str = "2024-11-05";
 /// Server name reported in `initialize`.
 pub const SERVER_NAME: &str = "glaze";
 /// Number of tools exposed through `tools/list`.
-pub const TOOL_COUNT: usize = 103;
+pub const TOOL_COUNT: usize = 104;
 
 /// Stack size for the stdio server thread. Windows gives the main thread a
 /// 1 MiB stack, and a debug-build tools/call frame for the baking tools can
@@ -913,6 +913,16 @@ pub fn tool_definitions() -> Vec<Json> {
             "path": path,
             "size": {"type": "integer", "minimum": 64, "maximum": 4096, "description": "Optional output resolution override."},
             "passes": {"type": "integer", "minimum": 1, "maximum": 20, "default": 2, "description": "Number of evaluation passes on the same graph."}
+        }), &["path"]),
+    );
+    add(
+        "glaze_profile_graph",
+        "Profile every node of a project with the real CPU evaluator. Returns wall time per node, cache hits vs nodes actually evaluated, graph total, parallel share, deterministic node order, hotspot nodes with share of node time and a plain suggestion line, and SHA-256 hashes of the rendered map samples. Optional map selects which map hashes to include (basecolor, height, normal, roughness, metallic, ao, orm, packed). Profiling does not change rendered bytes.",
+        schema(json!({
+            "path": path,
+            "size": {"type": "integer", "minimum": 64, "maximum": 4096, "description": "Optional output resolution override."},
+            "map": {"type": "string", "description": "Map key or comma-separated keys to hash: basecolor, height, normal, roughness, metallic, ao, orm, packed (default: all seven canonical maps)."},
+            "top": {"type": "integer", "minimum": 1, "maximum": 100, "default": 8, "description": "Number of hotspot nodes to report."}
         }), &["path"]),
     );
     add(
@@ -1926,6 +1936,37 @@ fn call_tool_inner(name: &str, args: &Json) -> Result<Json> {
                 "memory": last_memory,
                 "cache_entries": inc.cached_entries()
             }))
+        }
+        "glaze_profile_graph" => {
+            let path = PathBuf::from(arg_str(args, "path")?);
+            let project = load_validated(&path)?;
+            let size = opt_size(args, "size")?;
+            let top = opt_u64(args, "top")?.unwrap_or(8).clamp(1, 100) as usize;
+            let (_ev, mut report) =
+                glaze_core::profile::profile_project_with_evaluation_and_threads(
+                    &project,
+                    size,
+                    top,
+                    glaze_core::eval::default_eval_threads(),
+                )?;
+            let selected: Vec<String> = match opt_str(args, "map") {
+                Some(list) => {
+                    let mut out = Vec::new();
+                    for part in list.split(',') {
+                        let key = part.trim();
+                        if !key.is_empty() && !out.iter().any(|k: &String| k == key) {
+                            out.push(key.to_string());
+                        }
+                    }
+                    out
+                }
+                None => glaze_core::MAP_KEYS.iter().map(|s| s.to_string()).collect(),
+            };
+            glaze_core::profile::select_map_hashes(&mut report, &selected)?;
+            let mut value = serde_json::to_value(&report)
+                .map_err(|e| GlazeError::io(format!("cannot serialize profile report: {e}")))?;
+            value["path"] = json!(path.display().to_string());
+            Ok(value)
         }
         "glaze_list_reuse_presets" => {
             let dir = reuse_dir_from_args(args);
@@ -4692,6 +4733,8 @@ pub fn tools_markdown() -> String {
     s.push_str("## Layer stack flatten and free-form groups (v3.8.0)\n\n");
     s.push_str("- `glaze_flatten_stack` merges the whole layer/blend stack of a material into plain wired nodes: one `layer_blend` node per active layer (layer mode, opacity and mask wired into the blend), `normal_from_height` helpers where a layer material has no explicit normal, and one final `material` node. Unused layer nodes are pruned, groups expand first, the graph is validated strictly and the new node ids, final material id, blend ids and before/after counts are returned. Every map renders byte-identical to the live layer stack at 64 and 512 px. Stacks with no layers or `baked_material` layers are refused without writing. The older `glaze_flatten_layers` still bakes to one `baked_material` node.\n");
     s.push_str("- `glaze_edit_group` keeps its rename/expose/unexpose/reorder/dissolve actions; free-form edits inside a group definition (move, connect, disconnect, add, delete nodes) are made with the node/connection tools over the group view in the editor and change every instance at once. The editor Layers panel **Flatten stack** action is one undo step and shows a Primer notice with node counts before and after, or a clear refusal.\n\n");
+    s.push_str("## Node profiler (v3.9.0)\n\n");
+    s.push_str("- `glaze_profile_graph` runs the real CPU evaluator with a timing collector and reports every node in deterministic order: node id, type, wave, wave size, evaluated or cached, wall time and share of summed node time. The report includes graph total, node total, parallel share, parallel wave count, max parallelism, cache hits and evaluated count, SHA-256 hashes of the rendered map samples, and hotspot nodes by time with a plain suggestion line built from measured times and graph connections. `size`, `map` and `top` work the same as `glaze profile`. Profiling never changes a rendered byte; tests compare map hashes with and without profiling.\n\n");
     s.push_str("## Limits\n\n");
     s.push_str("- Paths only: there is no tool that returns an image inline; render tools write PNG files and return their paths.\n");
     s.push_str("- No undo history is kept by the MCP server; the client owns rollback.\n");

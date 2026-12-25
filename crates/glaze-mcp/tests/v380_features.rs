@@ -27,7 +27,7 @@ fn copy_example(dir: &Path, name: &str, dest_name: &str) -> PathBuf {
 fn v380_tool_definitions_include_flatten_stack() {
     let defs = glaze_mcp::tool_definitions();
     assert_eq!(defs.len(), glaze_mcp::TOOL_COUNT);
-    assert_eq!(glaze_mcp::TOOL_COUNT, 103);
+    assert_eq!(glaze_mcp::TOOL_COUNT, 104);
     let def = defs
         .iter()
         .find(|d| d["name"] == "glaze_flatten_stack")

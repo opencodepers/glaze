@@ -1,5 +1,21 @@
 # Changelog
 
+## [3.9.0] - 2026-12-25
+
+### Added
+- **Node profiler from the real evaluator.** New `glaze_core::profile` module: `ProfileReport`, `NodeProfile`, `Hotspot`, `MapHash`, `map_sample_sha256`, `evaluation_map_hashes`, `profile_project`, `profile_project_with_threads`, `profile_project_with_evaluation`, `profile_project_with_evaluation_and_threads`, `validate_map_keys` and `select_map_hashes`. An optional collector passed through the evaluator wave loop records wall time per node, wave and wave size, evaluated or cached, share of summed evaluated node time and sorted direct inputs in deterministic evaluation order. Cached nodes report zero node time and count as cache hits. The report includes graph total, node total, parallel share (`clamp((1 - graph_total_ms / node_total_ms) * 100, 0, 100)` when more than one thread ran, else 0), parallel waves, max parallelism, evaluated and cached counts, cache hit/store time and raw sample SHA-256 hashes for the selected maps. Profiling never changes a rendered byte; tests compare map hashes and PNG bytes with and without profiling at 64 and 512 px for `painted_metal`, `engine_trim` and `layered_stone_wall`.
+- **Hotspot report.** Top nodes by wall time with rank, type, share of node time and a plain suggestion line built only from measured times and direct connections: own work with no inputs, heavy node fed by a cheap input (at most 10% of node time), inputs adding at least 50% (look upstream), cached inputs, and a note when a single-node wave has at least 20% share runs alone. No invented advice.
+- **CLI `glaze profile PROJECT [--size N] [--map M] [--top N] [--json]`.** `--map` selects one or more of `basecolor`, `height`, `normal`, `roughness`, `metallic`, `ao`, `orm` and `packed` (default all seven canonical maps); `--top` defaults to 8 (1..=100); JSON is the report plus `path`. Human output prints totals, map hashes, hotspots with suggestions and the node table. Reruns are identical apart from timings, map hashes stay pinned and the input file is untouched.
+- **MCP `glaze_profile_graph`.** Arguments `path`, `size` (64..=4096), `map` and `top` (default 8); returns the same report plus `path`. `docs/MCP.md` regenerated; MCP tools 104 (was 103).
+- **Editor Profiler panel.** Toolbar **Profiler** tab, `--view profiler` (aliases `profile`, `node-profiler`) and `--profile-state empty|working|error|done|sorted`. Background worker runs the real profiling evaluation. Primer panel with summary cards (graph total, parallel share, node total, evaluated, cache hits and loading time), map hash status, hotspots card (top two, full list in CLI/MCP) and a sortable seven-column per-node table with share bars, attention-highlighted hot nodes, neutral cached badges and zero node time for cached rows. Empty, working, error and done states; click headers or press `1`-`7` to sort; `R` runs, `Up`/`Down` selects rows, `Esc` closes; header buttons are keyboard focusable. Fits 1440x900 and 1280x800 in light and dark; Primer tokens/components and Octicons SVG only, no typed glyphs or emoji.
+- **Docs.** New [PROFILING.md](PROFILING.md) and [releases/v3.9.0.md](releases/v3.9.0.md); updated CLI, API, MCP (regenerated), NODES (regenerated), USER_GUIDE, DESIGN, DECISIONS, PROGRESS, PARITY, BENCHMARKS, README and ROADMAP.
+- **Benchmarks** `benchmarks/v390.json` on VM `nei3k2ikg0` (CPU only, no GPU numbers, no claims about other tools), ten new 1440x900 screenshots in both themes (`v390-profiler-done`, `v390-profiler-sorted`, `v390-profiler-empty`, `v390-profiler-working`, `v390-profiler-error`), and core/CLI/MCP/editor tests.
+
+### Changed
+- Version 3.9.0 across the workspace; CLI top-level commands: 44 (was 43); MCP tools: 104 (was 103); built-in nodes stay 123; `.glaze` format stays v6 and existing projects load unchanged.
+- `evaluate_flat` is now crate-visible so the profile module can pass the optional collector; existing evaluator callers pass `None` and behave as before.
+- `parallel_waves` counts multi-node waves that ran with more than one thread (0 for a one-thread run), and `max_parallelism` is 1 for a one-thread run with nodes.
+
 ## [3.8.0] - 2026-12-25
 
 ### Added

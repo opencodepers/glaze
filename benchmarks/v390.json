@@ -1,0 +1,1240 @@
+{
+  "version": "3.9.0",
+  "generated_at": "2026-12-25T04:58:55Z",
+  "host": {
+    "hostname": "nei3k2ikg0",
+    "vm": "nei3k2ikg0",
+    "cpu_model": "AMD Ryzen 7 3800X 8-Core Processor",
+    "cpu_count": 4,
+    "kernel": "7.0.0-38-generic",
+    "machine": "x86_64",
+    "memory_total_kb": 16371860,
+    "hardware_gpu": false,
+    "vulkan_adapter": "none used (all timings are CPU timings on this VM)",
+    "threads": 4
+  },
+  "benchmark_helper_wall_ms": 16273.491,
+  "profiles": [
+    {
+      "preset": "painted_metal",
+      "project": "Painted Metal",
+      "baseline_eval_512_ms": 549.602,
+      "profiled_eval_512_ms": 501.469,
+      "maps_identical_64": true,
+      "maps_identical_512": true,
+      "sample_map_hashes_512": [
+        "a412fc1f955b344631e6304df1a420fc88fa9c8f988a97cd51473f15f8dc712c",
+        "e7ab4a4ccde1dd5427afa500631647ef5b5d424af45322f255a5c86d541efe71"
+      ],
+      "configs": [
+        {
+          "resolution": 128,
+          "threads": 1,
+          "runs": 3,
+          "elapsed_ms_median": 45.529,
+          "elapsed_ms_all": [
+            51.659,
+            45.529,
+            45.207
+          ],
+          "graph_total_ms_median": 38.994,
+          "graph_total_ms_all": [
+            42.234,
+            38.343,
+            38.994
+          ],
+          "node_total_ms_median": 36.757,
+          "parallel_share_percent_median": 0.0,
+          "parallel_share_percent_all": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "parallel_waves": 0,
+          "max_parallelism": 1,
+          "total_nodes": 41,
+          "evaluated_nodes": 41,
+          "cached_nodes": 0,
+          "hotspots": [
+            {
+              "node_id": "brush",
+              "node_type": "directional_blur",
+              "rank": 1,
+              "share_percent": 17.82,
+              "suggestion": "Node 'brush' takes 17.82% of node time; its direct evaluated inputs add 7.34% (2.699 ms).",
+              "time_ms": 6.55
+            },
+            {
+              "node_id": "paint_detail",
+              "node_type": "fbm",
+              "rank": 2,
+              "share_percent": 10.1,
+              "suggestion": "Node 'paint_detail' has no graph inputs; 3.713 ms (10.10% of node time) is its own work.",
+              "time_ms": 3.713
+            },
+            {
+              "node_id": "grime_field",
+              "node_type": "turbulence",
+              "rank": 3,
+              "share_percent": 9.01,
+              "suggestion": "Node 'grime_field' has no graph inputs; 3.312 ms (9.01% of node time) is its own work.",
+              "time_ms": 3.312
+            },
+            {
+              "node_id": "chip_noise",
+              "node_type": "fbm",
+              "rank": 4,
+              "share_percent": 8.92,
+              "suggestion": "Node 'chip_noise' has no graph inputs; 3.278 ms (8.92% of node time) is its own work.",
+              "time_ms": 3.278
+            },
+            {
+              "node_id": "brush_raw",
+              "node_type": "turbulence",
+              "rank": 5,
+              "share_percent": 7.34,
+              "suggestion": "Node 'brush_raw' has no graph inputs; 2.699 ms (7.34% of node time) is its own work.",
+              "time_ms": 2.699
+            }
+          ]
+        },
+        {
+          "resolution": 128,
+          "threads": 4,
+          "runs": 3,
+          "elapsed_ms_median": 29.88,
+          "elapsed_ms_all": [
+            29.88,
+            27.51,
+            33.496
+          ],
+          "graph_total_ms_median": 23.465,
+          "graph_total_ms_all": [
+            23.465,
+            21.529,
+            24.5
+          ],
+          "node_total_ms_median": 46.106,
+          "parallel_share_percent_median": 49.11,
+          "parallel_share_percent_all": [
+            49.11,
+            51.32,
+            47.82
+          ],
+          "parallel_waves": 6,
+          "max_parallelism": 4,
+          "total_nodes": 41,
+          "evaluated_nodes": 41,
+          "cached_nodes": 0,
+          "hotspots": [
+            {
+              "node_id": "brush",
+              "node_type": "directional_blur",
+              "rank": 1,
+              "share_percent": 22.38,
+              "suggestion": "Node 'brush' takes 22.38% of node time; its direct evaluated inputs add 6.93% (3.256 ms).",
+              "time_ms": 10.509
+            },
+            {
+              "node_id": "grime_field",
+              "node_type": "turbulence",
+              "rank": 2,
+              "share_percent": 14.66,
+              "suggestion": "Node 'grime_field' has no graph inputs; 6.885 ms (14.66% of node time) is its own work.",
+              "time_ms": 6.885
+            },
+            {
+              "node_id": "paint_detail",
+              "node_type": "fbm",
+              "rank": 3,
+              "share_percent": 10.14,
+              "suggestion": "Node 'paint_detail' has no graph inputs; 4.759 ms (10.14% of node time) is its own work.",
+              "time_ms": 4.759
+            },
+            {
+              "node_id": "chip_noise",
+              "node_type": "fbm",
+              "rank": 4,
+              "share_percent": 8.13,
+              "suggestion": "Node 'chip_noise' has no graph inputs; 3.816 ms (8.13% of node time) is its own work.",
+              "time_ms": 3.816
+            },
+            {
+              "node_id": "brush_raw",
+              "node_type": "turbulence",
+              "rank": 5,
+              "share_percent": 6.93,
+              "suggestion": "Node 'brush_raw' has no graph inputs; 3.256 ms (6.93% of node time) is its own work.",
+              "time_ms": 3.256
+            }
+          ]
+        },
+        {
+          "resolution": 512,
+          "threads": 1,
+          "runs": 3,
+          "elapsed_ms_median": 857.341,
+          "elapsed_ms_all": [
+            857.341,
+            858.755,
+            787.496
+          ],
+          "graph_total_ms_median": 725.714,
+          "graph_total_ms_all": [
+            746.479,
+            725.714,
+            687.618
+          ],
+          "node_total_ms_median": 677.396,
+          "parallel_share_percent_median": 0.0,
+          "parallel_share_percent_all": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "parallel_waves": 0,
+          "max_parallelism": 1,
+          "total_nodes": 41,
+          "evaluated_nodes": 41,
+          "cached_nodes": 0,
+          "hotspots": [
+            {
+              "node_id": "brush",
+              "node_type": "directional_blur",
+              "rank": 1,
+              "share_percent": 15.66,
+              "suggestion": "Node 'brush' takes 15.66% of node time; its direct evaluated inputs add 4.04% (26.193 ms).",
+              "time_ms": 101.566
+            },
+            {
+              "node_id": "grime_cavity",
+              "node_type": "cavity",
+              "rank": 2,
+              "share_percent": 10.08,
+              "suggestion": "Heavy node 'grime_cavity' takes 10.08% of node time and reads cheap input 'base_height' (0.51%); the time is in this node, not in that input.",
+              "time_ms": 65.332
+            },
+            {
+              "node_id": "base_ao",
+              "node_type": "ao_from_height",
+              "rank": 3,
+              "share_percent": 8.24,
+              "suggestion": "Heavy node 'base_ao' takes 8.24% of node time and reads cheap input 'base_height' (0.51%); the time is in this node, not in that input.",
+              "time_ms": 53.426
+            },
+            {
+              "node_id": "paint_detail",
+              "node_type": "fbm",
+              "rank": 4,
+              "share_percent": 6.62,
+              "suggestion": "Node 'paint_detail' has no graph inputs; 42.901 ms (6.62% of node time) is its own work.",
+              "time_ms": 42.901
+            },
+            {
+              "node_id": "panels",
+              "node_type": "warp",
+              "rank": 5,
+              "share_percent": 6.42,
+              "suggestion": "Node 'panels' takes 6.42% of node time; its direct evaluated inputs add 1.72% (11.176 ms).",
+              "time_ms": 41.649
+            }
+          ]
+        },
+        {
+          "resolution": 512,
+          "threads": 4,
+          "runs": 3,
+          "elapsed_ms_median": 541.385,
+          "elapsed_ms_all": [
+            541.385,
+            504.481,
+            670.771
+          ],
+          "graph_total_ms_median": 425.391,
+          "graph_total_ms_all": [
+            425.391,
+            411.381,
+            568.556
+          ],
+          "node_total_ms_median": 796.282,
+          "parallel_share_percent_median": 46.58,
+          "parallel_share_percent_all": [
+            46.58,
+            48.29,
+            44.99
+          ],
+          "parallel_waves": 6,
+          "max_parallelism": 4,
+          "total_nodes": 41,
+          "evaluated_nodes": 41,
+          "cached_nodes": 0,
+          "hotspots": [
+            {
+              "node_id": "brush",
+              "node_type": "directional_blur",
+              "rank": 1,
+              "share_percent": 12.93,
+              "suggestion": "Node 'brush' takes 12.93% of node time; its direct evaluated inputs add 3.70% (38.252 ms).",
+              "time_ms": 133.66
+            },
+            {
+              "node_id": "grime_cavity",
+              "node_type": "cavity",
+              "rank": 2,
+              "share_percent": 11.79,
+              "suggestion": "Heavy node 'grime_cavity' takes 11.79% of node time and reads cheap input 'base_height' (1.08%); the time is in this node, not in that input.",
+              "time_ms": 121.861
+            },
+            {
+              "node_id": "wear_raw",
+              "node_type": "edge_wear",
+              "rank": 3,
+              "share_percent": 8.01,
+              "suggestion": "Node 'wear_raw' takes 8.01% of node time; its direct evaluated inputs add 14.38% (148.557 ms), so look upstream as well.",
+              "time_ms": 82.79
+            },
+            {
+              "node_id": "paint_ao",
+              "node_type": "ao_from_height",
+              "rank": 4,
+              "share_percent": 7.51,
+              "suggestion": "Node 'paint_ao' takes 7.51% of node time; its direct evaluated inputs add 3.53% (36.519 ms).",
+              "time_ms": 77.639
+            },
+            {
+              "node_id": "chip_noise",
+              "node_type": "fbm",
+              "rank": 5,
+              "share_percent": 7.38,
+              "suggestion": "Node 'chip_noise' has no graph inputs; 76.241 ms (7.38% of node time) is its own work.",
+              "time_ms": 76.241
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "preset": "engine_trim",
+      "project": "Engine Trim",
+      "baseline_eval_512_ms": 486.634,
+      "profiled_eval_512_ms": 562.103,
+      "maps_identical_64": true,
+      "maps_identical_512": true,
+      "sample_map_hashes_512": [
+        "abb29a7825c397bc597928838e203343e3e901ca75e3a85fc950dde74f87b74a",
+        "0abba0cd015b0ff1cab71d61bbdf7f64787cd4d92dcdf7b9bcb53b1898a16cbe"
+      ],
+      "configs": [
+        {
+          "resolution": 128,
+          "threads": 1,
+          "runs": 3,
+          "elapsed_ms_median": 46.91,
+          "elapsed_ms_all": [
+            44.952,
+            46.91,
+            50.63
+          ],
+          "graph_total_ms_median": 40.703,
+          "graph_total_ms_all": [
+            38.558,
+            40.703,
+            44.198
+          ],
+          "node_total_ms_median": 38.428,
+          "parallel_share_percent_median": 0.0,
+          "parallel_share_percent_all": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "parallel_waves": 0,
+          "max_parallelism": 1,
+          "total_nodes": 41,
+          "evaluated_nodes": 41,
+          "cached_nodes": 0,
+          "hotspots": [
+            {
+              "node_id": "brush",
+              "node_type": "directional_blur",
+              "rank": 1,
+              "share_percent": 18.38,
+              "suggestion": "Node 'brush' takes 18.38% of node time; its direct evaluated inputs add 6.34% (2.617 ms).",
+              "time_ms": 7.587
+            },
+            {
+              "node_id": "paint_detail",
+              "node_type": "fbm",
+              "rank": 2,
+              "share_percent": 13.48,
+              "suggestion": "Node 'paint_detail' has no graph inputs; 5.564 ms (13.48% of node time) is its own work.",
+              "time_ms": 5.564
+            },
+            {
+              "node_id": "paint_tone",
+              "node_type": "turbulence",
+              "rank": 3,
+              "share_percent": 10.85,
+              "suggestion": "Node 'paint_tone' has no graph inputs; 4.479 ms (10.85% of node time) is its own work.",
+              "time_ms": 4.479
+            },
+            {
+              "node_id": "grime_field",
+              "node_type": "turbulence",
+              "rank": 4,
+              "share_percent": 7.9,
+              "suggestion": "Node 'grime_field' has no graph inputs; 3.262 ms (7.90% of node time) is its own work.",
+              "time_ms": 3.262
+            },
+            {
+              "node_id": "chip_noise",
+              "node_type": "fbm",
+              "rank": 5,
+              "share_percent": 7.56,
+              "suggestion": "Node 'chip_noise' has no graph inputs; 3.120 ms (7.56% of node time) is its own work.",
+              "time_ms": 3.12
+            }
+          ]
+        },
+        {
+          "resolution": 128,
+          "threads": 4,
+          "runs": 3,
+          "elapsed_ms_median": 32.121,
+          "elapsed_ms_all": [
+            32.121,
+            32.338,
+            25.484
+          ],
+          "graph_total_ms_median": 26.321,
+          "graph_total_ms_all": [
+            26.39,
+            26.321,
+            19.629
+          ],
+          "node_total_ms_median": 48.348,
+          "parallel_share_percent_median": 49.49,
+          "parallel_share_percent_all": [
+            49.49,
+            45.56,
+            53.12
+          ],
+          "parallel_waves": 6,
+          "max_parallelism": 4,
+          "total_nodes": 41,
+          "evaluated_nodes": 41,
+          "cached_nodes": 0,
+          "hotspots": [
+            {
+              "node_id": "brush",
+              "node_type": "directional_blur",
+              "rank": 1,
+              "share_percent": 16.34,
+              "suggestion": "Node 'brush' takes 16.34% of node time; its direct evaluated inputs add 6.35% (2.657 ms).",
+              "time_ms": 6.839
+            },
+            {
+              "node_id": "grime_field",
+              "node_type": "turbulence",
+              "rank": 2,
+              "share_percent": 15.16,
+              "suggestion": "Node 'grime_field' has no graph inputs; 6.347 ms (15.16% of node time) is its own work.",
+              "time_ms": 6.347
+            },
+            {
+              "node_id": "paint_detail",
+              "node_type": "fbm",
+              "rank": 3,
+              "share_percent": 11.33,
+              "suggestion": "Node 'paint_detail' has no graph inputs; 4.746 ms (11.33% of node time) is its own work.",
+              "time_ms": 4.746
+            },
+            {
+              "node_id": "chip_noise",
+              "node_type": "fbm",
+              "rank": 4,
+              "share_percent": 10.87,
+              "suggestion": "Node 'chip_noise' has no graph inputs; 4.551 ms (10.87% of node time) is its own work.",
+              "time_ms": 4.551
+            },
+            {
+              "node_id": "brush_raw",
+              "node_type": "turbulence",
+              "rank": 5,
+              "share_percent": 6.35,
+              "suggestion": "Node 'brush_raw' has no graph inputs; 2.657 ms (6.35% of node time) is its own work.",
+              "time_ms": 2.657
+            }
+          ]
+        },
+        {
+          "resolution": 512,
+          "threads": 1,
+          "runs": 3,
+          "elapsed_ms_median": 847.498,
+          "elapsed_ms_all": [
+            962.684,
+            804.278,
+            847.498
+          ],
+          "graph_total_ms_median": 750.126,
+          "graph_total_ms_all": [
+            876.002,
+            709.282,
+            750.126
+          ],
+          "node_total_ms_median": 709.538,
+          "parallel_share_percent_median": 0.0,
+          "parallel_share_percent_all": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "parallel_waves": 0,
+          "max_parallelism": 1,
+          "total_nodes": 41,
+          "evaluated_nodes": 41,
+          "cached_nodes": 0,
+          "hotspots": [
+            {
+              "node_id": "brush",
+              "node_type": "directional_blur",
+              "rank": 1,
+              "share_percent": 15.34,
+              "suggestion": "Node 'brush' takes 15.34% of node time; its direct evaluated inputs add 5.08% (36.020 ms).",
+              "time_ms": 108.87
+            },
+            {
+              "node_id": "base_ao",
+              "node_type": "ao_from_height",
+              "rank": 2,
+              "share_percent": 10.64,
+              "suggestion": "Heavy node 'base_ao' takes 10.64% of node time and reads cheap input 'base_height' (0.98%); the time is in this node, not in that input.",
+              "time_ms": 75.483
+            },
+            {
+              "node_id": "grime_cavity",
+              "node_type": "cavity",
+              "rank": 3,
+              "share_percent": 8.53,
+              "suggestion": "Node 'grime_cavity' takes 8.53% of node time; its direct evaluated inputs add 0.98% (6.926 ms).",
+              "time_ms": 60.527
+            },
+            {
+              "node_id": "grime_field",
+              "node_type": "turbulence",
+              "rank": 4,
+              "share_percent": 7.66,
+              "suggestion": "Node 'grime_field' has no graph inputs; 54.350 ms (7.66% of node time) is its own work.",
+              "time_ms": 54.35
+            },
+            {
+              "node_id": "chip_noise",
+              "node_type": "fbm",
+              "rank": 5,
+              "share_percent": 7.26,
+              "suggestion": "Node 'chip_noise' has no graph inputs; 51.531 ms (7.26% of node time) is its own work.",
+              "time_ms": 51.531
+            }
+          ]
+        },
+        {
+          "resolution": 512,
+          "threads": 4,
+          "runs": 3,
+          "elapsed_ms_median": 682.458,
+          "elapsed_ms_all": [
+            682.458,
+            809.028,
+            626.759
+          ],
+          "graph_total_ms_median": 529.979,
+          "graph_total_ms_all": [
+            505.915,
+            644.109,
+            529.979
+          ],
+          "node_total_ms_median": 1019.526,
+          "parallel_share_percent_median": 46.6,
+          "parallel_share_percent_all": [
+            50.38,
+            46.6,
+            45.8
+          ],
+          "parallel_waves": 6,
+          "max_parallelism": 4,
+          "total_nodes": 41,
+          "evaluated_nodes": 41,
+          "cached_nodes": 0,
+          "hotspots": [
+            {
+              "node_id": "brush",
+              "node_type": "directional_blur",
+              "rank": 1,
+              "share_percent": 12.87,
+              "suggestion": "Node 'brush' takes 12.87% of node time; its direct evaluated inputs add 2.73% (26.684 ms).",
+              "time_ms": 125.834
+            },
+            {
+              "node_id": "grime_cavity",
+              "node_type": "cavity",
+              "rank": 2,
+              "share_percent": 11.46,
+              "suggestion": "Heavy node 'grime_cavity' takes 11.46% of node time and reads cheap input 'base_height' (0.32%); the time is in this node, not in that input.",
+              "time_ms": 112.042
+            },
+            {
+              "node_id": "base_ao",
+              "node_type": "ao_from_height",
+              "rank": 3,
+              "share_percent": 9.03,
+              "suggestion": "Heavy node 'base_ao' takes 9.03% of node time and reads cheap input 'base_height' (0.32%); the time is in this node, not in that input.",
+              "time_ms": 88.279
+            },
+            {
+              "node_id": "chip_noise",
+              "node_type": "fbm",
+              "rank": 4,
+              "share_percent": 9.02,
+              "suggestion": "Node 'chip_noise' has no graph inputs; 88.196 ms (9.02% of node time) is its own work.",
+              "time_ms": 88.196
+            },
+            {
+              "node_id": "paint_detail",
+              "node_type": "fbm",
+              "rank": 5,
+              "share_percent": 6.82,
+              "suggestion": "Node 'paint_detail' has no graph inputs; 66.666 ms (6.82% of node time) is its own work.",
+              "time_ms": 66.666
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "preset": "layered_stone_wall",
+      "project": "Layered Stone Wall",
+      "baseline_eval_512_ms": 356.561,
+      "profiled_eval_512_ms": 366.513,
+      "maps_identical_64": true,
+      "maps_identical_512": true,
+      "sample_map_hashes_512": [
+        "efd8e7a7305ba299ccab139cdc8801e16c1f54126489195808082cc35a214a43",
+        "40c73a477420a489d051c8759a6f637d8f29f0889c0a935218106be9c0e81c56"
+      ],
+      "configs": [
+        {
+          "resolution": 128,
+          "threads": 1,
+          "runs": 3,
+          "elapsed_ms_median": 27.763,
+          "elapsed_ms_all": [
+            29.503,
+            27.763,
+            27.742
+          ],
+          "graph_total_ms_median": 22.451,
+          "graph_total_ms_all": [
+            24.079,
+            22.389,
+            22.451
+          ],
+          "node_total_ms_median": 20.99,
+          "parallel_share_percent_median": 0.0,
+          "parallel_share_percent_all": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "parallel_waves": 0,
+          "max_parallelism": 1,
+          "total_nodes": 27,
+          "evaluated_nodes": 27,
+          "cached_nodes": 0,
+          "hotspots": [
+            {
+              "node_id": "grit",
+              "node_type": "fbm",
+              "rank": 1,
+              "share_percent": 25.48,
+              "suggestion": "Node 'grit' has no graph inputs; 5.347 ms (25.48% of node time) is its own work.",
+              "time_ms": 5.347
+            },
+            {
+              "node_id": "lapped",
+              "node_type": "pavement",
+              "rank": 2,
+              "share_percent": 17.88,
+              "suggestion": "Node 'lapped' has no graph inputs; 3.753 ms (17.88% of node time) is its own work.",
+              "time_ms": 3.753
+            },
+            {
+              "node_id": "stone",
+              "node_type": "pavement",
+              "rank": 3,
+              "share_percent": 17.3,
+              "suggestion": "Node 'stone' has no graph inputs; 3.631 ms (17.30% of node time) is its own work.",
+              "time_ms": 3.631
+            },
+            {
+              "node_id": "base_wear",
+              "node_type": "edge_wear",
+              "rank": 4,
+              "share_percent": 5.36,
+              "suggestion": "Node 'base_wear' takes 5.36% of node time; its direct evaluated inputs add 42.78% (8.978 ms), so look upstream as well.",
+              "time_ms": 1.125
+            },
+            {
+              "node_id": "lapped_wear",
+              "node_type": "edge_wear",
+              "rank": 5,
+              "share_percent": 5.35,
+              "suggestion": "Node 'lapped_wear' takes 5.35% of node time; its direct evaluated inputs add 43.36% (9.100 ms), so look upstream as well.",
+              "time_ms": 1.122
+            }
+          ]
+        },
+        {
+          "resolution": 128,
+          "threads": 4,
+          "runs": 3,
+          "elapsed_ms_median": 26.071,
+          "elapsed_ms_all": [
+            26.315,
+            26.071,
+            25.98
+          ],
+          "graph_total_ms_median": 20.408,
+          "graph_total_ms_all": [
+            20.24,
+            20.408,
+            20.444
+          ],
+          "node_total_ms_median": 37.6,
+          "parallel_share_percent_median": 45.63,
+          "parallel_share_percent_all": [
+            50.47,
+            41.28,
+            45.63
+          ],
+          "parallel_waves": 5,
+          "max_parallelism": 4,
+          "total_nodes": 27,
+          "evaluated_nodes": 27,
+          "cached_nodes": 0,
+          "hotspots": [
+            {
+              "node_id": "grit",
+              "node_type": "fbm",
+              "rank": 1,
+              "share_percent": 27.31,
+              "suggestion": "Node 'grit' has no graph inputs; 10.269 ms (27.31% of node time) is its own work.",
+              "time_ms": 10.269
+            },
+            {
+              "node_id": "lapped",
+              "node_type": "pavement",
+              "rank": 2,
+              "share_percent": 23.32,
+              "suggestion": "Node 'lapped' has no graph inputs; 8.768 ms (23.32% of node time) is its own work.",
+              "time_ms": 8.768
+            },
+            {
+              "node_id": "stone",
+              "node_type": "pavement",
+              "rank": 3,
+              "share_percent": 13.09,
+              "suggestion": "Node 'stone' has no graph inputs; 4.923 ms (13.09% of node time) is its own work.",
+              "time_ms": 4.923
+            },
+            {
+              "node_id": "base_ao",
+              "node_type": "ao_from_height",
+              "rank": 4,
+              "share_percent": 6.28,
+              "suggestion": "Node 'base_ao' takes 6.28% of node time; its direct evaluated inputs add 0.70% (0.262 ms).",
+              "time_ms": 2.362
+            },
+            {
+              "node_id": "base_wear",
+              "node_type": "edge_wear",
+              "rank": 5,
+              "share_percent": 4.85,
+              "suggestion": "Node 'base_wear' takes 4.85% of node time; its direct evaluated inputs add 40.40% (15.192 ms), so look upstream as well.",
+              "time_ms": 1.825
+            }
+          ]
+        },
+        {
+          "resolution": 512,
+          "threads": 1,
+          "runs": 3,
+          "elapsed_ms_median": 593.762,
+          "elapsed_ms_all": [
+            593.762,
+            577.968,
+            696.821
+          ],
+          "graph_total_ms_median": 507.71,
+          "graph_total_ms_all": [
+            507.71,
+            489.499,
+            598.433
+          ],
+          "node_total_ms_median": 472.171,
+          "parallel_share_percent_median": 0.0,
+          "parallel_share_percent_all": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "parallel_waves": 0,
+          "max_parallelism": 1,
+          "total_nodes": 27,
+          "evaluated_nodes": 27,
+          "cached_nodes": 0,
+          "hotspots": [
+            {
+              "node_id": "stone",
+              "node_type": "pavement",
+              "rank": 1,
+              "share_percent": 14.68,
+              "suggestion": "Node 'stone' has no graph inputs; 81.114 ms (14.68% of node time) is its own work.",
+              "time_ms": 81.114
+            },
+            {
+              "node_id": "base_ao",
+              "node_type": "ao_from_height",
+              "rank": 2,
+              "share_percent": 13.4,
+              "suggestion": "Heavy node 'base_ao' takes 13.40% of node time and reads cheap input 'base_height' (0.72%); the time is in this node, not in that input.",
+              "time_ms": 74.058
+            },
+            {
+              "node_id": "lapped",
+              "node_type": "pavement",
+              "rank": 3,
+              "share_percent": 13.23,
+              "suggestion": "Node 'lapped' has no graph inputs; 73.101 ms (13.23% of node time) is its own work.",
+              "time_ms": 73.101
+            },
+            {
+              "node_id": "grit",
+              "node_type": "fbm",
+              "rank": 4,
+              "share_percent": 12.56,
+              "suggestion": "Node 'grit' has no graph inputs; 69.427 ms (12.56% of node time) is its own work.",
+              "time_ms": 69.427
+            },
+            {
+              "node_id": "lapped_ao",
+              "node_type": "ao_from_height",
+              "rank": 5,
+              "share_percent": 11.36,
+              "suggestion": "Node 'lapped_ao' takes 11.36% of node time; its direct evaluated inputs add 2.46% (13.615 ms).",
+              "time_ms": 62.786
+            }
+          ]
+        },
+        {
+          "resolution": 512,
+          "threads": 4,
+          "runs": 3,
+          "elapsed_ms_median": 462.782,
+          "elapsed_ms_all": [
+            526.177,
+            426.45,
+            462.782
+          ],
+          "graph_total_ms_median": 376.782,
+          "graph_total_ms_all": [
+            416.065,
+            318.541,
+            376.782
+          ],
+          "node_total_ms_median": 679.127,
+          "parallel_share_percent_median": 45.33,
+          "parallel_share_percent_all": [
+            45.33,
+            46.66,
+            44.52
+          ],
+          "parallel_waves": 5,
+          "max_parallelism": 4,
+          "total_nodes": 27,
+          "evaluated_nodes": 27,
+          "cached_nodes": 0,
+          "hotspots": [
+            {
+              "node_id": "lapped_ao",
+              "node_type": "ao_from_height",
+              "rank": 1,
+              "share_percent": 13.91,
+              "suggestion": "Node 'lapped_ao' takes 13.91% of node time; its direct evaluated inputs add 4.77% (32.378 ms).",
+              "time_ms": 94.459
+            },
+            {
+              "node_id": "stone",
+              "node_type": "pavement",
+              "rank": 2,
+              "share_percent": 11.56,
+              "suggestion": "Node 'stone' has no graph inputs; 78.515 ms (11.56% of node time) is its own work.",
+              "time_ms": 78.515
+            },
+            {
+              "node_id": "lapped",
+              "node_type": "pavement",
+              "rank": 3,
+              "share_percent": 10.58,
+              "suggestion": "Node 'lapped' has no graph inputs; 71.829 ms (10.58% of node time) is its own work.",
+              "time_ms": 71.829
+            },
+            {
+              "node_id": "base_wear",
+              "node_type": "edge_wear",
+              "rank": 4,
+              "share_percent": 10.27,
+              "suggestion": "Node 'base_wear' takes 10.27% of node time; its direct evaluated inputs add 20.66% (140.288 ms), so look upstream as well.",
+              "time_ms": 69.759
+            },
+            {
+              "node_id": "grit",
+              "node_type": "fbm",
+              "rank": 5,
+              "share_percent": 9.1,
+              "suggestion": "Node 'grit' has no graph inputs; 61.773 ms (9.10% of node time) is its own work.",
+              "time_ms": 61.773
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "cli_profile_512": [
+    {
+      "preset": "painted_metal",
+      "project": "Painted Metal",
+      "resolution": 512,
+      "threads": 4,
+      "cold_wall_ms": 676.772,
+      "warm_wall_ms": 206.062,
+      "warm_rerun_wall_ms": 215.301,
+      "cold_graph_total_ms": 581.3,
+      "cold_node_total_ms": 830.524,
+      "cold_parallel_share_percent": 30.01,
+      "cold_evaluated_nodes": 41,
+      "cold_cached_nodes": 0,
+      "warm_graph_total_ms": 117.193,
+      "warm_node_total_ms": 0.0,
+      "warm_evaluated_nodes": 0,
+      "warm_cached_nodes": 41,
+      "warm_cache_hits": 41,
+      "warm_cache_hit_ms": 93.981,
+      "total_nodes": 41,
+      "parallel_waves": 6,
+      "max_parallelism": 4,
+      "hotspots": [
+        {
+          "node_id": "brush",
+          "node_type": "directional_blur",
+          "rank": 1,
+          "share_percent": 14.99,
+          "suggestion": "Node 'brush' takes 14.99% of node time; its direct evaluated inputs add 4.68% (38.900 ms).",
+          "time_ms": 124.467
+        },
+        {
+          "node_id": "grime_cavity",
+          "node_type": "cavity",
+          "rank": 2,
+          "share_percent": 9.32,
+          "suggestion": "Heavy node 'grime_cavity' takes 9.32% of node time and reads cheap input 'base_height' (0.59%); the time is in this node, not in that input.",
+          "time_ms": 77.41
+        },
+        {
+          "node_id": "wear_raw",
+          "node_type": "edge_wear",
+          "rank": 3,
+          "share_percent": 8.74,
+          "suggestion": "Node 'wear_raw' takes 8.74% of node time; its direct evaluated inputs add 13.58% (112.828 ms), so look upstream as well.",
+          "time_ms": 72.59
+        },
+        {
+          "node_id": "base_ao",
+          "node_type": "ao_from_height",
+          "rank": 4,
+          "share_percent": 8.0,
+          "suggestion": "Heavy node 'base_ao' takes 8.00% of node time and reads cheap input 'base_height' (0.59%); the time is in this node, not in that input.",
+          "time_ms": 66.428
+        },
+        {
+          "node_id": "chip_noise",
+          "node_type": "fbm",
+          "rank": 5,
+          "share_percent": 7.2,
+          "suggestion": "Node 'chip_noise' has no graph inputs; 59.826 ms (7.20% of node time) is its own work.",
+          "time_ms": 59.826
+        }
+      ],
+      "suggestions": [
+        "Node 'brush' takes 14.99% of node time; its direct evaluated inputs add 4.68% (38.900 ms).",
+        "Heavy node 'grime_cavity' takes 9.32% of node time and reads cheap input 'base_height' (0.59%); the time is in this node, not in that input.",
+        "Node 'wear_raw' takes 8.74% of node time; its direct evaluated inputs add 13.58% (112.828 ms), so look upstream as well.",
+        "Heavy node 'base_ao' takes 8.00% of node time and reads cheap input 'base_height' (0.59%); the time is in this node, not in that input.",
+        "Node 'chip_noise' has no graph inputs; 59.826 ms (7.20% of node time) is its own work."
+      ],
+      "map_count": 7,
+      "map_hashes": [
+        {
+          "map": "basecolor",
+          "sha256": "a412fc1f955b344631e6304df1a420fc88fa9c8f988a97cd51473f15f8dc712c"
+        },
+        {
+          "map": "height",
+          "sha256": "e7ab4a4ccde1dd5427afa500631647ef5b5d424af45322f255a5c86d541efe71"
+        },
+        {
+          "map": "normal",
+          "sha256": "ae1a73b147cece94468d0df6c3d80f2821f209bd603ac2fe0dcaf144b32833e5"
+        },
+        {
+          "map": "roughness",
+          "sha256": "e50da1394ae29465292beb106c1250c5487814e7c54aa27cfb35f0b7ff81532e"
+        },
+        {
+          "map": "metallic",
+          "sha256": "82f6a6ce417b65c6ace5b3e5067fa9978e8533785922e8bcb499ba8299210685"
+        },
+        {
+          "map": "ao",
+          "sha256": "338ebc71ab445a7b90aa80aedbc3d8fd5b0a51e9eb336a7c415774590d9c6fa5"
+        },
+        {
+          "map": "orm",
+          "sha256": "975fdd5ed96b6f9036ce97a8fb8323887405ee816ca416e3412a94c7c9551745"
+        }
+      ],
+      "reruns_identical_apart_from_timings": true,
+      "map_hashes_identical_cold_warm": true,
+      "warm_all_nodes_cached": true
+    },
+    {
+      "preset": "engine_trim",
+      "project": "Engine Trim",
+      "resolution": 512,
+      "threads": 4,
+      "cold_wall_ms": 853.006,
+      "warm_wall_ms": 256.6,
+      "warm_rerun_wall_ms": 202.409,
+      "cold_graph_total_ms": 712.729,
+      "cold_node_total_ms": 955.33,
+      "cold_parallel_share_percent": 25.39,
+      "cold_evaluated_nodes": 41,
+      "cold_cached_nodes": 0,
+      "warm_graph_total_ms": 163.548,
+      "warm_node_total_ms": 0.0,
+      "warm_evaluated_nodes": 0,
+      "warm_cached_nodes": 41,
+      "warm_cache_hits": 41,
+      "warm_cache_hit_ms": 139.27,
+      "total_nodes": 41,
+      "parallel_waves": 6,
+      "max_parallelism": 4,
+      "hotspots": [
+        {
+          "node_id": "brush",
+          "node_type": "directional_blur",
+          "rank": 1,
+          "share_percent": 14.01,
+          "suggestion": "Node 'brush' takes 14.01% of node time; its direct evaluated inputs add 4.24% (40.544 ms).",
+          "time_ms": 133.862
+        },
+        {
+          "node_id": "base_ao",
+          "node_type": "ao_from_height",
+          "rank": 2,
+          "share_percent": 11.66,
+          "suggestion": "Heavy node 'base_ao' takes 11.66% of node time and reads cheap input 'base_height' (0.47%); the time is in this node, not in that input.",
+          "time_ms": 111.4
+        },
+        {
+          "node_id": "paint_detail",
+          "node_type": "fbm",
+          "rank": 3,
+          "share_percent": 7.69,
+          "suggestion": "Node 'paint_detail' has no graph inputs; 73.427 ms (7.69% of node time) is its own work.",
+          "time_ms": 73.427
+        },
+        {
+          "node_id": "grime_field",
+          "node_type": "turbulence",
+          "rank": 4,
+          "share_percent": 7.27,
+          "suggestion": "Node 'grime_field' has no graph inputs; 69.433 ms (7.27% of node time) is its own work.",
+          "time_ms": 69.433
+        },
+        {
+          "node_id": "chip_noise",
+          "node_type": "fbm",
+          "rank": 5,
+          "share_percent": 6.94,
+          "suggestion": "Node 'chip_noise' has no graph inputs; 66.315 ms (6.94% of node time) is its own work.",
+          "time_ms": 66.315
+        }
+      ],
+      "suggestions": [
+        "Node 'brush' takes 14.01% of node time; its direct evaluated inputs add 4.24% (40.544 ms).",
+        "Heavy node 'base_ao' takes 11.66% of node time and reads cheap input 'base_height' (0.47%); the time is in this node, not in that input.",
+        "Node 'paint_detail' has no graph inputs; 73.427 ms (7.69% of node time) is its own work.",
+        "Node 'grime_field' has no graph inputs; 69.433 ms (7.27% of node time) is its own work.",
+        "Node 'chip_noise' has no graph inputs; 66.315 ms (6.94% of node time) is its own work."
+      ],
+      "map_count": 7,
+      "map_hashes": [
+        {
+          "map": "basecolor",
+          "sha256": "abb29a7825c397bc597928838e203343e3e901ca75e3a85fc950dde74f87b74a"
+        },
+        {
+          "map": "height",
+          "sha256": "0abba0cd015b0ff1cab71d61bbdf7f64787cd4d92dcdf7b9bcb53b1898a16cbe"
+        },
+        {
+          "map": "normal",
+          "sha256": "63e94fc284632c88d9d876e245c987fabcdadb423e03ff9e4a8f42b1d797fbec"
+        },
+        {
+          "map": "roughness",
+          "sha256": "9054f256c6521fd50eae6c4a988385d51fc516b09b04f6cf6172e2043b72d160"
+        },
+        {
+          "map": "metallic",
+          "sha256": "5893ec7af8b8a02fe37880ff033b6806852dc70272959f040658b9e5e5f994f2"
+        },
+        {
+          "map": "ao",
+          "sha256": "5d09874293fce50b165a25e085ca96ec1c8702d716a2ab4c4258afea688b7c21"
+        },
+        {
+          "map": "orm",
+          "sha256": "2499147cb5e348b9a0f6b9b41477b8deab3960805531f93eff86493382dc00c6"
+        }
+      ],
+      "reruns_identical_apart_from_timings": true,
+      "map_hashes_identical_cold_warm": true,
+      "warm_all_nodes_cached": true
+    },
+    {
+      "preset": "layered_stone_wall",
+      "project": "Layered Stone Wall",
+      "resolution": 512,
+      "threads": 4,
+      "cold_wall_ms": 531.553,
+      "warm_wall_ms": 202.046,
+      "warm_rerun_wall_ms": 231.154,
+      "cold_graph_total_ms": 434.963,
+      "cold_node_total_ms": 631.612,
+      "cold_parallel_share_percent": 31.13,
+      "cold_evaluated_nodes": 27,
+      "cold_cached_nodes": 0,
+      "warm_graph_total_ms": 107.063,
+      "warm_node_total_ms": 0.0,
+      "warm_evaluated_nodes": 0,
+      "warm_cached_nodes": 27,
+      "warm_cache_hits": 27,
+      "warm_cache_hit_ms": 79.664,
+      "total_nodes": 27,
+      "parallel_waves": 5,
+      "max_parallelism": 4,
+      "hotspots": [
+        {
+          "node_id": "grit",
+          "node_type": "fbm",
+          "rank": 1,
+          "share_percent": 15.25,
+          "suggestion": "Node 'grit' has no graph inputs; 96.313 ms (15.25% of node time) is its own work.",
+          "time_ms": 96.313
+        },
+        {
+          "node_id": "stone",
+          "node_type": "pavement",
+          "rank": 2,
+          "share_percent": 11.86,
+          "suggestion": "Node 'stone' has no graph inputs; 74.908 ms (11.86% of node time) is its own work.",
+          "time_ms": 74.908
+        },
+        {
+          "node_id": "base_ao",
+          "node_type": "ao_from_height",
+          "rank": 3,
+          "share_percent": 11.63,
+          "suggestion": "Heavy node 'base_ao' takes 11.63% of node time and reads cheap input 'base_height' (0.91%); the time is in this node, not in that input.",
+          "time_ms": 73.449
+        },
+        {
+          "node_id": "lapped",
+          "node_type": "pavement",
+          "rank": 4,
+          "share_percent": 10.47,
+          "suggestion": "Node 'lapped' has no graph inputs; 66.110 ms (10.47% of node time) is its own work.",
+          "time_ms": 66.11
+        },
+        {
+          "node_id": "lapped_ao",
+          "node_type": "ao_from_height",
+          "rank": 5,
+          "share_percent": 9.93,
+          "suggestion": "Node 'lapped_ao' takes 9.93% of node time; its direct evaluated inputs add 2.65% (16.750 ms).",
+          "time_ms": 62.747
+        }
+      ],
+      "suggestions": [
+        "Node 'grit' has no graph inputs; 96.313 ms (15.25% of node time) is its own work.",
+        "Node 'stone' has no graph inputs; 74.908 ms (11.86% of node time) is its own work.",
+        "Heavy node 'base_ao' takes 11.63% of node time and reads cheap input 'base_height' (0.91%); the time is in this node, not in that input.",
+        "Node 'lapped' has no graph inputs; 66.110 ms (10.47% of node time) is its own work.",
+        "Node 'lapped_ao' takes 9.93% of node time; its direct evaluated inputs add 2.65% (16.750 ms)."
+      ],
+      "map_count": 7,
+      "map_hashes": [
+        {
+          "map": "basecolor",
+          "sha256": "efd8e7a7305ba299ccab139cdc8801e16c1f54126489195808082cc35a214a43"
+        },
+        {
+          "map": "height",
+          "sha256": "40c73a477420a489d051c8759a6f637d8f29f0889c0a935218106be9c0e81c56"
+        },
+        {
+          "map": "normal",
+          "sha256": "a85895c84c2f483232a8e0ca60923eba4d79bdf38f1e58b878fcb830aa2473dc"
+        },
+        {
+          "map": "roughness",
+          "sha256": "690158418655c9f07bdacc01c4306e597d39f65d0d54c8b001989398ec9f69c9"
+        },
+        {
+          "map": "metallic",
+          "sha256": "bf391499076a34b03e6098fabc1c989edd7bac28ffd35b1688a5d5f0148e2bf3"
+        },
+        {
+          "map": "ao",
+          "sha256": "2b05ee00e4321fca23de63d7b5119e2670950eff5642b5ab9a23a586ac602527"
+        },
+        {
+          "map": "orm",
+          "sha256": "7f11d178dcbe178991324fdbe0c204ae2646688f5128f8feef6db12eea07a524"
+        }
+      ],
+      "reruns_identical_apart_from_timings": true,
+      "map_hashes_identical_cold_warm": true,
+      "warm_all_nodes_cached": true
+    }
+  ],
+  "byte_identical": {
+    "all_profiled_maps_identical_64": true,
+    "all_profiled_maps_identical_512": true,
+    "cli_map_hashes_identical_cold_warm": true,
+    "cli_reruns_identical_apart_from_timings": true,
+    "cli_warm_all_nodes_cached": true
+  }
+}

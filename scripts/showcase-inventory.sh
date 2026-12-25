@@ -51,3 +51,6 @@ set -euo pipefail
   for name in v380-flatten-before-dark v380-flatten-before-light v380-flatten-after-dark v380-flatten-after-light v380-flatten-refused-dark v380-flatten-refused-light v380-group-edit-dark v380-group-edit-light; do
     test -s "assets/screenshots/${name}.png"
   done
+  for name in v390-profiler-done-dark v390-profiler-done-light v390-profiler-sorted-dark v390-profiler-sorted-light v390-profiler-empty-dark v390-profiler-empty-light v390-profiler-working-dark v390-profiler-working-light v390-profiler-error-dark v390-profiler-error-light; do
+    test -s "assets/screenshots/${name}.png"
+  done

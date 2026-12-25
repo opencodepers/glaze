@@ -44,6 +44,7 @@ use glaze_core::plugins::{
     active_registry, default_plugins_dir, set_active_registry, NodeLookup, PluginRegistry,
 };
 use glaze_core::presets::{load_preset, starter_project, PRESETS};
+use glaze_core::profile::ProfileReport;
 use glaze_core::reuse::{self, PresetKind as ReuseKind, PresetSummary};
 use glaze_core::MAP_KEYS;
 use glaze_render::mesh::{export_mesh_gltf, export_mesh_obj};
@@ -93,6 +94,7 @@ pub enum AppView {
     Cache,
     Render,
     Ladder,
+    Profiler,
 }
 
 impl AppView {
@@ -131,6 +133,7 @@ impl AppView {
             "cache" | "cache-panel" | "cache-inspector" => Some(AppView::Cache),
             "render" | "render-progress" | "live-render" => Some(AppView::Render),
             "ladder" | "ladder-preview" | "live-preview" => Some(AppView::Ladder),
+            "profiler" | "profile" | "node-profiler" => Some(AppView::Profiler),
             _ => None,
         }
     }
@@ -170,6 +173,7 @@ impl AppView {
             AppView::Cache => "cache",
             AppView::Render => "render",
             AppView::Ladder => "ladder",
+            AppView::Profiler => "profiler",
         }
     }
 }
@@ -241,6 +245,8 @@ pub struct AppOptions {
     pub layers_state: Option<String>,
     /// Nested group view state for screenshots/smoke: editing (`--group-state`).
     pub group_state: Option<String>,
+    /// Profiler panel state for screenshots/smoke: empty, working, error, done or sorted (`--profile-state`).
+    pub profile_state: Option<String>,
     /// Preview panel map key (`--preview-map`).
     pub preview_map: Option<String>,
 }
@@ -281,6 +287,7 @@ impl Default for AppOptions {
             levels_state: None,
             layers_state: None,
             group_state: None,
+            profile_state: None,
             preview_map: None,
         }
     }
@@ -1182,6 +1189,148 @@ struct CachePanelState {
     refreshed: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ProfilerUiState {
+    Empty,
+    Working,
+    Done,
+    Error,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ProfileSortColumn {
+    Order,
+    Node,
+    Type,
+    Wave,
+    Time,
+    Share,
+    State,
+}
+
+impl ProfileSortColumn {
+    fn label(self) -> &'static str {
+        match self {
+            ProfileSortColumn::Order => "#",
+            ProfileSortColumn::Node => "Node",
+            ProfileSortColumn::Type => "Type",
+            ProfileSortColumn::Wave => "Wave",
+            ProfileSortColumn::Time => "Time ms",
+            ProfileSortColumn::Share => "Share",
+            ProfileSortColumn::State => "State",
+        }
+    }
+    fn default_descending(self) -> bool {
+        matches!(self, ProfileSortColumn::Time | ProfileSortColumn::Share)
+    }
+}
+
+struct ProfilerPanelState {
+    state: ProfilerUiState,
+    report: Option<ProfileReport>,
+    error: Option<String>,
+    size: usize,
+    top: usize,
+    sort: ProfileSortColumn,
+    sort_ascending: bool,
+    selected: Option<String>,
+    rx: Option<Receiver<Result<ProfileReport, String>>>,
+    started: Option<std::time::Instant>,
+}
+
+impl Default for ProfilerPanelState {
+    fn default() -> Self {
+        Self {
+            state: ProfilerUiState::Empty,
+            report: None,
+            error: None,
+            size: 128,
+            top: 8,
+            sort: ProfileSortColumn::Time,
+            sort_ascending: false,
+            selected: None,
+            rx: None,
+            started: None,
+        }
+    }
+}
+
+fn cell(ui: &mut Ui, width: f32, add: impl FnOnce(&mut Ui)) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 24.0), egui::Sense::hover());
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(rect)
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+    );
+    child.set_clip_rect(rect.intersect(ui.clip_rect()));
+    add(&mut child);
+}
+
+fn profile_sort_header(
+    ui: &mut Ui,
+    p: &primer::Palette,
+    label: &str,
+    width: f32,
+    active: bool,
+    ascending: bool,
+) -> bool {
+    let mut clicked = false;
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 26.0), egui::Sense::hover());
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(rect)
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+    );
+    child.spacing_mut().item_spacing.x = 2.0;
+    let color = if active { p.fg_accent } else { p.fg_muted };
+    let text = RichText::new(label)
+        .font(primer::medium_font(primer::TEXT_XS))
+        .color(color);
+    let resp = child.add(egui::Button::new(text).frame(false).small());
+    if resp.clicked() {
+        clicked = true;
+    }
+    if active {
+        let (icon_rect, _) =
+            child.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
+        primer::paint_icon(
+            child.painter(),
+            icon_rect,
+            if ascending { "arrow-up-16" } else { "arrow-down-16" },
+            p.fg_accent,
+        );
+    }
+    clicked
+}
+
+fn profile_share_cell(
+    ui: &mut Ui,
+    p: &primer::Palette,
+    share_percent: f64,
+    hot: bool,
+    width: f32,
+) {
+    let bar_w = (width - 58.0).max(40.0);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(bar_w, 8.0), egui::Sense::hover());
+    let painter = ui.painter();
+    painter.rect_filled(rect, egui::Rounding::same(4.0), p.bg_neutral_muted);
+    let fraction = (share_percent as f32 / 100.0).clamp(0.0, 1.0);
+    if fraction > 0.0 {
+        let fill = egui::Rect::from_min_size(rect.min, egui::vec2(bar_w * fraction, 8.0));
+        painter.rect_filled(
+            fill,
+            egui::Rounding::same(4.0),
+            if hot { p.fg_attention } else { p.bg_accent_emphasis },
+        );
+    }
+    ui.add_space(3.0);
+    ui.label(
+        RichText::new(format!("{:.1}%", share_percent))
+            .font(primer::medium_font(primer::TEXT_XS))
+            .color(if hot { p.fg_attention } else { p.fg_default }),
+    );
+}
+
 /// Confirmation or result dialog for the graph commands (v3.6.0).
 #[derive(Debug, Clone)]
 enum GraphDialog {
@@ -1280,6 +1429,8 @@ struct GlazeApp {
     show_settings: bool,
     show_cache_panel: bool,
     cache_panel: CachePanelState,
+    show_profiler_panel: bool,
+    profiler: ProfilerPanelState,
     show_live_window: bool,
     state_dir: PathBuf,
     recent: Vec<RecentEntry>,
@@ -1591,6 +1742,8 @@ impl GlazeApp {
             show_history_panel: false,
             show_settings: false,
             show_cache_panel: false,
+            show_profiler_panel: false,
+            profiler: ProfilerPanelState::default(),
             cache_panel: CachePanelState::default(),
             show_live_window: false,
             state_dir: workspace::default_state_dir(),
@@ -1668,6 +1821,9 @@ impl GlazeApp {
         if let Some(state) = app.options.group_state.clone() {
             app.apply_group_automation(&state);
         }
+        if let Some(state) = app.options.profile_state.clone() {
+            app.apply_profile_automation(&state);
+        }
         // CLI flags must survive the view-specific state reload (Batch view reloads
         // the manifest and would otherwise drop `--batch-resume`/`--batch-log-dir`).
         if initial_batch_resume {
@@ -1700,9 +1856,11 @@ impl GlazeApp {
             self.new_from_preset(&preset);
         } else if self.options.view != AppView::Open {
             let preset = match self.options.view {
-                AppView::Layers | AppView::Post | AppView::Render | AppView::Ladder => {
-                    "painted_metal"
-                }
+                AppView::Layers
+                | AppView::Post
+                | AppView::Render
+                | AppView::Ladder
+                | AppView::Profiler => "painted_metal",
                 AppView::Groups | AppView::Plugins => "terrain_material",
                 _ => "brick_wall",
             };
@@ -2525,6 +2683,11 @@ impl GlazeApp {
                 self.run_meshbake_panel(ctx);
                 self.meshbake_panel.auto = true;
                 self.status = "Bake to mesh UVs: rasterise an OBJ UV layout with padding, island dilation and per-face tangent normals; optional low-poly cage; FBX is not supported.".to_string();
+            }
+            AppView::Profiler => {
+                self.show_profiler_panel = true;
+                self.canvas.request_fit();
+                self.status = "Node profiler: real CPU evaluator timings, cache hits, parallel share and hotspots; profiling never changes rendered bytes".to_string();
             }
             AppView::Cache => {
                 self.show_cache_panel = true;
@@ -3599,6 +3762,8 @@ impl GlazeApp {
                 self.export_dialog.reset();
                 self.group_message.clear();
                 self.expose_name_buffers.clear();
+                self.show_profiler_panel = false;
+                self.profiler = ProfilerPanelState::default();
                 self.canvas.request_fit();
                 self.status = format!(
                     "New project from {}: \"{name}\"",
@@ -4223,6 +4388,717 @@ impl GlazeApp {
         }
         self.cache_panel.loading = false;
         self.cache_panel.refreshed = true;
+    }
+
+    /// Start a background profiling run on a copy of the current project.
+    fn start_profile_run(&mut self) {
+        if self.profiler.state == ProfilerUiState::Working {
+            return;
+        }
+        let project = self.editor.project().clone();
+        let size = self.profiler.size;
+        let top = self.profiler.top;
+        let threads = glaze_core::eval::default_eval_threads();
+        let (tx, rx) = mpsc::channel();
+        self.profiler.rx = Some(rx);
+        self.profiler.state = ProfilerUiState::Working;
+        self.profiler.error = None;
+        self.profiler.started = Some(std::time::Instant::now());
+        self.profiler.selected = None;
+        self.status = format!(
+            "Profiling {} at {} px on {} thread(s)...",
+            project.name, size, threads
+        );
+        std::thread::spawn(move || {
+            let result = glaze_core::profile::profile_project_with_evaluation_and_threads(
+                &project,
+                Some(size),
+                top,
+                threads,
+            )
+            .map(|(_, report)| report)
+            .map_err(|e| e.one_line());
+            let _ = tx.send(result);
+        });
+    }
+
+    /// Collect the background profiler result when it arrives.
+    fn poll_profiler(&mut self, ctx: &egui::Context) {
+        let Some(rx) = &self.profiler.rx else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok(Ok(report)) => {
+                let total = report.total_nodes;
+                self.profiler.report = Some(report);
+                self.profiler.state = ProfilerUiState::Done;
+                self.profiler.error = None;
+                self.profiler.rx = None;
+                self.profiler.started = None;
+                self.profiler.selected = None;
+                self.status = format!(
+                    "Profile finished: {} node(s); click a column header or press 1-7 to sort",
+                    total
+                );
+                ctx.request_repaint();
+            }
+            Ok(Err(message)) => {
+                self.profiler.report = None;
+                self.profiler.state = ProfilerUiState::Error;
+                self.profiler.error = Some(message.clone());
+                self.profiler.rx = None;
+                self.profiler.started = None;
+                self.status = format!("Profile failed: {message}");
+                ctx.request_repaint();
+            }
+            Err(TryRecvError::Empty) => {
+                ctx.request_repaint_after(std::time::Duration::from_millis(40));
+            }
+            Err(TryRecvError::Disconnected) => {
+                self.profiler.report = None;
+                self.profiler.state = ProfilerUiState::Error;
+                self.profiler.error = Some("Profiler worker stopped before returning a report".to_string());
+                self.profiler.rx = None;
+                self.profiler.started = None;
+                ctx.request_repaint();
+            }
+        }
+    }
+
+    /// Set a profiler state for screenshots and smoke tests.
+    fn apply_profile_automation(&mut self, state: &str) {
+        self.show_profiler_panel = true;
+        self.profiler.rx = None;
+        self.profiler.error = None;
+        self.profiler.report = None;
+        self.profiler.selected = None;
+        self.profiler.size = 128;
+        self.profiler.top = 8;
+        match state.trim().to_ascii_lowercase().as_str() {
+            "empty" => {
+                self.profiler.state = ProfilerUiState::Empty;
+                self.status = "Node profiler: no profile yet; press Run profile".to_string();
+            }
+            "working" => {
+                self.profiler.state = ProfilerUiState::Working;
+                self.profiler.started = Some(std::time::Instant::now());
+                self.status = format!(
+                    "Profiling {} at 128 px...",
+                    self.editor.project().name
+                );
+            }
+            "error" => {
+                self.profiler.state = ProfilerUiState::Error;
+                let result = glaze_core::profile::profile_project_with_evaluation_and_threads(
+                    self.editor.project(),
+                    Some(8192),
+                    self.profiler.top,
+                    4,
+                );
+                let message = match result {
+                    Ok(_) => "Profile failed: resolution 8192 is outside the allowed range 64..=4096"
+                        .to_string(),
+                    Err(e) => e.one_line(),
+                };
+                self.status = format!("Profile failed: {message}");
+                self.profiler.error = Some(message);
+            }
+            "done" | "sorted" => {
+                let sorted = state.trim().eq_ignore_ascii_case("sorted");
+                self.profiler.size = 256;
+                let result = glaze_core::profile::profile_project_with_evaluation_and_threads(
+                    self.editor.project(),
+                    Some(self.profiler.size),
+                    self.profiler.top,
+                    4,
+                );
+                match result {
+                    Ok((_, report)) => {
+                        self.profiler.report = Some(report);
+                        self.profiler.state = ProfilerUiState::Done;
+                        if sorted {
+                            self.profiler.sort = ProfileSortColumn::Node;
+                            self.profiler.sort_ascending = true;
+                        } else {
+                            self.profiler.sort = ProfileSortColumn::Time;
+                            self.profiler.sort_ascending = false;
+                            self.profiler.selected = None;
+                        }
+                        self.status = format!(
+                            "Profile finished: {} node(s); click a column header or press 1-7 to sort",
+                            self.profiler.report.as_ref().map(|r| r.total_nodes).unwrap_or(0)
+                        );
+                    }
+                    Err(e) => {
+                        self.profiler.state = ProfilerUiState::Error;
+                        self.profiler.error = Some(e.one_line());
+                    }
+                }
+            }
+            _ => {
+                self.profiler.state = ProfilerUiState::Empty;
+            }
+        }
+    }
+
+    fn profiler_panel_ui(&mut self, ui: &mut Ui) {
+        let p = primer::pal(ui);
+        let mut request_run = false;
+        let mut request_close = false;
+        let mut chosen_sort: Option<ProfileSortColumn> = None;
+        let mut select_delta: i32 = 0;
+
+        // Keyboard operation: R runs, 1-7 sort, Up/Down selects a row, Esc closes.
+        ui.input(|i| {
+            if i.key_pressed(egui::Key::Escape) {
+                request_close = true;
+            }
+            if i.key_pressed(egui::Key::R) {
+                request_run = true;
+            }
+            let sort_keys = [
+                (egui::Key::Num1, ProfileSortColumn::Order),
+                (egui::Key::Num2, ProfileSortColumn::Node),
+                (egui::Key::Num3, ProfileSortColumn::Type),
+                (egui::Key::Num4, ProfileSortColumn::Wave),
+                (egui::Key::Num5, ProfileSortColumn::Time),
+                (egui::Key::Num6, ProfileSortColumn::Share),
+                (egui::Key::Num7, ProfileSortColumn::State),
+            ];
+            for (key, col) in sort_keys {
+                if i.key_pressed(key) {
+                    chosen_sort = Some(col);
+                }
+            }
+            if i.key_pressed(egui::Key::ArrowDown) {
+                select_delta = 1;
+            }
+            if i.key_pressed(egui::Key::ArrowUp) {
+                select_delta = -1;
+            }
+        });
+
+        ui.set_width(ui.available_width().clamp(720.0, 960.0));
+        ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+            primer::paint_icon(ui.painter(), rect, "cpu-16", p.fg_accent);
+            ui.add_space(2.0);
+            ui.label(
+                RichText::new("Node profiler")
+                    .font(primer::semibold_font(primer::TEXT_MD))
+                    .color(p.fg_default),
+            );
+            primer::badge(ui, "v3.9.0", p.fg_accent, p.bg_accent_muted);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if primer::icon_button(ui, "x-16", "Close node profiler").clicked() {
+                    request_close = true;
+                }
+            });
+        });
+        primer::caption(
+            ui,
+            "Real CPU evaluator timings per node. Profiling never changes rendered map bytes; every run hashes the rendered maps.",
+        );
+        ui.add_space(4.0);
+
+        // Controls: resolution, run, and keyboard hint.
+        let working = self.profiler.state == ProfilerUiState::Working;
+        ui.horizontal(|ui| {
+            primer::caption(ui, "Resolution");
+            egui::ComboBox::from_id_salt("profiler-size")
+                .selected_text(format!("{} px", self.profiler.size))
+                .width(78.0)
+                .show_ui(ui, |ui| {
+                    for size in [64usize, 128, 256, 512] {
+                        ui.selectable_value(&mut self.profiler.size, size, format!("{size} px"));
+                    }
+                });
+            if primer::primary_button_enabled(ui, !working, "Run profile", Some("play-16"))
+                .on_hover_text("Time every node with the real CPU evaluator")
+                .clicked()
+            {
+                request_run = true;
+            }
+            if working {
+                let (rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+                primer::paint_icon(ui.painter(), rect, "sync-16", p.fg_accent);
+                primer::badge(ui, "Profiling", p.fg_accent, p.bg_accent_muted);
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                primer::caption(ui, "Keyboard: R run · 1-7 sort · Up/Down select · Esc close");
+            });
+        });
+        ui.add_space(6.0);
+
+        match self.profiler.state {
+            ProfilerUiState::Empty => {
+                primer::card_frame().show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.vertical_centered(|ui| {
+                        ui.add_space(24.0);
+                        let (rect, _) = ui.allocate_exact_size(egui::vec2(32.0, 32.0), egui::Sense::hover());
+                        primer::paint_icon(ui.painter(), rect, "cpu-16", p.fg_muted);
+                        ui.add_space(6.0);
+                        ui.label(
+                            RichText::new("No profile yet")
+                                .font(primer::semibold_font(primer::TEXT_MD))
+                                .color(p.fg_default),
+                        );
+                        ui.add_space(2.0);
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(format!(
+                                    "Run the profiler on \"{}\" to measure every node with the real CPU evaluator. The table shows wall time, cache hits vs evaluated nodes, share bars and hotspot suggestions built from measured times only.",
+                                    self.editor.project().name
+                                ))
+                                .font(primer::medium_font(primer::TEXT_SM))
+                                .color(p.fg_muted),
+                            )
+                            .wrap(),
+                        );
+                        ui.add_space(10.0);
+                        if primer::primary_button_enabled(ui, !working, "Run profile", Some("play-16")).clicked() {
+                            request_run = true;
+                        }
+                        primer::caption(ui, "Profiling renders the maps in memory and does not edit or save the project.");
+                        ui.add_space(22.0);
+                    });
+                });
+            }
+            ProfilerUiState::Working => {
+                let project = self.editor.project().name.clone();
+                primer::card_frame().show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    primer::notice(
+                        ui,
+                        primer::NoticeKind::Info,
+                        &format!(
+                            "Profiling \"{}\" at {} px on {} thread(s)...",
+                            project,
+                            self.profiler.size,
+                            glaze_core::eval::default_eval_threads()
+                        ),
+                    );
+                    ui.add_space(8.0);
+                    let pulse = ((ui.input(|i| i.time) * 2.2).sin() * 0.5 + 0.5) as f32;
+                    primer::progress_bar(ui, 0.25 + 0.55 * pulse, ui.available_width().min(560.0));
+                    ui.add_space(8.0);
+                    primer::caption(
+                        ui,
+                        "The evaluator is running in deterministic wave order with timing enabled. Nodes finish in waves; the table appears when the last node returns.",
+                    );
+                    primer::caption(
+                        ui,
+                        "The UI stays responsive. Rendered map bytes are unchanged by profiling.",
+                    );
+                    ui.add_space(4.0);
+                });
+            }
+            ProfilerUiState::Error => {
+                let err = self
+                    .profiler
+                    .error
+                    .clone()
+                    .unwrap_or_else(|| "Unknown profiler error".to_string());
+                primer::card_frame().show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    primer::notice(ui, primer::NoticeKind::Danger, &format!("Profile failed: {err}"));
+                    ui.add_space(8.0);
+                    primer::caption(
+                        ui,
+                        "No timings were kept. Check the project graph and the resolution (64 to 512 px here), then run the profile again.",
+                    );
+                    ui.add_space(8.0);
+                    if primer::primary_button_enabled(ui, !working, "Try again", Some("sync-16")).clicked() {
+                        request_run = true;
+                    }
+                });
+            }
+            ProfilerUiState::Done => {
+                let Some(report) = self.profiler.report.clone() else {
+                    primer::notice(ui, primer::NoticeKind::Info, "No profile report is available. Run the profile again.");
+                    if request_run {
+                        self.start_profile_run();
+                    }
+                    if request_close {
+                        self.show_profiler_panel = false;
+                    }
+                    return;
+                };
+                // Apply sort requests before building rows.
+                if let Some(col) = chosen_sort {
+                    if self.profiler.sort == col {
+                        self.profiler.sort_ascending = !self.profiler.sort_ascending;
+                    } else {
+                        self.profiler.sort = col;
+                        self.profiler.sort_ascending = !col.default_descending();
+                    }
+                }
+                let mut rows = report.nodes.clone();
+                let col = self.profiler.sort;
+                rows.sort_by(|a, b| {
+                    let ord = match col {
+                        ProfileSortColumn::Order => a.order.cmp(&b.order),
+                        ProfileSortColumn::Node => a.node_id.cmp(&b.node_id),
+                        ProfileSortColumn::Type => a
+                            .node_type
+                            .cmp(&b.node_type)
+                            .then_with(|| a.node_id.cmp(&b.node_id)),
+                        ProfileSortColumn::Wave => a
+                            .wave
+                            .cmp(&b.wave)
+                            .then_with(|| a.order.cmp(&b.order)),
+                        ProfileSortColumn::Time => a
+                            .time_ms
+                            .partial_cmp(&b.time_ms)
+                            .unwrap_or(std::cmp::Ordering::Equal)
+                            .then_with(|| a.order.cmp(&b.order)),
+                        ProfileSortColumn::Share => a
+                            .share_percent
+                            .partial_cmp(&b.share_percent)
+                            .unwrap_or(std::cmp::Ordering::Equal)
+                            .then_with(|| a.order.cmp(&b.order)),
+                        ProfileSortColumn::State => a
+                            .cached
+                            .cmp(&b.cached)
+                            .then_with(|| a.order.cmp(&b.order)),
+                    };
+                    if self.profiler.sort_ascending {
+                        ord
+                    } else {
+                        ord.reverse()
+                    }
+                });
+                if select_delta != 0 && !rows.is_empty() {
+                    let current = self
+                        .profiler
+                        .selected
+                        .as_ref()
+                        .and_then(|id| rows.iter().position(|r| &r.node_id == id));
+                    let next = match (current, select_delta) {
+                        (Some(i), d) => (i as i32 + d).clamp(0, rows.len() as i32 - 1) as usize,
+                        (None, d) if d > 0 => 0,
+                        (None, _) => rows.len() - 1,
+                    };
+                    self.profiler.selected = Some(rows[next].node_id.clone());
+                }
+
+                // Summary metric cards.
+                ui.columns(5, |cols| {
+                    let metrics: [(&str, String, String, egui::Color32); 5] = [
+                        (
+                            "Graph total",
+                            format!("{:.1} ms", report.graph_total_ms),
+                            "whole evaluation".to_string(),
+                            p.fg_default,
+                        ),
+                        (
+                            "Parallel share",
+                            format!("{:.1}%", report.parallel_share_percent),
+                            format!("{} wave(s), max {}", report.parallel_waves, report.max_parallelism),
+                            p.fg_accent,
+                        ),
+                        (
+                            "Node total",
+                            format!("{:.1} ms", report.node_total_ms),
+                            "sum of evaluated nodes".to_string(),
+                            p.fg_default,
+                        ),
+                        (
+                            "Evaluated",
+                            format!("{}", report.evaluated_nodes),
+                            format!("of {} nodes", report.total_nodes),
+                            p.fg_success,
+                        ),
+                        (
+                            "Cache hits",
+                            format!("{}", report.cache_hits),
+                            format!("{:.1} ms loading", report.cache_hit_ms),
+                            p.fg_muted,
+                        ),
+                    ];
+                    for (i, (label, value, sub, color)) in metrics.iter().enumerate() {
+                        let ui = &mut cols[i];
+                        egui::Frame::none()
+                            .fill(p.bg_muted)
+                            .stroke(egui::Stroke::new(1.0_f32, p.border_default))
+                            .rounding(egui::Rounding::same(6.0))
+                            .inner_margin(egui::Margin::symmetric(8.0, 6.0))
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                primer::caption(ui, *label);
+                                ui.label(
+                                    RichText::new(value)
+                                        .font(primer::semibold_font(primer::TEXT_MD))
+                                        .color(*color),
+                                );
+                                primer::caption(ui, sub.clone());
+                            });
+                    }
+                });
+                ui.add_space(4.0);
+                let map_names: Vec<&str> = report.map_hashes.iter().map(|m| m.map.as_str()).collect();
+                ui.horizontal_wrapped(|ui| {
+                    primer::badge(
+                        ui,
+                        &format!("{} map hash(es) pinned", report.map_hashes.len()),
+                        p.fg_success,
+                        p.bg_success_muted,
+                    );
+                    primer::caption(
+                        ui,
+                        format!(
+                            "{} · {} px · {} thread(s) · {}",
+                            report.project,
+                            report.resolution,
+                            report.threads,
+                            map_names.join(", ")
+                        ),
+                    );
+                });
+                ui.add_space(6.0);
+
+                // Hotspots card.
+                primer::card_frame().show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        let (rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+                        primer::paint_icon(ui.painter(), rect, "crosshairs-16", p.fg_attention);
+                        ui.add_space(2.0);
+                        ui.label(
+                            RichText::new("Hotspots")
+                                .font(primer::semibold_font(primer::TEXT_SM))
+                                .color(p.fg_default),
+                        );
+                        primer::badge(
+                            ui,
+                            &format!("top {}", report.hotspots.len()),
+                            p.fg_attention,
+                            p.bg_attention_muted,
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            primer::caption(ui, "Share of summed evaluated node time");
+                        });
+                    });
+                    if report.hotspots.is_empty() {
+                        primer::caption(ui, "All nodes came from cache; there is no measured node time to rank.");
+                    }
+                    for hotspot in report.hotspots.iter().take(2) {
+                        let is_sel = self.profiler.selected.as_deref() == Some(hotspot.node_id.as_str());
+                        let (rect, resp) = ui.allocate_exact_size(
+                            egui::vec2(ui.available_width(), 22.0),
+                            egui::Sense::click(),
+                        );
+                        let bg = if is_sel { p.bg_accent_muted } else { egui::Color32::TRANSPARENT };
+                        ui.painter().rect_filled(rect, egui::Rounding::same(4.0), bg);
+                        let mut row = ui.new_child(
+                            egui::UiBuilder::new()
+                                .max_rect(rect.shrink2(egui::vec2(4.0, 0.0)))
+                                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                        );
+                        row.horizontal(|ui| {
+                            primer::badge(
+                                ui,
+                                &format!("#{}", hotspot.rank),
+                                p.fg_attention,
+                                p.bg_attention_muted,
+                            );
+                            primer::mono(ui, &hotspot.node_id, p.fg_default);
+                            primer::badge(ui, &hotspot.node_type, p.fg_muted, p.bg_neutral_muted);
+                            ui.label(
+                                RichText::new(format!(
+                                    "{:.2} ms · {:.1}%",
+                                    hotspot.time_ms, hotspot.share_percent
+                                ))
+                                .font(primer::medium_font(primer::TEXT_XS))
+                                .color(p.fg_attention),
+                            );
+                        });
+                        if resp.clicked() {
+                            self.profiler.selected = Some(hotspot.node_id.clone());
+                        }
+                        ui.horizontal_wrapped(|ui| {
+                            ui.add_space(20.0);
+                            primer::caption(ui, &hotspot.suggestion);
+                        });
+                    }
+                    if report.hotspots.len() > 2 {
+                        primer::caption(
+                            ui,
+                            format!(
+                                "Showing the top 2 of {} hotspots. Suggestions use measured times and direct connections only; the full list is in the CLI and MCP report.",
+                                report.hotspots.len()
+                            ),
+                        );
+                    }
+                });
+                ui.add_space(6.0);
+
+                // Table title and counters.
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("Per-node timings")
+                            .font(primer::semibold_font(primer::TEXT_SM))
+                            .color(p.fg_default),
+                    );
+                    primer::badge(ui, &format!("{} nodes", rows.len()), p.fg_default, p.bg_neutral_muted);
+                    primer::badge(ui, &format!("{} evaluated", report.evaluated_nodes), p.fg_success, p.bg_success_muted);
+                    primer::badge(ui, &format!("{} cached", report.cached_nodes), p.fg_muted, p.bg_neutral_muted);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        primer::caption(ui, "Click a column header or press 1-7 to sort");
+                    });
+                });
+                ui.add_space(2.0);
+
+                const W_ORDER: f32 = 32.0;
+                const W_NODE: f32 = 178.0;
+                const W_TYPE: f32 = 132.0;
+                const W_WAVE: f32 = 56.0;
+                const W_TIME: f32 = 76.0;
+                const W_SHARE: f32 = 212.0;
+                const W_STATE: f32 = 82.0;
+                let columns = [
+                    ProfileSortColumn::Order,
+                    ProfileSortColumn::Node,
+                    ProfileSortColumn::Type,
+                    ProfileSortColumn::Wave,
+                    ProfileSortColumn::Time,
+                    ProfileSortColumn::Share,
+                    ProfileSortColumn::State,
+                ];
+                let widths = [W_ORDER, W_NODE, W_TYPE, W_WAVE, W_TIME, W_SHARE, W_STATE];
+                // Header row.
+                let (head_rect, _) = ui.allocate_exact_size(
+                    egui::vec2(ui.available_width(), 26.0),
+                    egui::Sense::hover(),
+                );
+                ui.painter().rect_filled(head_rect, egui::Rounding::same(4.0), p.bg_muted);
+                let mut header = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(head_rect.shrink2(egui::vec2(6.0, 0.0)))
+                        .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                );
+                header.spacing_mut().item_spacing.x = 4.0;
+                let mut header_sort: Option<ProfileSortColumn> = None;
+                header.horizontal(|ui| {
+                    for (col, width) in columns.iter().zip(widths.iter()) {
+                        let active = self.profiler.sort == *col;
+                        if profile_sort_header(
+                            ui,
+                            &p,
+                            col.label(),
+                            *width,
+                            active,
+                            self.profiler.sort_ascending,
+                        ) {
+                            header_sort = Some(*col);
+                        }
+                    }
+                });
+                if let Some(col2) = header_sort {
+                    if self.profiler.sort == col2 {
+                        self.profiler.sort_ascending = !self.profiler.sort_ascending;
+                    } else {
+                        self.profiler.sort = col2;
+                        self.profiler.sort_ascending = !col2.default_descending();
+                    }
+                    ui.ctx().request_repaint();
+                }
+                ui.add_space(2.0);
+
+                let hot_ids: BTreeSet<&str> = report.hotspots.iter().map(|h| h.node_id.as_str()).collect();
+                let table_height = 150.0;
+                egui::ScrollArea::vertical()
+                    .id_salt("profiler-table")
+                    .max_height(table_height)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        for (row_index, node) in rows.iter().enumerate() {
+                            let hot = hot_ids.contains(node.node_id.as_str());
+                            let selected = self.profiler.selected.as_deref() == Some(node.node_id.as_str());
+                            let (rect, resp) = ui.allocate_exact_size(
+                                egui::vec2(ui.available_width(), 27.0),
+                                egui::Sense::click(),
+                            );
+                            if ui.is_rect_visible(rect) {
+                                let bg = if selected {
+                                    p.bg_accent_muted
+                                } else if hot {
+                                    p.bg_attention_muted
+                                } else if row_index % 2 == 1 {
+                                    p.bg_muted
+                                } else {
+                                    egui::Color32::TRANSPARENT
+                                };
+                                ui.painter().rect_filled(rect, egui::Rounding::same(4.0), bg);
+                                if hot || selected {
+                                    let strip = egui::Rect::from_min_size(
+                                        rect.min,
+                                        egui::vec2(3.0, rect.height()),
+                                    );
+                                    ui.painter().rect_filled(
+                                        strip,
+                                        egui::Rounding::same(2.0),
+                                        if selected { p.fg_accent } else { p.fg_attention },
+                                    );
+                                }
+                            }
+                            let mut row_ui = ui.new_child(
+                                egui::UiBuilder::new()
+                                    .max_rect(rect.shrink2(egui::vec2(6.0, 0.0)))
+                                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                            );
+                            row_ui.spacing_mut().item_spacing.x = 4.0;
+                            row_ui.horizontal(|ui| {
+                                cell(ui, W_ORDER, |ui| {
+                                    primer::caption(ui, format!("{}", node.order));
+                                });
+                                cell(ui, W_NODE, |ui| {
+                                    primer::mono(
+                                        ui,
+                                        &node.node_id,
+                                        if hot { p.fg_attention } else { p.fg_default },
+                                    );
+                                });
+                                cell(ui, W_TYPE, |ui| {
+                                    primer::caption(ui, &node.node_type);
+                                });
+                                cell(ui, W_WAVE, |ui| {
+                                    primer::caption(ui, format!("{} / {}", node.wave, node.wave_size));
+                                });
+                                cell(ui, W_TIME, |ui| {
+                                    ui.label(
+                                        RichText::new(format!("{:.3}", node.time_ms))
+                                            .font(primer::medium_font(primer::TEXT_XS))
+                                            .color(if hot { p.fg_attention } else { p.fg_default }),
+                                    );
+                                });
+                                cell(ui, W_SHARE, |ui| {
+                                    profile_share_cell(ui, &p, node.share_percent, hot, W_SHARE);
+                                });
+                                cell(ui, W_STATE, |ui| {
+                                    if node.cached {
+                                        primer::badge(ui, "cached", p.fg_muted, p.bg_neutral_muted);
+                                    } else {
+                                        primer::badge(ui, "evaluated", p.fg_success, p.bg_success_muted);
+                                    }
+                                });
+                            });
+                            if resp.clicked() {
+                                self.profiler.selected = Some(node.node_id.clone());
+                            }
+                        }
+                    });
+            }
+        }
+
+        if request_run {
+            self.start_profile_run();
+            ui.ctx().request_repaint();
+        }
+        if request_close {
+            self.show_profiler_panel = false;
+        }
     }
 
     fn cache_panel_ui(&mut self, ui: &mut Ui) {
@@ -5046,6 +5922,20 @@ impl GlazeApp {
             }
             let compact_tabs = ui.available_width() < 720.0;
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if primer::tab(
+                    ui,
+                    self.show_profiler_panel,
+                    if compact_tabs { "" } else { "Profiler" },
+                    "cpu-16",
+                )
+                .on_hover_text("Node profiler: per-node timings, cache hits, share bars and hotspots")
+                .clicked()
+                {
+                    self.show_profiler_panel = !self.show_profiler_panel;
+                    if self.show_profiler_panel {
+                        self.status = "Node profiler: click Run profile to time every node with the real CPU evaluator".to_string();
+                    }
+                }
                 if primer::tab(ui, self.show_queue_panel, if compact_tabs { "" } else { "Queue" }, "list-unordered-16")
                     .on_hover_text("Queue")
                     .clicked()
@@ -18380,6 +19270,10 @@ impl GlazeApp {
             ctx.request_repaint_after(std::time::Duration::from_millis(25));
             return;
         }
+        if self.profiler.state == ProfilerUiState::Working && self.profiler.rx.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(30));
+            return;
+        }
         if self.options.view == AppView::Design && !self.design.hold_loading {
             let loading = self.design.status == DesignUiStatus::Loading;
             let compare_pending = self.design.tab == DesignTab::Compare
@@ -18519,6 +19413,7 @@ impl GlazeApp {
             primer::apply(ctx, desired_theme);
         }
         self.poll_workers(ctx);
+        self.poll_profiler(ctx);
         self.check_library_watch(ctx);
         if self.show_library_panel
             && !self.library.loading
@@ -19118,6 +20013,22 @@ impl GlazeApp {
                 .collapsible(false)
                 .show(ctx, |ui| {
                     self.settings_ui(ui, ctx);
+                });
+        }
+        if self.show_profiler_panel {
+            egui::Window::new("Node profiler")
+                .title_bar(false)
+                .frame(primer::dialog_frame(ctx))
+                .default_pos(egui::pos2(200.0, 104.0))
+                .default_size(egui::vec2(900.0, 650.0))
+                .min_width(760.0)
+                .max_width(1040.0)
+                .max_height(670.0)
+                .vscroll(false)
+                .resizable(true)
+                .collapsible(false)
+                .show(ctx, |ui| {
+                    self.profiler_panel_ui(ui);
                 });
         }
         if self.show_cache_panel {

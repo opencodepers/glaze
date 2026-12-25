@@ -2489,3 +2489,46 @@ fn window_shows_v370_node_previews_levels_editor_and_histograms() {
         }
     }
 }
+
+#[test]
+fn window_shows_v390_profiler_panel_in_all_states_and_themes() {
+    if !have_display() {
+        return;
+    }
+    // Five profiler states in both themes at 1440x900.
+    for theme in ["dark", "light"] {
+        for state in ["done", "sorted", "empty", "working", "error"] {
+            let shot = temp_out(&format!("v390-profiler-{state}-{theme}"));
+            let stdout = run_automated(&[
+                "--open", "examples/materials/painted_metal.glaze",
+                "--view", "profiler",
+                "--profile-state", state,
+                "--theme", theme,
+                "--size", "1440x900",
+                "--frames", "15",
+                "--screenshot", shot.to_str().unwrap(),
+            ]);
+            let f = smoke_line(&stdout);
+            assert_eq!(f.get("valid").map(String::as_str), Some("true"), "state {state}: {stdout}");
+            assert_real_ui_screenshot(&shot, 1440, 900);
+            let _ = std::fs::remove_file(&shot);
+        }
+    }
+    // Fits 1280x800 in both themes.
+    for theme in ["dark", "light"] {
+        let shot = temp_out(&format!("v390-profiler-done-1280-{theme}"));
+        let stdout = run_automated(&[
+            "--open", "examples/materials/painted_metal.glaze",
+            "--view", "profiler",
+            "--profile-state", "done",
+            "--theme", theme,
+            "--size", "1280x800",
+            "--frames", "15",
+            "--screenshot", shot.to_str().unwrap(),
+        ]);
+        let f = smoke_line(&stdout);
+        assert_eq!(f.get("valid").map(String::as_str), Some("true"), "{stdout}");
+        assert_real_ui_screenshot(&shot, 1280, 800);
+        let _ = std::fs::remove_file(&shot);
+    }
+}

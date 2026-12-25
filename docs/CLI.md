@@ -1,6 +1,6 @@
 # Glaze CLI reference
 
-Binary: `glaze` (crate `glaze-cli`). Run `glaze --help` or `glaze <command> --help` for the built-in help. `glaze --version` prints `glaze 3.8.0`.
+Binary: `glaze` (crate `glaze-cli`). Run `glaze --help` or `glaze <command> --help` for the built-in help. `glaze --version` prints `glaze 3.9.0`.
 
 The native editor binary `glaze-app` is documented in the [glaze-app section](#glaze-app-editor-binary) at the end of this file.
 
@@ -1048,3 +1048,12 @@ is not supported.
 - `glaze layer flatten FILE [--out FILE] [--json]` remains the legacy baked flatten into one `baked_material` node.
 - `glaze mcp-docs` emits 103 tools including `glaze_flatten_stack`; `glaze --help` lists 43 top-level commands. Node count is 123 (new `layer_blend` in Operation). `.glaze` format stays v6.
 - `glaze-app` adds `--layers-state before|after|refused` and `--group-state editing` for screenshots and smoke tests.
+
+
+## v3.9.0 CLI notes
+
+- `glaze profile PROJECT [--size N] [--map M] [--top N] [--json]` runs the real CPU evaluator with a per-node timing collector. `--size` overrides the project resolution (64..=4096). `--map` takes one map key or a comma-separated list from `basecolor`, `height`, `normal`, `roughness`, `metallic`, `ao`, `orm`, `packed`; the default is all seven canonical maps. `--top` sets the number of hotspot rows and defaults to 8. The input project is never written.
+- The JSON report is a `ProfileReport` object plus `path`: `project`, `resolution`, `threads`, `graph_total_ms`, `node_total_ms`, `parallel_share_percent`, `parallel_waves`, `max_parallelism`, `total_nodes`, `evaluated_nodes`, `cached_nodes`, `cache_hits`, `cache_hit_ms`, `cache_store_ms`, `nodes`, `hotspots`, `suggestions` and `map_hashes`. Every node row has `node_id`, `node_type`, `order`, `wave`, `wave_size`, `evaluated`, `cached`, `time_ms`, `share_percent` and `inputs`; rows stay in deterministic evaluation order even if the editor table is sorted. Cached nodes report `cached=true`, `evaluated=false`, zero node time and count as cache hits.
+- Hotspots are the top `--top` evaluated nodes by wall time, each with rank, node id, type, time, share of summed node time and a plain suggestion line built only from measured times and direct connections. Reruns are identical apart from timings, and the pinned map SHA-256 hashes match with and without profiling.
+- Human output prints graph and node totals, parallel share, cache hits, map hashes, the hotspot list and the full node table. `glaze --help` lists 44 top-level commands and `glaze mcp-docs` emits 104 tools including `glaze_profile_graph`. Node count stays 123; `.glaze` format stays v6.
+- `glaze-app` adds `--view profiler` (aliases `profile`, `node-profiler`) and `--profile-state empty|working|error|done|sorted` for screenshots and smoke tests.

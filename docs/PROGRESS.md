@@ -1,6 +1,19 @@
 # Glaze progress
 
-Status of the v3.8.0 line. Everything listed as shipped is covered by tests in the workspace suite and, where a GPU is needed, exercised on the GitHub Actions Ubuntu runner with Mesa llvmpipe (software Vulkan). `glaze_core::VERSION` and the workspace version are `3.7.0`.
+Status of the v3.9.0 line. Everything listed as shipped is covered by tests in the workspace suite and, where a GPU is needed, exercised on the GitHub Actions Ubuntu runner with Mesa llvmpipe (software Vulkan). `glaze_core::VERSION` and the workspace version are `3.9.0`.
+
+## Shipped in v3.9.0
+
+| Item | Status | Where |
+|---|---|---|
+| Per-node profiling from the real CPU evaluator: `glaze_core::profile`, `ProfileReport`, `NodeProfile`, `Hotspot`, `MapHash`, wall time per node, cache hits vs evaluated, graph total, parallel share, deterministic order, top-N hotspots with measured-only suggestion lines; maps byte-identical with and without profiling at 64 and 512 px | Shipped in v3.9.0 | `crates/glaze-core/src/{profile,eval,lib}.rs`, `crates/glaze-core/tests/v390_features.rs` |
+| CLI `glaze profile PROJECT [--size N] [--map M] [--top N] [--json]` (44 top-level commands) with stable report, map selection, human and JSON output | Shipped in v3.9.0 | `crates/glaze-cli/src/main.rs`, `crates/glaze-cli/tests/v390_features.rs` |
+| MCP `glaze_profile_graph` with `path`, `size`, `map`, `top` default 8 (104 tools); MCP docs regenerated | Shipped in v3.9.0 | `crates/glaze-mcp/src/lib.rs`, `crates/glaze-mcp/tests/v390_features.rs`, `docs/MCP.md` |
+| Editor Profiler panel: toolbar tab and `--view profiler`, background Run profile, resolution picker, five metric cards, hotspots card, sortable 7-column per-node table, share bars, attention highlight for hot nodes, empty/working/error/done states, keyboard R/1-7/Up-Down/Esc, light and dark, fits 1440x900 and 1280x800 | Shipped in v3.9.0 | `crates/glaze-app/src/{app,main}.rs`, `crates/glaze-app/tests/ui_smoke.rs` |
+| Benchmarks `benchmarks/v390.json` on VM `nei3k2ikg0` (CPU only): 512 px 4-thread medians painted_metal 425.391 ms (46.58% parallel share), engine_trim 529.979 ms (46.6%), layered_stone_wall 376.782 ms (45.33%); all maps identical at 64/512 px; CLI cold/warm runs and stable reruns | Shipped in v3.9.0 | `crates/glaze-app/examples/bench_v390.rs`, `scripts/bench_v390.py`, `benchmarks/v390.json`, `docs/BENCHMARKS.md` |
+| Ten new 1440x900 screenshots in both themes: `v390-profiler-done`, `v390-profiler-sorted`, `v390-profiler-empty`, `v390-profiler-working`, `v390-profiler-error`; inspected at full size | Shipped in v3.9.0 | `assets/screenshots/`, `scripts/showcase-capture.sh`, `scripts/showcase-inventory.sh` |
+| Docs and release notes: PROFILING (new), CLI, API, MCP (regenerated), NODES (regenerated), USER_GUIDE, DESIGN, DECISIONS, PROGRESS, CHANGELOG, PARITY, BENCHMARKS, README, ROADMAP (`## v3.9.0 - ...`), `docs/releases/v3.9.0.md`; `scripts/check-docs.sh` passes | Shipped in v3.9.0 | `docs/`, `README.md` |
+| Annotated tag `v3.9.0` on final main and GitHub Release with nine checksum-verified assets | Shipped in v3.9.0 | this repository; see [releases/v3.9.0.md](releases/v3.9.0.md) |
 
 ## Shipped in v3.8.0
 

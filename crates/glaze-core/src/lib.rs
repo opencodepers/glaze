@@ -61,6 +61,7 @@ pub mod noise;
 pub mod packs;
 pub mod plugins;
 pub mod presets;
+pub mod profile;
 pub mod queue;
 pub mod queue_dist;
 pub mod recipe_spec;
@@ -135,6 +136,11 @@ pub use graphops::{
     UnusedReport,
 };
 pub use image::Image;
+pub use profile::{
+    evaluation_map_hashes, map_sample_sha256, profile_project, profile_project_with_evaluation,
+    profile_project_with_evaluation_and_threads, profile_project_with_threads, select_map_hashes,
+    validate_map_keys, Hotspot, MapHash, NodeProfile, ProfileReport,
+};
 pub use image_cache::{
     cached_image_bytes, clear_image_cache, default_image_cache_dir, default_image_cache_max_bytes,
     image_cache_info, load_cached_image, sha256_file_hex, store_cached_image, ImageCacheCleared,

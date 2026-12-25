@@ -1,6 +1,6 @@
 # Glaze MCP server
 
-The `glaze-mcp` binary (also available as `glaze mcp`) is a Model Context Protocol server over stdio. It implements protocol revision `2024-11-05` and exposes **103 tools**.
+The `glaze-mcp` binary (also available as `glaze mcp`) is a Model Context Protocol server over stdio. It implements protocol revision `2024-11-05` and exposes **104 tools**.
 
 ## Transport and startup
 
@@ -904,6 +904,18 @@ Evaluate a project with the incremental evaluator. Run one or more passes over t
 | `size` | integer | no | Optional output resolution override. |
 | `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
 
+### `glaze_profile_graph`
+
+Profile every node of a project with the real CPU evaluator. Returns wall time per node, cache hits vs nodes actually evaluated, graph total, parallel share, deterministic node order, hotspot nodes with share of node time and a plain suggestion line, and SHA-256 hashes of the rendered map samples. Optional map selects which map hashes to include (basecolor, height, normal, roughness, metallic, ao, orm, packed). Profiling does not change rendered bytes.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `map` | string | no | Map key or comma-separated keys to hash: basecolor, height, normal, roughness, metallic, ao, orm, packed (default: all seven canonical maps). |
+| `path` | string (.glaze) | yes | Path to a .glaze project file. |
+| `size` | integer | no | Optional output resolution override. |
+| `threads` | integer | no | Optional CPU thread count for parallel graph evaluation inside one job (default: GLAZE_THREADS, then CPU count). |
+| `top` | integer | no | Number of hotspot nodes to report. Default: 8. |
+
 ### `glaze_list_reuse_presets`
 
 List reusable material and graph presets stored in the presets folder. Returns kind, name, description, node count and file for each preset.
@@ -1363,6 +1375,10 @@ Bake the five standard PBR maps (basecolor, normal, roughness, metalness, ao) in
 - `glaze_flatten_stack` merges the whole layer/blend stack of a material into plain wired nodes: one `layer_blend` node per active layer (layer mode, opacity and mask wired into the blend), `normal_from_height` helpers where a layer material has no explicit normal, and one final `material` node. Unused layer nodes are pruned, groups expand first, the graph is validated strictly and the new node ids, final material id, blend ids and before/after counts are returned. Every map renders byte-identical to the live layer stack at 64 and 512 px. Stacks with no layers or `baked_material` layers are refused without writing. The older `glaze_flatten_layers` still bakes to one `baked_material` node.
 - `glaze_edit_group` keeps its rename/expose/unexpose/reorder/dissolve actions; free-form edits inside a group definition (move, connect, disconnect, add, delete nodes) are made with the node/connection tools over the group view in the editor and change every instance at once. The editor Layers panel **Flatten stack** action is one undo step and shows a Primer notice with node counts before and after, or a clear refusal.
 
+## Node profiler (v3.9.0)
+
+- `glaze_profile_graph` runs the real CPU evaluator with a timing collector and reports every node in deterministic order: node id, type, wave, wave size, evaluated or cached, wall time and share of summed node time. The report includes graph total, node total, parallel share, parallel wave count, max parallelism, cache hits and evaluated count, SHA-256 hashes of the rendered map samples, and hotspot nodes by time with a plain suggestion line built from measured times and graph connections. `size`, `map` and `top` work the same as `glaze profile`. Profiling never changes a rendered byte; tests compare map hashes with and without profiling.
+
 ## Limits
 
 - Paths only: there is no tool that returns an image inline; render tools write PNG files and return their paths.
@@ -1371,4 +1387,4 @@ Bake the five standard PBR maps (basecolor, normal, roughness, metalness, ao) in
 - A single server process handles one request at a time in arrival order.
 - Node reference for tool responses: see `docs/NODES.md` (generated from the same registry).
 
-<!-- Generated with `glaze mcp-docs` (123 node types, 103 tools). -->
+<!-- Generated with `glaze mcp-docs` (123 node types, 104 tools). -->

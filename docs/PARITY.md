@@ -1,8 +1,8 @@
 # Parity matrix
 
-This matrix compares **Glaze 3.6.0** with established material authoring tools using **published official documentation only**, reviewed in December 2026. `Documented` means the linked official documentation describes the capability (with the scope stated in the cell). `Unknown` means this review did not verify the capability in the published documentation; it is **not** a claim that the tool lacks it. No speed comparison is made, and no performance numbers or benchmark claims for other tools are reproduced.
+This matrix compares **Glaze 3.9.0** with established material authoring tools using **published official documentation only**, reviewed in December 2026. `Documented` means the linked official documentation describes the capability (with the scope stated in the cell). `Unknown` means this review did not verify the capability in the published documentation; it is **not** a claim that the tool lacks it. No speed comparison is made, and no performance numbers or benchmark claims for other tools are reproduced.
 
-Glaze claims are backed by this repository's docs, tests and fixtures: 123 built-in nodes ([NODES.md](NODES.md)), 43 top-level CLI commands ([CLI.md](CLI.md)), 103 MCP tools ([MCP.md](MCP.md)), `.glaze` format v6 ([FORMAT.md](FORMAT.md)), 26 built-in material presets ([LIBRARY.md](LIBRARY.md)), and the prompt-to-graph local recipe engine ([PROMPTS.md](PROMPTS.md)), custom `glaze-recipe` v1 recipes, recipe variations, Save as recipe, recipe packs and N-way (2-4 material) blends ([RECIPES.md](RECIPES.md), [PROMPTS.md](PROMPTS.md)), real edge-continuity seam proof ([EXPORT.md](EXPORT.md)), named export presets stored inside `.glaze` ([EXPORT.md](EXPORT.md)), a visual curve editor with strict shared curve validation, and graph tidy, unused-node scan and collapse-to-group tools ([CLI.md](CLI.md), [USER_GUIDE.md](USER_GUIDE.md)).
+Glaze claims are backed by this repository's docs, tests and fixtures: 123 built-in nodes ([NODES.md](NODES.md)), 44 top-level CLI commands ([CLI.md](CLI.md)), 104 MCP tools ([MCP.md](MCP.md)), `.glaze` format v6 ([FORMAT.md](FORMAT.md)), 26 built-in material presets ([LIBRARY.md](LIBRARY.md)), and the prompt-to-graph local recipe engine ([PROMPTS.md](PROMPTS.md)), custom `glaze-recipe` v1 recipes, recipe variations, Save as recipe, recipe packs and N-way (2-4 material) blends ([RECIPES.md](RECIPES.md), [PROMPTS.md](PROMPTS.md)), real edge-continuity seam proof ([EXPORT.md](EXPORT.md)), named export presets stored inside `.glaze` ([EXPORT.md](EXPORT.md)), a visual curve editor with strict shared curve validation, and graph tidy, unused-node scan and collapse-to-group tools ([CLI.md](CLI.md), [USER_GUIDE.md](USER_GUIDE.md)).
 
 Sources reviewed (official documentation entry points, December 2026):
 
@@ -13,7 +13,7 @@ Sources reviewed (official documentation entry points, December 2026):
 
 ## Feature matrix
 
-| Capability | Glaze 3.4.0 | Blender | Substance 3D Designer | Material Maker | ArmorPaint |
+| Capability | Glaze 3.9.0 | Blender | Substance 3D Designer | Material Maker | ArmorPaint |
 |---|---|---|---|---|---|
 | Node-graph procedural material authoring | Documented — 123 built-in tileable nodes in eight categories ([NODES.md](NODES.md)), typed gray/color ports, groups, layers and declarative JSON plugins | Documented (shader node editor) | Documented (node graphs) | Documented (node-based PBR materials) | Unknown |
 | Prompt to editable material graph, offline and deterministic | Documented — local recipe engine with 12 recipes, finish/scale/wear parsing, three variants per prompt, CLI/MCP/editor Design panel; no network call, no API key, not a language model ([PROMPTS.md](PROMPTS.md)) | Unknown | Unknown | Unknown | Unknown |
@@ -30,8 +30,8 @@ Sources reviewed (official documentation entry points, December 2026):
 | Resumable render queue, distributed workers, worker jobs and optional queue security | Documented ([BATCH.md](BATCH.md), [USER_GUIDE.md](USER_GUIDE.md)) | Unknown | Unknown | Unknown | Unknown |
 | Native desktop editor with node canvas, parameter inspector, 3D preview, Channels, layers, groups, library, batch, queue, cache and Design panels | Documented; verified under Xvfb + llvmpipe only ([USER_GUIDE.md](USER_GUIDE.md)) | Documented (desktop UI) | Documented (desktop UI) | Documented (desktop UI) | Documented (desktop UI) |
 | Linux editor package (`.deb` inside Linux archive) | Documented; package built and inspected in CI, not installed here | Unknown | Unknown | Unknown | Unknown |
-| Command-line interface | Documented — 39 top-level commands ([CLI.md](CLI.md)) | Documented (command line) | Unknown | Unknown | Unknown |
-| Built-in MCP server for AI/tool clients | Documented — 92 tools ([MCP.md](MCP.md)) | Unknown | Unknown | Unknown | Unknown |
+| Command-line interface | Documented — 44 top-level commands ([CLI.md](CLI.md)) | Documented (command line) | Unknown | Unknown | Unknown |
+| Built-in MCP server for AI/tool clients | Documented — 104 tools ([MCP.md](MCP.md)) | Unknown | Unknown | Unknown | Unknown |
 | Rust library API | Documented ([API.md](API.md)) | Unknown (Python API documented) | Unknown | Unknown | Unknown |
 | Multi-channel output graphs (base colour, roughness, metallic, height, normal) | Documented — Channel node, Channels panel, normal from height, channel-set ZIP ([USER_GUIDE.md](USER_GUIDE.md), [EXPORT.md](EXPORT.md)) | Unknown | Documented (PBR map outputs) | Unknown | Unknown |
 | Real 3D mesh preview with PBR shading and draggable light | Documented — wgpu sphere/plane/cube, studio/outdoor environments, background worker ([USER_GUIDE.md](USER_GUIDE.md)) | Documented (3D viewport/shader preview) | Documented (3D view) | Documented (3D preview) | Documented (3D viewport) |
@@ -44,6 +44,7 @@ Sources reviewed (official documentation entry points, December 2026):
 | Real 3D mesh ambient occlusion from imported OBJ geometry | Documented — BVH ray test, samples, distance and bias ([USER_GUIDE.md](USER_GUIDE.md)) | Unknown | Unknown | Unknown | Unknown |
 | Headless CPU evaluation without a GPU | Documented — maps, export, library, batch, queue, design ([EVALUATION.md](EVALUATION.md), [PROMPTS.md](PROMPTS.md)) | Documented (background/CPU rendering; shader evaluation details Unknown) | Unknown | Unknown | Unknown |
 | Deterministic parallel evaluation and incremental rerender cache | Documented — independent branches on CPU threads, byte-identical merges, content-hash disk cache, per-project namespaces ([PERFORMANCE.md](PERFORMANCE.md), [CACHE.md](CACHE.md)) | Unknown | Unknown | Unknown | Unknown |
+| Per-node performance profiling from the real evaluator | Documented — wall time per node, cache hits vs evaluated, graph total, parallel share, deterministic order, top hotspots with measured-only suggestions, CLI/MCP/editor Profiler panel, maps byte-identical ([PROFILING.md](PROFILING.md)) | Unknown | Unknown | Unknown | Unknown |
 | Hardware GPU compute evaluation | Not shipped; GPU compute evaluation is an open item. Previews use wgpu, and benchmarks are CPU timings only | Documented (GPU rendering support is documented; compute details not reviewed here) | Documented (GPU-accelerated authoring is documented; compute details not reviewed here) | Unknown | Unknown |
 | macOS build | Built in CI; not launched here | Documented | Documented | Unknown | Documented |
 | Windows build | Built in CI with static CRT; not launched here | Documented | Documented | Unknown | Documented |
@@ -53,7 +54,7 @@ Sources reviewed (official documentation entry points, December 2026):
 
 - `.glaze` format v6 with strict validation, deterministic topological evaluation, groups, layers, channel packs, animation and lossless migration from v1–v4.
 - 123 built-in node types generated into [NODES.md](NODES.md), plus the example declarative plugin.
-- 43 top-level CLI commands and 103 MCP tools; the MCP reference is generated from the server definitions into [MCP.md](MCP.md).
+- 44 top-level CLI commands and 104 MCP tools; the MCP reference is generated from the server definitions into [MCP.md](MCP.md).
 - Offline prompt-to-graph: 12 built-in recipes, six finish adjectives, scale and wear parsing, three deterministic variants per prompt (different seed, noise family and wear amount), stated closest-match fallback for unknown prompts, and byte-identical rerenders. See [PROMPTS.md](PROMPTS.md) and `benchmarks/v320.json`.
 - Native editor in GitHub Primer tokens and Octicons only, light and dark modes, verified by UI smoke tests and 1440x900 Showcase screenshots.
 - Committed benchmarks and tests for deterministic output, seamless tiling, migration, batch/queue, export interchange, prompt parsing and byte-identical rerenders. CPU benchmark numbers live in [BENCHMARKS.md](BENCHMARKS.md) and `benchmarks/v320.json`.
@@ -65,7 +66,7 @@ Compact HTML-ready table for a website (copy as-is; the same statuses as the mat
 
 ```html
 <table>
-  <thead><tr><th>Feature</th><th>Glaze 3.8.0</th><th>Blender</th><th>Substance 3D Designer</th><th>Material Maker</th><th>ArmorPaint</th></tr></thead>
+  <thead><tr><th>Feature</th><th>Glaze 3.9.0</th><th>Blender</th><th>Substance 3D Designer</th><th>Material Maker</th><th>ArmorPaint</th></tr></thead>
   <tbody>
     <tr><td>Node-graph procedural materials</td><td>Yes (123 built-in nodes)</td><td>Documented</td><td>Documented</td><td>Documented</td><td>Unknown</td></tr>
     <tr><td>Offline prompt to editable material graph</td><td>Yes (local recipe engine, not a language model)</td><td>Unknown</td><td>Unknown</td><td>Unknown</td><td>Unknown</td></tr>
@@ -75,7 +76,8 @@ Compact HTML-ready table for a website (copy as-is; the same statuses as the mat
     <tr><td>Engine presets (Unity, Unreal, glTF, USD)</td><td>Yes</td><td>Unknown</td><td>Unknown</td><td>Unknown</td><td>Unknown</td></tr>
     <tr><td>Material layer stacks</td><td>Yes</td><td>Unknown</td><td>Unknown</td><td>Unknown</td><td>Documented (paint layers)</td></tr>
     <tr><td>Reusable groups</td><td>Yes</td><td>Documented</td><td>Unknown</td><td>Unknown</td><td>Unknown</td></tr>
-    <tr><td>CLI and MCP server</td><td>Yes (42 CLI commands, 102 MCP tools)</td><td>Documented (CLI; MCP Unknown)</td><td>Unknown</td><td>Unknown</td><td>Unknown</td></tr>
+    <tr><td>Per-node performance profiling from the real evaluator</td><td>Yes (CLI, MCP, editor Profiler panel; maps byte-identical)</td><td>Unknown</td><td>Unknown</td><td>Unknown</td><td>Unknown</td></tr>
+    <tr><td>CLI and MCP server</td><td>Yes (44 CLI commands, 104 MCP tools)</td><td>Documented (CLI; MCP Unknown)</td><td>Unknown</td><td>Unknown</td><td>Unknown</td></tr>
     <tr><td>GPU compute material evaluation</td><td>Not shipped (open item)</td><td>Documented (GPU support; compute details not reviewed here)</td><td>Documented (GPU-accelerated authoring; compute details not reviewed here)</td><td>Unknown</td><td>Unknown</td></tr>
   </tbody>
 </table>
@@ -101,3 +103,9 @@ Compact HTML-ready table for a website (copy as-is; the same statuses as the mat
 - 123 built-in node types (new `layer_blend`), 43 top-level CLI commands and 103 MCP tools.
 - Plain-node layer stack flatten: `glaze layers flatten`, MCP `glaze_flatten_stack`, editor Layers panel **Flatten stack**; byte-identical maps at 64 and 512 px; clear refusals for unlayered and `baked_material` stacks.
 - Free-form editing inside nested group definitions: move, connect, disconnect, add and delete change the definition and every instance, one undo step per edit, instance overrides preserved, group flatten identical after edits. See [LAYERS.md](LAYERS.md).
+
+
+## v3.9.0 additions
+
+- 123 built-in node types (unchanged), 44 top-level CLI commands and 104 MCP tools.
+- Per-node profiling from the real evaluator: `glaze profile`, MCP `glaze_profile_graph` and the editor Profiler panel report wall time per node, cache hits vs evaluated nodes, graph total, parallel share, deterministic order and top hotspots with plain suggestion lines built only from measured times and direct connections. Profiling never changes rendered bytes. See [PROFILING.md](PROFILING.md).

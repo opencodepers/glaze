@@ -485,3 +485,16 @@ Measured on VM `nei3k2ikg0` (AMD Ryzen 7 3800X 8-Core, 4 logical CPUs, kernel 7.
 | Group definition edits in `terrain_material` (`stone_base`, 2 instances): add, connect, move, delete | 0.133 ms total, 0.033 ms average; 4 undo steps restore baseline; both instances updated |
 
 Deterministic fields matched between two helper runs; CLI flatten JSON reruns and all 512 px PNG hashes matched.
+
+
+## v3.9.0 node profiler (VM `nei3k2ikg0`, CPU only)
+
+Measured on VM `nei3k2ikg0` (AMD Ryzen 7 3800X 8-Core Processor, 4 logical CPUs, x86_64, kernel 7.0.0-38-generic, 16371860 kB RAM, no hardware GPU), release build, CPU timings only, incremental cache disabled for the helper, `GLAZE_THREADS=4` for CLI runs. No GPU numbers are recorded and no claims are made about other tools. JSON: `benchmarks/v390.json`; helper: `crates/glaze-app/examples/bench_v390.rs`, `scripts/bench_v390.py`.
+
+- **Byte identity:** maps rendered with profiling are identical to maps rendered without profiling at 64 and 512 px for `painted_metal`, `engine_trim` and `layered_stone_wall` (raw hashes and PNG bytes), and CLI cold/warm runs pin the same seven map hashes.
+- **Profile helper medians (3 runs per config, 512 px):**
+  - `painted_metal`: 4 threads graph 425.391 ms, node total 796.282 ms, parallel share 46.58%, 6 parallel waves, max parallelism 4; 1 thread graph 725.714 ms, share 0.0%.
+  - `engine_trim`: 4 threads graph 529.979 ms, node total 1019.526 ms, parallel share 46.6%, 6 parallel waves, max 4; 1 thread graph 750.126 ms, share 0.0%.
+  - `layered_stone_wall`: 4 threads graph 376.782 ms, node total 679.127 ms, parallel share 45.33%, 5 parallel waves, max 4; 1 thread graph 507.71 ms, share 0.0%.
+  - Single-run plain vs profiled 512 px helper evaluation: `painted_metal` 549.602 vs 501.469 ms, `engine_trim` 486.634 vs 562.103 ms, `layered_stone_wall` 356.561 vs 366.513 ms (profiling adds timing and map-hash work).
+- **CLI `glaze profile --size 512 --top 5 --json` (4 threads):** cold / warm wall time: `painted_metal` 676.772 / 206.062 ms, `engine_trim` 853.006 / 256.6 ms, `layered_stone_wall` 531.553 / 202.046 ms. Cold runs evaluated 41 / 41 / 27 nodes; warm runs cached all 41 / 41 / 27 nodes with 41 / 41 / 27 cache hits and 0 evaluated nodes. Warm reruns were identical apart from timings; cold and warm map hashes were identical; all seven canonical map hashes were pinned.

@@ -174,6 +174,8 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Profile every node with the real CPU evaluator and report hotspots (v3.9.0)
+    Profile(ProfileArgs),
     /// Evaluate a project once or across repeated passes with the incremental cache
     Eval {
         /// Project file (.glaze)
@@ -1732,6 +1734,24 @@ struct AnimateArgs {
 }
 
 #[derive(Args)]
+struct ProfileArgs {
+    /// Project file (.glaze)
+    file: PathBuf,
+    /// Output resolution override (64..=4096)
+    #[arg(long)]
+    size: Option<usize>,
+    /// Map key or comma-separated keys to hash from the profiled evaluation: basecolor, height, normal, roughness, metallic, ao, orm, packed (default: all seven canonical maps)
+    #[arg(long)]
+    map: Option<String>,
+    /// Number of hotspot nodes to report
+    #[arg(long, default_value_t = 8)]
+    top: usize,
+    /// Print JSON
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Args)]
 struct HistogramArgs {
     /// Project file (.glaze)
     file: PathBuf,
@@ -1997,6 +2017,7 @@ fn run(command: Command) -> Result<i32> {
         Command::Design(args) => cmd_design(args),
         Command::Recipes(args) => cmd_recipes(args),
         Command::Presets { write, json } => cmd_presets(write, json),
+        Command::Profile(args) => cmd_profile(args),
         Command::Eval {
             file,
             size,
@@ -8532,6 +8553,86 @@ fn run_batch_job(
             "unknown op '{other}'; supported ops: render, export, preview, tile-check, graph"
         ))),
     }
+}
+
+fn cmd_profile(args: ProfileArgs) -> Result<i32> {
+    let project = load_validated(&args.file)?;
+    let (_ev, mut report) = glaze_core::profile::profile_project_with_evaluation_and_threads(
+        &project,
+        args.size,
+        args.top,
+        glaze_core::eval::default_eval_threads(),
+    )?;
+    let selected: Vec<String> = match &args.map {
+        Some(list) => {
+            let mut out = Vec::new();
+            for part in list.split(',') {
+                let key = part.trim();
+                if !key.is_empty() && !out.iter().any(|k: &String| k == key) {
+                    out.push(key.to_string());
+                }
+            }
+            out
+        }
+        None => glaze_core::MAP_KEYS.iter().map(|s| s.to_string()).collect(),
+    };
+    glaze_core::profile::select_map_hashes(&mut report, &selected)?;
+    if args.json {
+        let mut value = serde_json::to_value(&report)
+            .map_err(|e| GlazeError::io(format!("cannot serialize profile report: {e}")))?;
+        value["path"] = serde_json::json!(args.file.display().to_string());
+        println!("{}", serde_json::to_string_pretty(&value).unwrap());
+        return Ok(0);
+    }
+    println!(
+        "{}: {} node(s), {} px, {} thread(s)",
+        report.project, report.total_nodes, report.resolution, report.threads
+    );
+    println!(
+        "  graph total {:.3} ms; node total {:.3} ms; parallel share {:.2}% ({} parallel wave(s), max {} node(s) per wave)",
+        report.graph_total_ms,
+        report.node_total_ms,
+        report.parallel_share_percent,
+        report.parallel_waves,
+        report.max_parallelism
+    );
+    println!(
+        "  nodes: {} evaluated, {} cache hit(s) (hit {:.3} ms, store {:.3} ms)",
+        report.evaluated_nodes,
+        report.cache_hits,
+        report.cache_hit_ms,
+        report.cache_store_ms
+    );
+    for m in &report.map_hashes {
+        println!("  map {:<9} sha256 {}", m.map, m.sha256);
+    }
+    println!("Hotspots:");
+    for h in &report.hotspots {
+        println!(
+            "  {:>2}. {:<20} {:<20} {:>9.3} ms {:>6.2}%",
+            h.rank, h.node_id, h.node_type, h.time_ms, h.share_percent
+        );
+        println!("      {}", h.suggestion);
+    }
+    println!("Nodes (deterministic order):");
+    println!(
+        "  {:>4}  {:<20} {:<20} {:>5} {:>5} {:>10} {:>7}  status",
+        "#", "id", "type", "wave", "size", "ms", "share"
+    );
+    for n in &report.nodes {
+        println!(
+            "  {:>4}  {:<20} {:<20} {:>5} {:>5} {:>10.3} {:>6.2}%  {}",
+            n.order,
+            n.node_id,
+            n.node_type,
+            n.wave,
+            n.wave_size,
+            n.time_ms,
+            n.share_percent,
+            if n.cached { "cached" } else { "evaluated" }
+        );
+    }
+    Ok(0)
 }
 
 fn cmd_eval(

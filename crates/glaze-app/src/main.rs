@@ -36,11 +36,13 @@ fn usage() -> String {
   --preview-state <STATE> Canvas preview state for screenshots/smoke: loading, error, no-output, disabled
   --levels-state <STATE>  Levels editor state for screenshots/smoke: default, edited, unconnected
   --layers-state <STATE>  Layers panel stack flatten state: before, after, refused
+  --profile-state <STATE> Node profiler panel state for screenshots/smoke: empty, working, error, done, sorted
   --group-state <STATE>   Nested group view state: editing (moves an internal node in the definition)
   --preview-map <MAP>     Preview panel map for the histogram: basecolor, height, normal, roughness, metallic, ao, orm
   --screenshot <PNG>   Save a real window screenshot to PNG and exit
   --size <WxH>         Window size in pixels (default 1280x800)
   --frames <N>         Close automatically after N frames (automation/smoke tests)
+  --view profiler      Open the node profiler panel (Run profile for real CPU timings)
   --version            Print the version and exit
   --help               Print this help and exit
 ",
@@ -93,7 +95,7 @@ fn parse_args(args: &[String]) -> Result<Option<AppOptions>, String> {
                 let value = next("--view")?;
                 options.view = AppView::parse(&value).ok_or_else(|| {
                     format!(
-                        "unknown --view '{value}': use open, edit, export, errors, layers, post, groups, plugins, packs, library, batch, queue, history, shape, settings, preview3d, channels, timeline, curves, presets or design"
+                        "unknown --view '{value}': use open, edit, export, errors, layers, post, groups, plugins, packs, library, batch, queue, history, shape, settings, preview3d, channels, timeline, curves, presets, design or profiler"
                     )
                 })?;
             }
@@ -142,6 +144,7 @@ fn parse_args(args: &[String]) -> Result<Option<AppOptions>, String> {
             "--preview-state" => options.preview_state = Some(next("--preview-state")?),
             "--levels-state" => options.levels_state = Some(next("--levels-state")?),
             "--layers-state" => options.layers_state = Some(next("--layers-state")?),
+            "--profile-state" => options.profile_state = Some(next("--profile-state")?),
             "--group-state" => options.group_state = Some(next("--group-state")?),
             "--preview-map" => options.preview_map = Some(next("--preview-map")?),
             "--screenshot" => options.screenshot = Some(PathBuf::from(next("--screenshot")?)),

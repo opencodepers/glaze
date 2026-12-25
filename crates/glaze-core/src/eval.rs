@@ -533,6 +533,7 @@ impl IncrementalEvaluator {
             Some(&mut self.order),
             &mut stats,
             None,
+            None,
         );
         let cache = crate::eval_cache::end_run();
         let mut ev = result?;
@@ -702,6 +703,7 @@ pub fn evaluate_with_image_stats(
         None,
         &mut stats,
         Some(&cache),
+        None,
     )?;
     let (decodes, hits) = cache
         .lock()
@@ -742,6 +744,7 @@ fn evaluate_with_threads_mode(
         None,
         None,
         &mut stats,
+        None,
         None,
     );
     let cache = crate::eval_cache::end_run();
@@ -974,6 +977,7 @@ fn evaluate_streamed_maps_inner(
         None,
         &[],
         Some(&mut spill_session),
+        None,
     )?;
     order = order_full;
     released_outputs = rel_full;
@@ -1209,6 +1213,7 @@ fn evaluate_focused_material(
         None,
         keep_outputs,
         Some(spill),
+        None,
     )?;
     let source = match spilled_materials.remove(target) {
         Some(src) => src,
@@ -1241,6 +1246,7 @@ fn evaluate_graph_outputs(
     image_cache: Option<&crate::image_input::SharedImageCache>,
     keep_outputs: &[(String, String)],
     mut spill: Option<&mut crate::stream_maps::SpillSession>,
+    mut profile: Option<&mut crate::profile::ProfileCollector>,
 ) -> Result<GraphEvalOutputs> {
     // One decode cache per evaluation run: every image node in this run (including
     // nodes inside baked material stacks and graph_iterate subgraphs) shares it.
@@ -1391,12 +1397,17 @@ fn evaluate_graph_outputs(
         }
     }
     let mut waves_done = 0usize;
+    let mut wave_number = 0usize;
     while !ready.is_empty() {
         check_cancel()?;
         let wave: Vec<String> = ready.iter().cloned().collect();
+        let wave_size = wave.len();
         ready.clear();
         let mut jobs: Vec<ReadyJob<'_>> = Vec::with_capacity(wave.len());
         let mut job_indices: Vec<usize> = Vec::with_capacity(wave.len());
+        let job_nanos: Vec<std::sync::atomic::AtomicU64> = (0..wave.len())
+            .map(|_| std::sync::atomic::AtomicU64::new(0))
+            .collect();
         let mut produced_slots: Vec<Option<Result<Vec<Image>>>> =
             (0..wave.len()).map(|_| None).collect();
         for (wave_index, node_id) in wave.iter().enumerate() {
@@ -1448,15 +1459,20 @@ fn evaluate_graph_outputs(
         }
         let job_results: Vec<Result<Vec<Image>>> = if jobs.len() <= 1 || threads <= 1 {
             jobs.iter()
-                .map(|job| {
-                    eval_ready_job(
+                .zip(job_indices.iter())
+                .map(|(job, wave_index)| {
+                    let started = std::time::Instant::now();
+                    let result = eval_ready_job(
                         job,
                         size,
                         scale,
                         project_seed,
                         &decode_cache,
                         image_base,
-                    )
+                    );
+                    job_nanos[*wave_index]
+                        .store(started.elapsed().as_nanos() as u64, Ordering::Relaxed);
+                    result
                 })
                 .collect()
         } else {
@@ -1467,6 +1483,8 @@ fn evaluate_graph_outputs(
             std::thread::scope(|scope| {
                 for _ in 0..worker_count {
                     let jobs = &jobs;
+                    let job_indices = &job_indices;
+                    let job_nanos = &job_nanos;
                     let next = &next;
                     let slots = &slots;
                     let decode_cache = &decode_cache;
@@ -1486,6 +1504,7 @@ fn evaluate_graph_outputs(
                             }
                             continue;
                         }
+                        let started = std::time::Instant::now();
                         let result = eval_ready_job(
                             &jobs[index],
                             size,
@@ -1494,6 +1513,8 @@ fn evaluate_graph_outputs(
                             &decode_cache,
                             image_base,
                         );
+                        job_nanos[job_indices[index]]
+                            .store(started.elapsed().as_nanos() as u64, Ordering::Relaxed);
                         if let Ok(mut guard) = slots.lock() {
                             guard[index] = Some(result);
                         }
@@ -1527,6 +1548,21 @@ fn evaluate_graph_outputs(
                 Err(GlazeError::evaluation("evaluation produced no node result"))
             };
             let produced = result?;
+            if let Some(collector) = profile.as_deref_mut() {
+                collector.raw.push(crate::profile::RawNodeTiming {
+                    node_id: node_id.clone(),
+                    node_type: spec.id.to_string(),
+                    wave: wave_number,
+                    wave_size,
+                    evaluated: evaluated_now,
+                    cached: !evaluated_now,
+                    nanos: if evaluated_now {
+                        job_nanos[wave_index].load(Ordering::Relaxed)
+                    } else {
+                        0
+                    },
+                });
+            }
             if evaluated_now && spec.id != "image" && crate::eval_cache::disk_cache_allowed() {
                 if let Some(key) = node_keys.get(node_id) {
                     crate::eval_cache::store(*key, &produced);
@@ -1559,6 +1595,7 @@ fn evaluate_graph_outputs(
                 }
             }
         }
+        wave_number += 1;
         report_progress(waves_done, order.len(), "waves");
         check_cancel()?;
         if release_intermediates {
@@ -1631,7 +1668,7 @@ fn evaluate_graph_outputs(
     })
 }
 
-fn evaluate_flat(
+pub(crate) fn evaluate_flat(
     project: &Project,
     resolution: Option<usize>,
     threads: usize,
@@ -1640,6 +1677,7 @@ fn evaluate_flat(
     cache_order: Option<&mut Vec<u64>>,
     stats: &mut EvalStats,
     image_cache: Option<&crate::image_input::SharedImageCache>,
+    profile: Option<&mut crate::profile::ProfileCollector>,
 ) -> Result<Evaluation> {
     let GraphEvalOutputs {
         size,
@@ -1658,6 +1696,7 @@ fn evaluate_flat(
         image_cache,
         &[],
         None,
+        profile,
     )?;
     let pack_enabled = project
         .channel_pack
@@ -5296,6 +5335,7 @@ fn eval_node<'a>(
                         None,
                         &mut stats,
                         Some(image_cache),
+                        None,
                     );
                     drop(guard);
                     ITERATE_FEEDBACK.with(|cell| {
@@ -6156,6 +6196,7 @@ fn eval_node<'a>(
                     None,
                     &mut inner_stats,
                     Some(image_cache),
+                    None,
                 )?;
                 Ok(vec![
                     ev.material.base_color,
