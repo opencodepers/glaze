@@ -109,3 +109,81 @@ Compact HTML-ready table for a website (copy as-is; the same statuses as the mat
 
 - 123 built-in node types (unchanged), 44 top-level CLI commands and 104 MCP tools.
 - Per-node profiling from the real evaluator: `glaze profile`, MCP `glaze_profile_graph` and the editor Profiler panel report wall time per node, cache hits vs evaluated nodes, graph total, parallel share, deterministic order and top hotspots with plain suggestion lines built only from measured times and direct connections. Profiling never changes rendered bytes. See [PROFILING.md](PROFILING.md).
+
+## Workflow and surface parity ledger
+
+The comparison table above is the external product-feature matrix. This section records Glaze's internal contract across native editor, core evaluator, CLI, MCP, batch/queue workers, plugins, recipes and exported artifacts.
+
+### Status vocabulary
+- **Implemented:** exact behavior present and backed by repository evidence.
+- **Partial:** subset exists; list missing semantics, formats or front ends.
+- **Planned:** roadmap item only.
+- **Unverified:** not proven by current tests or external application.
+- **Not applicable:** no meaningful equivalent on that surface.
+
+### Surfaces and responsibilities
+
+| Surface | Responsibility | Parity contract |
+|---|---|---|
+| glaze_core | Project model, graph validation/evaluation, caching, maps, materials, recipes, layers and export data | Canonical semantics; deterministic results for fixed inputs |
+| Native editor | Graph authoring, inspector, previews, material viewport, layers, library, profiler, queue and settings | Controls work; state/undo/save correct; previews refresh; failures visible |
+| CLI | Project CRUD, graph tools, render/export, batch, benchmark/profile, library/recipe/cache | Exact flags/defaults/errors; validated automation output |
+| MCP | Agent access to core/CLI operations | Schema/default/result/error parity; bounded project/path access |
+| Batch/queue | Multi-project rendering, resumable jobs, distributed workers and logs | Durable state, idempotent retry, safe cancel and verified publication |
+| Plugins/packs | Extend nodes, recipes and reusable materials | Versioned manifests, capability limits, validation and safe install/update |
+| Exports | Maps, texture sets, mesh UV bakes, atlases, material/recipe packs | Dimensions, channels, colour space, UVs and metadata match docs |
+
+### End-to-end workflow matrix
+
+| Workflow | Required stages | Completion evidence |
+|---|---|---|
+| Project | Create starter/preset → edit graph → validate → save/reopen → inspect → export | .glaze semantic round trip, migration tests and editor/CLI/MCP consistency |
+| Graph | Add/search/connect/disconnect/reorder/duplicate/delete/group/collapse/tidy/unused → undo/redo | Graph invariants, deterministic tidy, history semantics and UI interaction |
+| Evaluation | Resolve dependencies → evaluate → cache/reuse → maps → preview → final output | Fixed-seed hashes, cache correctness/invalidation and preview/final distinction |
+| Node authoring | Parameters, sockets, defaults, units and validation | Registry/socket tests, UI wiring and representative output fixture |
+| Layers | Build stack → blend/mask/opacity → flatten where supported → compare | Byte-identical proof where promised; explicit refusals for unsupported stacks |
+| Groups | Nested group → edit definition → preserve instance overrides → flatten/export | Definition/instance propagation and semantic equivalence tests |
+| Recipes | Prompt/spec → deterministic draft → review/accept → save/variation/pack → reuse | Schema validation, reproducible graph and pack round trip |
+| Texture bake | Mesh UVs/maps → bake → coverage/cage validation → export | UV coverage/seam tests, map/channel checks and independent image parsing |
+| Queue | Submit → persist → schedule → monitor → cancel/retry/resume → collect logs | Crash recovery, duplicate prevention, output hashes and cleanup |
+| Distributed queue | Authenticate → claim → render → heartbeat → publish → drain | Auth/TLS, lease state, idempotency, bounded resources and worker isolation |
+| Profiling | Instrument evaluator → node timing/cache/parallel share → inspect UI/CLI/MCP | Profiling-on/off byte identity and deterministic report order |
+| Plugins/packs | Validate manifest → install → load → execute → remove/update | Malformed pack, traversal, version mismatch and capability tests |
+
+### Surface coverage matrix
+
+| Capability | Core | Editor | CLI | MCP | Batch/queue | Export |
+|---|---|---|---|---|---|---|
+| Graph validation/evaluation | Canonical | Live edit/preview | Project commands | Shared tools | Job evaluation | Evaluated maps |
+| Node parameters | Node schema | Inspector | Flags/recipe/project | Tool args | Stored project | Output-affecting fields |
+| Cache | Key/invalidation | Inspector/controls | List/prune/clear | Cache tools | Reuse where documented | N/A |
+| Layers/groups | Shared semantics | Layers/group UI | Graph/layer commands | Layer/group tools | Same project | Flatten where supported |
+| Recipes/prompts | Deterministic engine | Design panel | Prompt/recipe commands | Recipe tools | Reusable input | Recipe packs |
+| Export/bake | Map/bake data | Export/progress | Export/batch | Export tools | Workers | PNG/EXR/texture sets |
+| Profiling | Evaluator instrumentation | Profiler | profile | glaze_profile_graph | N/A | N/A |
+| Plugins/packs | Validation/runtime | Install/use where present | Pack/plugin commands | Tools where exposed | Worker trust rules | Pack archive |
+
+### Data, image and compatibility invariants
+
+- .glaze is editable source of truth; exported maps and flattened materials are derived.
+- Migrations preserve graph topology, node IDs, parameters, nested group definitions, overrides, layer order, seeds, recipes, export presets and supported metadata.
+- Evaluation is deterministic for fixed graph, seed, resolution and evaluator settings wherever promised.
+- Cache keys include every output-affecting input; cache hits are semantically identical to fresh evaluation.
+- Map dimensions, channel order, bit depth, colour space, alpha semantics, normal convention, tiling/seam behavior and encoding are explicit.
+- Mesh bake validates UV channel, overlaps, missing coverage, cage behavior and seam continuity.
+- Queue state is durable and retries idempotent. Partial maps are never marked complete.
+- Plugins/packs are untrusted: validate manifests, versions, paths, archive entries, resource limits and capabilities.
+
+### External reference and audit rules
+
+External rows cite official product docs, product/version and review date, comparing defined workflows rather than marketing names. Unknown means not verified in public docs, not absent. Glaze-specific capabilities should be recorded as distinct where no one-to-one equivalent exists.
+
+1. Pick workflow and write expected input, transitions, outputs and failure behavior.
+2. Trace core, editor, CLI, MCP and batch/queue.
+3. Add core and front-end tests plus save/load/export round trips.
+4. Validate files with independent image/mesh readers; compare hashes/pixels for deterministic claims.
+5. Run actual editor at representative resolutions/themes; capture screenshots for alignment, states and progress.
+6. Update external rows only after checking official docs; update internal rows when Glaze changes.
+7. Update PARITY, node/export/format/CLI/MCP docs, roadmap, changelog and benchmark evidence.
+
+External product matrix, internal workflow matrix and benchmark report are separate evidence types.
