@@ -195,6 +195,9 @@ Shipped. This release.
 - Measured parallel batch timings on the benchmark VM (`358t8yl4um`, 4 vCPU Xeon E-2386G, release build, 4 jobs at 512 px glTF png16): median wall 1,374 ms (`--jobs 1`), 782 ms (`--jobs 2`), 550 ms (`--jobs 4`), identical per-job output hashes. No comparison with another tool is claimed.
 - Remaining v0.6.0 limits carried forward: no hardware GPU verification (editor remains Xvfb + llvmpipe on the benchmark VM), macOS/Windows binaries built but not launched, unsigned binaries, evaluation single-threaded per job, no native dynamic-library plugins, and no editor nested-group editing beyond the top-level Groups panel.
 
+
+The root [design.md](../design.md) formalises Glaze's existing Primer-based editor standard, with explicit geometry, icon-spacing, typography and screenshot QA requirements. It does not change the product roadmap or engine scope.
+
 ## v1.0.0 - Parity with the big tools
 
 Shipped. This release.

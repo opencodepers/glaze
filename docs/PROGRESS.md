@@ -443,3 +443,8 @@ A wgpu adapter (Vulkan, Metal or DX12) is needed for `preview3d` and `preview --
 | Benchmarks `benchmarks/v350.json` on VM `nei3k2ikg0`: 8 rendered variations, seam at 1024/2048 px, preset apply through every target, byte-identical reruns | Shipped in v3.5.0 | `scripts/bench_v350.py`, `benchmarks/v350.json`, `docs/BENCHMARKS.md` |
 | Twenty new 1440x900 screenshots in both themes: `variations-empty/working/error/done/saved`, `seam-pass/fail`, `export-presets`, `preset-save`, `preset-saved` | Shipped in v3.5.0 | `assets/screenshots/`, `scripts/showcase-capture.sh`, `scripts/showcase-inventory.sh` |
 | Annotated tag `v3.5.0` and GitHub Release with nine checksum-verified assets | Shipped in v3.5.0 | this repository; see [releases/v3.5.0.md](releases/v3.5.0.md) |
+
+
+## Visual documentation (2026-12-28)
+
+Added the root `design.md` contributor guide for the existing Primer-based editor. It codifies precise icon/container spacing, border insets, typography alignment, state coverage and screenshot inspection. No UI implementation or visual audit status is changed by this documentation-only update.

@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+- Added root `design.md` as the agent-facing visual-quality contract for Glaze's existing Primer-based editor, including precise icon spacing, border insets and close-up screenshot QA.
+
 ## [3.9.0] - 2026-12-25
 
 ### Added

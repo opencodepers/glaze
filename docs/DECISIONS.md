@@ -671,3 +671,8 @@ Mona Sans bundle and curve/path gaps stay open and are listed in ROADMAP.
 - **Cache hits are visible and zero-cost in node time.** Cached nodes record `cached=true`, `evaluated=false`, `time_ms=0`, `share_percent=0`, and count as cache hits; warm runs show evaluated + cached = total nodes and still pin identical map hashes.
 - **Editor shows the top two hotspots, the CLI/MCP keep all `--top`.** The panel fits 1280x800 with a fixed 200 px table scroll region; the top two hotspots keep the summary, hotspots, share bars and at least a few table rows visible without overlap. The full top list stays in the report. Screenshot automation runs done/sorted at 256 px with a fresh cache to show real evaluated rows, attention highlighting and share bars.
 - **Background work and explicit states.** Run profile uses a worker thread and the panel has empty, working, error and done states; the UI stays responsive and errors come from the real evaluator path.
+
+
+## Visual quality guide (2026-12-28)
+
+The root `design.md` formalises the existing Primer-based UI and Octicons requirements from `docs/DESIGN.md`. It adds a mandatory visual inspection checklist without changing the theme, icon source or rendering architecture.
